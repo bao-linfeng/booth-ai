@@ -171,10 +171,17 @@ async function selectDate(container, selector, value) {
   assert.equal(trigger.tagName, 'BUTTON')
   trigger.click(); await settle()
   let day = document.querySelector(`[data-radix-vue-calendar-cell-trigger][data-value="${value}"]`)
-  for (let i = 0; !day && i < 12; i++) {
-    const next = [...document.querySelectorAll('button')].find(e => e.textContent.trim() === '›')
-    assert.ok(next, 'Real calendar next-month control must be present')
-    next.click(); await settle()
+  const targetMonth = Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7)) - 1
+  for (let i = 0; !day && i < 120; i++) {
+    const visibleDay = document.querySelector('[data-radix-vue-calendar-cell-trigger]:not([data-outside-view])')
+    assert.ok(visibleDay, 'Visible calendar day must be present')
+    const visibleValue = visibleDay.getAttribute('data-value')
+    const currentMonth = Number(visibleValue.slice(0, 4)) * 12 + Number(visibleValue.slice(5, 7)) - 1
+    const direction = targetMonth < currentMonth ? '‹' : '›'
+    const control = [...document.querySelectorAll('button')].find(e => e.textContent.trim() === direction)
+    assert.ok(control, `Real calendar ${direction === '‹' ? 'previous' : 'next'}-month control must be present`)
+    assert.equal(control.disabled, false, `Calendar month navigation to ${value} must be enabled`)
+    control.click(); await settle()
     day = document.querySelector(`[data-radix-vue-calendar-cell-trigger][data-value="${value}"]`)
   }
   assert.ok(day, 'Real calendar day must be present')
