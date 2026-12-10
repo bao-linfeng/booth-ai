@@ -1,3 +1,5 @@
+import { randomUuid } from '#/utils/random-uuid';
+
 function fileSignature(file: File): string {
   return `${file.name}|${file.size}|${file.lastModified}`;
 }
@@ -7,18 +9,17 @@ function fileSignature(file: File): string {
  * 换了文件或调用 `renew`（打开弹窗、上传成功）即视为新操作。
  */
 export function createUploadKey() {
-  let key = crypto.randomUUID();
+  let key = randomUuid();
   let signature: string | undefined;
   return {
     forFile(file: File): string {
       const next = fileSignature(file);
-      if (signature !== undefined && signature !== next)
-        key = crypto.randomUUID();
+      if (signature !== undefined && signature !== next) key = randomUuid();
       signature = next;
       return key;
     },
     renew() {
-      key = crypto.randomUUID();
+      key = randomUuid();
       signature = undefined;
     },
   };
@@ -35,7 +36,7 @@ export function createUploadKeys() {
       const signature = fileSignature(file);
       let key = keys.get(signature);
       if (!key) {
-        key = crypto.randomUUID();
+        key = randomUuid();
         keys.set(signature, key);
       }
       return key;

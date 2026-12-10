@@ -34,6 +34,7 @@ import {
   getDictionaryItemsApi,
   getDictionaryListApi,
 } from '#/api/core/dictionaries';
+import { randomUuid } from '#/utils/random-uuid';
 
 const emit = defineEmits<{ reload: [] }>();
 const AFormItem = AForm.Item;
@@ -212,7 +213,7 @@ async function handleBomCommit() {
 
 function openVerifyModal() {
   if (!hasBom.value || bomLoading.value || bomLocked.value) return;
-  verifyRequestKey.value = crypto.randomUUID();
+  verifyRequestKey.value = randomUuid();
   verificationAttempt = null;
   verifyForm.decision = 'pass';
   verifyForm.notes = '';

@@ -33,6 +33,7 @@ import {
   quotationRevisionsApi,
   saveQuotationApi,
 } from '#/api/core/projects';
+import { randomUuid } from '#/utils/random-uuid';
 
 import {
   failureReason,
@@ -148,7 +149,7 @@ const [Form, formApi] = useVbenForm({
     };
     const next = JSON.stringify(payload);
     if (next !== fingerprint) {
-      requestKey = crypto.randomUUID();
+      requestKey = randomUuid();
       fingerprint = next;
     }
     payload.requestKey = requestKey;
@@ -395,7 +396,7 @@ watch(
 function copyBom() {
   if (locked.value || viewingHistory.value) return;
   items.value = (props.project.materials.bom?.items ?? []).map((item) => ({
-    clientLineId: crypto.randomUUID(),
+    clientLineId: randomUuid(),
     kind: 'material',
     bomItemId: item.id,
     name: item.productName,
@@ -410,7 +411,7 @@ function copyBom() {
 }
 function add() {
   items.value.push({
-    clientLineId: crypto.randomUUID(),
+    clientLineId: randomUuid(),
     kind: 'other',
     name: '',
     quantity: '1',

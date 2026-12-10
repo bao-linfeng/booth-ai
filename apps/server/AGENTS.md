@@ -189,7 +189,8 @@ API 进程用 `'request'`，Worker 进程用 `'worker'`，**不要混用**。
 可选：`NODE_ENV`（默认 `development`）、`HOST`（默认 `0.0.0.0`）、`PORT`（默认 `3000`）、`LOG_LEVEL`（默认 `info`）、`PROJECT_NOTIFICATION_WEBHOOK_URL` / `PROJECT_NOTIFICATION_WEBHOOK_SECRET`（配置 URL 后 secret 必填且至少 32 字节，否则所有服务端进程启动失败；未配置 URL 时项目通知停留在 `project_notification_outbox`，见 `src/worker.ts`）。
 
 - `TRUST_PROXY`：反向代理信任范围，填代理跳数（如 `1`）或逗号分隔的 IP/CIDR/关键字（`loopback`/`linklocal`/`uniquelocal`）。默认不信任，`request.ip` 为直连地址；部署在代理后必须配置，否则按 IP 的限流（登录、智选、匿名询价）会共用代理地址。
-- 回执邮件（询价/人工需求受理）、报价邮件（后台「保存并发送报价」，附报价单，outbox 为 `project_quotation_emails`，送达或终态失败写入项目时间线 `quotation-email` 事件）与在线客服邮件（离线留言通知、回复提醒，outbox 为 `cs_email_outbox`）共用以下配置：`SMTP_HOST` / `SMTP_PORT`（默认 465，非 465 默认 STARTTLS）/ `SMTP_SECURE` / `SMTP_USER` + `SMTP_PASSWORD` / `SMTP_FROM`，以及邮件链接用的 `CLIENT_PUBLIC_URL`（生产须 https）。未配置 `SMTP_HOST` 时邮件停留在各自的 outbox；回执邮件同一收件人 24 小时最多入队 5 封。
+- `CS_VISITOR_COOKIE_SECURE`：只控制在线客服访客 Cookie 的 `Secure` 属性，接受 `true` / `false`，留空时生产环境默认开启。公网 HTTP 测试服可临时设为 `false`，启用 HTTPS 后移除此配置。
+- 回执邮件（询价/人工需求受理）、报价邮件（后台「保存并发送报价」，附报价单，outbox 为 `project_quotation_emails`，送达或终态失败写入项目时间线 `quotation-email` 事件）与在线客服邮件（离线留言通知、回复提醒，outbox 为 `cs_email_outbox`）共用以下配置：`SMTP_HOST` / `SMTP_PORT`（默认 465，非 465 默认 STARTTLS）/ `SMTP_SECURE` / `SMTP_USER` + `SMTP_PASSWORD` / `SMTP_FROM`，以及邮件链接用的 `CLIENT_PUBLIC_URL`（生产默认要求 HTTPS，HTTP 测试服可显式设置 `ALLOW_HTTP_CLIENT_PUBLIC_URL=true`）。未配置 `SMTP_HOST` 时邮件停留在各自的 outbox；回执邮件同一收件人 24 小时最多入队 5 封。
 - 生产打包：根目录 `./scripts/package-server.ps1 -Version <版本>` 将根 `.env` 的 6 个 SMTP 参数经 BuildKit secret 筛选后写入镜像 `/app/smtp-defaults.json`，不写入其他本地配置；`CLIENT_PUBLIC_URL` 仍由线上提供。`config.ts` 合并内置默认值与运行时环境变量（运行时优先，`SMTP_HOST=''` 可禁用）。生产构建的 `packaged` 阶段要求提供 secret，脚本强制刷新该阶段，避免 secret 变更被构建缓存忽略；生产发布统一使用此脚本。镜像和 tar 含邮件凭据，禁止公开。操作见根目录 `docs/1Panel服务端部署.md`。
 
 日志：Fastify 已关闭请求日志（`disableRequestLogging: true`），headers 中 `authorization`/`cookie` 已脱敏。

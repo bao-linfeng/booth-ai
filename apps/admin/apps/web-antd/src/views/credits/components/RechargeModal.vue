@@ -12,12 +12,13 @@ import { message } from 'ant-design-vue';
 import { useVbenForm } from '#/adapter/form';
 import { rechargeCreditApi } from '#/api/core/credits';
 import { getUserListApi } from '#/api/core/user-manage';
+import { randomUuid } from '#/utils/random-uuid';
 
 const emit = defineEmits(['reload']);
 
 const userOptions = ref<{ value: string; label: string }[]>([]);
 const userFetching = ref(false);
-let requestKey = crypto.randomUUID();
+let requestKey = randomUuid();
 let submitting = false;
 let attempted = false;
 let pendingRecharge: RechargeParams | undefined;
@@ -57,12 +58,16 @@ const [RechargeForm, formApi] = useVbenForm({
         note: values.note,
       };
       const payload = pendingRecharge;
-      if (payload.userId !== values.userId || payload.amount !== values.amount || payload.note !== values.note) {
+      if (
+        payload.userId !== values.userId ||
+        payload.amount !== values.amount ||
+        payload.note !== values.note
+      ) {
         message.error('上次充值尚未确认，请先按原参数重试');
         return;
       }
       await rechargeCreditApi(payload);
-      requestKey = crypto.randomUUID();
+      requestKey = randomUuid();
       attempted = false;
       pendingRecharge = undefined;
       message.success('充值成功');

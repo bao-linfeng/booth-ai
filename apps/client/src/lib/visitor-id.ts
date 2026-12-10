@@ -1,8 +1,10 @@
+import { randomUuid } from './random-uuid'
+
 // 访客 ID（localStorage）：随请求发送给服务端用于检索记录归属；智选会话也用它判断是否属于当前访客
 const visitorKey = 'booth-ai:visitor-id'
 
 function createVisitorId() {
-  const created = `v_${crypto.randomUUID().replaceAll('-', '')}`
+  const created = `v_${randomUuid().replaceAll('-', '')}`
   localStorage.setItem(visitorKey, created)
   return created
 }

@@ -304,6 +304,42 @@ test('optional receipt email and proxy trust configuration', () => {
   assert.equal(loadConfig({ ...env, SMTP_HOST: '', SMTP_FROM: '' }).receiptEmail, undefined);
 });
 
+test('production email links require HTTPS unless HTTP is explicitly enabled', () => {
+  const production = {
+    ...env,
+    NODE_ENV: 'production',
+    SMTP_HOST: 'smtp.example.test',
+    SMTP_FROM: 'noreply@example.test',
+    CLIENT_PUBLIC_URL: 'http://192.0.2.20:18081/',
+  };
+  assert.throws(() => loadConfig(production), /Invalid URL environment variable: CLIENT_PUBLIC_URL/);
+  assert.throws(
+    () => loadConfig({ ...production, ALLOW_HTTP_CLIENT_PUBLIC_URL: 'false' }),
+    /Invalid URL environment variable: CLIENT_PUBLIC_URL/,
+  );
+  assert.throws(() => loadConfig({ ...production, ALLOW_HTTP_CLIENT_PUBLIC_URL: 'yes' }), /Invalid ALLOW_HTTP_CLIENT_PUBLIC_URL/);
+  const http = { ...production, ALLOW_HTTP_CLIENT_PUBLIC_URL: 'true' };
+  assert.equal(loadConfig(http).receiptEmail?.clientPublicUrl, 'http://192.0.2.20:18081');
+  assert.throws(
+    () => loadConfig({ ...http, CLIENT_PUBLIC_URL: 'ftp://example.test' }),
+    /Invalid URL environment variable: CLIENT_PUBLIC_URL/,
+  );
+  assert.equal(
+    loadConfig({ ...production, CLIENT_PUBLIC_URL: 'https://booth.example.test' }).receiptEmail?.clientPublicUrl,
+    'https://booth.example.test',
+  );
+});
+
+test('visitor cookies are secure by default in production and support an explicit override', () => {
+  const production = { ...env, NODE_ENV: 'production' };
+  assert.equal(loadConfig(production).csVisitorCookieSecure, true);
+  assert.equal(loadConfig({ ...production, CS_VISITOR_COOKIE_SECURE: '' }).csVisitorCookieSecure, true);
+  assert.equal(loadConfig({ ...production, CS_VISITOR_COOKIE_SECURE: 'false' }).csVisitorCookieSecure, false);
+  assert.equal(config.csVisitorCookieSecure, false);
+  assert.equal(loadConfig({ ...env, CS_VISITOR_COOKIE_SECURE: 'true' }).csVisitorCookieSecure, true);
+  assert.throws(() => loadConfig({ ...production, CS_VISITOR_COOKIE_SECURE: 'off' }), /Invalid CS_VISITOR_COOKIE_SECURE/);
+});
+
 test('client IP comes from forwarded headers only through trusted proxies', async t => {
   const ipOf = async (trustProxy: string | undefined, forwardedFor: string) => {
     const app = await buildApp(loadConfig({ ...env, ...(trustProxy ? { TRUST_PROXY: trustProxy } : {}) }), healthy);

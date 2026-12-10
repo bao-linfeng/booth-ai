@@ -15,6 +15,7 @@ import { getThemeJob } from '@/services/api/theme-jobs'
 import { bindProjectArtworks, getMyProject, type MyProjectDetail } from '@/services/api/projects'
 import { useAsyncJob } from '@/composables/useAsyncJob'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
+import { randomUuid } from '@/lib/random-uuid'
 import { cn } from '@/lib/utils'
 
 const route = useRoute()
@@ -156,7 +157,7 @@ async function generate() {
   try {
     if (!pending.value) {
       if (Date.parse(offer.value!.expiresAt) - Date.now() < offerRenewMarginMs && !await renewOffer(version, true)) return
-      pending.value = { ...context.value, offerId: offer.value!.id, requestKey: crypto.randomUUID() }
+      pending.value = { ...context.value, offerId: offer.value!.id, requestKey: randomUuid() }
       writeDraft(key, pending.value)
     }
     const receipt = await createArtworkJob(pending.value)
@@ -199,7 +200,7 @@ async function bind() {
   if (!project.value || !job.value || busy.value) return
   busy.value = true; error.value = ''
   try {
-    await bindProjectArtworks(project.value.projectId, { artworkJobId: job.value.jobId, expectedRevision: project.value.revision, requestKey: crypto.randomUUID() })
+    await bindProjectArtworks(project.value.projectId, { artworkJobId: job.value.jobId, expectedRevision: project.value.revision, requestKey: randomUuid() })
     project.value = await getMyProject(project.value.projectId); bound.value = true
   } catch { error.value = t('artworkJob.errorDeliveryPending') }
   finally { busy.value = false }

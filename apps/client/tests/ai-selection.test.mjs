@@ -153,6 +153,24 @@ function assertEditor(container, visible) {
   assert.equal(!!container.querySelector('[aria-label="当前需求摘要"]'), !visible)
 }
 
+test('fresh entry without crypto.randomUUID renders and submits a UUID v4 attempt', async t => {
+  const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+  const getRandomValues = crypto.getRandomValues.bind(crypto)
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { getRandomValues } })
+  t.after(() => {
+    Object.defineProperty(globalThis, 'crypto', cryptoDescriptor)
+    localStorage.removeItem('booth-ai:visitor-id')
+  })
+
+  const mounted = await mount()
+  try {
+    assertEditor(mounted.container, true)
+    assert.match(localStorage.getItem('booth-ai:visitor-id'), /^v_[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/)
+    await click(mounted.container, '先看展台灵感')
+    assert.match(posts(mounted)[0].options.body.attemptId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  } finally { await mounted.close() }
+})
+
 test('fresh entry shows the lightweight editor with no automatic search and height beside size in the primary row', async () => {
   const mounted = await mount()
   try {

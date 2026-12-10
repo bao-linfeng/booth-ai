@@ -37,7 +37,7 @@ import { csTestPool, csTestRedis, seedAdmin, seedProject, seedScheme, seedThemeJ
 
 const enabled = { skip: !process.env.CS_TEST_DATABASE_URL || !process.env.CS_TEST_REDIS_URL };
 const text = (body: string) => ({ clientMessageId: randomUUID(), body, kind: 'text' as const });
-const testConfig = () =>
+const testConfig = (overrides: NodeJS.ProcessEnv = {}) =>
   loadConfig({
     NODE_ENV: 'test',
     LOG_LEVEL: 'silent',
@@ -52,6 +52,7 @@ const testConfig = () =>
     SESSION_SECRET: 'test-session-secret-must-be-at-least-32-bytes',
     AI_MODEL_ENCRYPTION_KEY: 'a'.repeat(64),
     EXTERNAL_API_URL: 'https://api.example.test',
+    ...overrides,
   });
 
 test(
@@ -714,6 +715,39 @@ test('retention logically deletes six-month-old data from every listing (CS10)',
     [fresh.conversation.id],
   );
   await assert.rejects(getConversationDetail(pool, boss, conversation.id), { statusCode: 404 });
+});
+
+test('HTTP: production defaults to Secure and can allow visitor messages over HTTP', enabled, async t => {
+  const pool = await csTestPool(t);
+  const redis = csTestRedis(t);
+  const healthy = { database: async () => {}, redis: async () => {}, storage: async () => {} };
+  const dependencies = { pool, redis, storage: {} } as unknown as NonNullable<Parameters<typeof buildApp>[2]>;
+  const base = '/api/v1/client/customer-service';
+  const useCookies = { 'x-cs-visitor': '1' };
+  const production = await buildApp(testConfig({ NODE_ENV: 'production' }), healthy, dependencies);
+  t.after(() => production.close());
+  const secured = await production.inject({ method: 'POST', url: `${base}/visitors`, remoteAddress: '192.0.2.20', headers: useCookies });
+  assert.equal(secured.statusCode, 201, secured.body);
+  const secureCookie = String(secured.headers['set-cookie']);
+  assert.match(secureCookie, /; HttpOnly; SameSite=Lax; Secure$/);
+
+  const compatible = await buildApp(testConfig({ NODE_ENV: 'production', CS_VISITOR_COOKIE_SECURE: 'false' }), healthy, dependencies);
+  t.after(() => compatible.close());
+  const issue = await compatible.inject({ method: 'POST', url: `${base}/visitors`, remoteAddress: '192.0.2.21', headers: useCookies });
+  assert.equal(issue.statusCode, 201, issue.body);
+  const cookie = String(issue.headers['set-cookie']);
+  assert.match(cookie, /^booth_cs_visitor=[A-Za-z0-9_-]{43}; Path=\/api\/v1\/client; Max-Age=\d+; HttpOnly; SameSite=Lax$/);
+  const headers = { ...useCookies, cookie: cookie.split(';')[0]! };
+  const open = await compatible.inject({ method: 'POST', url: `${base}/conversations`, headers, payload: { entryPoint: 'floating' } });
+  assert.equal(open.statusCode, 201, open.body);
+  const response = await compatible.inject({
+    method: 'POST',
+    url: `${base}/conversations/${open.json().data.conversation.id}/messages`,
+    headers,
+    payload: text('Visitor message over HTTP'),
+  });
+  assert.equal(response.statusCode, 201, response.body);
+  assert.equal(response.json().data.message.body, 'Visitor message over HTTP');
 });
 
 test('HTTP: visitor tokens, isolation, rate limits and admin permissions (CS09/CS11)', enabled, async t => {

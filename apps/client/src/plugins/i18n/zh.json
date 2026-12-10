@@ -1,5 +1,7 @@
 {
   "titles": {
+    "aiWorkbench": "AI 工作台",
+    "fs62Studio": "FS62 Studio",
     "aiSelection": "AI 智选",
     "aiSelectionPreview": "AI 智选 · 静态预览",
     "schemePreview": "方案详情 · 静态预览",
@@ -18,6 +20,8 @@
     "signIn": "登录"
   },
   "nav": {
+    "aiWorkbench": "AI 工作台",
+    "aiWorkbenchDesc": "展台设计、AI 选型与品牌视觉",
     "aiSelection": "AI 智选",
     "aiSelectionDesc": "描述需求，找到适合您的展台方案",
     "mySearches": "检索记录",
@@ -31,6 +35,49 @@
     "openMenu": "打开导航菜单",
     "mainNav": "主导航",
     "mobileNav": "移动端主导航"
+  },
+  "aiWorkbench": {
+    "eyebrow": "灵通 · AI 工作台",
+    "heading": "把展台想法，推进成可执行的方案。",
+    "intro": "选择适合当前任务的工作空间。FS62 Studio 专注平面与结构设计，平台已有的 AI 选型和品牌视觉能力仍可从这里直达。",
+    "count": "01 — 03",
+    "sectionEyebrow": "选择工作空间",
+    "sectionHeading": "从这里继续",
+    "fs62Title": "展台方案设计",
+    "fs62Description": "从参考图或概念方向开始，整理展台平面、结构和交付清单。",
+    "fs62Detail": "独立设计模块 · 与现有商品方案分开保存",
+    "fs62Action": "进入设计工作台",
+    "fs62Eyebrow": "标准展台设计",
+    "selectionTitle": "AI 选方案",
+    "selectionEyebrow": "方案匹配",
+    "visualEyebrow": "AI 品牌定制",
+    "selectionDescription": "描述展位需求，筛选适合的展台方案并继续品牌定制。",
+    "selectionDetail": "已有能力 · 需求解析与方案匹配",
+    "selectionAction": "开始选方案",
+    "visualTitle": "品牌视觉与画面",
+    "visualEyebrow": "AI 品牌定制",
+    "visualDescription": "选定展台后，继续使用现有品牌主题定制与画面素材生成能力。",
+    "visualDetail": "复用平台 AI 模型、提示词与生成任务",
+    "visualAction": "先选择展台方案",
+    "disclaimer": "AI 生成结果用于方案探索；尺寸、连接方式与施工用量以复核后的设计数据为准。"
+  },
+  "fs62Studio": {
+    "back": "返回 AI 工作台",
+    "heading": "从设计输入开始",
+    "intro": "独立的标准展台设计空间。先选择参考方案或概念方向，后续将在同一工作台完成平面、画面和交付复核。",
+    "referenceEyebrow": "参考方案导入",
+    "referenceTitle": "我有现成方案",
+    "referenceDescription": "上传同一展台的参考图片，补充已知尺寸，整理出带识别依据和待核项的 FS62 平面。",
+    "referenceFeatureOne": "支持多视角图片与可选尺寸",
+    "referenceFeatureTwo": "保留原图、推导依据和待复核信息",
+    "referenceUnavailable": "参考图导入正在迁移",
+    "conceptEyebrow": "概念探索",
+    "conceptTitle": "我想先看几个方案",
+    "conceptDescription": "输入展位面积和设计需求，生成概念方向；选定方向后再转成可编辑的 FS62 平面。",
+    "conceptFeatureOne": "每轮三张概念图并保留历史轮次",
+    "conceptFeatureTwo": "概念视觉与可装配结构分开推导",
+    "conceptUnavailable": "AI 概念生成正在迁移",
+    "status": "FS62 Studio 已接入 AI 工作台导航。设计任务、FS62 专用数据模型与推理/渲染服务尚未部署；现有平台 AI 模型、提示词和生图任务将在对应能力中复用。"
   },
   "common": {
     "language": "语言",

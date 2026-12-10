@@ -45,6 +45,7 @@ import {
   STATUS_LABELS,
 } from '#/api/core/customer-service';
 import { statusLabels as projectStatusLabels } from '#/api/core/projects';
+import { randomUuid } from '#/utils/random-uuid';
 
 import {
   fetchAllAfter,
@@ -274,7 +275,7 @@ async function send() {
   const queue = outbox.get(id);
   queue?.push({
     body: text,
-    clientMessageId: crypto.randomUUID(),
+    clientMessageId: randomUuid(),
     conversationId: id,
     kind: mode.value,
     status: 'sending',

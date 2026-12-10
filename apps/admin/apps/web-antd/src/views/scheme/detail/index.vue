@@ -58,6 +58,7 @@ import {
   getSchemeOptionsApi,
   updateSchemeApi,
 } from '#/api/core/schemes';
+import { randomUuid } from '#/utils/random-uuid';
 
 import ArtworkUploadModal from '../../assets/artworks/components/UploadModal.vue';
 import MaskUploadModal from '../../assets/masks/components/UploadModal.vue';
@@ -640,7 +641,7 @@ async function refreshStatus() {
 }
 
 function openReviewModal() {
-  reviewRequestKey.value = crypto.randomUUID();
+  reviewRequestKey.value = randomUuid();
   reviewForm.decision = 'pass';
   reviewForm.checks.assetsComplete = false;
   reviewForm.checks.bomVerified = false;

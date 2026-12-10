@@ -24,6 +24,7 @@ import {
   statusLabels,
 } from '#/api/core/projects';
 import { getSchemeListApi } from '#/api/core/schemes';
+import { randomUuid } from '#/utils/random-uuid';
 
 import { buildFollowUp } from './follow-up';
 import {
@@ -72,7 +73,7 @@ const [Form, formApi] = useVbenForm({
     const record = project.value;
     const payload = JSON.stringify(values);
     if (fingerprint !== payload) {
-      key = crypto.randomUUID();
+      key = randomUuid();
       fingerprint = payload;
     }
     failure.value = '';

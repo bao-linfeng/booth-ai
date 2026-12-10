@@ -11,6 +11,7 @@ export interface Config {
   sessionSecret: string;
   aiModelEncryptionKey: string;
   sessionTtlSeconds: number;
+  csVisitorCookieSecure: boolean;
   externalApiUrl: string;
   s3: { endpoint: string; publicEndpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
   projectNotificationWebhook?: { url: string; secret: string };
@@ -66,6 +67,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   const nodeEnv = env.NODE_ENV ?? 'development';
   if (!['development', 'test', 'production'].includes(nodeEnv)) throw new Error('Invalid NODE_ENV');
+  const csVisitorCookieSecure = env.CS_VISITOR_COOKIE_SECURE?.trim();
+  if (csVisitorCookieSecure && !['true', 'false'].includes(csVisitorCookieSecure)) throw new Error('Invalid CS_VISITOR_COOKIE_SECURE');
   const port = Number(env.PORT ?? 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
   const logLevel = env.LOG_LEVEL ?? 'info';
@@ -111,7 +114,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const user = env.SMTP_USER?.trim();
     const from = required('SMTP_FROM');
     if (!/^(?:[^<>]*<)?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>?$/.test(from)) throw new Error('Invalid SMTP_FROM');
-    const clientPublicUrl = url('CLIENT_PUBLIC_URL', nodeEnv === 'production' ? ['https:'] : ['http:', 'https:']).replace(/\/+$/, '');
+    const allowHttp = env.ALLOW_HTTP_CLIENT_PUBLIC_URL?.trim();
+    if (allowHttp && !['true', 'false'].includes(allowHttp)) throw new Error('Invalid ALLOW_HTTP_CLIENT_PUBLIC_URL');
+    const clientPublicUrl = url(
+      'CLIENT_PUBLIC_URL',
+      nodeEnv === 'production' && allowHttp !== 'true' ? ['https:'] : ['http:', 'https:'],
+    ).replace(/\/+$/, '');
     receiptEmail = {
       clientPublicUrl,
       smtp: { host: env.SMTP_HOST.trim(), port: smtpPort, secure, from, ...(user ? { user, password: required('SMTP_PASSWORD') } : {}) },
@@ -128,6 +136,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionSecret,
     aiModelEncryptionKey,
     sessionTtlSeconds,
+    csVisitorCookieSecure: csVisitorCookieSecure ? csVisitorCookieSecure === 'true' : nodeEnv === 'production',
     externalApiUrl: url('EXTERNAL_API_URL', ['http:', 'https:']),
     s3: {
       endpoint: url('S3_ENDPOINT', ['http:', 'https:']),

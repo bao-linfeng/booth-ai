@@ -13,6 +13,7 @@ import {
   getAssigneesApi,
   getProjectApi,
 } from '#/api/core/projects';
+import { randomUuid } from '#/utils/random-uuid';
 
 import { failureReason, operationFailureMessage } from './presentation';
 
@@ -56,7 +57,7 @@ const [Form, formApi] = useVbenForm({
     const record = project.value;
     const payload = JSON.stringify(values);
     if (fingerprint !== payload) {
-      key = crypto.randomUUID();
+      key = randomUuid();
       fingerprint = payload;
     }
     failure.value = '';

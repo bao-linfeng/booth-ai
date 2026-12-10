@@ -70,7 +70,7 @@ export async function registerClientCustomerServiceRoutes(
   redis: Redis,
   storage: Pick<ReturnType<typeof createStorage>, 'signDownload'>,
 ): Promise<void> {
-  const secureCookie = config.nodeEnv === 'production';
+  const secureCookie = config.csVisitorCookieSecure;
   await app.register(
     async plugin => {
       const scope = plugin.withTypeProvider<TypeProvider>();

@@ -3,6 +3,7 @@ import type { RouteRecordRaw } from 'vue-router'
 import { externalLoginGuard } from './external-login'
 
 export const routes: RouteRecordRaw[] = [
+  { path: '/ai-workbench', name: 'AIWorkbench', component: () => import('@/pages/AIWorkbench.vue'), meta: { titleKey: 'titles.aiWorkbench' } },
   { path: '/schemes/:code/artwork', name: 'ArtworkGeneration', component: () => import('@/pages/ArtworkJob.vue'), meta: { titleKey: 'titles.artworkGeneration' } },
   { path: '/artwork-jobs/:jobId', name: 'ArtworkJob', component: () => import('@/pages/ArtworkJob.vue'), meta: { titleKey: 'titles.artworkJob' } },
   { path: '/my-projects', name: 'MyProjects', component: () => import('@/pages/MyProjects.vue'), meta: { titleKey: 'titles.myProjects' } },
@@ -42,10 +43,14 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/',
     name: 'Home',
-    component: () => import('@/pages/Home.vue'),
+    component: () => import('@/pages/AIWorkbench.vue'),
+  },
+  {
+    path: '/ai-workbench/fs62',
+    name: 'FS62Studio',
+    component: () => import('@/pages/FS62Studio.vue'),
     meta: {
-      titleKey: 'titles.aiSelection',
-      icon: 'Home'
+      titleKey: 'titles.fs62Studio',
     }
   },
   {
@@ -76,5 +81,9 @@ const router = createRouter({
 })
 
 router.beforeEach(externalLoginGuard)
+router.beforeEach(to => {
+  if (to.path !== '/' || 'token' in to.query || 'username' in to.query) return
+  return { path: '/ai-workbench', query: to.query, hash: to.hash, replace: true }
+})
 
 export default router

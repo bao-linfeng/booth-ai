@@ -1,4 +1,5 @@
 import { computed, onUnmounted, ref } from 'vue'
+import { randomUuid } from '@/lib/random-uuid'
 import { getVisitorId } from '@/lib/visitor-id'
 import { matchSchemes, parseRequirement } from '@/services/api/selection'
 import { emptyRequirement, type MatchResponse, type ParseResponse, type Requirement, type SelectionState } from './types'
@@ -43,7 +44,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
   const parsedText = ref<string | null>(null)
   const parsedRequirement = ref<Requirement | null>(null)
   const matchData = ref<MatchResponse | null>(null)
-  const attemptId = ref<string>(crypto.randomUUID())
+  const attemptId = ref<string>(randomUuid())
   const parseId = ref<string>()
   const searchId = ref<string>()
   // attemptId/parseId/searchId 所属访客：访客 ID 轮换（退出、令牌失效、其他标签页换号）后不能再沿用这些 ID
@@ -107,7 +108,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
   function ensureOwnAttempt() {
     const visitorId = getVisitorId()
     if (ownerVisitorId.value === visitorId) return
-    attemptId.value = crypto.randomUUID()
+    attemptId.value = randomUuid()
     parseId.value = undefined
     searchId.value = undefined
     ownerVisitorId.value = visitorId
@@ -116,7 +117,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
   function clear() {
     confirmedClarifications.value = {}
     requestSequence++
-    attemptId.value = crypto.randomUUID()
+    attemptId.value = randomUuid()
     ownerVisitorId.value = getVisitorId()
     parseId.value = undefined
     searchId.value = undefined

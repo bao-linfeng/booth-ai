@@ -9,6 +9,7 @@ import { Alert, message } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import { updatePublicResultApi } from '#/api/core/projects';
+import { randomUuid } from '#/utils/random-uuid';
 
 import { operationFailureMessage } from './presentation';
 
@@ -40,7 +41,7 @@ const [Form, formApi] = useVbenForm({
     if (!project.value) return;
     const publicResult = String(values.publicResult ?? '');
     if (fingerprint !== publicResult) {
-      key = crypto.randomUUID();
+      key = randomUuid();
       fingerprint = publicResult;
     }
     failure.value = '';

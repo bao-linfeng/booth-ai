@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useMediaQuery } from '@vueuse/core'
-import { FolderOpen, History, Menu, Sparkles } from 'lucide-vue-next'
+import { FolderOpen, History, LayoutDashboard, Menu } from 'lucide-vue-next'
 import { Navbar, NavbarBrand } from '@/components/navbar'
 import { ThemingSettings } from '@/components/theming'
 import LanguageToggle from '@/components/LanguageToggle.vue'
@@ -20,11 +20,11 @@ const isDesktop = useMediaQuery('(min-width: 1024px)')
 
 const navigationItems = computed(() => [
   {
-    label: t('nav.aiSelection'),
-    to: '/ai-selection',
-    icon: Sparkles,
-    description: t('nav.aiSelectionDesc'),
-    paths: ['/', '/ai-selection', '/schemes', '/theme-jobs', '/artwork-jobs'],
+    label: t('nav.aiWorkbench'),
+    to: '/ai-workbench',
+    icon: LayoutDashboard,
+    description: t('nav.aiWorkbenchDesc'),
+    paths: ['/ai-workbench', '/', '/ai-selection', '/schemes', '/theme-jobs', '/artwork-jobs'],
   },
   {
     label: t('nav.mySearches'),

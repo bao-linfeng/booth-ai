@@ -1,5 +1,7 @@
 {
   "titles": {
+    "aiWorkbench": "AI Workbench",
+    "fs62Studio": "FS62 Studio",
     "aiSelection": "AI solution finder",
     "aiSelectionPreview": "AI solution finder · Preview",
     "schemePreview": "Design details · Preview",
@@ -18,6 +20,8 @@
     "signIn": "Sign in"
   },
   "nav": {
+    "aiWorkbench": "AI Workbench",
+    "aiWorkbenchDesc": "Booth design, AI selection and brand visuals",
     "aiSelection": "AI solution finder",
     "aiSelectionDesc": "Describe your requirements and find the right exhibition booth design",
     "mySearches": "Search history",
@@ -31,6 +35,49 @@
     "openMenu": "Open navigation menu",
     "mainNav": "Main navigation",
     "mobileNav": "Mobile main navigation"
+  },
+  "aiWorkbench": {
+    "eyebrow": "LINGTONG · AI WORKBENCH",
+    "heading": "Turn booth ideas into workable plans.",
+    "intro": "Choose a workspace for your task. FS62 Studio focuses on floor plans and structures, alongside the platform's existing AI selection and brand-visual tools.",
+    "count": "01 — 03",
+    "sectionEyebrow": "CHOOSE A WORKSPACE",
+    "sectionHeading": "Continue from here",
+    "fs62Title": "Booth design",
+    "fs62Description": "Start from reference images or a concept direction, then shape the booth plan, structure and deliverables.",
+    "fs62Detail": "Independent design module · Separate from published schemes",
+    "fs62Action": "Open design workspace",
+    "fs62Eyebrow": "STANDARD BOOTH DESIGN",
+    "selectionTitle": "AI solution finder",
+    "selectionEyebrow": "SCHEME MATCHING",
+    "visualEyebrow": "AI BRAND CUSTOMIZATION",
+    "selectionDescription": "Describe your booth requirements, find suitable designs and continue with brand customization.",
+    "selectionDetail": "Available · Requirement parsing and scheme matching",
+    "selectionAction": "Find a design",
+    "visualTitle": "Brand visuals and artwork",
+    "visualEyebrow": "AI BRAND CUSTOMIZATION",
+    "visualDescription": "Select a booth design, then continue with the existing brand-theme and artwork generation tools.",
+    "visualDetail": "Reuses platform AI models, prompts and generation jobs",
+    "visualAction": "Choose a booth design first",
+    "disclaimer": "AI outputs support concept exploration. Verify dimensions, connections and construction quantities against reviewed design data."
+  },
+  "fs62Studio": {
+    "back": "Back to AI Workbench",
+    "heading": "Start with a design input",
+    "intro": "A dedicated workspace for standard booth design. Start from reference images or a concept direction, then review plans, artwork and deliverables in one place.",
+    "referenceEyebrow": "REFERENCE INPUT",
+    "referenceTitle": "I have an existing design",
+    "referenceDescription": "Upload reference images of one booth and provide known dimensions to derive an FS62 plan with evidence and review notes.",
+    "referenceFeatureOne": "Multiple views and optional dimensions",
+    "referenceFeatureTwo": "Original images, inference evidence and review notes",
+    "referenceUnavailable": "Reference import is being migrated",
+    "conceptEyebrow": "CONCEPT EXPLORATION",
+    "conceptTitle": "Show me a few concepts first",
+    "conceptDescription": "Enter booth area and requirements to generate concept directions, then convert a selected concept into an editable FS62 plan.",
+    "conceptFeatureOne": "Three concepts per round with history",
+    "conceptFeatureTwo": "Visual concepts are inferred separately from buildable structure",
+    "conceptUnavailable": "AI concept generation is being migrated",
+    "status": "FS62 Studio is connected to AI Workbench navigation. Design jobs, FS62 data models and inference/rendering services are not deployed yet. Existing platform AI models, prompts and image-generation jobs will be reused by these capabilities."
   },
   "common": {
     "language": "Language",

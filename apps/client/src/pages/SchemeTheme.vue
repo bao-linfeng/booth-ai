@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import MainLayout from '@/layouts/MainLayout.vue'
 import SchemeGallery from '@/features/selection/SchemeGallery.vue'
 import { apiFetch } from '@/lib/api-client'
+import { randomUuid } from '@/lib/random-uuid'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
 import { getThemeOffer, createThemeJob, type ThemeOffer, type ThemeJobSubmission } from '@/services/api/theme-jobs'
 import { getThemeModels, type ThemeModel } from '@/services/api/theme-models'
@@ -254,7 +255,7 @@ async function prepareConfirmation() {
   const res = await fetchOffer()
   preparingConfirmation.value = false
   if (!res?.available || !res.offer || disposed) return
-  confirmation.value = { payload: { ...parameters.value, requestKey: crypto.randomUUID(), offerId: res.offer.id }, quote: { ...res.offer }, attempted: false }
+  confirmation.value = { payload: { ...parameters.value, requestKey: randomUuid(), offerId: res.offer.id }, quote: { ...res.offer }, attempted: false }
   jobError.value = ''
   needsNewOffer.value = false
   confirmDialogOpen.value = true

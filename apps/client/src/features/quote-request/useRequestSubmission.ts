@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { randomUuid } from '@/lib/random-uuid'
 import type { ProjectReceipt } from '@/services/api/quote-requests'
 import type { RequestDraft } from './useRequestDraft'
 import { ensureVisitor } from '@/features/customer-service/visitor'
@@ -47,7 +48,7 @@ export function useRequestSubmission<T extends { requestKey: string }>(options: 
     error.value = ''
     if (!pending.value) {
       if (!options.validate()) return
-      pending.value = options.build(crypto.randomUUID())
+      pending.value = options.build(randomUuid())
     }
     // 存储不可用时仍发送：同一页面内重试复用内存中的请求键，只是刷新或离开后无法恢复，需在结果未知时明确告知
     const saved = draft.persist()

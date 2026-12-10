@@ -1,4 +1,5 @@
 import { reactive, shallowRef } from 'vue'
+import { randomUuid } from '@/lib/random-uuid'
 import { useAuthStore } from '@/stores/auth'
 import {
   errorReason, getCurrentConversation, listMessages, markRead as markReadApi, openConversation, postContext, postMessage,
@@ -313,7 +314,7 @@ async function deliver(epoch: number, item: PendingMessage) {
 function enqueue(body: string, kind: 'text' | 'offline', contactEmail?: string) {
   const text = body.trim()
   if (!text) return Promise.resolve(false)
-  state.pending.push({ clientMessageId: crypto.randomUUID(), body: text, kind, ...(contactEmail ? { contactEmail } : {}), status: 'sending' })
+  state.pending.push({ clientMessageId: randomUuid(), body: text, kind, ...(contactEmail ? { contactEmail } : {}), status: 'sending' })
   return deliver(generation, state.pending.at(-1)!)
 }
 
