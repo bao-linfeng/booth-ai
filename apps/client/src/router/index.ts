@@ -49,9 +49,13 @@ export const routes: RouteRecordRaw[] = [
     path: '/ai-workbench/fs62',
     name: 'FS62Studio',
     component: () => import('@/pages/FS62Studio.vue'),
-    meta: {
-      titleKey: 'titles.fs62Studio',
-    }
+    meta: { titleKey: 'titles.fs62Studio' },
+  },
+  {
+    path: '/ai-workbench/fs62/workbench',
+    name: 'FS62Workbench',
+    component: () => import('@/pages/FS62Workbench.vue'),
+    meta: { titleKey: 'titles.fs62Workbench' },
   },
   {
     path: '/profile',
