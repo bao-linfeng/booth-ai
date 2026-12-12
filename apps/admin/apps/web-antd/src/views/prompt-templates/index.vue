@@ -111,7 +111,10 @@ async function handleToggle(row: PromptTemplate) {
               ? 'blue'
               : row.purpose === 'filter'
                 ? 'green'
-                : 'orange'
+                : row.purpose === 'booth_concept' ||
+                    row.purpose === 'booth_plan'
+                  ? 'purple'
+                  : 'orange'
           "
         >
           {{
@@ -119,7 +122,11 @@ async function handleToggle(row: PromptTemplate) {
               ? 'AI 换主题'
               : row.purpose === 'filter'
                 ? 'AI 智选 · 需求解析'
-                : 'AI 四向图'
+                : row.purpose === 'booth_concept'
+                  ? 'FS62 Studio · 概念方案生图'
+                  : row.purpose === 'booth_plan'
+                    ? 'FS62 Studio · 参考图平面识图'
+                    : 'AI 四向图'
           }}
         </Tag>
       </template>

@@ -1,6 +1,11 @@
 import { requestClient } from '#/api/request';
 
-export type TemplatePurpose = 'artwork' | 'filter' | 'theme';
+export type TemplatePurpose =
+  | 'artwork'
+  | 'booth_concept'
+  | 'booth_plan'
+  | 'filter'
+  | 'theme';
 
 export interface PromptTemplate {
   id: string;

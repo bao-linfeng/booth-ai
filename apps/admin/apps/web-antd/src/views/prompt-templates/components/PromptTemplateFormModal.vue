@@ -83,7 +83,8 @@ async function changePurpose(next: TemplatePurpose, body: string) {
 
 const imageOnly = {
   triggerFields: ['purpose'],
-  show: (values: Record<string, unknown>) => values.purpose !== 'filter',
+  show: (values: Record<string, unknown>) =>
+    values.purpose === 'theme' || values.purpose === 'artwork',
 };
 const [Form, formApi] = useVbenForm<FormValues>({
   wrapperClass: 'grid-cols-1 md:grid-cols-2',
@@ -115,9 +116,13 @@ const [Form, formApi] = useVbenForm<FormValues>({
             purpose: values.purpose,
             body: values.body,
             industryId:
-              values.purpose === 'filter' ? null : values.industryId || null,
+              values.purpose === 'theme' || values.purpose === 'artwork'
+                ? values.industryId || null
+                : null,
             styleId:
-              values.purpose === 'filter' ? null : values.styleId || null,
+              values.purpose === 'theme' || values.purpose === 'artwork'
+                ? values.styleId || null
+                : null,
           });
       if (submitSequence !== openSequence) return;
       message.success(
@@ -292,7 +297,7 @@ async function renderPreview() {
   const values = await formApi.getValues<FormValues>();
   const colors = (values.sampleColors ?? '').split(/[,，\s]+/).filter(Boolean);
   if (
-    values.purpose !== 'filter' &&
+    (values.purpose === 'theme' || values.purpose === 'artwork') &&
     (colors.length > 3 || colors.some((color) => !/^#[\da-f]{6}$/i.test(color)))
   ) {
     message.error('示例品牌色需为 #RRGGBB 格式，最多 3 色，以逗号分隔');
@@ -301,12 +306,14 @@ async function renderPreview() {
   const sample: PromptPreviewInput['sample'] =
     values.purpose === 'filter'
       ? { text: values.sampleText }
-      : {
-          industryId: values.sampleIndustryId || undefined,
-          styleId: values.sampleStyleId || undefined,
-          brandColors: colors,
-          brandKeywords: values.sampleKeywords,
-        };
+      : values.purpose === 'booth_concept' || values.purpose === 'booth_plan'
+        ? {}
+        : {
+            industryId: values.sampleIndustryId || undefined,
+            styleId: values.sampleStyleId || undefined,
+            brandColors: colors,
+            brandKeywords: values.sampleKeywords,
+          };
   const sequence = ++previewSequence;
   previewLoading.value = true;
   try {
@@ -543,9 +550,11 @@ defineExpose({ open });
               <span
                 v-for="attachment in preview.attachments"
                 :key="attachment"
-                >{{ attachment }}</span>
+                >{{ attachment }}</span
+              >
               <span v-if="preview.dictionaryVersion">
-                实时字典版本：{{ preview.dictionaryVersion }}</span>
+                实时字典版本：{{ preview.dictionaryVersion }}</span
+              >
             </div>
             <Tabs v-if="preview.directionPrompts">
               <TabPane
@@ -569,7 +578,8 @@ defineExpose({ open });
             >
               <span
                 class="text-muted-foreground text-xs font-semibold uppercase"
-                >{{ item.role }}</span>
+                >{{ item.role }}</span
+              >
               <pre
                 class="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/20 p-4 font-mono text-xs leading-6"
                 >{{ item.content }}</pre>

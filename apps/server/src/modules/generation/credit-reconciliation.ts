@@ -49,8 +49,9 @@ const issue = (reason: CreditIssueReason): Verdict => ({ reason, repaired: false
 
 // Persist the latest verdict so operators can see what automatic reconciliation could not repair; a clean pass clears it.
 async function recordCreditIssue(db: Pick<pg.Pool | pg.PoolClient, 'query'>, job: CreditJob, reason: CreditIssueReason | null) {
+  const table = job.kind === 'booth_concept' ? 'booth_concept_jobs' : `${job.kind}_jobs`;
   await db.query(
-    `UPDATE ${job.kind}_jobs SET credit_issue = $2::text, credit_issue_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
+    `UPDATE ${table} SET credit_issue = $2::text, credit_issue_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
     WHERE id = $1 AND credit_issue IS DISTINCT FROM $2::text`,
     [job.id, reason],
   );
@@ -58,10 +59,11 @@ async function recordCreditIssue(db: Pick<pg.Pool | pg.PoolClient, 'query'>, job
 
 export async function reconcileJobCredits(database: pg.Pool): Promise<{ checked: number; repaired: number; issues: CreditIssue[] }> {
   const report = { checked: 0, repaired: 0, issues: [] as CreditIssue[] };
-  for (const kind of ['theme', 'artwork'] as const) {
+  for (const kind of ['theme', 'artwork', 'booth_concept'] as const) {
+    const table = kind === 'booth_concept' ? 'booth_concept_jobs' : `${kind}_jobs`;
     const jobs = (
       await database.query<{ id: string }>(
-        `SELECT id FROM ${kind}_jobs
+        `SELECT id FROM ${table}
        WHERE (
          -- Non-terminal jobs always need monitoring
          status NOT IN ('succeeded', 'partially_succeeded', 'failed')
@@ -99,7 +101,8 @@ export async function reconcileJobCredits(database: pg.Pool): Promise<{ checked:
 async function reconcileLockedJob(client: pg.PoolClient, job: CreditJob): Promise<Verdict> {
   const current = await lockCreditJob(client, job);
   if (!current) return clean;
-  await client.query(`UPDATE ${job.kind}_jobs SET credit_checked_at = now() WHERE id = $1`, [job.id]);
+  const table = job.kind === 'booth_concept' ? 'booth_concept_jobs' : `${job.kind}_jobs`;
+  await client.query(`UPDATE ${table} SET credit_checked_at = now() WHERE id = $1`, [job.id]);
   const ledger: LedgerState = {
     client,
     job,
@@ -141,10 +144,12 @@ async function reconcileCachedJob({ client, job, reservation, charge }: LedgerSt
  */
 async function reconcileSucceededJob({ client, job, current, reservation, charge }: LedgerState): Promise<Verdict> {
   if (current.usableCount === 0 && !charge) {
-    const results = await client.query(`SELECT 1 FROM ${job.kind}_job_results WHERE job_id = $1 LIMIT 1`, [job.id]);
+    const resultsTable = job.kind === 'booth_concept' ? 'booth_concept_job_results' : `${job.kind}_job_results`;
+    const results = await client.query(`SELECT 1 FROM ${resultsTable} WHERE job_id = $1 LIMIT 1`, [job.id]);
     if (results.rows.length) return issue('TERMINAL_RESULT_MISMATCH');
+    const table = job.kind === 'booth_concept' ? 'booth_concept_jobs' : `${job.kind}_jobs`;
     await client.query(
-      `UPDATE ${job.kind}_jobs SET status = 'failed', phase = NULL, lease_token = NULL,
+      `UPDATE ${table} SET status = 'failed', phase = NULL, lease_token = NULL,
       lease_until = NULL, updated_at = now()${job.kind === 'artwork' ? ", delivery_status = 'incomplete'" : ''} WHERE id = $1`,
       [job.id],
     );
@@ -163,7 +168,7 @@ async function reconcileSucceededJob({ client, job, current, reservation, charge
     current.unitCredits === null ||
     charge.amount !== -current.usableCount * current.unitCredits ||
     charge.userId !== current.userId ||
-    charge.kind !== `${job.kind}_consume`
+    charge.kind !== (job.kind === 'booth_concept' ? 'booth_concept_consume' : `${job.kind}_consume`)
   )
     return issue('TERMINAL_CHARGE_MISMATCH');
   if (!reservation) return issue('TERMINAL_RESERVATION_MISSING');

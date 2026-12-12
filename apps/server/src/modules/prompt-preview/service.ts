@@ -4,7 +4,8 @@ import { loadCatalog } from '../selection/repository.js';
 import { buildThemePrompt, DEFAULT_THEME_BODY, THEME_FIXED_INSTRUCTIONS } from '../generation/theme/prompt.js';
 import { normalizeThemeInput } from '../generation/theme/domain.js';
 import { ARTWORK_FIXED_INSTRUCTIONS, buildArtworkPrompts, DEFAULT_ARTWORK_BODY } from '../generation/artwork/prompt.js';
-import { inspectPrompt, PROMPT_DEFAULT_VERSION, type PromptPurpose } from '../prompts/template.js';
+import { BOOTH_CONCEPT_DIRECTIONS, DEFAULT_BOOTH_CONCEPT_BODY, DEFAULT_BOOTH_PLAN_BODY } from '../booth-design/prompt.js';
+import { inspectPrompt, PROMPT_DEFAULT_VERSION, renderPrompt, type PromptPurpose } from '../prompts/template.js';
 
 const brandVariables = [
   {
@@ -86,6 +87,61 @@ export function promptDefinitions() {
         '每个方向的相机和遮挡约束由系统自动注入。',
       ],
     },
+    {
+      purpose: 'booth_concept' as const,
+      label: 'FS62 Studio · 概念方案生图',
+      defaultBody: DEFAULT_BOOTH_CONCEPT_BODY,
+      defaultVersion: PROMPT_DEFAULT_VERSION,
+      fixedInstructions: '系统固定生成三张不同方向的方案图。用户需求作为内容，不可改变展台面积、尺寸、限高和安全边界。',
+      variables: [
+        { name: 'area', label: '展台面积', source: '用户输入面积', example: '18', fallback: '必填' },
+        { name: 'width', label: '正面宽', source: '用户输入或按面积推算', example: '6', fallback: '按面积估算' },
+        { name: 'depth', label: '进深', source: '用户输入或按面积推算', example: '3', fallback: '按面积估算' },
+        { name: 'height', label: '场馆限高', source: '用户输入', example: '2.5', fallback: '2.5 m' },
+        {
+          name: 'description',
+          label: '设计需求',
+          source: '用户填写的展台描述',
+          example: '耳机新品发布，深海蓝',
+          fallback: 'Follow the attached reference image.',
+        },
+        {
+          name: 'directionDescription',
+          label: '方案方向描述',
+          source: '系统固定的三种布局方向',
+          example: BOOTH_CONCEPT_DIRECTIONS[0].description,
+          fallback: '系统必定注入',
+        },
+        {
+          name: 'directionLabel',
+          label: '方案方向名称',
+          source: '系统固定的三种布局方向',
+          example: BOOTH_CONCEPT_DIRECTIONS[0].label,
+          fallback: '系统必定注入',
+        },
+      ],
+      scope: '仅全局通用；按三种固定方向分别生成一张。',
+      inputs: [
+        '展台面积、正面宽、进深和限高均自动注入。',
+        '三张图片分别使用不同的固定结构方向，用户需求不会覆盖尺寸约束。',
+        '上传的参考图作为图像编辑接口的输入。',
+      ],
+    },
+    {
+      purpose: 'booth_plan' as const,
+      label: 'FS62 Studio · 参考图平面识图',
+      defaultBody: DEFAULT_BOOTH_PLAN_BODY,
+      defaultVersion: PROMPT_DEFAULT_VERSION,
+      fixedInstructions: '必须将用户上传的展台图片作为视觉输入，输出符合结构化平面数据格式的 JSON。',
+      variables: [
+        { name: 'width', label: '正面宽', source: '用户输入尺寸', example: '6', fallback: '由图片估算' },
+        { name: 'depth', label: '进深', source: '用户输入尺寸', example: '3', fallback: '由图片估算' },
+        { name: 'height', label: '场馆限高', source: '用户输入限高', example: '2.5', fallback: '2.5 m' },
+        { name: 'storageCorner', label: '储藏间位置', source: '用户选择或识图', example: 'rear-left', fallback: '由图片识别' },
+      ],
+      scope: '仅全局通用；调用管理员分配的 booth_plan 视觉文本模型。',
+      inputs: ['1 至 6 张用户上传的 JPG、PNG 或 WebP 参考图。', '平面坐标按地台尺寸归一化为 0–1000。'],
+    },
   ];
 }
 
@@ -95,7 +151,52 @@ export interface PreviewInput {
   sample?: { text?: string; industryId?: string; styleId?: string; brandColors?: string[]; brandKeywords?: string };
 }
 
+export function previewBoothConceptPrompt(body: string) {
+  const validation = inspectPrompt('booth_concept', body);
+  const sample = {
+    area: '18',
+    width: '6',
+    depth: '3',
+    height: '2.5',
+    description: '耳机新品发布，喜欢深海蓝，设置两个独立产品体验台。',
+    directionDescription: BOOTH_CONCEPT_DIRECTIONS[0].description,
+    directionLabel: BOOTH_CONCEPT_DIRECTIONS[0].label,
+  };
+  return {
+    ...validation,
+    messages: validation.issues.length
+      ? []
+      : BOOTH_CONCEPT_DIRECTIONS.map((direction, index) => ({
+          role: `方案方向 ${index + 1} · ${direction.label}`,
+          content: renderConceptPreview(body, { ...sample, directionDescription: direction.description, directionLabel: direction.label }),
+        })),
+    directionPrompts: null,
+    attachments: ['真实执行：用户上传的 FS62 参考图片（可选）'],
+  };
+}
+
+function renderConceptPreview(body: string, values: Record<string, string>) {
+  return renderPrompt('booth_concept', body, values);
+}
+
 export async function previewPrompt(pool: pg.Pool, input: PreviewInput) {
+  if (input.purpose === 'booth_concept') return previewBoothConceptPrompt(input.body);
+  if (input.purpose === 'booth_plan') {
+    const validation = inspectPrompt('booth_plan', input.body);
+    return {
+      ...validation,
+      messages: validation.issues.length
+        ? []
+        : [
+            {
+              role: 'system',
+              content: renderPrompt('booth_plan', input.body, { width: '6', depth: '3', height: '2.5', storageCorner: '由图片识别' }),
+            },
+          ],
+      directionPrompts: null,
+      attachments: ['真实执行：客户端上传的 1–6 张展台参考图作为视觉输入'],
+    };
+  }
   const validation = inspectPrompt(input.purpose, input.body);
   if (validation.issues.length) return { ...validation, messages: [], directionPrompts: null, attachments: [] };
   const sample = input.sample ?? {};

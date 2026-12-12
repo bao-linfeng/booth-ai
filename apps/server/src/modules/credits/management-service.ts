@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { transaction } from '../../infra/database.js';
 import { lockCreditUser, type CreditJob } from './service.js';
 
-export type CreditKind = 'sign_in' | 'recharge' | 'theme_consume' | 'artwork_consume';
+export type CreditKind = 'sign_in' | 'recharge' | 'theme_consume' | 'artwork_consume' | 'booth_concept_consume';
 
 interface CreditTransaction {
   id: string;
@@ -30,8 +30,8 @@ const columns = `
   ct.note,
   ct.operator_id AS "operatorId",
   COALESCE(a.nickname, a.username) AS "operatorName",
-  CASE WHEN ct.theme_job_id IS NOT NULL THEN 'theme' WHEN ct.artwork_job_id IS NOT NULL THEN 'artwork' END AS "jobType",
-  COALESCE(ct.theme_job_id, ct.artwork_job_id) AS "jobId",
+  CASE WHEN ct.theme_job_id IS NOT NULL THEN 'theme' WHEN ct.artwork_job_id IS NOT NULL THEN 'artwork' WHEN ct.booth_concept_job_id IS NOT NULL THEN 'booth_concept' END AS "jobType",
+  COALESCE(ct.theme_job_id, ct.artwork_job_id, ct.booth_concept_job_id) AS "jobId",
   ct.created_at AS "createdAt"
 `;
 const from = 'credit_transactions ct LEFT JOIN users u ON u.id = ct.user_id LEFT JOIN admins a ON a.id = ct.operator_id';
@@ -52,7 +52,9 @@ export async function listCreditTransactions(
   }
   if (options.jobId) {
     values.push(options.jobId);
-    conditions.push(`(ct.theme_job_id=$${values.length} OR ct.artwork_job_id=$${values.length})`);
+    conditions.push(
+      `(ct.theme_job_id=$${values.length} OR ct.artwork_job_id=$${values.length} OR ct.booth_concept_job_id=$${values.length})`,
+    );
   }
   const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
   const [records, count] = await Promise.all([
@@ -111,15 +113,16 @@ export interface JobCreditLedger {
 
 /** 生成任务的积分预占与扣费流水，供后台任务详情核对并跳转到积分流水。 */
 export async function getJobCreditLedger(pool: Pick<pg.Pool, 'query'>, job: CreditJob): Promise<JobCreditLedger> {
+  const column = job.kind === 'theme' ? 'theme_job_id' : job.kind === 'artwork' ? 'artwork_job_id' : 'booth_concept_job_id';
   const [reservation, charge] = await Promise.all([
     pool.query<NonNullable<JobCreditLedger['reservation']>>(
       `SELECT status, reserved_amount AS amount, created_at AS "createdAt", updated_at AS "updatedAt"
-      FROM credit_reservations WHERE ${job.kind}_job_id = $1`,
+      FROM credit_reservations WHERE ${column} = $1`,
       [job.id],
     ),
     pool.query<NonNullable<JobCreditLedger['charge']>>(
       `SELECT id, amount, created_at AS "createdAt"
-      FROM credit_transactions WHERE ${job.kind}_job_id = $1`,
+      FROM credit_transactions WHERE ${column} = $1`,
       [job.id],
     ),
   ]);

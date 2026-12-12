@@ -24,7 +24,9 @@ import { registerAdminGenerationJobRoutes } from './generation-jobs/index.js';
 import { registerAdminAuthorization } from './authorization.js';
 import { registerAdminRoleRoutes } from './roles/index.js';
 import { registerAdminDashboardRoutes } from './dashboard/index.js';
+import { registerAdminBoothDesignRoutes } from './booth-design/index.js';
 import { registerAdminCustomerServiceRoutes } from './customer-service/index.js';
+import { registerAdminCanvasTemplateRoutes } from './canvas-templates/index.js';
 
 export async function registerAdminModule(
   app: FastifyInstance,
@@ -56,7 +58,9 @@ export async function registerAdminModule(
       await registerAdminAiModelRoutes(admin, pool, redis, config.aiModelEncryptionKey);
       await registerAdminPromptTemplateRoutes(admin, pool);
       await registerAdminGenerationJobRoutes(admin, pool, storage, redis);
+      await registerAdminBoothDesignRoutes(admin, pool, storage);
       await registerAdminCustomerServiceRoutes(admin, pool, redis);
+      await registerAdminCanvasTemplateRoutes(admin, pool);
     },
     { prefix: '/api/v1/admin' },
   );

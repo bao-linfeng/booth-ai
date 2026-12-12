@@ -133,8 +133,8 @@ export async function updatePromptTemplate(
 }
 
 async function validateTemplateScope(pool: pg.Pool, input: Pick<CreateTemplateInput, 'purpose' | 'industryId' | 'styleId'>) {
-  if (input.purpose === 'filter' && (input.industryId || input.styleId)) {
-    throw Object.assign(new Error('Selection templates must be global'), { statusCode: 400, reason: 'INVALID_PROMPT_SCOPE' });
+  if (['filter', 'booth_concept', 'booth_plan'].includes(input.purpose) && (input.industryId || input.styleId)) {
+    throw Object.assign(new Error('This prompt purpose must be global'), { statusCode: 400, reason: 'INVALID_PROMPT_SCOPE' });
   }
   for (const [code, id] of [
     ['industry', input.industryId],

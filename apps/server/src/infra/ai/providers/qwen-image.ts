@@ -7,7 +7,7 @@ import type { DiscoveredModel, ImageModelAdapter } from '../types.js';
 const MAX_REFERENCE_EDGE = 3072;
 const INLINE_REFERENCE_BYTES = 7 * 1024 * 1024;
 // 2048x1152 is strict 16:9 and clears the artwork quality gate; Qwen-Image takes `width*height`.
-const OUTPUT_SIZE = '2048*1152';
+const OUTPUT_SIZE = { theme: '2048*1152', artwork: '2048*1152', booth_concept: '2048*1152' } as const;
 
 type QwenImageResponse = { output?: { choices?: { message?: { content?: { image?: string }[] } }[] } };
 
@@ -34,7 +34,9 @@ export const qwenImage: ImageModelAdapter = {
   downloadHosts: ['aliyuncs.com'],
   async edit(model, { reference, references = [], prompt, count, deadline, onProviderRequest }) {
     const url = await providerEndpoint(model.baseUrl, '/services/aigc/multimodal-generation/generation');
-    const inputs = await Promise.all([reference, ...references].map(async image => ({ image: await referenceDataUrl(image) })));
+    const inputs = await Promise.all(
+      (reference ? [reference, ...references] : []).map(async image => ({ image: await referenceDataUrl(image) })),
+    );
     const body = (await providerJson(
       url,
       {
@@ -43,7 +45,12 @@ export const qwenImage: ImageModelAdapter = {
         body: JSON.stringify({
           model: model.model,
           input: { messages: [{ role: 'user', content: [...inputs, { text: prompt }] }] },
-          parameters: { n: count, size: OUTPUT_SIZE, prompt_extend: false, watermark: false },
+          parameters: {
+            n: Math.min(count, model.purpose === 'booth_concept' ? 1 : 4),
+            size: OUTPUT_SIZE[model.purpose === 'artwork' ? 'artwork' : model.purpose === 'booth_concept' ? 'booth_concept' : 'theme'],
+            prompt_extend: false,
+            watermark: false,
+          },
         }),
       },
       deadline,

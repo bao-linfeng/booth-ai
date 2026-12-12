@@ -33,6 +33,7 @@ const kindLabels: Record<CreditKind, string> = {
   recharge: '充值',
   theme_consume: 'AI换主题',
   artwork_consume: '四面平面素材',
+  booth_concept_consume: 'FS62 概念图生成',
 };
 
 const kindColors: Record<CreditKind, string> = {
@@ -40,6 +41,7 @@ const kindColors: Record<CreditKind, string> = {
   recharge: 'green',
   theme_consume: 'orange',
   artwork_consume: 'blue',
+  booth_concept_consume: 'purple',
 };
 
 const UUID_PATTERN =
@@ -251,7 +253,7 @@ function handleReload() {
         <template v-if="(row as CreditTransaction).jobId">
           <Tooltip :title="(row as CreditTransaction).jobId">
             <Button
-              v-if="hasAccessByCodes(['generation.detail'])"
+              v-if="hasAccessByCodes(['generation.detail']) && (row as CreditTransaction).jobType !== 'booth_concept'"
               type="link"
               size="small"
               class="px-0"

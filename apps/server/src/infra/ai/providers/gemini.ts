@@ -58,7 +58,7 @@ export const geminiImage: ImageModelAdapter = {
   downloadHosts: ['googleusercontent.com'],
   async edit(model, { reference, references = [], prompt, deadline, onProviderRequest }) {
     const url = await providerEndpoint(model.baseUrl, `/models/${encodeURIComponent(model.model)}:generateContent`);
-    const inputs = await Promise.all([reference, ...references].map(inlineImage));
+    const inputs = await Promise.all((reference ? [reference, ...references] : []).map(inlineImage));
     const body = (await providerJson(
       url,
       {

@@ -16,7 +16,8 @@ import { registerClientProjectRoutes } from './projects/index.js';
 import { registerClientSearchRoutes } from './searches/index.js';
 import { registerAuthentication } from '../authentication.js';
 import { registerClientCustomerServiceRoutes } from './customer-service/index.js';
-
+import { registerBoothDesignRoutes } from './booth-design/index.js';
+import { registerClientCanvasTemplateRoutes } from './canvas-templates/index.js';
 export async function registerClientModule(
   app: FastifyInstance,
   config: Config,
@@ -39,6 +40,8 @@ export async function registerClientModule(
       await registerThemeModelRoutes(client, pool, redis, storage);
       await registerArtworkJobRoutes(client, pool, redis, storage);
       await registerClientCustomerServiceRoutes(client, config, pool, redis, storage);
+      await registerBoothDesignRoutes(client, pool, redis, storage, config);
+      await registerClientCanvasTemplateRoutes(client, pool);
     },
     { prefix: '/api/v1/client' },
   );

@@ -1,0 +1,121 @@
+{
+  "width": 6000,
+  "depth": 3000,
+  "height": 2495,
+  "walls": [
+    {
+      "id": "w1",
+      "name": "主视觉展示墙",
+      "x": 4016,
+      "y": 0,
+      "length": 1984,
+      "thickness": 434,
+      "angle": 0,
+      "axis": "x",
+      "finish": "white",
+      "kind": "wall",
+      "arches": []
+    },
+    {
+      "id": "w2",
+      "name": "三拱背墙",
+      "x": 48,
+      "y": 0,
+      "length": 3968,
+      "thickness": 62,
+      "angle": 0,
+      "axis": "x",
+      "finish": "purple",
+      "kind": "wall",
+      "arches": [
+        {
+          "side": 1,
+          "reach": 1984,
+          "span": 496,
+          "offset": 738,
+          "id": "a1"
+        },
+        {
+          "side": 1,
+          "reach": 1984,
+          "span": 496,
+          "offset": 1622,
+          "id": "a2"
+        },
+        {
+          "side": 1,
+          "reach": 1984,
+          "span": 496,
+          "offset": 2512,
+          "id": "a3"
+        }
+      ]
+    },
+    {
+      "id": "w3",
+      "name": "左侧形象墙",
+      "x": 48,
+      "y": 62,
+      "length": 1984,
+      "thickness": 62,
+      "angle": 90,
+      "axis": "y",
+      "finish": "purple",
+      "kind": "wall",
+      "arches": []
+    }
+  ],
+  "fixtures": [
+    {
+      "kind": "display",
+      "name": "展柜",
+      "x": 794,
+      "y": 2108,
+      "width": 992,
+      "depth": 496,
+      "angle": 0,
+      "id": "f1"
+    },
+    {
+      "kind": "display",
+      "name": "展柜",
+      "x": 2064,
+      "y": 2118,
+      "width": 992,
+      "depth": 496,
+      "angle": 0,
+      "id": "f2"
+    },
+    {
+      "kind": "meeting",
+      "name": "洽谈桌椅",
+      "x": 1101,
+      "y": 447,
+      "width": 1488,
+      "depth": 1240,
+      "angle": 0,
+      "id": "f3"
+    },
+    {
+      "kind": "counter",
+      "name": "接待台",
+      "x": 4279,
+      "y": 2504,
+      "width": 1240,
+      "depth": 496,
+      "angle": 0,
+      "id": "f4"
+    }
+  ],
+  "brief": {
+    "theme": "泳装展示展台",
+    "decor": "轻盈海岸感。主视墙展示泳装新品，三道拱形统一图形，展柜带商品与灯光。"
+  },
+  "cornerParts": {},
+  "artwork": {
+    "sample": true,
+    "brand": "TIDEFORM",
+    "subtitle": "SWIM COLLECTION",
+    "overrides": {}
+  }
+}

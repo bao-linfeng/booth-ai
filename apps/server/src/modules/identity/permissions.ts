@@ -172,7 +172,7 @@ export const permissionGroups = [
   {
     key: 'generation',
     label: '生成任务',
-    routes: ['GenerationJobs'],
+    routes: ['GenerationJobs', 'BoothConceptJobs'],
     actions: [
       ['read', '查看生成任务'],
       ['detail', '查看任务详情'],
@@ -240,6 +240,18 @@ export const permissionGroups = [
       ['enable', '启用模板'],
       ['disable', '停用模板'],
       ['preview', '渲染预览'],
+    ],
+  },
+  {
+    key: 'canvas-templates',
+    label: '官方画面模板',
+    routes: ['CanvasTemplates'],
+    actions: [
+      ['read', '查看官方画面模板'],
+      ['create', '新建模板'],
+      ['update', '编辑模板'],
+      ['enable', '启用模板'],
+      ['disable', '停用模板'],
     ],
   },
   { key: 'audit', label: '审计日志', routes: [], actions: [['read', '查看审计日志']] },

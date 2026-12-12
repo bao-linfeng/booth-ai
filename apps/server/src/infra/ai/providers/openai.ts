@@ -42,7 +42,14 @@ export const openAiChat: TextModelAdapter = {
         temperature: Number(model.params.temperature ?? 0),
         max_completion_tokens: maxTokens,
         ...(json && model.params.jsonMode !== 'off' ? { response_format: { type: 'json_object' } } : {}),
-        messages,
+        messages: messages.map(message => ({
+          ...message,
+          content: Array.isArray(message.content)
+            ? message.content.map(part =>
+                part.type === 'image_url' ? { type: 'image_url', image_url: part.image_url } : { type: 'text', text: part.text },
+              )
+            : message.content,
+        })),
       }),
     });
     // 状态码供调用方区分鉴权、限流与供应商故障，不含响应正文
@@ -66,7 +73,7 @@ export const openAiImageParams: ParamField[] = [
 ];
 
 // 两条边均为 16 的倍数且严格 16:9；需模型支持自定义尺寸（如 gpt-image-2），仅支持固定尺寸的旧模型无法满足 16:9。
-const IMAGE_SIZE = { theme: '1792x1008', artwork: '2048x1152' } as const;
+const IMAGE_SIZE = { theme: '1792x1008', artwork: '2048x1152', booth_concept: '1792x1008' } as const;
 // 四面素材以 JPEG 95 返回：同尺寸 PNG 的 base64 约 4 MB，服务器经跨境链路下载很慢；入库时统一转为 PNG。
 const ARTWORK_OUTPUT = { format: 'jpeg', compression: '95' } as const;
 
@@ -77,12 +84,14 @@ export const openAiImage: ImageModelAdapter = {
   maxReferenceImages: 16,
   downloadHosts: ['openai.com', 'blob.core.windows.net'],
   async edit(model, { reference, references = [], prompt, count, deadline, mask, onProviderRequest }) {
-    const url = await providerEndpoint(model.baseUrl, '/images/edits');
+    const url = await providerEndpoint(model.baseUrl, reference ? '/images/edits' : '/images/generations');
     const artwork = model.purpose === 'artwork';
     const quality = artwork ? 'high' : String(model.params.quality ?? 'auto');
     const form = new FormData();
     form.set('model', model.model);
-    const images = [reference, ...references];
+    const images = reference ? [reference, ...references] : [];
+    const headers: Record<string, string> = { Authorization: `Bearer ${model.apiKey}` };
+    let requestBody: BodyInit;
     for (const [index, image] of images.entries()) {
       const type = await imageMimeType(image);
       // 部分中转按文件扩展名判断格式，扩展名须与实际编码一致
@@ -95,19 +104,32 @@ export const openAiImage: ImageModelAdapter = {
     }
     form.set('prompt', prompt);
     form.set('n', String(count));
-    form.set('size', IMAGE_SIZE[model.purpose === 'artwork' ? 'artwork' : 'theme']);
+    form.set('size', IMAGE_SIZE[model.purpose === 'artwork' ? 'artwork' : model.purpose === 'booth_concept' ? 'booth_concept' : 'theme']);
     if (quality !== 'auto') form.set('quality', quality);
     if (artwork) {
       form.set('output_format', ARTWORK_OUTPUT.format);
       form.set('output_compression', ARTWORK_OUTPUT.compression);
     }
-    if (mask) form.set('mask', new Blob([new Uint8Array(mask)], { type: 'image/png' }), 'mask.png');
+    if (mask && reference) form.set('mask', new Blob([new Uint8Array(mask)], { type: 'image/png' }), 'mask.png');
+    if (reference) {
+      requestBody = form;
+    } else {
+      headers['Content-Type'] = 'application/json';
+      requestBody = JSON.stringify({
+        model: model.model,
+        prompt,
+        n: count,
+        size: IMAGE_SIZE[model.purpose === 'artwork' ? 'artwork' : model.purpose === 'booth_concept' ? 'booth_concept' : 'theme'],
+        ...(quality !== 'auto' ? { quality } : {}),
+        ...(artwork ? { output_format: ARTWORK_OUTPUT.format, output_compression: Number(ARTWORK_OUTPUT.compression) } : {}),
+      });
+    }
     const body = (await providerJson(
       url,
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${model.apiKey}` },
-        body: form,
+        headers,
+        body: requestBody,
       },
       deadline,
       true,

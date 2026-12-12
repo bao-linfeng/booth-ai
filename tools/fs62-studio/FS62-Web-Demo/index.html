@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#172d37">
+  <title>FS62 Studio · 展台设计工作台</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="studio.css">
+  <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.min.js"}}</script>
+  <script defer src="rules.js"></script><script defer src="preview.js"></script><script defer src="brief.js"></script><script defer src="artwork.js"></script><script defer src="layout_workbench.js"></script><script defer src="layout_inspection.js"></script><script defer src="layout.js"></script><script defer src="intake.js"></script><script defer src="studio.js"></script>
+</head>
+<body>
+  <header class="topbar"><div class="bar-inner">
+    <a href="#design" class="wordmark" aria-label="FS62 Studio 设计工作台"><img src="assets/mark.svg" width="34" height="34" alt=""><strong>FS62</strong><span>Studio</span></a>
+    <nav class="main-nav" aria-label="主导航"><button data-act="design" class="nav-active">设计工作台</button><button data-act="projects">我的方案</button></nav>
+    <button class="guide-btn" data-act="help"><i data-icon="help"></i><span>使用指南</span></button>
+  </div></header>
+  <main>
+    <section class="page-head"><div><div class="crumb">FS62 Studio <span>/</span> 方案设计</div><h1>展台设计工作台</h1><p>从自己的方案或一个新想法开始。</p></div>
+      <div class="page-actions"><a class="save-btn art-example-entry" href="?artwork=chatgpt" target="_blank" rel="noopener"><i data-icon="image"></i>ChatGPT 画面样例</a>
+      <button class="save-btn" type="button" data-act="company-api">公司 API</button>
+      <button id="resumeLayout" class="save-btn" data-plan="restore" hidden>继续上次方案</button>
+      <button class="save-btn" data-act="save"><i data-icon="save"></i>保存方案</button></div>
+    </section>
+    <section class="start-routes" aria-label="选择设计起点">
+      <button class="route-card" data-act="intake-ref"><i data-icon="image"></i><span><strong>我有现成方案</strong><small>上传多角度图片，在平面图上调整墙体</small></span><i data-icon="arrow"></i></button>
+      <button class="route-card" data-act="intake-ideas"><i data-icon="plan"></i><span><strong>我想先看几个方案</strong><small>填面积和需求或参考图，每轮看三套 AI 概念</small></span><i data-icon="arrow"></i></button>
+      <button class="route-card" data-act="intake-blank"><i data-icon="frame"></i><span><strong>我想自己画平面</strong><small>先摆墙体和展具，再写主题与装饰要求</small></span><i data-icon="arrow"></i></button>
+      <button class="route-card art-sample-route" data-plan="artwork-home"><i data-icon="image"></i><span><strong>墙面平面设计</strong><small>选官方模板或输入提示词，支持逐面编辑</small></span><i data-icon="arrow"></i></button>
+    </section>
+    <div id="intakeSource" hidden></div>
+    <div class="workspace" id="presetWorkspace">
+      <section class="viewer card" aria-label="展台预览">
+        <div class="viewer-bar"><h2><i data-icon="cube"></i>方案预览</h2><div class="seg" role="group" aria-label="预览方式"><button data-act="mode" data-value="visual" aria-pressed="true"><i data-icon="cube"></i>空间效果</button><button data-act="mode" data-value="plan" aria-pressed="false"><i data-icon="plan"></i>平面布局</button></div></div>
+        <div class="stage" id="stage"><img id="renderImage" src="assets/hero.webp" alt="SOUND LAB 耳机展台整体效果"><canvas id="renderCanvas" hidden aria-label="当前配置的空间示意或平面布局"></canvas>
+          <div class="stage-label"><span></span><b id="stageLabel">样板实景渲染</b></div>
+          <button class="enlarge" data-act="fullscreen" aria-label="放大预览" title="放大预览"><i data-icon="expand"></i></button>
+          <div class="stage-meta"><b id="stageTitle">SOUND LAB.</b><span id="stageDesc">耳机试听展台</span></div>
+        </div>
+        <div class="angles" id="angles" aria-label="观察角度"></div>
+      </section>
+      <section class="wizard card" aria-labelledby="wizardTitle">
+        <div class="wizard-bar"><h2 id="wizardTitle"><i data-icon="sliders"></i>设计向导</h2><button class="text-btn" data-act="request"><i data-icon="message"></i>说说需求</button></div>
+        <nav id="steps" class="steps" aria-label="设计步骤"></nav>
+        <div id="formPanel" class="form-panel"></div>
+        <div id="wizardFooter" class="wizard-footer"></div>
+      </section>
+    </div>
+    <section class="overview card" id="presetOverview"><div class="overview-heading"><h2><i data-icon="overview"></i>方案概览</h2><button class="text-btn" data-act="bom">查看物料清单 <i data-icon="arrowUpRight"></i></button></div><div id="metrics" class="metrics"></div></section>
+    <div class="workspace layout-workspace" id="layoutWorkspace" hidden>
+      <section class="viewer card" aria-labelledby="layoutPreviewTitle">
+        <div class="viewer-bar">
+          <h2 id="layoutPreviewTitle"><i data-icon="cube"></i>方案预览</h2>
+          <div class="seg" role="group" aria-label="预览内容">
+            <button type="button" data-plan="workspace-view" data-value="orbit" data-workbench-view="orbit" aria-pressed="false">360° 查看</button>
+            <button type="button" data-plan="workspace-view" data-value="visual" data-workbench-view="visual" aria-pressed="false">效果图</button>
+            <button type="button" data-plan="workspace-view" data-value="plan" data-workbench-view="plan" aria-pressed="false">平面布局</button>
+            <button type="button" data-plan="workspace-view" data-value="art" data-workbench-view="art" aria-pressed="false">画面稿</button>
+            <button type="button" data-plan="workspace-view" data-value="framework" data-workbench-view="framework" aria-pressed="false">框架图</button>
+            <button type="button" data-plan="workspace-view" data-value="bom" data-workbench-view="bom" aria-pressed="false">方案清单</button>
+          </div>
+        </div>
+        <div id="layoutEffect">
+          <div class="stage hero" id="layoutStage">
+            <img id="layoutImage" alt="" hidden>
+            <p id="layoutEmpty" class="layout-preview-empty"></p>
+            <div class="stage-label"><span></span><b id="layoutStageLabel"></b></div>
+            <button id="layoutEnlarge" class="enlarge" type="button" data-plan="workspace-enlarge" aria-label="放大当前效果图" hidden><i data-icon="expand"></i></button>
+            <div class="stage-meta"><b id="layoutStageTitle"></b><span id="layoutStageDesc"></span></div>
+          </div>
+          <div id="layoutAngles" class="angles" aria-label="观察角度"></div>
+        </div>
+        <div id="layoutOrbitView" hidden>
+          <div class="stage" id="layoutOrbitStage">
+            <canvas id="layoutOrbitCanvas" tabindex="0" aria-label="展台三维模型" aria-describedby="layoutOrbitHelp" hidden></canvas>
+            <p id="layoutOrbitEmpty" class="layout-preview-empty" role="status"></p>
+            <div class="stage-label" id="layoutOrbitSelected" role="status" hidden><span></span><b></b></div>
+            <button id="layoutOrbitReset" class="secondary" type="button" hidden>重置视角</button>
+          </div>
+          <p id="layoutOrbitHelp" class="hint">拖动旋转 · 滚轮或双指缩放 · 单击画面进行编辑</p>
+        </div>
+        <section id="layoutFramework" aria-label="框架图" hidden>
+          <div class="stage layout-interactive-stage">
+            <canvas id="layoutFrameworkCanvas" tabindex="0" aria-label="FS62 结构模型" aria-describedby="layoutFrameworkHelp" hidden></canvas>
+            <div class="layout-preview-empty layout-inspection-state">
+              <p id="layoutFrameworkStatus" role="status"></p>
+              <button id="layoutFrameworkRetry" class="secondary" type="button" hidden>重试</button>
+            </div>
+            <button id="layoutFrameworkReset" class="secondary layout-view-reset" type="button" hidden>重置视角</button>
+          </div>
+          <div id="layoutFrameworkHelp" class="layout-framework-help hint">
+            <span><i class="frame-key"></i>实体框与立柱</span><span><i class="hardware-key"></i>连接与紧固件</span>
+            <span>拖动旋转 · 滚轮或双指缩放</span>
+          </div>
+          <p id="layoutFrameworkNote" class="layout-inspection-note" hidden></p>
+        </section>
+        <section id="layoutBom" aria-label="方案清单" hidden>
+          <p id="layoutBomStatus" class="layout-bom-status" role="status"></p>
+          <button id="layoutBomRetry" class="secondary" type="button" hidden>重试</button>
+          <div id="layoutBomContent" hidden></div>
+        </section>
+        <div id="layoutBoard"></div>
+        <div class="layout-preview-footer"><p id="layoutProjectInfo" class="hint"></p>
+          <a id="layoutDownload" class="text-btn" hidden><i data-icon="download"></i>下载当前视角</a></div>
+      </section>
+      <section class="wizard card" aria-labelledby="layoutWizardTitle">
+        <div class="wizard-bar">
+          <h2 id="layoutWizardTitle"><i data-icon="sliders"></i>方案微调</h2>
+          <div class="seg" role="group" aria-label="调整内容">
+            <button type="button" data-plan="workspace-panel" data-value="art" data-workbench-panel="art" aria-pressed="false">画面设置</button>
+            <button type="button" data-plan="workspace-panel" data-value="plan" data-workbench-panel="plan" aria-pressed="false">布局设置</button>
+          </div>
+        </div>
+        <div id="layoutStatus" class="layout-status" role="status" hidden></div>
+        <div id="layoutControls"></div>
+        <div id="layoutActions" class="wizard-footer"></div>
+      </section>
+    </div>
+  </main>
+  <dialog id="modal"><div id="modalBody"></div></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -2,6 +2,7 @@ import { requestClient } from '#/api/request';
 
 export type CreditKind =
   | 'artwork_consume'
+  | 'booth_concept_consume'
   | 'recharge'
   | 'sign_in'
   | 'theme_consume';
@@ -17,7 +18,7 @@ export interface CreditTransaction {
   operatorId: null | string;
   operatorName: null | string;
   /** 消费流水关联的生成任务；签到、充值为 null。 */
-  jobType: 'artwork' | 'theme' | null;
+  jobType: 'artwork' | 'theme' | 'booth_concept' | null;
   jobId: null | string;
   createdAt: string;
 }

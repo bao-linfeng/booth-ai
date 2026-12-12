@@ -1,6 +1,6 @@
-export type AiPurpose = 'selection_parse' | 'theme' | 'artwork' | 'cs_translation';
+export type AiPurpose = 'selection_parse' | 'theme' | 'artwork' | 'booth_concept' | 'booth_plan' | 'cs_translation';
 /** Text purposes call text models and never charge credits (`unitCredits` is null). */
-export const TEXT_PURPOSES = ['selection_parse', 'cs_translation'] as const;
+export const TEXT_PURPOSES = ['selection_parse', 'booth_plan', 'cs_translation'] as const;
 export type TextPurpose = (typeof TEXT_PURPOSES)[number];
 export type ImagePurpose = Exclude<AiPurpose, TextPurpose>;
 export function isTextPurpose(purpose: AiPurpose): purpose is TextPurpose {
@@ -36,8 +36,8 @@ export interface ActiveAiModel extends AssignedAiModel {
 export type ProviderRequestObserver = (requestId: string) => Promise<void> | void;
 
 export interface ImageEditRequest {
-  /** Validated PNG/JPEG/WebP bytes of the image to edit. */
-  reference: Buffer;
+  /** Validated PNG/JPEG/WebP bytes of the image to edit; omitted for text-to-image generation. */
+  reference?: Buffer;
   /** Supplementary images sent after `reference` in order (e.g. structural drawings); at most `maxReferenceImages - 1`. */
   references?: Buffer[];
   prompt: string;
@@ -64,7 +64,7 @@ export interface ImageModelAdapter {
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
 }
 
 export interface TextCompletionRequest {

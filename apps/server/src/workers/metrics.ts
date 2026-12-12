@@ -57,6 +57,7 @@ export async function collectWorkerMetrics(database: Pick<pg.Pool, 'query'>, que
   const outbox = await database.query<{ name: string; pending: number; oldestSeconds: number | null }>(
     `SELECT 'theme' AS name, count(*)::int AS pending, EXTRACT(EPOCH FROM now() - min(created_at))::float8 AS "oldestSeconds" FROM theme_job_outbox WHERE picked_at IS NULL
      UNION ALL SELECT 'artwork', count(*)::int, EXTRACT(EPOCH FROM now() - min(created_at))::float8 FROM artwork_job_outbox WHERE picked_at IS NULL
+     UNION ALL SELECT 'booth_concept', count(*)::int, EXTRACT(EPOCH FROM now() - min(created_at))::float8 FROM booth_concept_job_outbox WHERE picked_at IS NULL
      UNION ALL SELECT 'project_notification', count(*)::int, EXTRACT(EPOCH FROM now() - min(created_at))::float8
        FROM project_notification_outbox WHERE delivered_at IS NULL AND failed_at IS NULL
      UNION ALL SELECT 'receipt_email', count(*)::int, EXTRACT(EPOCH FROM now() - min(created_at))::float8
@@ -92,15 +93,18 @@ export async function collectWorkerMetrics(database: Pick<pg.Pool, 'query'>, que
       await database.query<{ count: number }>(
         `SELECT count(*)::int AS count FROM credit_reservations r
      LEFT JOIN theme_jobs t ON t.id = r.theme_job_id LEFT JOIN artwork_jobs a ON a.id = r.artwork_job_id
-     WHERE r.status = 'reserved' AND (COALESCE(t.execution_deadline, a.execution_deadline) < now()
-       OR COALESCE(t.status::text, a.status::text) IN ('succeeded', 'partially_succeeded', 'failed'))`,
+     LEFT JOIN booth_concept_jobs c ON c.id = r.booth_concept_job_id
+     WHERE r.status = 'reserved' AND (COALESCE(t.execution_deadline, a.execution_deadline, c.execution_deadline) < now()
+       OR COALESCE(t.status::text, a.status::text, c.status) IN ('succeeded', 'partially_succeeded', 'failed'))`,
       )
     ).rows[0]?.count ?? 0;
   const phases = await database.query<{ kind: string; phase: string | null; jobs: number; maxPhaseSeconds: number | null }>(
     `SELECT 'theme' AS kind, phase, count(*)::int AS jobs, max(EXTRACT(EPOCH FROM now() - COALESCE(phase_started_at, updated_at)))::float8 AS "maxPhaseSeconds"
-       FROM theme_jobs WHERE status IN ('running', 'settling') GROUP BY phase
-     UNION ALL SELECT 'artwork', phase, count(*)::int, max(EXTRACT(EPOCH FROM now() - COALESCE(phase_started_at, updated_at)))::float8
-       FROM artwork_jobs WHERE status IN ('running', 'settling') GROUP BY phase`,
+         FROM theme_jobs WHERE status IN ('running', 'settling') GROUP BY phase
+      UNION ALL SELECT 'artwork', phase, count(*)::int, max(EXTRACT(EPOCH FROM now() - COALESCE(phase_started_at, updated_at)))::float8
+         FROM artwork_jobs WHERE status IN ('running', 'settling') GROUP BY phase
+      UNION ALL SELECT 'booth_concept', phase, count(*)::int, max(EXTRACT(EPOCH FROM now() - COALESCE(phase_started_at, updated_at)))::float8
+         FROM booth_concept_jobs WHERE status IN ('running', 'settling') GROUP BY phase`,
   );
   return {
     queues: Object.fromEntries(queueEntries),

@@ -79,6 +79,8 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   'ai-models': { dependsOn: [], exposes: [] },
   assets: { dependsOn: ['media', 'schemes'], exposes: ['deliverables.ts'] },
   audit: { dependsOn: [], exposes: [] },
+  'canvas-templates': { dependsOn: [], exposes: [] },
+  'booth-design': { dependsOn: ['credits', 'generation', 'prompts'], exposes: ['prompt.ts'] },
   'client-sign-in': { dependsOn: ['identity', 'projects', 'selection'], exposes: [] },
   credits: { dependsOn: [], exposes: ['service.ts', 'management-service.ts'] },
   'customer-service': { dependsOn: ['selection'], exposes: [] },
@@ -86,7 +88,7 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   dictionaries: { dependsOn: [], exposes: ['service.ts', 'language.ts', 'sizes.ts'] },
   generation: {
     dependsOn: ['credits', 'media', 'prompts'],
-    exposes: ['artwork/queries.ts', 'artwork/prompt.ts', 'theme/prompt.ts', 'theme/domain.ts'],
+    exposes: ['artwork/queries.ts', 'artwork/prompt.ts', 'theme/prompt.ts', 'theme/domain.ts', 'credit-jobs.ts', 'execution.ts'],
   },
   identity: { dependsOn: [], exposes: ['service.ts', 'client-service.ts', 'roles.ts'] },
   media: { dependsOn: [], exposes: ['links.ts', 'renditions.ts'] },
@@ -94,7 +96,7 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
     dependsOn: ['dictionaries', 'generation', 'identity', 'media', 'schemes', 'selection'],
     exposes: ['claims.ts', 'domain.ts', 'follow-up-schedule.ts', 'notification-inbox.ts'],
   },
-  'prompt-preview': { dependsOn: ['generation', 'prompts', 'selection'], exposes: [] },
+  'prompt-preview': { dependsOn: ['booth-design', 'generation', 'prompts', 'selection'], exposes: [] },
   prompts: { dependsOn: [], exposes: ['service.ts', 'template.ts'] },
   schemes: { dependsOn: ['dictionaries'], exposes: ['publication.ts', 'image-spec.ts', 'readiness.ts', 'bill-of-materials/repository.ts'] },
   selection: {
@@ -149,6 +151,10 @@ test('business modules depend on each other only through declared, acyclic edges
 
 // 关键表只允许归属模块写入；其他模块可以读（报表、快照），写入必须调用归属模块的能力。
 const tableOwners: { tables: RegExp; writers: string[] }[] = [
+  {
+    tables: /^booth_concept_(jobs|assets|job_results|job_outbox|job_provider_attempts)$/,
+    writers: ['modules/booth-design/', 'modules/generation/execution.ts', 'modules/generation/credit-reconciliation.ts'],
+  },
   { tables: /^credit_(transactions|reservations)$/, writers: ['modules/credits/'] },
   { tables: /^(theme|artwork)_job(s|_[a-z_]+)$|^\$\{[a-z.]+\}_job(s|_[a-z_]+)$/, writers: ['modules/generation/', 'workers/generation-'] },
 ];

@@ -8,7 +8,7 @@ const MAX_REFERENCE_EDGE = 4096;
 const INLINE_REFERENCE_BYTES = 10 * 1024 * 1024;
 // Strict 16:9 at 3,686,400 px: the only size inside every Seedream range (5.0 pro/flash cap 4,624,220 px,
 // 5.0 lite and 4.5 require at least 3,686,400 px) and above the artwork quality gate.
-const OUTPUT_SIZE = '2560x1440';
+const OUTPUT_SIZE = { theme: '2560x1440', artwork: '2560x1440', booth_concept: '2560x1440' } as const;
 
 type ArkImageResponse = { data?: { b64_json?: string; output_format?: string; error?: { code?: string } }[] };
 
@@ -34,7 +34,7 @@ export const arkImage: ImageModelAdapter = {
   downloadHosts: [],
   async edit(model, { reference, references = [], prompt, deadline, onProviderRequest }) {
     const url = await providerEndpoint(model.baseUrl, '/images/generations');
-    const inputs = await Promise.all([reference, ...references].map(referenceDataUrl));
+    const inputs = await Promise.all((reference ? [reference, ...references] : []).map(referenceDataUrl));
     const body = (await providerJson(
       url,
       {
@@ -43,8 +43,8 @@ export const arkImage: ImageModelAdapter = {
         body: JSON.stringify({
           model: model.model,
           prompt,
-          image: inputs.length > 1 ? inputs : inputs[0],
-          size: OUTPUT_SIZE,
+          ...(inputs.length ? { image: inputs.length > 1 ? inputs : inputs[0] } : {}),
+          size: OUTPUT_SIZE[model.purpose === 'artwork' ? 'artwork' : model.purpose === 'booth_concept' ? 'booth_concept' : 'theme'],
           response_format: 'b64_json',
           watermark: false,
           stream: false,

@@ -48,7 +48,7 @@ export const PROTOCOLS: readonly ProtocolDefinition[] = [
     listModels: listOpenAiModels,
     suggestedModels: [],
     text: { adapter: openAiChat, params: openAiChatParams },
-    image: { adapter: openAiImage, params: openAiImageParams, purposes: ['theme', 'artwork'] },
+    image: { adapter: openAiImage, params: openAiImageParams, purposes: ['theme', 'artwork', 'booth_concept'] },
   },
   {
     id: 'gemini',
@@ -57,7 +57,7 @@ export const PROTOCOLS: readonly ProtocolDefinition[] = [
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     listModels: listGeminiModels,
     suggestedModels: [],
-    image: { adapter: geminiImage, params: geminiImageParams, purposes: ['theme', 'artwork'] },
+    image: { adapter: geminiImage, params: geminiImageParams, purposes: ['theme', 'artwork', 'booth_concept'] },
   },
   {
     id: 'qwen-image',
@@ -66,7 +66,7 @@ export const PROTOCOLS: readonly ProtocolDefinition[] = [
       'Qwen-Image 与万相 2.7 图像编辑（百炼 multimodal-generation 接口，同步返回）；通义千问文本请用「OpenAI 及兼容接口」+ 兼容模式地址',
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/api/v1',
     suggestedModels: qwenImageSuggestedModels,
-    image: { adapter: qwenImage, params: [], purposes: ['theme', 'artwork'] },
+    image: { adapter: qwenImage, params: [], purposes: ['theme', 'artwork', 'booth_concept'] },
   },
   {
     id: 'ark',
@@ -74,7 +74,7 @@ export const PROTOCOLS: readonly ProtocolDefinition[] = [
     description: 'Seedream 图像编辑（images/generations，同步返回）；豆包文本模型请用「OpenAI 及兼容接口」+ 方舟 /api/v3 地址',
     defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
     suggestedModels: arkSuggestedModels,
-    image: { adapter: arkImage, params: [], purposes: ['theme', 'artwork'] },
+    image: { adapter: arkImage, params: [], purposes: ['theme', 'artwork', 'booth_concept'] },
   },
 ];
 
@@ -92,6 +92,7 @@ export function supportsKind(protocol: string, kind: ModelKind): boolean {
 }
 
 export function supportsPurpose(protocol: string, kind: ModelKind, purpose: AiPurpose): boolean {
+  if (purpose === 'booth_plan') return kind === 'text' && protocol === 'openai';
   if (isTextPurpose(purpose)) return kind === 'text' && supportsKind(protocol, 'text');
   return kind === 'image' && Boolean(protocolDefinition(protocol)?.image?.purposes.includes(purpose));
 }

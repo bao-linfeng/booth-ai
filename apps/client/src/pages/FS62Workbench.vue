@@ -5,17 +5,23 @@ import { Download, Grid3x3, LayoutPanelLeft, Package, RotateCcw, Save } from 'lu
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
 import { FRAME_WIDTH_MM, REAR_PANELS, TOTAL_HEIGHT_MM, type BomConfig, type BomResult, calcBom, downloadBomXlsx } from '@/lib/fs62-bom'
+import { listCanvasTemplatesApi, type CanvasTemplate } from '@/services/api/canvas-templates'
 
 type ViewTab = 'orbit' | 'visual' | 'plan' | 'art' | 'framework' | 'bom'
 type CtrlTab = 'plan' | 'art'
-type StyleKey = 'coast' | 'launch' | 'collage' | 'gradient'
+type StyleKey = string
 
-const ARTWORK_STYLES: Record<StyleKey, { name: string; desc: string; paper: string; ink: string; accent: string; marks: string }> = {
+type StyleValue = { name: string; desc: string; paper: string; ink: string; accent: string; marks: string }
+
+// 降级默认值：API 加载失败时保留原4款
+const DEFAULT_STYLES: Record<string, StyleValue> = {
   coast:    { name: '极简杂志', desc: '留白 · 细线',    paper: '#F3F0E7', ink: '#102D37', accent: '#72C6AF', marks: '#62938F' },
   launch:   { name: '大字撞色', desc: '粗体 · 几何色块', paper: '#F1F3FD', ink: '#172785', accent: '#FF684E', marks: '#718CFF' },
   collage:  { name: '复古拼贴', desc: '纸张 · 网点',    paper: '#EDE0C7', ink: '#3D262C', accent: '#C44E39', marks: '#806047' },
   gradient: { name: '霓虹渐变', desc: '光晕 · 层次',    paper: '#F0F1FF', ink: '#111732', accent: '#8470FD', marks: '#5F6FDF' },
 }
+
+const artworkStyles = ref<Record<string, StyleValue>>(DEFAULT_STYLES)
 const VIEW_TABS: { id: ViewTab; label: string }[] = [
   { id: 'orbit', label: '360° 查看' }, { id: 'visual', label: '效果图' },
   { id: 'plan', label: '平面布局' },   { id: 'art', label: '画面稿' },
@@ -44,7 +50,25 @@ const artConfig = reactive({
   style: 'coast' as StyleKey, source: 'official' as 'official' | 'ai',
   accent: '', brand: '', title: '', subtitle: '',
 })
-const activeView = ref<ViewTab>('plan')
+
+async function loadCanvasTemplates() {
+  try {
+    const templates = await listCanvasTemplatesApi()
+    if (!templates.length) return
+    const loaded: Record<string, StyleValue> = {}
+    for (const t of templates) {
+      loaded[t.key] = { name: t.name, desc: t.description, paper: t.paper, ink: t.ink, accent: t.accent, marks: t.marks }
+    }
+    artworkStyles.value = loaded
+    // 若当前 style 不在新列表中，切换到第一款
+    if (!(artConfig.style in loaded)) {
+      artConfig.style = Object.keys(loaded)[0] ?? 'coast'
+    }
+  } catch {
+    // 静默降级，保留内置默认值
+  }
+}
+const activeView = ref<ViewTab>('visual')
 const activeCtrl = ref<CtrlTab>('plan')
 const saveOk = ref(false)
 
@@ -54,7 +78,7 @@ const groupedBom = computed(() => {
   for (const row of bom.value.rows) { if (!groups[row.group]) groups[row.group] = []; groups[row.group]!.push(row) }
   return groups
 })
-const currentStyle = computed(() => ARTWORK_STYLES[artConfig.style])
+const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
 const validStations = computed(() => Array.from({ length: layoutConfig.width === 3 ? 3 : 6 }, (_, i) => i + 1))
 const previewArtLabel = computed(() => {
   const rearW = (REAR_PANELS[layoutConfig.width] ?? 5) * FRAME_WIDTH_MM
@@ -63,6 +87,9 @@ const previewArtLabel = computed(() => {
 
 const planCanvasRef = ref<HTMLCanvasElement | null>(null)
 const artCanvasRef = ref<HTMLCanvasElement | null>(null)
+const frameworkCanvasRef = ref<HTMLCanvasElement | null>(null)
+const frameworkView = reactive({ yaw: -0.62, pitch: 0.42, zoom: 1 })
+const frameworkDrag = reactive({ active: false, x: 0, y: 0 })
 let resizeObs: ResizeObserver | null = null
 
 function fitCanvas(canvas: HTMLCanvasElement | null): boolean {
@@ -86,14 +113,23 @@ function renderArt() {
   fitCanvas(cv); const ctx = cv.getContext('2d'); if (!ctx) return
   drawArtwork(ctx, cv.width, cv.height)
 }
+function renderFramework() {
+  const cv = frameworkCanvasRef.value; if (!cv) return
+  fitCanvas(cv); const ctx = cv.getContext('2d'); if (!ctx) return
+  drawFramework(ctx, cv.width, cv.height)
+}
 function switchView(view: ViewTab) {
+  if (view === 'plan') {
+    void router.push('/ai-workbench/fs62/layout')
+    return
+  }
   activeView.value = view
-  if (view === 'plan') nextTick(renderPlan)
-  else if (view === 'art') nextTick(renderArt)
+  if (view === 'art') nextTick(renderArt)
+  else if (view === 'framework') nextTick(renderFramework)
 }
 watch([() => JSON.stringify(layoutConfig), () => JSON.stringify(artConfig)], () => {
-  if (activeView.value === 'plan') nextTick(renderPlan)
-  else if (activeView.value === 'art') nextTick(renderArt)
+  if (activeView.value === 'art') nextTick(renderArt)
+  else if (activeView.value === 'framework') nextTick(renderFramework)
 })
 
 function drawFloorPlan(ctx: CanvasRenderingContext2D, W: number, H: number) {
@@ -214,6 +250,146 @@ function drawArtwork(ctx: CanvasRenderingContext2D, W: number, H: number) {
   }
 }
 
+type FrameworkPoint = [number, number, number]
+type FrameworkSegment = { from: FrameworkPoint; to: FrameworkPoint; kind: 'frame' | 'connector' }
+
+function drawFramework(ctx: CanvasRenderingContext2D, W: number, H: number) {
+  const dpr = window.devicePixelRatio || 1
+  const width = layoutConfig.width
+  const depth = layoutConfig.depth
+  const rearPanels = REAR_PANELS[width] ?? Math.max(2, width - 1)
+  const rearWidth = rearPanels * 0.992
+  const height = Math.min(2.48, layoutConfig.height)
+  const floorDepth = Math.max(2.4, depth)
+  const frameColor = '#8e9aa0'
+  const connectorColor = '#456c67'
+  const floorColor = '#c9d5d0'
+  const stageColor = '#edf2ef'
+  const segments: FrameworkSegment[] = []
+
+  const addSegment = (from: FrameworkPoint, to: FrameworkPoint, kind: FrameworkSegment['kind'] = 'frame') => {
+    segments.push({ from, to, kind })
+  }
+  const addWall = (startX: number, startY: number, direction: 'x' | 'y', length: number) => {
+    const count = Math.max(1, Math.round(length / 0.992))
+    const step = length / count
+    for (let index = 0; index <= count; index++) {
+      const distance = index * step
+      const x = direction === 'x' ? startX + distance : startX
+      const y = direction === 'y' ? startY + distance : startY
+      addSegment([x, y, 0], [x, y, height])
+      if (index < count) {
+        const nextX = direction === 'x' ? x + step : x
+        const nextY = direction === 'y' ? y + step : y
+        addSegment([x, y, 0], [nextX, nextY, 0], 'connector')
+        addSegment([x, y, height], [nextX, nextY, height], 'connector')
+      }
+      if (index < count) {
+        for (let level = 0.5; level < height; level += 0.5) {
+          const nextX = direction === 'x' ? x + step : x
+          const nextY = direction === 'y' ? y + step : y
+          addSegment([x, y, level], [nextX, nextY, level], 'connector')
+        }
+      }
+    }
+  }
+
+  const rearLeft = -rearWidth / 2
+  const rearY = floorDepth / 2 - 0.08
+  addWall(rearLeft, rearY, 'x', rearWidth)
+  if (layoutConfig.wings === 'both' || layoutConfig.wings === 'left') addWall(rearLeft, rearY, 'y', 0.992)
+  if (layoutConfig.wings === 'both' || layoutConfig.wings === 'right') addWall(rearLeft + rearWidth, rearY, 'y', 0.992)
+
+  const yaw = frameworkView.yaw
+  const pitch = frameworkView.pitch
+  const cosYaw = Math.cos(yaw)
+  const sinYaw = Math.sin(yaw)
+  const cosPitch = Math.cos(pitch)
+  const sinPitch = Math.sin(pitch)
+  const project = (point: FrameworkPoint): [number, number, number] => {
+    const [x, y, z] = point
+    const horizontal = x * cosYaw - y * sinYaw
+    const depthAxis = x * sinYaw + y * cosYaw
+    return [horizontal, -z * cosPitch + depthAxis * sinPitch, depthAxis]
+  }
+  const bounds = [
+    [-width / 2, -floorDepth / 2, 0], [width / 2, -floorDepth / 2, 0],
+    [width / 2, floorDepth / 2, 0], [-width / 2, floorDepth / 2, 0],
+    [rearLeft, rearY, height], [rearLeft + rearWidth, rearY, height],
+  ] as FrameworkPoint[]
+  const projectedBounds = bounds.map(project)
+  const rangeX = Math.max(...projectedBounds.map(point => point[0])) - Math.min(...projectedBounds.map(point => point[0]))
+  const rangeY = Math.max(...projectedBounds.map(point => point[1])) - Math.min(...projectedBounds.map(point => point[1]))
+  const scale = Math.min((W / dpr - 72) / rangeX, (H / dpr - 56) / rangeY) * frameworkView.zoom * dpr
+  const centerX = W / 2 - ((Math.min(...projectedBounds.map(point => point[0])) + Math.max(...projectedBounds.map(point => point[0]))) / 2) * scale
+  const centerY = H / 2 - ((Math.min(...projectedBounds.map(point => point[1])) + Math.max(...projectedBounds.map(point => point[1]))) / 2) * scale
+  const toScreen = (point: FrameworkPoint): [number, number, number] => {
+    const [x, y, depthValue] = project(point)
+    return [centerX + x * scale, centerY + y * scale, depthValue]
+  }
+
+  ctx.fillStyle = stageColor; ctx.fillRect(0, 0, W, H)
+  const floor = [
+    toScreen([-width / 2, -floorDepth / 2, 0]), toScreen([width / 2, -floorDepth / 2, 0]),
+    toScreen([width / 2, floorDepth / 2, 0]), toScreen([-width / 2, floorDepth / 2, 0]),
+  ]
+  ctx.beginPath(); floor.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath()
+  ctx.fillStyle = floorColor; ctx.fill(); ctx.strokeStyle = '#aabbb4'; ctx.lineWidth = dpr; ctx.stroke()
+
+  segments
+    .map(segment => ({ segment, from: toScreen(segment.from), to: toScreen(segment.to) }))
+    .sort((a, b) => (b.from[2] + b.to[2]) / 2 - (a.from[2] + a.to[2]) / 2)
+    .forEach(({ segment, from, to }) => {
+      ctx.beginPath(); ctx.moveTo(from[0], from[1]); ctx.lineTo(to[0], to[1])
+      ctx.strokeStyle = segment.kind === 'connector' ? connectorColor : frameColor
+      ctx.lineWidth = (segment.kind === 'connector' ? 2.1 : 4.4) * dpr
+      ctx.lineCap = 'round'; ctx.stroke()
+    })
+
+  const jointPoints = segments.flatMap(segment => [segment.from, segment.to])
+  const uniqueJoints = new Map<string, FrameworkPoint>()
+  for (const point of jointPoints) uniqueJoints.set(point.map(value => value.toFixed(3)).join(','), point)
+  for (const point of uniqueJoints.values()) {
+    const [x, y] = toScreen(point)
+    ctx.beginPath(); ctx.arc(x, y, 3.2 * dpr, 0, Math.PI * 2)
+    ctx.fillStyle = connectorColor; ctx.fill()
+  }
+
+  ctx.fillStyle = '#61716f'; ctx.font = `${Math.max(10, Math.round(11 * dpr))}px system-ui, sans-serif`
+  ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'
+  ctx.fillText(`${rearPanels} 片后墙框 · ${bom.value.frameCount} 片实体框`, 18 * dpr, H - 15 * dpr)
+  ctx.textAlign = 'right'; ctx.fillText(`${width} × ${depth} m · 总高 ${Math.round(height * 1000)} mm`, W - 18 * dpr, H - 15 * dpr)
+}
+
+function resetFrameworkView() {
+  frameworkView.yaw = -0.62; frameworkView.pitch = 0.42; frameworkView.zoom = 1
+  nextTick(renderFramework)
+}
+function startFrameworkDrag(event: PointerEvent) {
+  frameworkDrag.active = true; frameworkDrag.x = event.clientX; frameworkDrag.y = event.clientY
+  frameworkCanvasRef.value?.setPointerCapture(event.pointerId)
+}
+function moveFrameworkDrag(event: PointerEvent) {
+  if (!frameworkDrag.active) return
+  frameworkView.yaw += (event.clientX - frameworkDrag.x) * 0.012
+  frameworkView.pitch = Math.max(0.12, Math.min(1.05, frameworkView.pitch + (event.clientY - frameworkDrag.y) * 0.009))
+  frameworkDrag.x = event.clientX; frameworkDrag.y = event.clientY
+  renderFramework()
+}
+function endFrameworkDrag(event: PointerEvent) {
+  frameworkDrag.active = false
+  if (frameworkCanvasRef.value?.hasPointerCapture(event.pointerId)) frameworkCanvasRef.value.releasePointerCapture(event.pointerId)
+}
+function zoomFramework(event: WheelEvent) {
+  frameworkView.zoom = Math.max(0.72, Math.min(1.55, frameworkView.zoom * (event.deltaY > 0 ? 0.92 : 1.08)))
+  renderFramework()
+}
+function keyFramework(event: KeyboardEvent) {
+  if (event.key === 'Home' || event.key === '0') { event.preventDefault(); resetFrameworkView(); return }
+  if (event.key === '+' || event.key === '=') { event.preventDefault(); frameworkView.zoom = Math.min(1.55, frameworkView.zoom * 1.08); renderFramework() }
+  if (event.key === '-' || event.key === '_') { event.preventDefault(); frameworkView.zoom = Math.max(0.72, frameworkView.zoom * 0.92); renderFramework() }
+}
+
 function downloadExcel() {
   try { downloadBomXlsx(layoutConfig as Partial<BomConfig>, bom.value, artConfig.brand || undefined) }
   catch (e) { console.error(e) }
@@ -236,12 +412,15 @@ onMounted(() => {
       if (d.artwork) Object.assign(artConfig, d.artwork)
     }
   } catch { /* invalid JSON */ }
+   void loadCanvasTemplates()
   nextTick(() => { fitCanvas(planCanvasRef.value); renderPlan() })
   resizeObs = new ResizeObserver(() => {
     if (activeView.value === 'plan') { fitCanvas(planCanvasRef.value); renderPlan() }
     else if (activeView.value === 'art') { fitCanvas(artCanvasRef.value); renderArt() }
+    else if (activeView.value === 'framework') { fitCanvas(frameworkCanvasRef.value); renderFramework() }
   })
   if (planCanvasRef.value?.parentElement) resizeObs.observe(planCanvasRef.value.parentElement)
+  if (frameworkCanvasRef.value?.parentElement) resizeObs.observe(frameworkCanvasRef.value.parentElement)
 })
 onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
 </script>
@@ -281,7 +460,7 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
           <span class="wb-route-text"><strong>我想先看几个方案</strong><small>填面积和需求或参考图，每轮看三套 AI 概念</small></span>
           <span aria-hidden="true">→</span>
         </button>
-        <button class="wb-route wb-route--active" type="button" @click="switchView('plan'); activeCtrl = 'plan'">
+        <button class="wb-route wb-route--active" type="button" @click="router.push('/ai-workbench/fs62/layout')">
           <span class="wb-route-icon" aria-hidden="true">📐</span>
           <span class="wb-route-text"><strong>我想自己画平面</strong><small>先摆墙体和展具，再写主题与装饰要求</small></span>
           <span aria-hidden="true">→</span>
@@ -310,10 +489,9 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
           </div>
 
           <!-- Placeholder views -->
-          <div v-show="['orbit','visual','framework'].includes(activeView)" class="wb-view-empty" role="status">
+          <div v-show="['orbit','visual'].includes(activeView)" class="wb-view-empty" role="status">
             <Grid3x3 class="wb-empty-icon" aria-hidden="true" />
             <p v-if="activeView === 'orbit'">生成带三维模型的效果图后，可在此旋转查看。</p>
-            <p v-else-if="activeView === 'framework'">框架图生成后，可在此查看 FS62 结构详图。</p>
             <p v-else>完成平面设置后，点击「生成效果图」查看三维渲染。</p>
           </div>
 
@@ -331,6 +509,38 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
             <canvas ref="artCanvasRef" class="wb-canvas" aria-label="画面稿预览" />
             <div class="wb-art-foot">
               <button class="wb-text-btn" type="button">↓ 下载本面预览稿</button>
+            </div>
+          </div>
+
+          <!-- 框架图 -->
+          <div v-show="activeView === 'framework'" class="wb-framework-view">
+            <div class="wb-framework-toolbar">
+              <div>
+                <strong>FS62 结构预览</strong>
+                <span>拖动旋转 · 滚轮缩放 · Home 重置</span>
+              </div>
+              <button class="wb-reset-view" type="button" @click="resetFrameworkView">
+                <RotateCcw class="size-3.5" aria-hidden="true" /> 重置视角
+              </button>
+            </div>
+            <div class="wb-framework-canvas-wrap">
+              <canvas
+                ref="frameworkCanvasRef"
+                class="wb-framework-canvas"
+                tabindex="0"
+                aria-label="FS62 展台框架图，可拖动旋转"
+                @pointerdown="startFrameworkDrag"
+                @pointermove="moveFrameworkDrag"
+                @pointerup="endFrameworkDrag"
+                @pointercancel="endFrameworkDrag"
+                @wheel.prevent="zoomFramework"
+                @keydown="keyFramework"
+              />
+            </div>
+            <div class="wb-framework-help">
+              <span><i class="wb-key wb-key--frame" aria-hidden="true" />实体直框与立柱</span>
+              <span><i class="wb-key wb-key--connector" aria-hidden="true" />连接与紧固件</span>
+              <span>当前配置：{{ bom.frameCount }} 片实体框 · {{ bom.wingCount + 1 }} 道墙</span>
             </div>
           </div>
 
@@ -475,9 +685,9 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
             </div>
 
             <div class="wb-style-grid">
-              <button v-for="(style, key) in ARTWORK_STYLES" :key="key" type="button"
+              <button v-for="(style, key) in artworkStyles" :key="key" type="button"
                 :class="['wb-style-card', artConfig.style === key && 'wb-style-card--on']"
-                @click="artConfig.style = key as StyleKey; nextTick(renderArt)">
+                @click="artConfig.style = key; nextTick(renderArt)">
                 <div class="wb-style-swatch">
                   <div :style="{ background: style.paper, position: 'relative', width: '100%', height: '100%' }">
                     <div :style="{ position:'absolute', bottom:0, left:0, right:0, height:'28%', background: style.accent, opacity:'.85' }" />
@@ -566,6 +776,24 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
 .wb-art-view .wb-canvas { position: static; height: 340px; width: 100%; }
 .wb-art-foot { padding: .4rem .8rem; border-top: 1px solid hsl(var(--border)); display: flex; gap: .5rem; }
 
+/* ── Framework view ── */
+.wb-framework-view { display: flex; flex-direction: column; min-height: 400px; }
+.wb-framework-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .65rem .9rem; border-bottom: 1px solid hsl(var(--border)); }
+.wb-framework-toolbar div { display: grid; gap: .15rem; }
+.wb-framework-toolbar strong { font-size: .8rem; font-weight: 600; }
+.wb-framework-toolbar span { color: hsl(var(--muted-foreground)); font-size: .7rem; }
+.wb-reset-view { display: inline-flex; align-items: center; gap: .3rem; padding: .35rem .55rem; border: 1px solid hsl(var(--border)); border-radius: .4rem; background: hsl(var(--card)); color: hsl(var(--muted-foreground)); font-size: .72rem; cursor: pointer; }
+.wb-reset-view:hover { border-color: hsl(var(--primary) / .6); color: hsl(var(--foreground)); background: hsl(var(--muted) / .55); }
+.wb-framework-canvas-wrap { position: relative; height: 400px; min-height: 320px; overflow: hidden; background: hsl(var(--muted) / .2); }
+.wb-framework-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline-offset: -3px; }
+.wb-framework-canvas:active { cursor: grabbing; }
+.wb-framework-canvas:focus-visible { outline: 2px solid hsl(var(--primary)); }
+.wb-framework-help { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; padding: .55rem .9rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .7rem; }
+.wb-framework-help span { display: inline-flex; align-items: center; gap: .35rem; }
+.wb-key { width: .55rem; height: .55rem; border-radius: .12rem; }
+.wb-key--frame { background: #8e9aa0; }
+.wb-key--connector { background: #456c67; }
+
 /* ── BOM view ── */
 .wb-bom-view { display: flex; flex-direction: column; }
 .wb-bom-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 1rem; border-bottom: 1px solid hsl(var(--border)); }
@@ -643,4 +871,5 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
 @media (max-width: 1024px) { .wb-workspace { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .wb-routes { grid-template-columns: 1fr 1fr; } .wb-top { flex-direction: column; align-items: flex-start; } }
 @media (max-width: 480px) { .wb-routes { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .wb-framework-canvas-wrap { height: 330px; min-height: 280px; } .wb-framework-toolbar { align-items: flex-start; } .wb-framework-toolbar span { max-width: 12rem; } }
 </style>

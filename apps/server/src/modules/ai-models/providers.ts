@@ -19,7 +19,15 @@ export function listProtocols() {
     discoverable: Boolean(listModels),
     suggestedModels,
     kinds: [
-      ...(text ? [{ kind: 'text' as const, params: text.params, purposes: [...TEXT_PURPOSES] as AiPurpose[] }] : []),
+      ...(text
+        ? [
+            {
+              kind: 'text' as const,
+              params: text.params,
+              purposes: [...TEXT_PURPOSES].filter(purpose => purpose !== 'booth_plan' || id === 'openai') as AiPurpose[],
+            },
+          ]
+        : []),
       ...(image ? [{ kind: 'image' as const, params: image.params, purposes: image.purposes as AiPurpose[] }] : []),
     ],
   }));

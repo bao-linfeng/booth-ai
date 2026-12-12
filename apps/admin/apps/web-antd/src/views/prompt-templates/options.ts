@@ -23,6 +23,8 @@ export const createFormOptions = (
           { label: 'AI 智选 · 需求解析', value: 'filter' },
           { label: 'AI 换主题', value: 'theme' },
           { label: 'AI 四向图', value: 'artwork' },
+          { label: 'FS62 Studio · 概念方案生图', value: 'booth_concept' },
+          { label: 'FS62 Studio · 参考图平面识图', value: 'booth_plan' },
         ],
       },
     },
@@ -33,7 +35,7 @@ export const createFormOptions = (
       dependencies: {
         triggerFields: ['purpose'],
         show(values) {
-          return values.purpose !== 'filter';
+          return values.purpose === 'theme' || values.purpose === 'artwork';
         },
       },
       componentProps: {
@@ -49,7 +51,7 @@ export const createFormOptions = (
       dependencies: {
         triggerFields: ['purpose'],
         show(values) {
-          return values.purpose !== 'filter';
+          return values.purpose === 'theme' || values.purpose === 'artwork';
         },
       },
       componentProps: {
@@ -134,13 +136,13 @@ export const createGridOptions = (): VxeGridProps<PromptTemplate> => ({
               ? formValues.enabled
               : undefined,
           industryId:
-            formValues.purpose === 'filter'
-              ? undefined
-              : formValues.industryId || undefined,
+            formValues.purpose === 'theme' || formValues.purpose === 'artwork'
+              ? formValues.industryId || undefined
+              : undefined,
           styleId:
-            formValues.purpose === 'filter'
-              ? undefined
-              : formValues.styleId || undefined,
+            formValues.purpose === 'theme' || formValues.purpose === 'artwork'
+              ? formValues.styleId || undefined
+              : undefined,
         });
         return { items: res.items, total: res.total };
       },

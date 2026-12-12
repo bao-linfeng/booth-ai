@@ -2,6 +2,8 @@ import { requestClient } from '#/api/request';
 
 export type AiPurpose =
   | 'artwork'
+  | 'booth_concept'
+  | 'booth_plan'
   | 'cs_translation'
   | 'selection_parse'
   | 'theme';
@@ -9,6 +11,7 @@ export type AiPurpose =
 /** 文本用途调用文本模型且不计积分，与服务端 TEXT_PURPOSES 一致 */
 export const TEXT_PURPOSES: readonly AiPurpose[] = [
   'selection_parse',
+  'booth_plan',
   'cs_translation',
 ];
 export function isTextPurpose(purpose: AiPurpose): boolean {
@@ -88,6 +91,24 @@ export interface PurposeAssignment {
   purpose: AiPurpose;
   version: string;
   items: AssignmentItem[];
+}
+
+export interface BoothConceptJobRecord {
+  jobId: string;
+  userId: string;
+  status: string;
+  input: {
+    area: number;
+    height: number;
+    hasDescription: boolean;
+    hasReference: boolean;
+  };
+  requestedCount: number;
+  usableCount: number;
+  unitCredits: number | null;
+  selectedAssetId: string | null;
+  creditIssue: string | null;
+  createdAt: string;
 }
 
 export interface ProviderInput {
@@ -174,6 +195,12 @@ export function getAiModelAssignmentsApi() {
   );
 }
 
+export function getBoothConceptJobsApi(limit = 50) {
+  return requestClient.get<BoothConceptJobRecord[]>(
+    `/v1/admin/booth-concept-jobs?limit=${limit}`,
+  );
+}
+
 export function saveAiModelAssignmentsApi(
   purpose: AiPurpose,
   input: { expectedVersion: string; items: AssignmentItem[] },
@@ -249,6 +276,8 @@ export const PURPOSE_LABELS: Record<AiPurpose, string> = {
   selection_parse: 'AI 智选 · 需求解析',
   theme: 'AI 换主题',
   artwork: '四面平面素材',
+  booth_concept: 'FS62 Studio · 概念方案生图',
+  booth_plan: 'FS62 Studio · 参考图平面识图',
   cs_translation: '在线客服 · 消息翻译',
 };
 

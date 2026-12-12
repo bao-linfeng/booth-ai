@@ -1,4 +1,4 @@
-export const PROMPT_PURPOSES = ['filter', 'theme', 'artwork'] as const;
+export const PROMPT_PURPOSES = ['filter', 'theme', 'artwork', 'booth_concept', 'booth_plan'] as const;
 export type PromptPurpose = (typeof PROMPT_PURPOSES)[number];
 export const PROMPT_DEFAULT_VERSION = 1;
 
@@ -6,6 +6,8 @@ export const promptVariables = {
   filter: [],
   theme: ['industryLabel', 'styleLabel', 'brandColors', 'brandKeywords'],
   artwork: ['industryLabel', 'styleLabel', 'brandColors', 'brandKeywords', 'directionLabel'],
+  booth_concept: ['area', 'width', 'depth', 'height', 'description', 'directionLabel', 'directionDescription'],
+  booth_plan: ['width', 'depth', 'height', 'storageCorner'],
 } satisfies Record<PromptPurpose, string[]>;
 
 export interface PromptIssue {

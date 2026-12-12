@@ -15,6 +15,8 @@ import {
   ARTWORK_TASK_NAME,
   CS_QUEUE_NAME,
   CS_TRANSLATE_TASK_NAME,
+  BOOTH_CONCEPT_QUEUE_NAME,
+  BOOTH_CONCEPT_TASK_NAME,
 } from './infra/queue.js';
 import { settleThemeJob, processThemeJob } from './modules/generation/theme/execution.js';
 import { processArtworkJob, settleArtworkJob } from './modules/generation/artwork/execution.js';
@@ -38,6 +40,7 @@ import { dispatchCsTranslations } from './workers/cs-translation.js';
 import { deliverCsEmails } from './workers/cs-emails.js';
 import { runCsRetention, sweepCsAgents } from './workers/cs-maintenance.js';
 import { processPendingRenditions } from './modules/media/sweeper.js';
+import { dispatchConceptOutbox, processConceptJob, recoverConceptJobs, settleConceptJob } from './modules/booth-design/service.js';
 
 // Liveness marker for the container healthcheck (mtime) and a JSON status report for diagnosis.
 const heartbeatPath = '/tmp/worker-ready';
@@ -62,6 +65,7 @@ async function main() {
   const themeQueue = createQueue(producerRedis, THEME_QUEUE_NAME, 2000);
   const artworkQueue = createQueue(producerRedis, ARTWORK_QUEUE_NAME, 2000);
   const csQueue = createQueue(producerRedis, CS_QUEUE_NAME, 2000);
+  const conceptQueue = createQueue(producerRedis, BOOTH_CONCEPT_QUEUE_NAME, 2000);
   const jobStats = createJobStats();
   // Aborted on SIGTERM: generation jobs stop at their next checkpoint between provider calls.
   const draining = new AbortController();
@@ -131,6 +135,26 @@ async function main() {
     );
   });
 
+  const publishConceptEvent = async (jobId: string, event: unknown) => {
+    await producerRedis.publish(`booth-concept-job:${jobId}`, JSON.stringify(event));
+  };
+  const conceptWorker = new Worker(
+    BOOTH_CONCEPT_QUEUE_NAME,
+    observed(BOOTH_CONCEPT_QUEUE_NAME, async job => {
+      if (job.name !== BOOTH_CONCEPT_TASK_NAME || typeof job.data.jobId !== 'string' || job.data.jobId !== job.id)
+        throw new Error('Invalid booth concept job');
+      return processConceptJob(database, job.data.jobId, config, storage, publishConceptEvent, draining.signal);
+    }),
+    { connection: consumerRedis, concurrency: 2 },
+  );
+  conceptWorker.on('error', () => log.error({ queue: BOOTH_CONCEPT_QUEUE_NAME }, 'Worker connection error'));
+  conceptWorker.on('failed', job => {
+    if (!job?.id || job.attemptsMade < (job.opts.attempts ?? 1)) return;
+    void settleConceptJob(database, job.id, undefined, publishConceptEvent).catch(error =>
+      log.error({ queue: BOOTH_CONCEPT_QUEUE_NAME, jobId: job.id, code: errorCode(error) }, 'Unable to settle failed concept job'),
+    );
+  });
+
   // 客服翻译：每次尝试按主备顺序调用全部模型，3 次都失败后标记 failed，前端显示原文
   const csTranslation = (data: unknown): { messageId: string; locale: CsLocale } | null => {
     const value = data as { messageId?: unknown; locale?: unknown } | null;
@@ -159,6 +183,7 @@ async function main() {
   await themeWorker.waitUntilReady();
   await artworkWorker.waitUntilReady();
   await csWorker.waitUntilReady();
+  await conceptWorker.waitUntilReady();
 
   const generationQueues = { theme: themeQueue, artwork: artworkQueue };
   const tasks: ScheduledTask[] = [
@@ -173,6 +198,22 @@ async function main() {
       intervalMs: 1000,
       staleAfterMs: 30_000,
       run: () => dispatchGenerationOutbox(database, 'artwork', artworkQueue, publishArtworkEvent),
+    },
+    {
+      name: 'booth-concept-outbox',
+      intervalMs: 1000,
+      staleAfterMs: 30_000,
+      run: () => dispatchConceptOutbox(database, conceptQueue, publishConceptEvent),
+    },
+    {
+      name: 'booth-concept-recovery',
+      intervalMs: 60_000,
+      staleAfterMs: 300_000,
+      run: async () => {
+        const recovery = await recoverConceptJobs(database, conceptQueue, publishConceptEvent);
+        if (recovery.enqueued || recovery.retried || recovery.settled || recovery.errors.length)
+          log.warn({ recovery }, 'Booth concept recovery');
+      },
     },
     {
       name: 'generation-recovery',
@@ -270,7 +311,7 @@ async function main() {
     lane: BACKGROUND_LANE,
     run: async () => {
       metrics = {
-        ...(await collectWorkerMetrics(database, { ...generationQueues, cs: csQueue })),
+        ...(await collectWorkerMetrics(database, { ...generationQueues, booth_concept: conceptQueue, cs: csQueue })),
         jobs: jobStats.drain(),
       };
       log.info({ metrics }, 'Worker metrics');
@@ -293,6 +334,7 @@ async function main() {
         producerRedis: producerRedis.status === 'ready',
         themeWorker: themeWorker.isRunning(),
         artworkWorker: artworkWorker.isRunning(),
+        conceptWorker: conceptWorker.isRunning(),
         csWorker: csWorker.isRunning(),
       });
       // Right after start the first passes are still running; report "unhealthy" only once they had time to finish.
@@ -321,13 +363,14 @@ async function main() {
     log.info('Worker draining; waiting for in-flight jobs to reach a checkpoint');
     const deadline = setTimeout(() => process.exit(1), SHUTDOWN_TIMEOUT_MS).unref();
     // Close every consumer at once so none keeps taking new jobs while another is still draining.
-    const closing = Promise.all([themeWorker.close(), artworkWorker.close(), csWorker.close()]);
+    const closing = Promise.all([themeWorker.close(), artworkWorker.close(), conceptWorker.close(), csWorker.close()]);
     await healthLoop;
     await rm(heartbeatPath, { force: true });
     await lanes;
     await closing;
     await themeQueue.close();
     await artworkQueue.close();
+    await conceptQueue.close();
     await csQueue.close();
     consumerRedis.disconnect();
     producerRedis.disconnect();

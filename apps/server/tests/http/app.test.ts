@@ -397,7 +397,7 @@ test('prompt template routes expose definitions, preview real builders, and isol
   assert.equal(definitions.statusCode, 200);
   assert.deepEqual(
     definitions.json().data.map((item: { purpose: string }) => item.purpose),
-    ['filter', 'theme', 'artwork'],
+    ['filter', 'theme', 'artwork', 'booth_concept', 'booth_plan'],
   );
 
   const body = '{{industryLabel}}/{{styleLabel}}';

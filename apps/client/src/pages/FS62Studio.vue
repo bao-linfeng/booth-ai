@@ -1,10 +1,342 @@
 <script setup lang="ts">
-import { ArrowLeft, ImagePlus, Ruler, Sparkles } from 'lucide-vue-next'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { ArrowLeft, ChevronDown, ImagePlus, Ruler, Sparkles, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
+import { FileUpload } from '@/components/ui/file-upload'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import {
+  getBoothDesignCapabilities,
+  getConceptJob,
+  listConceptJobs,
+  selectConceptResult,
+  submitConceptJob,
+  uploadConceptReference,
+  inferBoothPlan,
+  type BoothPlan,
+  type ConceptJob,
+} from '@/services/api/booth-design'
 
 const { t } = useI18n()
+const router = useRouter()
+const conceptOpen = ref(false)
+const referenceOpen = ref(false)
+const dialogPhase = ref<'form' | 'generating' | 'results'>('form')
+const area = ref('18')
+const height = ref('2.5')
+const description = ref('')
+const width = ref('')
+const depth = ref('')
+const reference = ref<File | null>(null)
+const referenceAssetId = ref<string>()
+const referenceUrl = ref('')
+const uploadBusy = ref(false)
+const error = ref('')
+const capabilitiesLoaded = ref(false)
+const liveGenerationAvailable = ref(false)
+const planGenerationAvailable = ref(false)
+const unitCredits = ref<number | null>(null)
+const activeJob = ref<ConceptJob | null>(null)
+const recentJobs = ref<ConceptJob[]>([])
+const submitting = ref(false)
+const selectedImage = ref<string | null>(null)
+const selectionNotice = ref('')
+const handingOffIndex = ref<number | null>(null)
+const refFiles = ref<File[]>([])
+const refAssetIds = ref<string[]>([])
+const refPreviews = ref<string[]>([])
+const referenceWidth = ref('6')
+const referenceDepth = ref('3')
+const referenceHeight = ref('2.5')
+const storageCorner = ref('auto')
+const planBusy = ref(false)
+const referenceUploadBusy = ref(false)
+const planError = ref('')
+const boothPlan = ref<BoothPlan | null>(null)
+let pollTimer: ReturnType<typeof setInterval> | undefined
+let polling = false
+
+onMounted(async () => {
+  try {
+    const capabilities = await getBoothDesignCapabilities()
+    liveGenerationAvailable.value = capabilities.liveGenerationAvailable
+    planGenerationAvailable.value = capabilities.planGenerationAvailable
+    unitCredits.value = capabilities.unitCredits
+    recentJobs.value = await listConceptJobs()
+    activeJob.value = recentJobs.value.find(job => ['pending', 'queued', 'running', 'settling'].includes(job.status)) ?? null
+    if (activeJob.value) startPolling()
+  } catch {
+    error.value = t('fs62Studio.conceptLoadError')
+  } finally {
+    capabilitiesLoaded.value = true
+  }
+})
+
+onBeforeUnmount(() => {
+  if (pollTimer) clearInterval(pollTimer)
+  if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
+  for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
+})
+
+function chooseFile(file: File) {
+  const allowed = ['image/jpeg', 'image/png', 'image/webp']
+  if (!allowed.includes(file.type) || file.size > 30 * 1024 * 1024) {
+    error.value = t('fs62Studio.conceptInvalidImage')
+    return
+  }
+  reference.value = file
+  referenceAssetId.value = undefined
+  if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
+  referenceUrl.value = URL.createObjectURL(file)
+  error.value = ''
+  void uploadReference(file)
+}
+
+async function uploadReference(file: File) {
+  uploadBusy.value = true
+  try {
+    const uploaded = await uploadConceptReference(file)
+    if (reference.value === file) {
+      referenceAssetId.value = uploaded.assetId
+      referenceUrl.value = uploaded.previewUrl
+    }
+  } catch {
+    if (reference.value === file) {
+      if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
+      reference.value = null
+      referenceAssetId.value = undefined
+      referenceUrl.value = ''
+    }
+    error.value = t('fs62Studio.conceptUploadError')
+  } finally {
+    uploadBusy.value = false
+  }
+}
+
+function clearReference() {
+  if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
+  reference.value = null
+  referenceAssetId.value = undefined
+  referenceUrl.value = ''
+  error.value = ''
+}
+
+async function generateConcepts() {
+  if (submitting.value || uploadBusy.value) return
+  error.value = ''
+  selectionNotice.value = ''
+  submitting.value = true
+  try {
+    const input = {
+      area: Number(area.value),
+      height: height.value ? Number(height.value) : 2.5,
+      description: description.value.trim(),
+      ...(width.value ? { width: Number(width.value) } : {}),
+      ...(depth.value ? { depth: Number(depth.value) } : {}),
+      ...(referenceAssetId.value ? { referenceAssetId: referenceAssetId.value } : {}),
+    }
+    const { jobId } = await submitConceptJob(crypto.randomUUID(), input)
+    activeJob.value = await getConceptJob(jobId)
+    dialogPhase.value = 'generating'
+    await refreshActiveJob()
+    if (activeJob.value && !['succeeded', 'partially_succeeded', 'failed'].includes(activeJob.value.status)) startPolling()
+  } catch {
+    error.value = t('fs62Studio.conceptSubmitError')
+  } finally {
+    submitting.value = false
+  }
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = setInterval(() => void refreshActiveJob(), 2000)
+}
+
+function openHistoryJob(job: ConceptJob) {
+  activeJob.value = job
+  selectionNotice.value = ''
+  error.value = ''
+  if (['pending', 'queued', 'running', 'settling'].includes(job.status)) startPolling()
+  else if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = undefined
+  }
+}
+
+async function refreshActiveJob() {
+  if (!activeJob.value || polling) return
+  polling = true
+  try {
+    activeJob.value = await getConceptJob(activeJob.value.jobId)
+    if (['succeeded', 'partially_succeeded', 'failed'].includes(activeJob.value.status)) {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined }
+      recentJobs.value = await listConceptJobs()
+      if (conceptOpen.value && dialogPhase.value === 'generating') {
+        if (activeJob.value.status === 'failed') {
+          error.value = t('fs62Studio.generationFailed')
+          dialogPhase.value = 'form'
+        } else {
+          dialogPhase.value = 'results'
+        }
+      }
+    }
+  } catch {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined }
+    error.value = t('fs62Studio.conceptLoadError')
+    if (conceptOpen.value && dialogPhase.value === 'generating') dialogPhase.value = 'form'
+  } finally {
+    polling = false
+  }
+}
+
+async function chooseConcept(index: number) {
+  if (!activeJob.value) return
+  if (handingOffIndex.value !== null) return
+  handingOffIndex.value = index
+  try {
+    await selectConceptResult(activeJob.value.jobId, 0, index)
+    activeJob.value = await getConceptJob(activeJob.value.jobId)
+    const selectedResult = activeJob.value.results.find(result => result.index === index)
+    if (!selectedResult || !activeJob.value.selectedAssetId) throw new Error('Selected concept is unavailable')
+    conceptOpen.value = false
+    dialogPhase.value = 'form'
+    resetReferenceDialog()
+    refAssetIds.value = [activeJob.value.selectedAssetId]
+    refPreviews.value = [selectedResult.imageUrl]
+    refFiles.value = []
+    const { area: jobArea } = activeJob.value.input
+    const inferredWidth = activeJob.value.input.width ?? (activeJob.value.input.depth
+      ? jobArea / activeJob.value.input.depth
+      : Math.min(24, jobArea / 0.992, Math.max(0.992, Math.sqrt(jobArea * 2))))
+    const inferredDepth = activeJob.value.input.depth ?? (activeJob.value.input.width ? jobArea / activeJob.value.input.width : jobArea / inferredWidth)
+    referenceWidth.value = String(Number(inferredWidth.toFixed(3)))
+    referenceDepth.value = String(Number(inferredDepth.toFixed(3)))
+    referenceHeight.value = String(activeJob.value.input.height)
+    referenceOpen.value = true
+  } catch {
+    error.value = t('fs62Studio.conceptSelectionError')
+  } finally {
+    handingOffIndex.value = null
+  }
+}
+
+function resetReferenceDialog() {
+  referenceUploadBusy.value = false
+  for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
+  refFiles.value = []
+  refAssetIds.value = []
+  refPreviews.value = []
+  boothPlan.value = null
+  planError.value = ''
+  storageCorner.value = 'auto'
+}
+
+function openReferenceDialog() {
+  resetReferenceDialog()
+  referenceWidth.value = width.value || '6'
+  referenceDepth.value = depth.value || '3'
+  referenceHeight.value = height.value || '2.5'
+  referenceOpen.value = true
+}
+
+async function chooseReferenceFiles(newFiles: File[]) {
+  const allowed = ['image/jpeg', 'image/png', 'image/webp']
+  const valid = newFiles.filter(f => allowed.includes(f.type) && f.size <= 30 * 1024 * 1024)
+  if (valid.length < newFiles.length) {
+    planError.value = t('fs62Studio.conceptInvalidImage')
+    if (!valid.length) return
+  }
+  const deduped = valid.filter(f => !refFiles.value.some(e => e.name === f.name && e.size === f.size))
+  if (!deduped.length) return
+  const toAdd = deduped.slice(0, 6 - refFiles.value.length)
+  if (!toAdd.length) return
+  const start = refFiles.value.length
+  refFiles.value.push(...toAdd)
+  refPreviews.value.push(...toAdd.map(f => URL.createObjectURL(f)))
+  referenceUploadBusy.value = true
+  planError.value = ''
+  try {
+    const uploaded = await Promise.all(toAdd.map(uploadConceptReference))
+    uploaded.forEach((asset, i) => {
+      const idx = start + i
+      const prev = refPreviews.value[idx]
+      if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev)
+      refPreviews.value[idx] = asset.previewUrl
+    })
+    refAssetIds.value.push(...uploaded.map(a => a.assetId))
+  } catch {
+    const failedPreviews = refPreviews.value.splice(start)
+    for (const p of failedPreviews) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
+    refFiles.value.splice(start)
+    planError.value = t('fs62Studio.conceptUploadError')
+  } finally {
+    referenceUploadBusy.value = false
+  }
+}
+
+function removeReferenceFile(index: number) {
+  const preview = refPreviews.value[index]
+  if (preview?.startsWith('blob:')) URL.revokeObjectURL(preview)
+  refFiles.value.splice(index, 1)
+  refPreviews.value.splice(index, 1)
+  refAssetIds.value.splice(index, 1)
+  planError.value = ''
+}
+
+async function generatePlan() {
+  if (planBusy.value || !refAssetIds.value.length || refAssetIds.value.length !== refPreviews.value.length) return
+  planBusy.value = true
+  planError.value = ''
+  try {
+    boothPlan.value = await inferBoothPlan({
+      assetIds: refAssetIds.value,
+      width: Number(referenceWidth.value),
+      depth: Number(referenceDepth.value),
+      height: Number(referenceHeight.value),
+      storageCorner: storageCorner.value === 'auto' ? '' : storageCorner.value,
+    })
+    sessionStorage.setItem('fs62.generated-plan.v1', JSON.stringify({
+      plan: boothPlan.value,
+      width: Number(referenceWidth.value),
+      depth: Number(referenceDepth.value),
+      height: Number(referenceHeight.value),
+    }))
+    referenceOpen.value = false
+    await router.push('/ai-workbench/fs62/layout')
+  } catch {
+    planError.value = t('fs62Studio.planInferenceError')
+  } finally {
+    planBusy.value = false
+  }
+}
+
+function jobStatusLabel(job: ConceptJob) {
+  if (job.status === 'pending' || job.status === 'queued' || job.status === 'running' || job.status === 'settling')
+    return t('fs62Studio.generating')
+  if (job.status === 'failed') return t('fs62Studio.generationFailed')
+  return job.status === 'partially_succeeded' ? t('fs62Studio.partialResults') : t('fs62Studio.generationComplete')
+}
+
+function selectConceptButtonLabel(index: number) {
+  return activeJob.value?.selected?.index === index ? t('fs62Studio.selected') : t('fs62Studio.selectResult')
+}
+
+function openConceptDialog() {
+  dialogPhase.value = 'form'
+  error.value = ''
+  selectionNotice.value = ''
+  conceptOpen.value = true
+}
+
+function backToForm() {
+  dialogPhase.value = 'form'
+  error.value = ''
+}
 </script>
 
 <template>
@@ -30,14 +362,8 @@ const { t } = useI18n()
           <p class="fs62-option__eyebrow">{{ t('fs62Studio.referenceEyebrow') }}</p>
           <h2>{{ t('fs62Studio.referenceTitle') }}</h2>
           <p>{{ t('fs62Studio.referenceDescription') }}</p>
-          <ul>
-            <li>{{ t('fs62Studio.referenceFeatureOne') }}</li>
-            <li>{{ t('fs62Studio.referenceFeatureTwo') }}</li>
-          </ul>
-          <Button class="fs62-option__button" disabled>
-            {{ t('fs62Studio.referenceUnavailable') }}
-            <Ruler class="size-4" aria-hidden="true" />
-          </Button>
+          <ul><li>{{ t('fs62Studio.referenceFeatureOne') }}</li><li>{{ t('fs62Studio.referenceFeatureTwo') }}</li></ul>
+          <Button class="fs62-option__button" @click="openReferenceDialog">{{ t('fs62Studio.referenceAction') }}<Ruler class="size-4" aria-hidden="true" /></Button>
         </article>
 
         <article class="fs62-option fs62-option--concept">
@@ -45,13 +371,9 @@ const { t } = useI18n()
           <p class="fs62-option__eyebrow">{{ t('fs62Studio.conceptEyebrow') }}</p>
           <h2>{{ t('fs62Studio.conceptTitle') }}</h2>
           <p>{{ t('fs62Studio.conceptDescription') }}</p>
-          <ul>
-            <li>{{ t('fs62Studio.conceptFeatureOne') }}</li>
-            <li>{{ t('fs62Studio.conceptFeatureTwo') }}</li>
-          </ul>
-          <Button class="fs62-option__button" disabled>
-            {{ t('fs62Studio.conceptUnavailable') }}
-            <Sparkles class="size-4" aria-hidden="true" />
+          <ul><li>{{ t('fs62Studio.conceptFeatureOne') }}</li><li>{{ t('fs62Studio.conceptFeatureTwo') }}</li></ul>
+          <Button class="fs62-option__button" :disabled="!capabilitiesLoaded" @click="openConceptDialog">
+            {{ t('fs62Studio.conceptAction') }}<Sparkles class="size-4" aria-hidden="true" />
           </Button>
         </article>
       </section>
@@ -60,6 +382,184 @@ const { t } = useI18n()
         <span class="fs62-status__mark" aria-hidden="true">i</span>
         <p>{{ t('fs62Studio.status') }}</p>
       </aside>
+
+      <Dialog v-model:open="conceptOpen">
+        <DialogContent :class="['fs62-dialog', dialogPhase === 'results' ? 'fs62-dialog--results' : '']">
+          <DialogHeader>
+            <DialogTitle>{{ dialogPhase === 'results' ? t('fs62Studio.dialogResultsTitle') : t('fs62Studio.dialogTitle') }}</DialogTitle>
+            <DialogDescription>{{ dialogPhase === 'results' ? t('fs62Studio.dialogResultsDesc') : t('fs62Studio.dialogDescription') }}</DialogDescription>
+          </DialogHeader>
+          <form v-if="dialogPhase === 'form'" class="fs62-form" @submit.prevent="generateConcepts">
+            <div class="fs62-fields fs62-fields--two">
+              <label>{{ t('fs62Studio.areaLabel') }}<Input v-model="area" type="number" min="1" max="576" step="0.001" required /></label>
+              <label>{{ t('fs62Studio.heightLabel') }}<Input v-model="height" type="number" min="0.511" max="6" step="0.001" required /></label>
+            </div>
+            <label class="fs62-field">{{ t('fs62Studio.descriptionLabel') }}
+              <Textarea v-model="description" maxlength="300" rows="3" :placeholder="t('fs62Studio.descriptionPlaceholder')" />
+              <small>{{ description.length }}/300</small>
+            </label>
+            <label class="fs62-field">{{ t('fs62Studio.conceptReferenceLabel') }}
+              <FileUpload :key="reference ? 'selected' : 'empty'" accept="image/jpeg,image/png,image/webp" :max-files="1" :disabled="uploadBusy" :label="t('fs62Studio.uploadReference')" :hint="t('fs62Studio.referenceHint')" @select="(files) => chooseFile(files[0]!)" />
+            </label>
+            <div v-if="referenceUrl" class="fs62-reference-preview">
+              <img :src="referenceUrl" :alt="t('fs62Studio.referencePreviewAlt')" />
+              <span>{{ reference?.name }}</span>
+              <Button type="button" variant="ghost" size="icon" :disabled="uploadBusy" :aria-label="t('fs62Studio.removeReference')" @click="clearReference"><X class="size-4" /></Button>
+            </div>
+            <details class="fs62-dimensions">
+              <summary><ChevronDown class="fs62-dimensions__icon" aria-hidden="true" />{{ t('fs62Studio.dimensionsOptional') }}</summary>
+              <div class="fs62-fields fs62-fields--two">
+                <label>{{ t('fs62Studio.widthLabel') }}<Input v-model="width" type="number" min="0.992" max="24" step="0.001" /></label>
+                <label>{{ t('fs62Studio.depthLabel') }}<Input v-model="depth" type="number" min="0.992" max="24" step="0.001" /></label>
+              </div>
+            </details>
+            <p v-if="unitCredits !== null" class="fs62-unavailable">{{ t('fs62Studio.creditPrice', { unit: unitCredits, total: unitCredits * 3 }) }}</p>
+            <p v-if="capabilitiesLoaded && !liveGenerationAvailable" class="fs62-unavailable" role="status">{{ t('fs62Studio.conceptLiveUnavailable') }}</p>
+            <p v-if="error" class="fs62-error" role="alert">{{ error }}</p>
+            <div class="fs62-dialog-footer">
+              <Button type="button" variant="outline" @click="conceptOpen = false">{{ t('common.close') }}</Button>
+              <Button type="submit" :disabled="!capabilitiesLoaded || !liveGenerationAvailable || uploadBusy || submitting">{{ submitting ? t('fs62Studio.generating') : t('fs62Studio.generate') }}<Sparkles class="size-4" aria-hidden="true" /></Button>
+            </div>
+          </form>
+          <div v-else-if="dialogPhase === 'generating'" class="fs62-dialog-loading">
+            <Sparkles class="fs62-dialog-loading__icon" aria-hidden="true" />
+            <p>{{ t('fs62Studio.dialogGeneratingHint') }}</p>
+            <p v-if="error" class="fs62-error" role="alert">{{ error }}</p>
+          </div>
+          <div v-else-if="dialogPhase === 'results'">
+            <div v-if="activeJob?.results.length" class="fs62-dialog-results-grid">
+              <article v-for="result in activeJob.results" :key="result.index" class="fs62-result" :class="{ 'fs62-result--selected': activeJob.selected?.index === result.index }">
+                <button class="fs62-result__image" type="button" :aria-label="t('fs62Studio.enlargeResult')" @click="selectedImage = result.imageUrl">
+                  <img :src="result.imageUrl" :alt="t('fs62Studio.resultAlt', { number: result.index + 1, theme: result.theme })" />
+                  <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+                </button>
+                <div class="fs62-result__footer">
+                  <div><span>{{ t('fs62Studio.conceptNumber', { number: result.index + 1 }) }}</span><strong>{{ result.theme }}</strong></div>
+                  <Button size="sm" :variant="activeJob.selected?.index === result.index ? 'secondary' : 'default'" :disabled="handingOffIndex !== null" @click="chooseConcept(result.index)">
+                    {{ handingOffIndex === result.index ? t('fs62Studio.handoffLoading') : selectConceptButtonLabel(result.index) }}
+                  </Button>
+                </div>
+              </article>
+            </div>
+            <p v-else class="fs62-unavailable">{{ t('fs62Studio.generationFailed') }}</p>
+            <p v-if="selectionNotice" class="fs62-unavailable" role="status">{{ selectionNotice }}</p>
+            <p v-if="error" class="fs62-error" role="alert">{{ error }}</p>
+            <div class="fs62-dialog-footer">
+              <Button variant="outline" @click="backToForm">{{ t('fs62Studio.dialogRetry') }}</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog v-model:open="referenceOpen">
+        <DialogContent class="fs62-dialog fs62-dialog--results">
+          <DialogHeader>
+            <DialogTitle>{{ t('fs62Studio.referenceDialogTitle') }}</DialogTitle>
+            <DialogDescription>{{ t('fs62Studio.referenceDialogDescription') }}</DialogDescription>
+          </DialogHeader>
+          <form class="fs62-form" @submit.prevent="generatePlan">
+            <label class="fs62-field">{{ t('fs62Studio.referenceLabel') }}
+              <FileUpload multiple :max-files="6" accept="image/jpeg,image/png,image/webp" :disabled="referenceUploadBusy || planBusy" :label="t('fs62Studio.uploadReference')" :hint="t('fs62Studio.referenceHint')" @select="chooseReferenceFiles" />
+            </label>
+            <div v-if="refPreviews.length" class="fs62-reference-grid">
+              <div v-for="(preview, i) in refPreviews" :key="preview" class="fs62-reference-thumb">
+                <img :src="preview" :alt="t('fs62Studio.referencePreviewAlt')" />
+                <Button type="button" variant="secondary" size="icon" :disabled="referenceUploadBusy || planBusy" class="fs62-reference-thumb__remove" :aria-label="t('fs62Studio.removeReference')" @click="removeReferenceFile(i)"><X class="size-3" /></Button>
+              </div>
+            </div>
+            <details open class="fs62-dimensions">
+              <summary><ChevronDown class="fs62-dimensions__icon" aria-hidden="true" />{{ t('fs62Studio.dimensionsOptional') }}</summary>
+              <div class="fs62-fields fs62-fields--two">
+                <label>{{ t('fs62Studio.widthLabel') }}<Input v-model="referenceWidth" type="number" min="0.992" max="24" step="0.001" required /></label>
+                <label>{{ t('fs62Studio.depthLabel') }}<Input v-model="referenceDepth" type="number" min="0.992" max="24" step="0.001" required /></label>
+                <label>{{ t('fs62Studio.heightLabel') }}<Input v-model="referenceHeight" type="number" min="0.511" max="6" step="0.001" required /></label>
+                <label>{{ t('fs62Studio.storageCornerLabel') }}
+                  <Select v-model="storageCorner">
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">{{ t('fs62Studio.storageCornerAuto') }}</SelectItem>
+                      <SelectItem value="rear-left">{{ t('fs62Studio.storageRearLeft') }}</SelectItem>
+                      <SelectItem value="rear-right">{{ t('fs62Studio.storageRearRight') }}</SelectItem>
+                      <SelectItem value="front-left">{{ t('fs62Studio.storageFrontLeft') }}</SelectItem>
+                      <SelectItem value="front-right">{{ t('fs62Studio.storageFrontRight') }}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </label>
+              </div>
+            </details>
+            <p v-if="planError" class="fs62-error" role="alert">{{ planError }}</p>
+            <div class="fs62-dialog-footer">
+              <Button type="button" variant="outline" @click="referenceOpen = false">{{ t('common.close') }}</Button>
+              <p v-if="capabilitiesLoaded && !planGenerationAvailable" class="fs62-unavailable">{{ t('fs62Studio.planModelUnavailable') }}</p>
+              <Button type="submit" :disabled="!planGenerationAvailable || referenceUploadBusy || planBusy || !refAssetIds.length || refAssetIds.length !== refPreviews.length">
+                {{ planBusy ? t('fs62Studio.planGenerating') : t('fs62Studio.generatePlan') }}<Ruler class="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+          </form>
+          <section v-if="boothPlan" class="fs62-plan-result">
+            <h3>{{ t('fs62Studio.planResultTitle') }}</h3>
+            <p>{{ boothPlan.summary }}</p>
+            <svg class="fs62-plan-canvas" viewBox="0 0 1000 1000" role="img" :aria-label="t('fs62Studio.planResultTitle')">
+              <rect x="0" y="0" width="1000" height="1000" class="fs62-plan-floor" />
+              <rect v-for="(part, index) in boothPlan.walls" :key="`wall-${index}`" :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="fs62-plan-wall" />
+              <rect v-for="(part, index) in boothPlan.storageRooms" :key="`storage-${index}`" :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="fs62-plan-storage" />
+              <g v-for="(part, index) in boothPlan.fixtures" :key="`fixture-${index}`">
+                <rect :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="fs62-plan-fixture" />
+                <text :x="part.x + part.width / 2" :y="1000 - part.y - part.depth / 2" text-anchor="middle" dominant-baseline="middle">{{ part.name }}</text>
+              </g>
+            </svg>
+            <details v-for="group in [
+              { key: 'walls', title: t('fs62Studio.planWalls'), parts: boothPlan.walls },
+              { key: 'fixtures', title: t('fs62Studio.planFixtures'), parts: boothPlan.fixtures },
+              { key: 'storageRooms', title: t('fs62Studio.planStorage'), parts: boothPlan.storageRooms },
+            ]" :key="group.key" class="fs62-plan-edit-group">
+              <summary>{{ group.title }} · {{ group.parts.length }}</summary>
+              <div v-for="(part, index) in group.parts" :key="`${group.key}-${index}`" class="fs62-plan-edit-row">
+                <strong>{{ part.name }}</strong>
+                <label>X<Input v-model.number="part.x" type="number" min="0" max="1000" step="1" /></label>
+                <label>Y<Input v-model.number="part.y" type="number" min="0" max="1000" step="1" /></label>
+                <label>宽<Input v-model.number="part.width" type="number" min="1" max="1000" step="1" /></label>
+                <label>深<Input v-model.number="part.depth" type="number" min="1" max="1000" step="1" /></label>
+              </div>
+            </details>
+            <ul v-if="boothPlan.checks.length"><li v-for="(check, index) in boothPlan.checks" :key="index">{{ check }}</li></ul>
+          </section>
+        </DialogContent>
+      </Dialog>
+
+      <section v-if="activeJob" class="fs62-results" aria-live="polite">
+        <div class="fs62-results__heading">
+          <div><p class="fs62-option__eyebrow">{{ t('fs62Studio.conceptEyebrow') }}</p><h2>{{ t('fs62Studio.resultsHeading') }}</h2></div>
+          <span class="fs62-job-status">{{ jobStatusLabel(activeJob) }}</span>
+        </div>
+        <div v-if="activeJob.results.length" class="fs62-results__grid">
+          <article v-for="result in activeJob.results" :key="result.index" class="fs62-result" :class="{ 'fs62-result--selected': activeJob.selected?.index === result.index }">
+            <button class="fs62-result__image" type="button" :aria-label="t('fs62Studio.enlargeResult')" @click="selectedImage = result.imageUrl">
+              <img :src="result.imageUrl" :alt="t('fs62Studio.resultAlt', { number: result.index + 1, theme: result.theme })" />
+              <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+            </button>
+            <div class="fs62-result__footer"><div><span>{{ t('fs62Studio.conceptNumber', { number: result.index + 1 }) }}</span><strong>{{ result.theme }}</strong></div>
+              <Button size="sm" :variant="activeJob.selected?.index === result.index ? 'secondary' : 'default'" :disabled="!['succeeded','partially_succeeded'].includes(activeJob.status) || handingOffIndex !== null" @click="chooseConcept(result.index)">{{ handingOffIndex === result.index ? t('fs62Studio.handoffLoading') : selectConceptButtonLabel(result.index) }}</Button>
+            </div>
+          </article>
+        </div>
+        <p v-else-if="activeJob.status === 'failed'" class="fs62-unavailable">{{ t('fs62Studio.generationFailed') }}</p>
+        <p v-else class="fs62-unavailable">{{ t('fs62Studio.generatingDetail') }}</p>
+        <p v-if="selectionNotice" class="fs62-unavailable" role="status">{{ selectionNotice }}</p>
+        <p v-if="error" class="fs62-error" role="alert">{{ error }}</p>
+      </section>
+
+      <section v-if="recentJobs.length" class="fs62-history">
+        <p class="fs62-option__eyebrow">{{ t('fs62Studio.historyEyebrow') }}</p><h2>{{ t('fs62Studio.historyTitle') }}</h2>
+        <button v-for="job in recentJobs" :key="job.jobId" type="button" class="fs62-history__item" @click="openHistoryJob(job)">
+          <span>{{ job.input.area }} m² · {{ new Date(job.createdAt).toLocaleString() }}</span><strong>{{ jobStatusLabel(job) }}</strong>
+        </button>
+      </section>
+
+      <Dialog :open="Boolean(selectedImage)" @update:open="(open) => { if (!open) selectedImage = null }">
+        <DialogContent class="fs62-lightbox"><DialogHeader><DialogTitle>{{ t('fs62Studio.resultsHeading') }}</DialogTitle></DialogHeader><img v-if="selectedImage" :src="selectedImage" alt="" /></DialogContent>
+      </Dialog>
+
     </main>
   </MainLayout>
 </template>
@@ -87,5 +587,67 @@ const { t } = useI18n()
 .fs62-status { display: flex; align-items: flex-start; gap: .75rem; margin-top: 1.25rem; padding: 1rem 1.1rem; border: 1px solid hsl(var(--border)); border-radius: .75rem; color: hsl(var(--muted-foreground)); font-size: .8rem; line-height: 1.7; }
 .fs62-status p { margin: 0; }
 .fs62-status__mark { display: grid; width: 1.2rem; height: 1.2rem; flex: 0 0 auto; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: .7rem; }
+.fs62-dialog { max-width: 720px; max-height: min(92vh, 900px); overflow-y: auto; }
+.fs62-dialog--results { max-width: 860px; }
+.fs62-dialog-loading { display: flex; flex-direction: column; align-items: center; gap: 1.25rem; padding: 3rem 1rem; text-align: center; color: hsl(var(--muted-foreground)); }
+.fs62-dialog-loading__icon { width: 2.5rem; height: 2.5rem; color: hsl(var(--primary)); animation: fs62-pulse 1.4s ease-in-out infinite; }
+.fs62-dialog-results-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+@keyframes fs62-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .5; transform: scale(.88); } }
+.fs62-form { display: grid; gap: 1rem; }
+.fs62-fields { display: grid; gap: .7rem; }
+.fs62-fields--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fs62-fields label,.fs62-field { display: grid; gap: .45rem; color: hsl(var(--foreground)); font-size: .82rem; font-weight: 600; }
+.fs62-fields :deep(input),.fs62-field :deep(textarea) { background: hsl(var(--background)); font-weight: 400; }
+.fs62-field :deep(textarea) { min-height: 6.25rem; resize: vertical; line-height: 1.55; }
+.fs62-field small { justify-self: end; color: hsl(var(--muted-foreground)); font-weight: 400; }.fs62-reference-preview { display: flex; align-items: center; gap: .7rem; padding: .5rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .78rem; }
+.fs62-reference-preview img { width: 54px; height: 48px; border-radius: .35rem; object-fit: cover; }
+.fs62-reference-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.fs62-reference-thumb { position: relative; }
+.fs62-reference-thumb img { display: block; width: 100%; aspect-ratio: 4 / 3; border: 1px solid hsl(var(--border)); border-radius: .5rem; object-fit: cover; }
+.fs62-reference-thumb__remove { position: absolute !important; top: .3rem; right: .3rem; width: 1.5rem !important; height: 1.5rem !important; padding: 0 !important; opacity: .85; }.fs62-plan-result { display: grid; gap: .8rem; margin-top: 1rem; }
+.fs62-plan-result h3,.fs62-plan-result p { margin: 0; }
+.fs62-plan-canvas { width: min(100%, 620px); max-height: 65vh; margin: 0 auto; border: 1px solid hsl(var(--border)); background: hsl(var(--muted)); }
+.fs62-plan-floor { fill: hsl(var(--background)); stroke: hsl(var(--border)); stroke-width: 6; }
+.fs62-plan-wall { fill: hsl(var(--foreground)); }
+.fs62-plan-storage { fill: hsl(var(--primary) / .22); stroke: hsl(var(--primary)); stroke-width: 4; }
+.fs62-plan-fixture { fill: hsl(var(--accent)); stroke: hsl(var(--primary)); stroke-width: 3; }
+.fs62-plan-canvas text { fill: hsl(var(--foreground)); font-size: 24px; }
+.fs62-plan-edit-group { border: 1px solid hsl(var(--border)); border-radius: .6rem; padding: .65rem; }
+.fs62-plan-edit-group summary { cursor: pointer; color: hsl(var(--foreground)); font-size: .8rem; font-weight: 600; }
+.fs62-plan-edit-row { display: grid; grid-template-columns: minmax(5rem, 1.5fr) repeat(4, minmax(3.5rem, 1fr)); gap: .45rem; align-items: center; margin-top: .55rem; }
+.fs62-plan-edit-row strong { overflow: hidden; color: hsl(var(--muted-foreground)); font-size: .75rem; text-overflow: ellipsis; }
+.fs62-plan-edit-row label { display: grid; gap: .2rem; color: hsl(var(--muted-foreground)); font-size: .65rem; }
+.fs62-plan-edit-row :deep(input) { height: 2rem; padding-inline: .35rem; font-size: .75rem; }
+.fs62-reference-preview span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs62-dimensions { padding: .8rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--foreground)); font-size: .8rem; }
+.fs62-dimensions summary { display: flex; align-items: center; gap: .35rem; cursor: pointer; list-style: none; }
+.fs62-dimensions summary::-webkit-details-marker { display: none; }
+.fs62-dimensions__icon { width: 1rem; height: 1rem; flex: 0 0 auto; transition: transform .2s ease; }
+.fs62-dimensions[open] .fs62-dimensions__icon { transform: rotate(180deg); }
+.fs62-dimensions .fs62-fields { margin-top: .7rem; }
+.fs62-unavailable { margin: 0; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .8rem; }
+.fs62-error { margin: 0; color: hsl(var(--destructive)); font-size: .8rem; }
+.fs62-dialog-footer { display: flex; justify-content: flex-end; gap: .6rem; }
+.fs62-results,.fs62-history { margin-top: 2rem; }
+.fs62-results__heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.fs62-results__heading h2,.fs62-history h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.5rem; font-weight: 600; }
+.fs62-job-status { color: hsl(var(--muted-foreground)); font-size: .82rem; }
+.fs62-results__grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem; }
+.fs62-result { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
+.fs62-result--selected { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
+.fs62-result__image { position: relative; display: block; width: 100%; aspect-ratio: 16/10; overflow: hidden; border: 0; background: hsl(var(--muted)); padding: 0; cursor: zoom-in; }
+.fs62-result__image img { width: 100%; height: 100%; object-fit: cover; }
+.fs62-result__image > span { position: absolute; right: .6rem; bottom: .6rem; display: flex; align-items: center; gap: .35rem; border-radius: 999px; background: hsl(var(--background) / .9); padding: .35rem .6rem; color: hsl(var(--foreground)); font-size: .7rem; }
+.fs62-result__footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .8rem; }
+.fs62-result__footer div { display: grid; gap: .2rem; min-width: 0; }
+.fs62-result__footer span { color: hsl(var(--muted-foreground)); font-size: .68rem; }
+.fs62-result__footer strong { overflow: hidden; color: hsl(var(--foreground)); font-size: .85rem; text-overflow: ellipsis; white-space: nowrap; }
+.fs62-history__item { display: flex; width: 100%; justify-content: space-between; gap: 1rem; margin-top: .5rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; background: hsl(var(--card)); padding: .8rem; color: hsl(var(--foreground)); text-align: left; cursor: pointer; }
+.fs62-history__item span,.fs62-history__item strong { font-size: .8rem; }
+.fs62-history__item span { color: hsl(var(--muted-foreground)); }
+.fs62-lightbox { max-width: min(96vw, 1200px); }
+.fs62-lightbox img { width: 100%; max-height: 75vh; object-fit: contain; }
 @media (max-width: 700px) { .fs62-options { grid-template-columns: 1fr; } .fs62-header { align-items: flex-start; } .fs62-stamp { width: 76px; height: 76px; font-size: 1rem; } .fs62-stamp span { font-size: 1.45rem; } .fs62-option { min-height: 340px; } }
+@media (max-width: 700px) { .fs62-results__grid { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .fs62-fields--two { grid-template-columns: 1fr; } }
 </style>

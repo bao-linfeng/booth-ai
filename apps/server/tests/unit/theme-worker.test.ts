@@ -167,7 +167,7 @@ test('theme worker persists generation, accepts real images and settles once des
   for (const version of versions) assert.match(String(version.params?.[8]), /"preview":\{"key":"renditions\/v1\/theme-results\//);
   const charges = f.queries.filter(q => q.sql.includes('INSERT INTO credit_transactions'));
   assert.equal(charges.length, 1);
-  assert.deepEqual(charges[0]?.params, [f.userId, -6, `theme_job:${f.jobId}`, f.jobId]);
+  assert.deepEqual(charges[0]?.params, [f.userId, 'theme_consume', -6, `theme_job:${f.jobId}`, f.jobId]);
   assert.ok(
     f.queries.findIndex(q => q.sql.includes('INSERT INTO theme_job_provider_attempts')) <
       f.queries.findIndex(q => q.sql.includes('INSERT INTO theme_job_generated_urls')),

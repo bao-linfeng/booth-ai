@@ -13,7 +13,7 @@ export interface ActivePromptTemplate {
 }
 
 export async function getActivePromptTemplate(
-  pool: pg.Pool,
+  pool: Pick<pg.Pool, 'query'>,
   purpose: PromptPurpose,
   industryId?: string | null,
   styleId?: string | null,
