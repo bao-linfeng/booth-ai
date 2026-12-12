@@ -99,8 +99,9 @@ async function handleToggle(row: PromptTemplate) {
           v-access:code="['prompts.create']"
           type="primary"
           @click="handleCreate"
-          >新建模板</Button
-        >
+          >
+新建模板
+</Button>
       </template>
 
       <!-- 列插槽 -->
@@ -114,7 +115,9 @@ async function handleToggle(row: PromptTemplate) {
                 : row.purpose === 'booth_concept' ||
                     row.purpose === 'booth_plan'
                   ? 'purple'
-                  : 'orange'
+                  : row.purpose === 'canvas_artwork'
+                    ? 'cyan'
+                    : 'orange'
           "
         >
           {{
@@ -126,7 +129,9 @@ async function handleToggle(row: PromptTemplate) {
                   ? 'FS62 Studio · 概念方案生图'
                   : row.purpose === 'booth_plan'
                     ? 'FS62 Studio · 参考图平面识图'
-                    : 'AI 四向图'
+                    : row.purpose === 'canvas_artwork'
+                      ? 'FS62 Studio · 画面背景'
+                      : 'AI 四向图'
           }}
         </Tag>
       </template>
@@ -163,8 +168,9 @@ async function handleToggle(row: PromptTemplate) {
           type="link"
           size="small"
           @click="handlePreview(row)"
-          >预览</Button
-        >
+          >
+预览
+</Button>
         <Tooltip title="编辑">
           <Button
             v-access:code="['prompts.update']"

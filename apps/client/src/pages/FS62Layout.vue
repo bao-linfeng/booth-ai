@@ -1,60 +1,54 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowLeft, Download, Save, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { ArrowLeft, Save, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
-import { FRAME_WIDTH_MM, TOTAL_HEIGHT_MM, calcBom, downloadBomXlsx } from '@/lib/fs62-bom'
 import type { BoothPlan } from '@/services/api/booth-design'
+import Fs62BomPanel from '@/features/fs62-layout/Fs62BomPanel.vue'
 import Fs62PlanCanvas from '@/features/fs62-layout/Fs62PlanCanvas.vue'
 import Fs62LayoutControls from '@/features/fs62-layout/Fs62LayoutControls.vue'
-import type { GeneratedLayoutDraft, LayoutEntity } from '@/features/fs62-layout/types'
+import { FS62_LAYOUT_DRAFT, FS62_LAYOUT_HANDOFF, templateEntities, toBomLayout, type TemplateLayout } from '@/features/fs62-layout/bom-layout'
+import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
+import type { GeneratedLayoutDraft, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
 
 const route = useRoute()
 const router = useRouter()
-const STORAGE_KEY = 'fs62.layout.draft.v1'
 const GENERATED_KEY = 'fs62.generated-plan.v1'
 
-const config = reactive({ width: 6, depth: 3, height: 2.5, wings: 'both' as 'both' | 'left' | 'right' | 'none', stations: 6, carpet: 'gray' as 'gray' | 'charcoal' | 'sand', category: 'audio' })
+const config = reactive<TemplateLayout>({ width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray' })
 const entities = ref<LayoutEntity[]>([])
 const selectedId = ref<string | null>(null)
+const draftId = ref('default')
 const entrance = ref<GeneratedLayoutDraft['entrance']>('bottom')
 const summary = ref('')
 const checks = ref<string[]>([])
 const activeTab = ref<'layout' | 'art'>('layout')
 const zoom = ref(1)
-const saveOk = ref(false)
+const view = computed(() => route.query.view === 'bom' ? 'bom' : 'plan')
+function showView(value: 'plan' | 'bom') {
+  void router.replace({ query: { ...route.query, view: value === 'bom' ? 'bom' : undefined } })
+}
 
 const selected = computed(() => entities.value.find(entity => entity.id === selectedId.value) ?? null)
-const bom = computed(() => calcBom(config))
-const infoLine = computed(() => `${config.width * 1000} × ${config.depth * 1000} mm · 总高 ${TOTAL_HEIGHT_MM} mm · ${bom.value.wingCount + 1} 道墙 · ${bom.value.deskCount + 1} 件展具 · 0 道门槛 · 0 处拱形`)
-
-function baseEntities(): LayoutEntity[] {
-  const width = config.width * 1000
-  const depth = config.depth * 1000
-  const rearWidth = Math.min(width - FRAME_WIDTH_MM, (config.width - 1) * FRAME_WIDTH_MM)
-  const rearX = (width - rearWidth) / 2
-  const result: LayoutEntity[] = [{ id: 'rear-wall', name: '连续后墙', kind: 'wall', x: rearX, y: depth - 62, width: rearWidth, depth: 62, sku: 'FS62-992x2480', movable: false }]
-  if (config.wings === 'both' || config.wings === 'left') result.push({ id: 'left-column', name: '左侧墙 / 立柱', kind: 'column', x: rearX, y: depth - 1054, width: 62, depth: 992, sku: 'W3094', movable: false })
-  if (config.wings === 'both' || config.wings === 'right') result.push({ id: 'right-column', name: '右侧墙 / 立柱', kind: 'column', x: rearX + rearWidth - 62, y: depth - 1054, width: 62, depth: 992, sku: 'W3094', movable: false })
-  const deskCount = Math.ceil(config.stations / 3)
-  for (let index = 0; index < deskCount; index++) {
-    const widthMm = 1556
-    const x = deskCount === 1 ? width / 2 - widthMm / 2 : width / 2 - width * .325 + index * (width * .65 / (deskCount - 1)) - widthMm / 2
-    result.push({ id: `display-${index + 1}`, name: index ? '右侧耳机展示柜' : '左侧耳机展示柜', kind: 'fixture', x, y: depth * .48, width: widthMm, depth: 560, movable: true })
-  }
-  result.push({ id: 'hero-table', name: '主推样品台', kind: 'fixture', x: width / 2 - 600, y: depth - 650, width: 1200, depth: 480, movable: true })
-  return result
-}
+const ready = ref(false)
+const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(
+  () => toBomLayout(config, entities.value, checks.value), () => 'FS62 布局方案', () => ready.value && view.value === 'bom', () => `${FS62_LAYOUT_DRAFT}.${draftId.value}`,
+)
+const infoLine = computed(() => {
+  const size = `${Math.round(config.width * 1000)} × ${Math.round(config.depth * 1000)} mm`
+  if (result.value) return `${size} · 总高 ${result.value.heightMm} mm · ${result.value.walls} 道墙 · ${result.value.fixtures} 件展具 · ${result.value.doors} 樘门 · ${result.value.arches} 处拱形`
+  return `${size} · ${entities.value.filter(entity => entity.kind === 'wall').length} 道墙 · ${entities.value.filter(entity => entity.kind === 'fixture').length} 件展具`
+})
 
 function fromGeneratedPlan(plan: BoothPlan, width: number, depth: number, height: number): LayoutEntity[] {
   config.width = width; config.depth = depth; config.height = height
   const toMm = (part: { x: number; y: number; width: number; depth: number }) => ({ x: part.x / 1000 * width * 1000, y: part.y / 1000 * depth * 1000, width: part.width / 1000 * width * 1000, depth: part.depth / 1000 * depth * 1000 })
   const mapped: LayoutEntity[] = []
-  plan.walls.forEach((part, index) => mapped.push({ id: `generated-wall-${index}`, name: part.name || '识别墙体', kind: 'wall', ...toMm(part), movable: true }))
-  plan.storageRooms.forEach((part, index) => mapped.push({ id: `generated-storage-${index}`, name: part.name || '储藏间', kind: 'fixture', color: 'hsl(161 32% 78%)', ...toMm(part), movable: true }))
+  plan.walls.forEach((part, index) => mapped.push({ id: `generated-wall-${index}`, name: part.name || '识别墙体', kind: 'wall', ...toMm(part), movable: true, unconfirmed: true }))
+  plan.storageRooms.forEach((part, index) => mapped.push({ id: `generated-storage-${index}`, name: part.name || '储藏间', kind: 'fixture', color: 'hsl(161 32% 78%)', ...toMm(part), movable: true, unconfirmed: true }))
   plan.fixtures.forEach((part, index) => mapped.push({ id: `generated-fixture-${index}`, name: part.name || '功能模块', kind: 'fixture', ...toMm(part), movable: true }))
-  return mapped.length ? mapped : baseEntities()
+  return mapped
 }
 
 function restoreDraft() {
@@ -66,12 +60,23 @@ function restoreDraft() {
       sessionStorage.removeItem(GENERATED_KEY)
       return
     }
-    const saved = localStorage.getItem(STORAGE_KEY)
+    const saved = localStorage.getItem(FS62_LAYOUT_DRAFT)
     if (saved) {
-      const data = JSON.parse(saved) as { config?: Partial<typeof config>; entities?: LayoutEntity[]; entrance?: GeneratedLayoutDraft['entrance']; summary?: string; checks?: string[] }
+      const data = JSON.parse(saved) as { draftId?: string; config?: Partial<typeof config>; entities?: LayoutEntity[]; entrance?: GeneratedLayoutDraft['entrance']; summary?: string; checks?: string[] }
+      draftId.value = data.draftId ?? 'default'
       Object.assign(config, data.config)
-      entities.value = data.entities?.length ? data.entities : baseEntities()
+      entities.value = data.entities ? data.entities.flatMap(entity => {
+        if (entity.kind !== 'column' || entity.width !== 62 || entity.depth !== 992 || !/^(left|right)-column$/.test(entity.id)) return [entity]
+        const side = entity.id.split('-')[0]
+        return templateEntities(config).filter(item => item.id === `${side}-wall` || item.id === entity.id)
+      }) : templateEntities(config)
       entrance.value = data.entrance ?? 'bottom'; summary.value = data.summary ?? ''; checks.value = data.checks ?? []
+      return
+    }
+    const handoff = sessionStorage.getItem(FS62_LAYOUT_HANDOFF)
+    if (handoff) {
+      Object.assign(config, JSON.parse(handoff) as TemplateLayout)
+      entities.value = templateEntities(config)
       return
     }
   } catch { /* use clean template */ }
@@ -79,63 +84,74 @@ function restoreDraft() {
   const depth = Number(route.query.depth)
   if ([3, 4, 5, 6].includes(width)) config.width = width
   if ([3, 4].includes(depth)) config.depth = depth
-  entities.value = baseEntities()
+  entities.value = templateEntities(config)
 }
 
 function selectEntity(id: string) { selectedId.value = id }
-function updateEntity(payload: { id: string; x: number; y: number }) { updateSelected(payload) }
+function updateEntity({ id, x, y }: { id: string; x: number; y: number }) {
+  if (selectedId.value === id) updateSelected({ x, y })
+}
 function updateSelected(patch: Partial<LayoutEntity>) {
   if (!selectedId.value) return
   const entity = entities.value.find(item => item.id === selectedId.value)
-  if (entity) Object.assign(entity, patch)
+  if (!entity) return
+  if (patch.width !== undefined && patch.width <= 0 || patch.depth !== undefined && patch.depth <= 0) return
+  Object.assign(entity, patch)
 }
 function removeSelected() {
   if (!selectedId.value) return
   entities.value = entities.value.filter(entity => entity.id !== selectedId.value)
   selectedId.value = null
 }
-function addEntity(kind: 'wall' | 'door' | 'fixture') {
+function addEntity(kind: LayoutEntityKind, options: { name: string; depth?: number; height?: number; bare?: boolean; fixtureKind?: LayoutEntity['fixtureKind'] }) {
   const width = config.width * 1000
   const depth = config.depth * 1000
-  const isWall = kind === 'wall'
-  const isDoor = kind === 'door'
   const entity: LayoutEntity = {
-    id: `${kind}-${Date.now()}`,
-    name: isWall ? '新增墙体' : isDoor ? '成品门' : '功能展柜',
-    kind,
-    x: Math.max(80, width / 2 - (isWall ? 496 : 600)),
-    y: Math.max(90, depth / 2 - (isWall ? 31 : 280)),
-    width: isWall ? 992 : isDoor ? 992 : 1200,
-    depth: isWall ? 62 : isDoor ? 120 : 560,
-    movable: true,
+    ...options, id: crypto.randomUUID(), kind,
+    x: Math.max(0, width / 2 - 496), y: Math.max(0, depth / 2 - 31),
+    width: kind === 'column' ? 62 : kind === 'fixture' ? 1200 : 992,
+    depth: options.depth ?? (kind === 'fixture' ? 560 : 62),
+    movable: true, angle: 0,
   }
   entities.value.push(entity); selectedId.value = entity.id
 }
-function saveDraft() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ config: { ...config }, entities: entities.value, entrance: entrance.value, summary: summary.value, checks: checks.value }))
-  saveOk.value = true
-  window.setTimeout(() => { saveOk.value = false }, 1800)
-}
-function downloadExcel() {
-  if (!bom.value.errors.length) downloadBomXlsx(config, bom.value, `FS62_${config.width}x${config.depth}_物料清单`)
+function persistDraft() {
+  localStorage.setItem(FS62_LAYOUT_DRAFT, JSON.stringify({ draftId: draftId.value, config: { ...config }, entities: entities.value, entrance: entrance.value, summary: summary.value, checks: checks.value }))
 }
 function openGeneratedPlan(plan: BoothPlan, width: number, depth: number, height: number) {
+  draftId.value = crypto.randomUUID()
   entities.value = fromGeneratedPlan(plan, width, depth, height)
   summary.value = plan.summary; checks.value = plan.checks; entrance.value = plan.entrance
 }
 function receiveConfig(key: 'width' | 'depth' | 'height', value: number) {
+  if (value <= 0) return
   config[key] = value
-  entities.value = baseEntities()
-  selectedId.value = null
+  if (key === 'height') return
+  const defaults = new Map(templateEntities(config).map(entity => [entity.id, entity]))
+  entities.value = entities.value.map(entity => {
+    const replacement = defaults.get(entity.id)
+    return !entity.movable && replacement ? { ...replacement, arches: entity.arches } : entity
+  })
 }
 function receiveStations(value: number) {
+  const templateIds = new Set(templateEntities(config).filter(entity => entity.id.startsWith('display-')).map(entity => entity.id))
   config.stations = value
-  entities.value = baseEntities()
-  selectedId.value = null
+  entities.value = [...entities.value.filter(entity => !templateIds.has(entity.id)), ...templateEntities(config).filter(entity => entity.id.startsWith('display-'))]
+  if (selectedId.value && templateIds.has(selectedId.value)) selectedId.value = null
 }
 
-watch(() => config.wings, () => { entities.value = baseEntities(); selectedId.value = null })
-onMounted(restoreDraft)
+watch(() => config.wings, () => {
+  if (!ready.value) return
+  const sideIds = /^(left|right)-(wall|column)$/
+  entities.value = [...entities.value.filter(entity => !sideIds.test(entity.id)), ...templateEntities(config).filter(entity => sideIds.test(entity.id))]
+  selectedId.value = null
+})
+onMounted(async () => {
+  restoreDraft()
+  try { sessionStorage.removeItem(FS62_LAYOUT_HANDOFF) } catch { /* browser storage unavailable */ }
+  await nextTick()
+  ready.value = true
+})
 </script>
 
 <template>
@@ -149,39 +165,41 @@ onMounted(restoreDraft)
           <p>调整墙体、展具与入口位置，确认展台的真实落地尺寸。</p>
         </div>
         <div class="fs62-layout-actions">
-          <Button variant="outline" size="sm" @click="saveDraft"><Save class="size-4" /> {{ saveOk ? '已保存 ✓' : '保存方案' }}</Button>
+          <Button variant="outline" size="sm" :disabled="saving" @click="save(persistDraft)"><Save class="size-4" /> {{ saving ? '保存中…' : saved ? `已保存 · v${saved.revision}` : '保存方案' }}</Button>
         </div>
       </header>
 
+      <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
       <section class="fs62-layout-routes" aria-label="设计步骤">
         <button type="button" @click="router.push('/ai-workbench/fs62/workbench')"><span>360° 查看</span><small>空间效果</small></button>
         <button type="button" @click="router.push('/ai-workbench/fs62/workbench')"><span>效果图</span><small>三视角预览</small></button>
-        <button type="button" class="active"><span>平面布局</span><small>墙体与展具</small></button>
+        <button type="button" :class="{ active: view === 'plan' }" :aria-pressed="view === 'plan'" @click="showView('plan')"><span>平面布局</span><small>墙体与展具</small></button>
         <button type="button" @click="router.push('/ai-workbench/fs62/workbench')"><span>画面稿</span><small>逐面编辑</small></button>
         <button type="button" @click="router.push('/ai-workbench/fs62/workbench')"><span>框架图</span><small>结构检查</small></button>
-        <button type="button" @click="router.push('/ai-workbench/fs62/workbench')"><span>方案清单</span><small>物料导出</small></button>
+        <button type="button" :class="{ active: view === 'bom' }" :aria-pressed="view === 'bom'" @click="showView('bom')"><span>方案清单</span><small>物料导出</small></button>
       </section>
 
       <div class="fs62-layout-workspace">
         <section class="fs62-layout-preview">
-          <header class="fs62-layout-panel-head"><h2>方案预览</h2><span>可拖动展具 · 点击查看属性</span></header>
-          <div class="fs62-layout-board">
+          <header class="fs62-layout-panel-head"><h2>方案预览</h2><span>{{ view === 'bom' ? '方案清单' : '可拖动展具 · 点击查看属性' }}</span></header>
+          <Fs62BomPanel v-if="view === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
+          <div v-else class="fs62-layout-board">
             <Fs62PlanCanvas :width-mm="config.width * 1000" :depth-mm="config.depth * 1000" :entities="entities" :selected-id="selectedId" :entrance="entrance" :zoom="zoom" @select="selectEntity" @move="updateEntity" />
           </div>
-          <div class="fs62-layout-toolbar"><span>{{ infoLine }}</span><span class="fs62-layout-zoom"><button type="button" aria-label="缩小" @click="zoom = Math.max(.8, zoom - .1)"><ZoomOut class="size-4" /></button><b>{{ Math.round(zoom * 100) }}%</b><button type="button" aria-label="放大" @click="zoom = Math.min(1.3, zoom + .1)"><ZoomIn class="size-4" /></button></span></div>
-          <footer class="fs62-layout-foot"><span>布局编辑器</span><span>拖动展具调整位置 · 点击墙体或立柱查看接头</span><span>撤销</span></footer>
+          <div class="fs62-layout-toolbar"><span>{{ infoLine }}</span><span v-if="view === 'plan'" class="fs62-layout-zoom"><button type="button" aria-label="缩小" @click="zoom = Math.max(.8, zoom - .1)"><ZoomOut class="size-4" /></button><b>{{ Math.round(zoom * 100) }}%</b><button type="button" aria-label="放大" @click="zoom = Math.min(1.3, zoom + .1)"><ZoomIn class="size-4" /></button></span></div>
+          <footer v-if="view === 'plan'" class="fs62-layout-foot"><span>布局编辑器</span><span>拖动展具调整位置 · 点击墙体或立柱查看接头</span><span>撤销</span></footer>
         </section>
 
         <Fs62LayoutControls
           :width="config.width" :depth="config.depth" :height="config.height" :wings="config.wings" :stations="config.stations"
-          :entities="entities" :selected="selected" :checks="checks" :summary="summary" :active-tab="activeTab"
+          :entities="entities" :selected="selected" :checks="checks" :summary="summary" :active-tab="activeTab" :height-mm="result?.heightMm"
           @update:width="receiveConfig('width', $event)" @update:depth="receiveConfig('depth', $event)" @update:height="config.height = $event"
           @update:wings="config.wings = $event" @update:stations="receiveStations($event)" @update:active-tab="activeTab = $event"
           @add="addEntity" @select="selectEntity" @update-selected="updateSelected" @remove-selected="removeSelected"
         />
       </div>
 
-      <div class="fs62-layout-bottom-actions"><button type="button" @click="router.push('/ai-workbench/fs62/workbench')">填写主题与装饰</button><button type="button" @click="router.push('/ai-workbench/fs62/workbench')">检查三维布局</button><button type="button" class="primary" @click="activeTab = 'art'">画面设计 <span>→</span></button><Button variant="outline" size="sm" :disabled="Boolean(bom.errors.length)" @click="downloadExcel"><Download class="size-4" /> 下载物料清单</Button></div>
+      <div class="fs62-layout-bottom-actions"><button type="button" @click="router.push('/ai-workbench/fs62/workbench')">填写主题与装饰</button><button type="button" @click="router.push('/ai-workbench/fs62/workbench')">检查三维布局</button><button type="button" class="primary" @click="activeTab = 'art'">画面设计 <span>→</span></button><Button variant="outline" size="sm" @click="showView('bom')">查看方案清单</Button></div>
     </main>
   </MainLayout>
 </template>

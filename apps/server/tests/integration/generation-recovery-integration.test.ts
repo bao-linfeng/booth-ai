@@ -207,7 +207,7 @@ test(
         requeued.push(data.jobId);
       },
     } as unknown as Pick<Queue, 'getJob' | 'add'>;
-    await recoverGenerationJobs(pool, { theme: queue, artwork: queue });
+    await recoverGenerationJobs(pool, { theme: queue, artwork: queue, canvas_artwork: queue });
     assert.deepEqual(requeued, [resumed]);
     assert.equal(
       (await pool.query('SELECT status,usable_count FROM theme_jobs WHERE id=$1', [expired])).rows[0].status,

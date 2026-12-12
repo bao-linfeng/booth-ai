@@ -35,6 +35,14 @@ function yToScreen(value: number) { return board.value.y + (props.depthMm - valu
 function entityY(entity: LayoutEntity) { return board.value.y + (props.depthMm - entity.y - entity.depth) * board.value.scale }
 function entityHeight(entity: LayoutEntity) { return entity.depth * board.value.scale }
 
+function archRect(entity: LayoutEntity, arch: NonNullable<LayoutEntity['arches']>[number]) {
+  const scale = board.value.scale
+  if (Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90) {
+    return { x: (entity.x < props.widthMm / 2 ? entity.width : -arch.reach) * scale, y: arch.offset * scale, width: arch.reach * scale, height: arch.span * scale }
+  }
+  return { x: arch.offset * scale, y: (entity.y > props.depthMm / 2 ? entity.depth : -arch.reach) * scale, width: arch.span * scale, height: arch.reach * scale }
+}
+
 function pointerToMm(event: PointerEvent) {
   const svg = event.currentTarget as SVGSVGElement
   const rect = svg.getBoundingClientRect()
@@ -104,6 +112,7 @@ function endDrag(event: PointerEvent) {
         :transform="`translate(${xToScreen(entity.x)}, ${entityY(entity)})`"
         @pointerdown.stop="startDrag(entity, $event)"
       >
+        <rect v-for="(arch, index) in entity.arches" :key="index" v-bind="archRect(entity, arch)" class="fs62-plan-arch" />
         <rect :width="entity.width * board.scale" :height="entityHeight(entity)" :fill="entity.color" />
         <rect v-if="selectedId === entity.id" class="fs62-plan-entity__selection" :width="entity.width * board.scale" :height="entityHeight(entity)" />
         <text
@@ -137,6 +146,7 @@ function endDrag(event: PointerEvent) {
 </template>
 
 <style scoped>
+.fs62-plan-arch { fill: hsl(var(--primary) / .12); stroke: hsl(var(--primary) / .7); stroke-dasharray: 5 3; }
 .fs62-plan-svg { display: block; width: 100%; height: 100%; min-height: 450px; background: hsl(var(--muted) / .28); touch-action: none; user-select: none; }
 .fs62-plan-surface { fill: hsl(var(--muted) / .2); }
 .fs62-plan-floor { fill: hsl(var(--background)); stroke: hsl(var(--border)); stroke-width: 1.5; }

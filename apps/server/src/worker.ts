@@ -13,6 +13,8 @@ import {
   THEME_TASK_NAME,
   ARTWORK_QUEUE_NAME,
   ARTWORK_TASK_NAME,
+  CANVAS_ARTWORK_QUEUE_NAME,
+  CANVAS_ARTWORK_TASK_NAME,
   CS_QUEUE_NAME,
   CS_TRANSLATE_TASK_NAME,
   BOOTH_CONCEPT_QUEUE_NAME,
@@ -20,6 +22,7 @@ import {
 } from './infra/queue.js';
 import { settleThemeJob, processThemeJob } from './modules/generation/theme/execution.js';
 import { processArtworkJob, settleArtworkJob } from './modules/generation/artwork/execution.js';
+import { processCanvasArtworkJob, settleCanvasArtworkJob } from './modules/generation/canvas-artwork/execution.js';
 import { dispatchGenerationOutbox } from './workers/generation-outbox.js';
 import { GenerationInterruptedError } from './modules/generation/execution.js';
 import { reconcileJobCredits } from './modules/generation/credit-reconciliation.js';
@@ -64,6 +67,7 @@ async function main() {
 
   const themeQueue = createQueue(producerRedis, THEME_QUEUE_NAME, 2000);
   const artworkQueue = createQueue(producerRedis, ARTWORK_QUEUE_NAME, 2000);
+  const canvasArtworkQueue = createQueue(producerRedis, CANVAS_ARTWORK_QUEUE_NAME, 2000);
   const csQueue = createQueue(producerRedis, CS_QUEUE_NAME, 2000);
   const conceptQueue = createQueue(producerRedis, BOOTH_CONCEPT_QUEUE_NAME, 2000);
   const jobStats = createJobStats();
@@ -135,6 +139,26 @@ async function main() {
     );
   });
 
+  const publishCanvasArtworkEvent = async (jobId: string, event: unknown) => {
+    await producerRedis.publish(`canvas-artwork-job:${jobId}`, JSON.stringify(event));
+  };
+  const canvasArtworkWorker = new Worker(
+    CANVAS_ARTWORK_QUEUE_NAME,
+    observed(CANVAS_ARTWORK_QUEUE_NAME, async job => {
+      if (job.name !== CANVAS_ARTWORK_TASK_NAME || typeof job.data.jobId !== 'string' || job.data.jobId !== job.id)
+        throw new Error('Invalid canvas artwork job');
+      return processCanvasArtworkJob(database, job.data.jobId, config, storage, publishCanvasArtworkEvent, draining.signal);
+    }),
+    { connection: consumerRedis, concurrency: 2 },
+  );
+  canvasArtworkWorker.on('error', () => log.error({ queue: CANVAS_ARTWORK_QUEUE_NAME }, 'Worker connection error'));
+  canvasArtworkWorker.on('failed', job => {
+    if (!job?.id || job.attemptsMade < (job.opts.attempts ?? 1)) return;
+    void settleCanvasArtworkJob(database, job.id, undefined, publishCanvasArtworkEvent).catch(error =>
+      log.error({ queue: CANVAS_ARTWORK_QUEUE_NAME, jobId: job.id, code: errorCode(error) }, 'Unable to settle failed canvas artwork job'),
+    );
+  });
+
   const publishConceptEvent = async (jobId: string, event: unknown) => {
     await producerRedis.publish(`booth-concept-job:${jobId}`, JSON.stringify(event));
   };
@@ -182,10 +206,11 @@ async function main() {
 
   await themeWorker.waitUntilReady();
   await artworkWorker.waitUntilReady();
+  await canvasArtworkWorker.waitUntilReady();
   await csWorker.waitUntilReady();
   await conceptWorker.waitUntilReady();
 
-  const generationQueues = { theme: themeQueue, artwork: artworkQueue };
+  const generationQueues = { theme: themeQueue, artwork: artworkQueue, canvas_artwork: canvasArtworkQueue };
   const tasks: ScheduledTask[] = [
     {
       name: 'theme-outbox',
@@ -198,6 +223,12 @@ async function main() {
       intervalMs: 1000,
       staleAfterMs: 30_000,
       run: () => dispatchGenerationOutbox(database, 'artwork', artworkQueue, publishArtworkEvent),
+    },
+    {
+      name: 'canvas-artwork-outbox',
+      intervalMs: 1000,
+      staleAfterMs: 30_000,
+      run: () => dispatchGenerationOutbox(database, 'canvas_artwork', canvasArtworkQueue, publishCanvasArtworkEvent),
     },
     {
       name: 'booth-concept-outbox',
@@ -223,6 +254,7 @@ async function main() {
         const recovery = await recoverGenerationJobs(database, generationQueues, {
           theme: publishThemeEvent,
           artwork: publishArtworkEvent,
+          canvas_artwork: publishCanvasArtworkEvent,
         });
         if (recovery.enqueued || recovery.retried || recovery.settled || recovery.errors.length)
           log.warn({ recovery }, 'Generation recovery');

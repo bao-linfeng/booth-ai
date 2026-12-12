@@ -1,4 +1,4 @@
-export type AiPurpose = 'selection_parse' | 'theme' | 'artwork' | 'booth_concept' | 'booth_plan' | 'cs_translation';
+export type AiPurpose = 'selection_parse' | 'theme' | 'artwork' | 'booth_concept' | 'booth_plan' | 'cs_translation' | 'canvas_artwork';
 /** Text purposes call text models and never charge credits (`unitCredits` is null). */
 export const TEXT_PURPOSES = ['selection_parse', 'booth_plan', 'cs_translation'] as const;
 export type TextPurpose = (typeof TEXT_PURPOSES)[number];

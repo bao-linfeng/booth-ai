@@ -172,7 +172,7 @@ export const permissionGroups = [
   {
     key: 'generation',
     label: '生成任务',
-    routes: ['GenerationJobs', 'BoothConceptJobs'],
+    routes: ['GenerationJobs', 'BoothConceptJobs', 'ArtworkJobs'],
     actions: [
       ['read', '查看生成任务'],
       ['detail', '查看任务详情'],
@@ -254,6 +254,7 @@ export const permissionGroups = [
       ['disable', '停用模板'],
     ],
   },
+  { key: 'fs62-bom', label: 'FS62 方案清单', routes: ['Fs62BomVersions'], actions: [['read', '查看与下载方案清单']] },
   { key: 'audit', label: '审计日志', routes: [], actions: [['read', '查看审计日志']] },
 ] as const;
 

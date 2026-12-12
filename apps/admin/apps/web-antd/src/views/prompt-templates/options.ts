@@ -25,6 +25,7 @@ export const createFormOptions = (
           { label: 'AI 四向图', value: 'artwork' },
           { label: 'FS62 Studio · 概念方案生图', value: 'booth_concept' },
           { label: 'FS62 Studio · 参考图平面识图', value: 'booth_plan' },
+          { label: 'FS62 Studio · 画面背景生成', value: 'canvas_artwork' },
         ],
       },
     },

@@ -25,8 +25,10 @@ import { registerAdminAuthorization } from './authorization.js';
 import { registerAdminRoleRoutes } from './roles/index.js';
 import { registerAdminDashboardRoutes } from './dashboard/index.js';
 import { registerAdminBoothDesignRoutes } from './booth-design/index.js';
+import { registerAdminFs62BomRoutes } from './fs62-bom/index.js';
 import { registerAdminCustomerServiceRoutes } from './customer-service/index.js';
 import { registerAdminCanvasTemplateRoutes } from './canvas-templates/index.js';
+import { registerAdminArtworkJobRoutes } from './artwork-jobs/index.js';
 
 export async function registerAdminModule(
   app: FastifyInstance,
@@ -59,8 +61,10 @@ export async function registerAdminModule(
       await registerAdminPromptTemplateRoutes(admin, pool);
       await registerAdminGenerationJobRoutes(admin, pool, storage, redis);
       await registerAdminBoothDesignRoutes(admin, pool, storage);
+      await registerAdminFs62BomRoutes(admin, pool);
       await registerAdminCustomerServiceRoutes(admin, pool, redis);
       await registerAdminCanvasTemplateRoutes(admin, pool);
+      await registerAdminArtworkJobRoutes(admin, pool, storage);
     },
     { prefix: '/api/v1/admin' },
   );

@@ -4,6 +4,7 @@ export type AiPurpose =
   | 'artwork'
   | 'booth_concept'
   | 'booth_plan'
+  | 'canvas_artwork'
   | 'cs_translation'
   | 'selection_parse'
   | 'theme';
@@ -105,9 +106,9 @@ export interface BoothConceptJobRecord {
   };
   requestedCount: number;
   usableCount: number;
-  unitCredits: number | null;
-  selectedAssetId: string | null;
-  creditIssue: string | null;
+  unitCredits: null | number;
+  selectedAssetId: null | string;
+  creditIssue: null | string;
   createdAt: string;
 }
 
@@ -279,6 +280,7 @@ export const PURPOSE_LABELS: Record<AiPurpose, string> = {
   booth_concept: 'FS62 Studio · 概念方案生图',
   booth_plan: 'FS62 Studio · 参考图平面识图',
   cs_translation: '在线客服 · 消息翻译',
+  canvas_artwork: 'FS62 Studio · 画面背景生成',
 };
 
 export const KIND_LABELS: Record<ModelKind, string> = {

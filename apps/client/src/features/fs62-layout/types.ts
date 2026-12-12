@@ -11,6 +11,12 @@ export interface LayoutEntity {
   color?: string
   sku?: string
   movable?: boolean
+  angle?: number
+  height?: number
+  bare?: boolean
+  fixtureKind?: 'counter' | 'display' | 'meeting' | 'other'
+  unconfirmed?: boolean
+  arches?: { span: number; reach: number; offset: number }[]
 }
 
 export interface GeneratedLayoutDraft {

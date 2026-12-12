@@ -62,7 +62,7 @@ export function uploadConceptReference(file: File) {
   body.append('file', file)
   return unwrap(apiFetch<{ code: number; data: { assetId: string; previewUrl: string; width: number; height: number } }>(
     '/api/v1/client/booth-designs/concept-assets',
-    { method: 'POST', body },
+    { method: 'POST', body, timeout: 120_000 },
   ))
 }
 
@@ -107,4 +107,64 @@ export function inferBoothPlan(input: {
     body: input,
     timeout: 180_000,
   }))
+}
+
+// --- Canvas Artwork ---
+
+export type CanvasArtworkDirection = 'back' | 'front' | 'left' | 'right'
+export type CanvasArtworkStatus = 'failed' | 'partially_succeeded' | 'pending' | 'queued' | 'running' | 'settling' | 'succeeded'
+
+export interface CanvasArtworkDirectionResult {
+  direction: CanvasArtworkDirection
+  status: string
+  reason: string | null
+  width?: number
+  height?: number
+  byteSize?: number
+  filename?: string
+  previewUrl?: string
+}
+
+export interface CanvasArtworkJob {
+  jobId: string
+  status: CanvasArtworkStatus
+  deliveryStatus: string
+  reusedRequest: boolean
+  credits: { status: string; reservedCredits: number; heldCredits: number; chargedCredits: number; releasedCredits: number }
+  pollAfterMs: null | number
+  phase: null | string
+  directions: CanvasArtworkDirectionResult[]
+  missingDirections: string[]
+}
+
+export interface CanvasArtworkOffer {
+  id: string
+  expiresAt: string
+  unitCredits: number
+  maxCredits: number
+  settlementRule: string
+}
+
+export function createCanvasArtworkOffer(prompt: string) {
+  return unwrap(apiFetch<{ code: number; data: { available: boolean; offer: CanvasArtworkOffer } }>(
+    '/api/v1/client/canvas-artwork-offers',
+    { method: 'POST', body: { prompt } },
+  ))
+}
+
+export function submitCanvasArtworkJob(prompt: string, requestKey: string, offerId: string) {
+  return unwrap(apiFetch<{ code: number; data: { jobId: string; status: string; reusedRequest: boolean; pollAfterMs: null | number } }>(
+    '/api/v1/client/canvas-artwork-jobs',
+    { method: 'POST', body: { prompt, requestKey, offerId } },
+  ))
+}
+
+export function getCanvasArtworkJob(jobId: string) {
+  return unwrap(apiFetch<{ code: number; data: CanvasArtworkJob }>(`/api/v1/client/canvas-artwork-jobs/${jobId}`))
+}
+
+export function listCanvasArtworkJobs() {
+  return unwrap(apiFetch<{ code: number; data: { items: { jobId: string; status: string; deliveryStatus: string; createdAt: string }[] } }>(
+    '/api/v1/client/canvas-artwork-jobs',
+  ))
 }

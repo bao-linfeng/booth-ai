@@ -51,6 +51,8 @@ const PURPOSE_HINTS: Record<AiPurpose, string> = {
     'FS62 Studio 参考图识图并生成结构化平面初稿；使用支持图片输入的文本模型，不计积分。',
   cs_translation:
     '客服消息双向翻译：按顺序调用，失败或改写编号时切换下一个；全部失败时显示原文。不计积分。',
+  canvas_artwork:
+    'FS62 Studio 画面背景生成；根据用户文字描述为各方向生成底图，积分按方向计。',
 };
 const UNIT_LABELS: Record<AiPurpose, string> = {
   selection_parse: '',
@@ -59,6 +61,7 @@ const UNIT_LABELS: Record<AiPurpose, string> = {
   booth_concept: '积分/张',
   booth_plan: '',
   cs_translation: '',
+  canvas_artwork: '积分/方向',
 };
 
 type ModelOption = AiModelRecord & { provider: AiProviderRecord };

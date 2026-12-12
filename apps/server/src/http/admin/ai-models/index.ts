@@ -37,7 +37,10 @@ const params = {
 const revision = { type: 'integer', minimum: 1 } as const;
 
 const string = { type: 'string' } as const;
-const purpose = { type: 'string', enum: ['selection_parse', 'theme', 'artwork', 'booth_concept', 'booth_plan', 'cs_translation'] } as const;
+const purpose = {
+  type: 'string',
+  enum: ['selection_parse', 'theme', 'artwork', 'booth_concept', 'booth_plan', 'cs_translation', 'canvas_artwork'],
+} as const;
 const modelKind = { type: 'string', enum: ['text', 'image'] } as const;
 const discoveredModel = {
   type: 'object',

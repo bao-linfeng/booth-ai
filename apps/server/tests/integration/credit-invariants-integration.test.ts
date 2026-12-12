@@ -117,7 +117,7 @@ test(
     async function reconcile() {
       await pool.query('UPDATE theme_jobs SET credit_checked_at=NULL');
       await pool.query('UPDATE artwork_jobs SET credit_checked_at=NULL');
-      await recoverGenerationJobs(pool, { theme: queue, artwork: queue });
+      await recoverGenerationJobs(pool, { theme: queue, artwork: queue, canvas_artwork: queue });
       return reconcileJobCredits(pool);
     }
 

@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { transaction } from '../../infra/database.js';
 import { lockCreditUser, type CreditJob } from './service.js';
 
-export type CreditKind = 'sign_in' | 'recharge' | 'theme_consume' | 'artwork_consume' | 'booth_concept_consume';
+export type CreditKind = 'sign_in' | 'recharge' | 'theme_consume' | 'artwork_consume' | 'booth_concept_consume' | 'canvas_artwork_consume';
 
 interface CreditTransaction {
   id: string;

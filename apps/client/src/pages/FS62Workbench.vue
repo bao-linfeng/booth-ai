@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Download, Grid3x3, LayoutPanelLeft, Package, RotateCcw, Save } from 'lucide-vue-next'
+import { Grid3x3, LayoutPanelLeft, Package, RotateCcw, Save } from 'lucide-vue-next'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
-import { FRAME_WIDTH_MM, REAR_PANELS, TOTAL_HEIGHT_MM, type BomConfig, type BomResult, calcBom, downloadBomXlsx } from '@/lib/fs62-bom'
-import { listCanvasTemplatesApi, type CanvasTemplate } from '@/services/api/canvas-templates'
+import Fs62BomPanel from '@/features/fs62-layout/Fs62BomPanel.vue'
+import { FRAME_WIDTH_MM, FS62_LAYOUT_HANDOFF, TOTAL_HEIGHT_MM, templateEntities, toBomLayout, type TemplateLayout } from '@/features/fs62-layout/bom-layout'
+import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
+import { listCanvasTemplatesApi } from '@/services/api/canvas-templates'
 
 type ViewTab = 'orbit' | 'visual' | 'plan' | 'art' | 'framework' | 'bom'
 type CtrlTab = 'plan' | 'art'
@@ -40,11 +42,11 @@ const WALL_TYPES = [
 
 const router = useRouter()
 
-const layoutConfig = reactive({
+const layoutConfig = reactive<TemplateLayout>({
   width: 6, depth: 3, height: 2.5,
   wings: 'both' as 'both' | 'left' | 'right' | 'none',
-  outer: true, rearPanels: 5,
-  stations: 6, carpet: 'gray' as 'gray' | 'charcoal' | 'sand', category: 'audio',
+  outer: true,
+  stations: 6, carpet: 'gray',
 })
 const artConfig = reactive({
   style: 'coast' as StyleKey, source: 'official' as 'official' | 'ai',
@@ -70,18 +72,17 @@ async function loadCanvasTemplates() {
 }
 const activeView = ref<ViewTab>('visual')
 const activeCtrl = ref<CtrlTab>('plan')
-const saveOk = ref(false)
-
-const bom = computed<BomResult>(() => calcBom(layoutConfig as Partial<BomConfig>))
-const groupedBom = computed(() => {
-  const groups: Record<string, typeof bom.value.rows> = {}
-  for (const row of bom.value.rows) { if (!groups[row.group]) groups[row.group] = []; groups[row.group]!.push(row) }
-  return groups
-})
+const draftKey = 'fs62.workbench.draft.v1'
+const entities = computed(() => templateEntities(layoutConfig))
+const bomInput = computed(() => toBomLayout(layoutConfig, entities.value))
+const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(
+  () => bomInput.value, () => artConfig.brand, () => activeView.value === 'bom', () => draftKey,
+)
+const displayFrameCount = computed(() => bomInput.value.walls.reduce((count, wall) => count + wall.length / FRAME_WIDTH_MM, 0))
 const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
 const validStations = computed(() => Array.from({ length: layoutConfig.width === 3 ? 3 : 6 }, (_, i) => i + 1))
 const previewArtLabel = computed(() => {
-  const rearW = (REAR_PANELS[layoutConfig.width] ?? 5) * FRAME_WIDTH_MM
+  const rearW = bomInput.value.walls[0]?.length ?? 0
   return `MCZ-02 · ${rearW} × 2480 mm`
 })
 
@@ -120,13 +121,18 @@ function renderFramework() {
 }
 function switchView(view: ViewTab) {
   if (view === 'plan') {
-    void router.push('/ai-workbench/fs62/layout')
+    openLayout()
     return
   }
   activeView.value = view
   if (view === 'art') nextTick(renderArt)
   else if (view === 'framework') nextTick(renderFramework)
 }
+function openLayout() {
+  try { sessionStorage.setItem(FS62_LAYOUT_HANDOFF, JSON.stringify(layoutConfig)) } catch { /* layout can open without a handoff */ }
+  void router.push('/ai-workbench/fs62/layout')
+}
+watch(() => layoutConfig.width, width => { if (width === 3) layoutConfig.stations = Math.min(layoutConfig.stations, 3) })
 watch([() => JSON.stringify(layoutConfig), () => JSON.stringify(artConfig)], () => {
   if (activeView.value === 'art') nextTick(renderArt)
   else if (activeView.value === 'framework') nextTick(renderFramework)
@@ -148,8 +154,8 @@ function drawFloorPlan(ctx: CanvasRenderingContext2D, W: number, H: number) {
   for (let x = 0; x <= widthMm; x += 500) { ctx.beginPath(); ctx.moveTo(px(x), py(0)); ctx.lineTo(px(x), py(depthMm)); ctx.stroke() }
   for (let y = 0; y <= depthMm; y += 500) { ctx.beginPath(); ctx.moveTo(px(0), py(y)); ctx.lineTo(px(widthMm), py(y)); ctx.stroke() }
 
-  const { wings } = layoutConfig, rearP = REAR_PANELS[layoutConfig.width] ?? 5
-  const rearW = rearP * 992, rearX = (widthMm - rearW) / 2, WT = 62
+  const { wings } = layoutConfig
+  const rearW = bomInput.value.walls[0]?.length ?? 0, rearX = (widthMm - rearW) / 2, WT = 62
   ctx.fillStyle = '#344D5E'
   ctx.fillRect(px(rearX), py(0), pd(rearW), pd(WT))
   if (wings === 'both' || wings === 'left') ctx.fillRect(px(rearX), py(0), pd(WT), pd(992))
@@ -257,7 +263,7 @@ function drawFramework(ctx: CanvasRenderingContext2D, W: number, H: number) {
   const dpr = window.devicePixelRatio || 1
   const width = layoutConfig.width
   const depth = layoutConfig.depth
-  const rearPanels = REAR_PANELS[width] ?? Math.max(2, width - 1)
+  const rearPanels = (bomInput.value.walls[0]?.length ?? 0) / FRAME_WIDTH_MM
   const rearWidth = rearPanels * 0.992
   const height = Math.min(2.48, layoutConfig.height)
   const floorDepth = Math.max(2.4, depth)
@@ -357,7 +363,7 @@ function drawFramework(ctx: CanvasRenderingContext2D, W: number, H: number) {
 
   ctx.fillStyle = '#61716f'; ctx.font = `${Math.max(10, Math.round(11 * dpr))}px system-ui, sans-serif`
   ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'
-  ctx.fillText(`${rearPanels} 片后墙框 · ${bom.value.frameCount} 片实体框`, 18 * dpr, H - 15 * dpr)
+  ctx.fillText(`${rearPanels} 片后墙框 · ${displayFrameCount.value} 片实体框`, 18 * dpr, H - 15 * dpr)
   ctx.textAlign = 'right'; ctx.fillText(`${width} × ${depth} m · 总高 ${Math.round(height * 1000)} mm`, W - 18 * dpr, H - 15 * dpr)
 }
 
@@ -390,22 +396,13 @@ function keyFramework(event: KeyboardEvent) {
   if (event.key === '-' || event.key === '_') { event.preventDefault(); frameworkView.zoom = Math.max(0.72, frameworkView.zoom * 0.92); renderFramework() }
 }
 
-function downloadExcel() {
-  try { downloadBomXlsx(layoutConfig as Partial<BomConfig>, bom.value, artConfig.brand || undefined) }
-  catch (e) { console.error(e) }
-}
-
-let saveTimer: ReturnType<typeof setTimeout> | undefined
-function saveProject() {
-  try {
-    localStorage.setItem('fs62.workbench.draft.v1', JSON.stringify({ layout: { ...layoutConfig }, artwork: { ...artConfig } }))
-    saveOk.value = true; clearTimeout(saveTimer); saveTimer = setTimeout(() => { saveOk.value = false }, 2000)
-  } catch { /* storage full */ }
+function persistDraft() {
+  localStorage.setItem(draftKey, JSON.stringify({ layout: { ...layoutConfig }, artwork: { ...artConfig } }))
 }
 
 onMounted(() => {
   try {
-    const saved = localStorage.getItem('fs62.workbench.draft.v1')
+    const saved = localStorage.getItem(draftKey)
     if (saved) {
       const d = JSON.parse(saved) as { layout?: Record<string, unknown>; artwork?: Record<string, unknown> }
       if (d.layout) Object.assign(layoutConfig, d.layout)
@@ -422,7 +419,7 @@ onMounted(() => {
   if (planCanvasRef.value?.parentElement) resizeObs.observe(planCanvasRef.value.parentElement)
   if (frameworkCanvasRef.value?.parentElement) resizeObs.observe(frameworkCanvasRef.value.parentElement)
 })
-onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
+onUnmounted(() => { resizeObs?.disconnect() })
 </script>
 
 <template>
@@ -441,12 +438,13 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
             ChatGPT 画面样例
           </Button>
           <Button variant="outline" size="sm" disabled>公司 API</Button>
-          <Button variant="outline" size="sm" @click="saveProject">
+          <Button variant="outline" size="sm" :disabled="saving" @click="save(persistDraft)">
             <Save class="size-4" aria-hidden="true" />
-            {{ saveOk ? '已保存 ✓' : '保存方案' }}
+            {{ saving ? '保存中…' : saved ? `已保存 · v${saved.revision}` : '保存方案' }}
           </Button>
         </div>
       </div>
+      <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
 
       <!-- Route entry cards -->
       <section class="wb-routes" aria-label="选择设计起点">
@@ -460,7 +458,7 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
           <span class="wb-route-text"><strong>我想先看几个方案</strong><small>填面积和需求或参考图，每轮看三套 AI 概念</small></span>
           <span aria-hidden="true">→</span>
         </button>
-        <button class="wb-route wb-route--active" type="button" @click="router.push('/ai-workbench/fs62/layout')">
+        <button class="wb-route wb-route--active" type="button" @click="openLayout">
           <span class="wb-route-icon" aria-hidden="true">📐</span>
           <span class="wb-route-text"><strong>我想自己画平面</strong><small>先摆墙体和展具，再写主题与装饰要求</small></span>
           <span aria-hidden="true">→</span>
@@ -540,53 +538,17 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
             <div class="wb-framework-help">
               <span><i class="wb-key wb-key--frame" aria-hidden="true" />实体直框与立柱</span>
               <span><i class="wb-key wb-key--connector" aria-hidden="true" />连接与紧固件</span>
-              <span>当前配置：{{ bom.frameCount }} 片实体框 · {{ bom.wingCount + 1 }} 道墙</span>
+              <span>当前配置：{{ displayFrameCount }} 片实体框 · {{ bomInput.walls.length }} 道墙</span>
             </div>
           </div>
 
-          <!-- 方案清单 -->
-          <div v-show="activeView === 'bom'" class="wb-bom-view">
-            <div class="wb-bom-header">
-              <div v-if="!bom.errors.length" class="wb-bom-summary">
-                <strong>{{ bom.frameCount }}</strong> 片实体框 ·
-                <strong>{{ bom.deskCount + 1 }}</strong> 件展具 ·
-                <strong>{{ bom.area }}</strong> m² 地毯净面积
-              </div>
-              <p v-else class="wb-bom-error" role="alert">{{ bom.errors[0] }}</p>
-              <Button size="sm" variant="outline" :disabled="bom.errors.length > 0" @click="downloadExcel">
-                <Download class="size-4" aria-hidden="true" /> 下载 Excel
-              </Button>
-            </div>
-            <div class="wb-bom-scroll">
-              <table class="wb-bom-table">
-                <thead><tr><th>物料</th><th>料号</th><th>规格</th><th>数量</th></tr></thead>
-                <tbody>
-                  <template v-for="(rows, group) in groupedBom" :key="group">
-                    <tr class="wb-bom-grp"><td colspan="4">{{ group }}</td></tr>
-                    <tr v-for="row in rows" :key="row.sku + row.name">
-                      <td>{{ row.name }}</td>
-                      <td class="wb-mono">{{ row.sku || '—' }}</td>
-                      <td class="wb-muted">{{ row.spec }}</td>
-                      <td class="wb-qty"><strong>{{ row.qty }}</strong> {{ row.unit }}</td>
-                    </tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
-            <details class="wb-bom-notes">
-              <summary>▶ 待核对项目</summary>
-              <ul>
-                <li>画面包边及裁切损耗待下单前复核。</li>
-                <li>现场固定、加固和用电配件按搭建条件另核。</li>
-              </ul>
-            </details>
-          </div>
+          <Fs62BomPanel v-if="activeView === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
 
           <div class="wb-preview-foot">
             <p class="wb-hint">
               {{ layoutConfig.width * 1000 }} × {{ layoutConfig.depth * 1000 }} mm ·
-              总高 {{ TOTAL_HEIGHT_MM }} mm · {{ bom.wingCount + 1 }} 道墙 ·
-              {{ bom.deskCount + 1 }} 件展具 · 0 道门槛 · 0 处拱形
+              总高 {{ result?.heightMm ?? TOTAL_HEIGHT_MM }} mm · {{ bomInput.walls.length }} 道墙 ·
+              {{ bomInput.fixtures.length }} 件展具
             </p>
           </div>
         </section>
@@ -612,7 +574,7 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
                 <span class="wb-unit">mm</span>
               </div>
             </div>
-            <p class="wb-hint">搭建合地面总高 {{ TOTAL_HEIGHT_MM }} mm</p>
+            <p class="wb-hint">搭建含地面总高 {{ result?.heightMm ?? TOTAL_HEIGHT_MM }} mm</p>
 
             <div class="wb-ctrl-sec">
               <h3>展台尺寸</h3>
@@ -653,18 +615,14 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
                 <div v-for="wt in WALL_TYPES" :key="wt.name" class="wb-wall-item">
                   <span class="wb-wall-swatch" :style="{ background: wt.color }" aria-hidden="true" />
                   <span class="wb-wall-desc"><strong>{{ wt.name }}</strong><small>{{ wt.desc }}</small></span>
-                  <button class="wb-add-btn" type="button" aria-label="`添加 ${wt.name}`">+</button>
+                  <button class="wb-add-btn" type="button" :aria-label="`在平面布局中添加${wt.name}`" @click="openLayout">+</button>
                 </div>
               </div>
             </div>
 
             <div class="wb-ctrl-sec">
               <h3>门模块</h3>
-              <p class="wb-ctrl-lbl" style="margin-bottom:.4rem">成品门尺寸</p>
-              <select class="wb-select">
-                <option>992 × 2480 mm</option><option>992 × 2418 mm</option><option>992 × 1984 mm</option>
-              </select>
-              <button class="wb-add-btn-full" type="button" style="margin-top:.5rem">添加成品门 +</button>
+              <button class="wb-add-btn-full" type="button" @click="openLayout">在平面布局中添加成品门</button>
             </div>
 
             <div class="wb-ctrl-actions">
@@ -752,7 +710,7 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
 .wb-route-text small { font-size: .72rem; color: hsl(var(--muted-foreground)); }
 
 /* ── Workspace ── */
-.wb-workspace { display: grid; grid-template-columns: 1fr 360px; gap: .8rem; align-items: start; }
+.wb-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: .8rem; align-items: start; }
 .card { border: 1px solid hsl(var(--border)); border-radius: .9rem; background: hsl(var(--card)); overflow: hidden; }
 
 /* ── Preview panel ── */
@@ -795,24 +753,6 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
 .wb-key--connector { background: #456c67; }
 
 /* ── BOM view ── */
-.wb-bom-view { display: flex; flex-direction: column; }
-.wb-bom-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 1rem; border-bottom: 1px solid hsl(var(--border)); }
-.wb-bom-summary strong { color: hsl(var(--foreground)); }
-.wb-bom-summary { font-size: .82rem; color: hsl(var(--muted-foreground)); }
-.wb-bom-error { font-size: .82rem; color: hsl(var(--destructive)); }
-.wb-bom-scroll { overflow-y: auto; max-height: 380px; }
-.wb-bom-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
-.wb-bom-table th { padding: .45rem .7rem; text-align: left; color: hsl(var(--muted-foreground)); font-weight: 500; font-size: .72rem; border-bottom: 1px solid hsl(var(--border)); position: sticky; top: 0; background: hsl(var(--card)); }
-.wb-bom-table td { padding: .4rem .7rem; border-bottom: 1px solid hsl(var(--border) / .5); vertical-align: middle; }
-.wb-bom-grp td { font-weight: 600; font-size: .78rem; background: hsl(var(--muted) / .5); padding: .35rem .7rem; color: hsl(var(--foreground)); }
-.wb-mono { font-family: ui-monospace, monospace; font-size: .75rem; color: hsl(var(--muted-foreground)); }
-.wb-muted { color: hsl(var(--muted-foreground)); max-width: 220px; }
-.wb-qty { white-space: nowrap; }
-.wb-qty strong { color: hsl(var(--foreground)); }
-.wb-qty span { color: hsl(var(--muted-foreground)); font-size: .75rem; }
-.wb-bom-notes { padding: .5rem .8rem; border-top: 1px solid hsl(var(--border)); font-size: .78rem; color: hsl(var(--muted-foreground)); }
-.wb-bom-notes summary { cursor: pointer; font-weight: 500; }
-.wb-bom-notes ul { margin: .4rem 0 0 1rem; display: grid; gap: .3rem; }
 .wb-preview-foot { padding: .5rem .9rem; border-top: 1px solid hsl(var(--border)); }
 
 /* ── Controls panel ── */
@@ -868,7 +808,7 @@ onUnmounted(() => { resizeObs?.disconnect(); clearTimeout(saveTimer) })
 .wb-text-btn { background: none; border: none; color: hsl(var(--primary)); font-size: .78rem; cursor: pointer; padding: 0; display: inline-flex; align-items: center; gap: .25rem; }
 .wb-text-btn:hover { text-decoration: underline; }
 
-@media (max-width: 1024px) { .wb-workspace { grid-template-columns: 1fr; } }
+@media (max-width: 1024px) { .wb-workspace { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 700px) { .wb-routes { grid-template-columns: 1fr 1fr; } .wb-top { flex-direction: column; align-items: flex-start; } }
 @media (max-width: 480px) { .wb-routes { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .wb-framework-canvas-wrap { height: 330px; min-height: 280px; } .wb-framework-toolbar { align-items: flex-start; } .wb-framework-toolbar span { max-width: 12rem; } }

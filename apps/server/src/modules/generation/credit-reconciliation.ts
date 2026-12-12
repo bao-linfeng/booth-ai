@@ -59,7 +59,7 @@ async function recordCreditIssue(db: Pick<pg.Pool | pg.PoolClient, 'query'>, job
 
 export async function reconcileJobCredits(database: pg.Pool): Promise<{ checked: number; repaired: number; issues: CreditIssue[] }> {
   const report = { checked: 0, repaired: 0, issues: [] as CreditIssue[] };
-  for (const kind of ['theme', 'artwork', 'booth_concept'] as const) {
+  for (const kind of ['theme', 'artwork', 'booth_concept', 'canvas_artwork'] as const) {
     const table = kind === 'booth_concept' ? 'booth_concept_jobs' : `${kind}_jobs`;
     const jobs = (
       await database.query<{ id: string }>(
@@ -150,12 +150,19 @@ async function reconcileSucceededJob({ client, job, current, reservation, charge
     const table = job.kind === 'booth_concept' ? 'booth_concept_jobs' : `${job.kind}_jobs`;
     await client.query(
       `UPDATE ${table} SET status = 'failed', phase = NULL, lease_token = NULL,
-      lease_until = NULL, updated_at = now()${job.kind === 'artwork' ? ", delivery_status = 'incomplete'" : ''} WHERE id = $1`,
+      lease_until = NULL, updated_at = now()${job.kind === 'artwork' || job.kind === 'canvas_artwork' ? ", delivery_status = 'incomplete'" : ''} WHERE id = $1`,
       [job.id],
     );
     if (job.kind === 'artwork') {
       await client.query(
         `UPDATE artwork_job_directions SET status = 'failed',
+        reason = COALESCE(reason, 'PROCESSING_FAILED'), generated_url = NULL, updated_at = now() WHERE job_id = $1`,
+        [job.id],
+      );
+    }
+    if (job.kind === 'canvas_artwork') {
+      await client.query(
+        `UPDATE canvas_artwork_job_directions SET status = 'failed',
         reason = COALESCE(reason, 'PROCESSING_FAILED'), generated_url = NULL, updated_at = now() WHERE job_id = $1`,
         [job.id],
       );

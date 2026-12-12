@@ -4,6 +4,7 @@ export type TemplatePurpose =
   | 'artwork'
   | 'booth_concept'
   | 'booth_plan'
+  | 'canvas_artwork'
   | 'filter'
   | 'theme';
 

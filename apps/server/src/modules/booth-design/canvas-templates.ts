@@ -80,11 +80,7 @@ export async function getCanvasTemplate(pool: pg.Pool, id: string): Promise<Canv
   return result.rows[0] ? toTemplate(result.rows[0]) : null;
 }
 
-export async function createCanvasTemplate(
-  pool: pg.Pool,
-  input: CreateTemplateInput,
-  adminId: string,
-): Promise<CanvasTemplate> {
+export async function createCanvasTemplate(pool: pg.Pool, input: CreateTemplateInput, adminId: string): Promise<CanvasTemplate> {
   const existing = await pool.query('SELECT id FROM canvas_templates WHERE key = $1', [input.key]);
   if (existing.rows[0])
     throw Object.assign(new Error('Canvas template key already exists'), { statusCode: 409, reason: 'CANVAS_TEMPLATE_KEY_CONFLICT' });
@@ -121,10 +117,17 @@ export async function updateCanvasTemplate(
       updated_at = now()
     WHERE id = $10 AND revision = $11 RETURNING ${columns}`,
     [
-      input.name ?? null, input.description ?? null, input.paper ?? null,
-      input.ink ?? null, input.accent ?? null, input.marks ?? null,
-      input.sortOrder ?? null, input.enabled ?? null,
-      adminId, id, input.expectedRevision,
+      input.name ?? null,
+      input.description ?? null,
+      input.paper ?? null,
+      input.ink ?? null,
+      input.accent ?? null,
+      input.marks ?? null,
+      input.sortOrder ?? null,
+      input.enabled ?? null,
+      adminId,
+      id,
+      input.expectedRevision,
     ],
   );
   if (result.rows[0]) return toTemplate(result.rows[0]);

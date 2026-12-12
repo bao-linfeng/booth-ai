@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, ChevronDown, ImagePlus, Ruler, Sparkles, X, ZoomIn } from 'lucide-vue-next'
+import { ArrowLeft, ChevronDown, ImagePlus, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { useAuthStore } from '@/stores/auth'
 import {
   getBoothDesignCapabilities,
   getConceptJob,
@@ -18,12 +19,18 @@ import {
   submitConceptJob,
   uploadConceptReference,
   inferBoothPlan,
+  createCanvasArtworkOffer,
+  submitCanvasArtworkJob,
+  getCanvasArtworkJob,
+  listCanvasArtworkJobs,
   type BoothPlan,
   type ConceptJob,
+  type CanvasArtworkJob,
 } from '@/services/api/booth-design'
 
 const { t } = useI18n()
 const router = useRouter()
+const authStore = useAuthStore()
 const conceptOpen = ref(false)
 const referenceOpen = ref(false)
 const dialogPhase = ref<'form' | 'generating' | 'results'>('form')
@@ -61,15 +68,40 @@ const boothPlan = ref<BoothPlan | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | undefined
 let polling = false
 
+// --- Canvas Artwork State ---
+const canvasOpen = ref(false)
+const canvasPhase = ref<'form' | 'generating' | 'results'>('form')
+const canvasPrompt = ref('')
+const canvasSubmitting = ref(false)
+const canvasError = ref('')
+const canvasUnitCredits = ref<null | number>(null)
+const canvasAvailable = ref(false)
+const canvasActiveJob = ref<CanvasArtworkJob | null>(null)
+const canvasJobHistory = ref<{ jobId: string; status: string; deliveryStatus: string; createdAt: string }[]>([])
+let canvasPollTimer: ReturnType<typeof setInterval> | undefined
+let canvasPolling = false
+
 onMounted(async () => {
   try {
     const capabilities = await getBoothDesignCapabilities()
     liveGenerationAvailable.value = capabilities.liveGenerationAvailable
     planGenerationAvailable.value = capabilities.planGenerationAvailable
     unitCredits.value = capabilities.unitCredits
+    if (!authStore.isLoggedIn) return
     recentJobs.value = await listConceptJobs()
     activeJob.value = recentJobs.value.find(job => ['pending', 'queued', 'running', 'settling'].includes(job.status)) ?? null
     if (activeJob.value) startPolling()
+    // Load canvas artwork capabilities & history
+    try {
+      const { items } = await listCanvasArtworkJobs()
+      canvasJobHistory.value = items
+      const running = items.find(j => ['pending', 'queued', 'running', 'settling'].includes(j.status))
+      if (running) {
+        canvasActiveJob.value = await getCanvasArtworkJob(running.jobId)
+        canvasPhase.value = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status) ? 'results' : 'generating'
+        if (canvasPhase.value === 'generating') startCanvasPoll()
+      }
+    } catch { /* canvas capabilities may not be configured */ }
   } catch {
     error.value = t('fs62Studio.conceptLoadError')
   } finally {
@@ -79,6 +111,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer)
+  if (canvasPollTimer) clearInterval(canvasPollTimer)
   if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
   for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
 })
@@ -97,22 +130,26 @@ function chooseFile(file: File) {
   void uploadReference(file)
 }
 
+function referenceUploadError(failure: unknown) {
+  const response = failure as { statusCode?: number; data?: { error?: { reason?: string } } } | null
+  if (response?.statusCode === 413) return t('fs62Studio.conceptInvalidImage')
+  if (response?.statusCode === 429) return t('fs62Studio.referenceRateLimited')
+  if (response?.data?.error?.reason === 'IMAGE_INVALID') return t('fs62Studio.referenceImageUnreadable')
+  return t('fs62Studio.conceptUploadError')
+}
+
 async function uploadReference(file: File) {
   uploadBusy.value = true
   try {
     const uploaded = await uploadConceptReference(file)
     if (reference.value === file) {
       referenceAssetId.value = uploaded.assetId
+      URL.revokeObjectURL(referenceUrl.value)
       referenceUrl.value = uploaded.previewUrl
     }
-  } catch {
-    if (reference.value === file) {
-      if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
-      reference.value = null
-      referenceAssetId.value = undefined
-      referenceUrl.value = ''
-    }
-    error.value = t('fs62Studio.conceptUploadError')
+  } catch (failure) {
+    clearReference()
+    error.value = referenceUploadError(failure)
   } finally {
     uploadBusy.value = false
   }
@@ -237,6 +274,7 @@ function resetReferenceDialog() {
 }
 
 function openReferenceDialog() {
+  if (!ensureSignedIn()) return
   resetReferenceDialog()
   referenceWidth.value = width.value || '6'
   referenceDepth.value = depth.value || '3'
@@ -269,11 +307,11 @@ async function chooseReferenceFiles(newFiles: File[]) {
       refPreviews.value[idx] = asset.previewUrl
     })
     refAssetIds.value.push(...uploaded.map(a => a.assetId))
-  } catch {
+  } catch (failure) {
     const failedPreviews = refPreviews.value.splice(start)
     for (const p of failedPreviews) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
     refFiles.value.splice(start)
-    planError.value = t('fs62Studio.conceptUploadError')
+    planError.value = referenceUploadError(failure)
   } finally {
     referenceUploadBusy.value = false
   }
@@ -326,7 +364,14 @@ function selectConceptButtonLabel(index: number) {
   return activeJob.value?.selected?.index === index ? t('fs62Studio.selected') : t('fs62Studio.selectResult')
 }
 
+function ensureSignedIn() {
+  if (authStore.isLoggedIn) return true
+  void router.push({ path: '/auth/sign-in', query: { redirect: router.currentRoute.value.fullPath } })
+  return false
+}
+
 function openConceptDialog() {
+  if (!ensureSignedIn()) return
   dialogPhase.value = 'form'
   error.value = ''
   selectionNotice.value = ''
@@ -336,6 +381,81 @@ function openConceptDialog() {
 function backToForm() {
   dialogPhase.value = 'form'
   error.value = ''
+}
+
+// --- Canvas Artwork Functions ---
+function openCanvasDialog() {
+  if (!ensureSignedIn()) return
+  canvasPhase.value = 'form'
+  canvasError.value = ''
+  canvasOpen.value = true
+}
+
+function startCanvasPoll() {
+  if (canvasPollTimer) clearInterval(canvasPollTimer)
+  canvasPollTimer = setInterval(() => void refreshCanvasJob(), 2500)
+}
+
+async function refreshCanvasJob() {
+  if (!canvasActiveJob.value || canvasPolling) return
+  canvasPolling = true
+  try {
+    canvasActiveJob.value = await getCanvasArtworkJob(canvasActiveJob.value.jobId)
+    if (['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)) {
+      if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = undefined }
+      const { items } = await listCanvasArtworkJobs()
+      canvasJobHistory.value = items
+      if (canvasOpen.value && canvasPhase.value === 'generating') {
+        canvasPhase.value = canvasActiveJob.value.status === 'failed' ? 'form' : 'results'
+        if (canvasActiveJob.value.status === 'failed') canvasError.value = t('fs62Studio.canvasFailed')
+      }
+    }
+  } catch {
+    if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = undefined }
+  } finally {
+    canvasPolling = false
+  }
+}
+
+async function generateCanvasArtwork() {
+  const prompt = canvasPrompt.value.trim()
+  if (!prompt || canvasSubmitting.value) return
+  canvasSubmitting.value = true
+  canvasError.value = ''
+  try {
+    const offerResult = await createCanvasArtworkOffer(prompt)
+    if (!offerResult.available) throw Object.assign(new Error(), { reason: 'MODEL_UNAVAILABLE' })
+    canvasUnitCredits.value = offerResult.offer.unitCredits
+    const requestKey = crypto.randomUUID()
+    const { jobId } = await submitCanvasArtworkJob(prompt, requestKey, offerResult.offer.id)
+    canvasActiveJob.value = await getCanvasArtworkJob(jobId)
+    canvasPhase.value = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status) ? 'results' : 'generating'
+    if (canvasPhase.value === 'generating') startCanvasPoll()
+  } catch (err) {
+    const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
+    const reason = e?.reason ?? e?.data?.error?.reason
+    canvasError.value = reason === 'MODEL_UNAVAILABLE'
+      ? t('fs62Studio.canvasUnavailable')
+      : t('fs62Studio.canvasSubmitError')
+  } finally {
+    canvasSubmitting.value = false
+  }
+}
+
+function canvasDirectionLabel(direction: string) {
+  const map: Record<string, string> = {
+    front: t('fs62Studio.canvasDirectionFront'),
+    back: t('fs62Studio.canvasDirectionBack'),
+    left: t('fs62Studio.canvasDirectionLeft'),
+    right: t('fs62Studio.canvasDirectionRight'),
+  }
+  return map[direction] ?? direction
+}
+
+function canvasStatusLabel(status: string) {
+  if (['pending', 'queued', 'running', 'settling'].includes(status)) return t('fs62Studio.canvasGenerating')
+  if (status === 'failed') return t('fs62Studio.canvasFailed')
+  return status === 'partially_succeeded' ? t('fs62Studio.canvasPartialResults') : t('fs62Studio.canvasSucceeded')
 }
 </script>
 
@@ -376,12 +496,26 @@ function backToForm() {
             {{ t('fs62Studio.conceptAction') }}<Sparkles class="size-4" aria-hidden="true" />
           </Button>
         </article>
+
+        <article class="fs62-option fs62-option--canvas">
+          <div class="fs62-option__icon"><Wand2 class="size-5" aria-hidden="true" /></div>
+          <p class="fs62-option__eyebrow">{{ t('fs62Studio.canvasEyebrow') }}</p>
+          <h2>{{ t('fs62Studio.canvasTitle') }}</h2>
+          <p>{{ t('fs62Studio.canvasDescription') }}</p>
+          <ul><li>{{ t('fs62Studio.canvasFeatureOne') }}</li><li>{{ t('fs62Studio.canvasFeatureTwo') }}</li></ul>
+          <Button class="fs62-option__button" @click="openCanvasDialog">
+            {{ t('fs62Studio.canvasAction') }}<Wand2 class="size-4" aria-hidden="true" />
+          </Button>
+        </article>
       </section>
 
       <aside class="fs62-status" role="status">
         <span class="fs62-status__mark" aria-hidden="true">i</span>
         <p>{{ t('fs62Studio.status') }}</p>
       </aside>
+      <Button as-child variant="outline" class="mt-4">
+        <RouterLink to="/ai-workbench/fs62/workbench">{{ t('aiWorkbench.fs62Action') }}</RouterLink>
+      </Button>
 
       <Dialog v-model:open="conceptOpen">
         <DialogContent :class="['fs62-dialog', dialogPhase === 'results' ? 'fs62-dialog--results' : '']">
@@ -556,6 +690,89 @@ function backToForm() {
         </button>
       </section>
 
+      <!-- Canvas Artwork Dialog -->
+      <Dialog v-model:open="canvasOpen">
+        <DialogContent class="fs62-dialog fs62-dialog--results">
+          <DialogHeader>
+            <DialogTitle>{{ t('fs62Studio.canvasDialogTitle') }}</DialogTitle>
+            <DialogDescription>{{ t('fs62Studio.canvasDialogDescription') }}</DialogDescription>
+          </DialogHeader>
+          <form v-if="canvasPhase === 'form'" class="fs62-form" @submit.prevent="generateCanvasArtwork">
+            <label class="fs62-field">{{ t('fs62Studio.canvasPromptLabel') }}
+              <Textarea v-model="canvasPrompt" maxlength="500" rows="4" :placeholder="t('fs62Studio.canvasPromptPlaceholder')" required />
+              <small>{{ canvasPrompt.length }}/500</small>
+            </label>
+            <p v-if="canvasUnitCredits !== null" class="fs62-unavailable">{{ t('fs62Studio.canvasCreditPrice', { unit: canvasUnitCredits, total: (canvasUnitCredits ?? 0) * 4 }) }}</p>
+            <p v-if="canvasError" class="fs62-error" role="alert">{{ canvasError }}</p>
+            <div class="fs62-dialog-footer">
+              <Button type="button" variant="outline" @click="canvasOpen = false">{{ t('common.close') }}</Button>
+              <Button type="submit" :disabled="!canvasPrompt.trim() || canvasSubmitting">
+                {{ canvasSubmitting ? t('fs62Studio.canvasGenerating') : t('fs62Studio.canvasGenerate') }}
+                <Wand2 class="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+          </form>
+          <div v-else-if="canvasPhase === 'generating'" class="fs62-dialog-loading">
+            <Wand2 class="fs62-dialog-loading__icon" aria-hidden="true" />
+            <p>{{ t('fs62Studio.canvasGeneratingHint') }}</p>
+          </div>
+          <div v-else-if="canvasPhase === 'results' && canvasActiveJob">
+            <div class="fs62-canvas-grid">
+              <div v-for="dir in canvasActiveJob.directions" :key="dir.direction" class="fs62-canvas-direction">
+                <div class="fs62-canvas-direction__label">
+                  <span>{{ canvasDirectionLabel(dir.direction) }}</span>
+                </div>
+                <div v-if="dir.previewUrl" class="fs62-canvas-direction__image">
+                  <button type="button" @click="selectedImage = dir.previewUrl ?? null" class="fs62-result__image">
+                    <img :src="dir.previewUrl" :alt="canvasDirectionLabel(dir.direction)" />
+                    <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+                  </button>
+                </div>
+                <div v-else class="fs62-canvas-direction__placeholder">
+                  <p class="text-xs text-muted-foreground">{{ dir.reason ?? t('fs62Studio.canvasGenerating') }}</p>
+                </div>
+              </div>
+            </div>
+            <p v-if="canvasError" class="fs62-error mt-2" role="alert">{{ canvasError }}</p>
+            <div class="fs62-dialog-footer mt-4">
+              <Button variant="outline" @click="canvasPhase = 'form'; canvasError = ''">{{ t('fs62Studio.dialogRetry') }}</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <!-- Canvas Artwork Active Job (outside dialog) -->
+      <section v-if="canvasActiveJob && !canvasOpen" class="fs62-results" aria-live="polite">
+        <div class="fs62-results__heading">
+          <div><p class="fs62-option__eyebrow">{{ t('fs62Studio.canvasEyebrow') }}</p><h2>{{ t('fs62Studio.canvasResultsHeading') }}</h2></div>
+          <span class="fs62-job-status">{{ canvasStatusLabel(canvasActiveJob.status) }}</span>
+        </div>
+        <div class="fs62-canvas-grid">
+          <div v-for="dir in canvasActiveJob.directions" :key="dir.direction" class="fs62-canvas-direction">
+            <div class="fs62-canvas-direction__label"><span>{{ canvasDirectionLabel(dir.direction) }}</span></div>
+            <div v-if="dir.previewUrl" class="fs62-canvas-direction__image">
+              <button type="button" @click="selectedImage = dir.previewUrl ?? null" class="fs62-result__image">
+                <img :src="dir.previewUrl" :alt="canvasDirectionLabel(dir.direction)" />
+                <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+              </button>
+            </div>
+            <div v-else class="fs62-canvas-direction__placeholder">
+              <p class="text-xs text-muted-foreground">{{ dir.reason ?? t('fs62Studio.canvasGenerating') }}</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Canvas Artwork History -->
+      <section v-if="canvasJobHistory.length" class="fs62-history">
+        <p class="fs62-option__eyebrow">{{ t('fs62Studio.canvasHistoryEyebrow') }}</p>
+        <h2>{{ t('fs62Studio.canvasHistoryTitle') }}</h2>
+        <button v-for="job in canvasJobHistory" :key="job.jobId" type="button" class="fs62-history__item" @click="canvasActiveJob = null; void getCanvasArtworkJob(job.jobId).then(j => { canvasActiveJob = j; canvasPhase = 'results'; canvasOpen = true })">
+          <span>{{ new Date(job.createdAt).toLocaleString() }}</span>
+          <strong>{{ canvasStatusLabel(job.status) }}</strong>
+        </button>
+      </section>
+
       <Dialog :open="Boolean(selectedImage)" @update:open="(open) => { if (!open) selectedImage = null }">
         <DialogContent class="fs62-lightbox"><DialogHeader><DialogTitle>{{ t('fs62Studio.resultsHeading') }}</DialogTitle></DialogHeader><img v-if="selectedImage" :src="selectedImage" alt="" /></DialogContent>
       </Dialog>
@@ -574,10 +791,11 @@ function backToForm() {
 .fs62-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.8; }
 .fs62-stamp { display: grid; width: 112px; height: 112px; flex: 0 0 auto; place-content: center; border: 1px solid hsl(var(--primary) / .3); border-radius: 50%; color: hsl(var(--primary)); font-size: 1.4rem; font-weight: 800; letter-spacing: -.08em; transform: rotate(-12deg); }
 .fs62-stamp span { font-size: 2rem; line-height: .9; }
-.fs62-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.fs62-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .fs62-option { display: flex; min-height: 380px; flex-direction: column; padding: clamp(1.4rem, 3vw, 2rem); border: 1px solid hsl(var(--border)); border-radius: 1rem; background: hsl(var(--card)); }
 .fs62-option--reference { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / .06)); }
 .fs62-option--concept { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--accent) / .44)); }
+.fs62-option--canvas { background: linear-gradient(145deg, hsl(var(--card)), hsl(220 70% 55% / .12)); }
 .fs62-option__icon { display: grid; width: 2.6rem; height: 2.6rem; place-items: center; border-radius: .75rem; background: hsl(var(--primary) / .1); color: hsl(var(--primary)); }
 .fs62-option__eyebrow { margin: 1.8rem 0 .55rem; color: hsl(var(--muted-foreground)); font-size: .65rem; font-weight: 700; letter-spacing: .16em; }
 .fs62-option h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.55rem; font-weight: 600; letter-spacing: -.035em; }
@@ -647,7 +865,12 @@ function backToForm() {
 .fs62-history__item span { color: hsl(var(--muted-foreground)); }
 .fs62-lightbox { max-width: min(96vw, 1200px); }
 .fs62-lightbox img { width: 100%; max-height: 75vh; object-fit: contain; }
+.fs62-canvas-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.fs62-canvas-direction { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
+.fs62-canvas-direction__label { display: flex; align-items: center; padding: .5rem .75rem; border-bottom: 1px solid hsl(var(--border)); font-size: .78rem; font-weight: 600; }
+.fs62-canvas-direction__image { display: block; }
+.fs62-canvas-direction__placeholder { display: flex; align-items: center; justify-content: center; aspect-ratio: 16/10; padding: 1rem; background: hsl(var(--muted)); }
 @media (max-width: 700px) { .fs62-options { grid-template-columns: 1fr; } .fs62-header { align-items: flex-start; } .fs62-stamp { width: 76px; height: 76px; font-size: 1rem; } .fs62-stamp span { font-size: 1.45rem; } .fs62-option { min-height: 340px; } }
-@media (max-width: 700px) { .fs62-results__grid { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .fs62-results__grid { grid-template-columns: 1fr; } .fs62-canvas-grid { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .fs62-fields--two { grid-template-columns: 1fr; } }
 </style>

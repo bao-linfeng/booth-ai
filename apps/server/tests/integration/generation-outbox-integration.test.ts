@@ -189,7 +189,7 @@ test(
       await reset();
     });
 
-    const recover = () => recoverGenerationJobs(database, { theme: queue, artwork: queue });
+    const recover = () => recoverGenerationJobs(database, { theme: queue, artwork: queue, canvas_artwork: queue });
 
     await t.test('recovery re-enqueues stale jobs whose queue record was lost, preserving reservations', async () => {
       const queued = await seed('queued', 'picked', true);

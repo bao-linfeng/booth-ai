@@ -142,6 +142,31 @@ export function promptDefinitions() {
       scope: '仅全局通用；调用管理员分配的 booth_plan 视觉文本模型。',
       inputs: ['1 至 6 张用户上传的 JPG、PNG 或 WebP 参考图。', '平面坐标按地台尺寸归一化为 0–1000。'],
     },
+    {
+      purpose: 'canvas_artwork' as const,
+      label: 'FS62 Studio · 画面背景生成',
+      defaultBody: '为展台{{directionLabel}}生成画面背景底图。\n{{prompt}}\n底图须干净、留白合理，风格统一，方便后续品牌文字叠加。',
+      defaultVersion: PROMPT_DEFAULT_VERSION,
+      fixedInstructions: '生成纯背景底图，不含品牌文字、logo 或商品图；品牌元素由后续步骤叠加。',
+      variables: [
+        {
+          name: 'prompt',
+          label: '用户描述',
+          source: '用户在工作台填写的画面生成提示词',
+          example: '医药展，蓝白配色，细胞显微纹理，干净且有留白',
+          fallback: '通用简洁背景',
+        },
+        {
+          name: 'directionLabel',
+          label: '目标方向',
+          source: '服务端分别展开为正面、背面、左侧、右侧',
+          example: '正面',
+          fallback: '系统必定注入',
+        },
+      ],
+      scope: '仅全局通用；不按行业或风格选择模板。',
+      inputs: ['用户的文字描述提示词。', '每个方向分别生成一张底图。'],
+    },
   ];
 }
 
@@ -180,6 +205,7 @@ function renderConceptPreview(body: string, values: Record<string, string>) {
 }
 
 export async function previewPrompt(pool: pg.Pool, input: PreviewInput) {
+  if (input.purpose === 'canvas_artwork') return previewCanvasArtworkPrompt(input.body);
   if (input.purpose === 'booth_concept') return previewBoothConceptPrompt(input.body);
   if (input.purpose === 'booth_plan') {
     const validation = inspectPrompt('booth_plan', input.body);
@@ -246,4 +272,25 @@ export async function previewPrompt(pool: pg.Pool, input: PreviewInput) {
     };
   const { directionPrompts } = buildArtworkPrompts(brief, industryLabel ?? '示例行业', styleLabel ?? '示例风格', input.body);
   return { ...validation, messages: [], directionPrompts, attachments: ['真实执行：用户选中的主题效果图资产版本，四个方向使用同一参考图'] };
+}
+
+function previewCanvasArtworkPrompt(body: string) {
+  const validation = inspectPrompt('canvas_artwork', body);
+  const DIRECTION_LABELS_CN: Record<string, string> = { front: '正面', back: '背面', left: '左侧', right: '右侧' };
+  return {
+    ...validation,
+    messages: [],
+    directionPrompts: validation.issues.length
+      ? null
+      : (Object.fromEntries(
+          ['front', 'back', 'left', 'right'].map(d => [
+            d,
+            renderPrompt('canvas_artwork', body, {
+              prompt: '示例提示词：蓝白配色，细胞显微纹理，干净留白',
+              directionLabel: DIRECTION_LABELS_CN[d]!,
+            }),
+          ]),
+        ) as Record<'front' | 'back' | 'left' | 'right', string>),
+    attachments: ['真实执行：用户在工作台填写的文字提示词'],
+  };
 }

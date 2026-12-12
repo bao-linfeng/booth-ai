@@ -1,13 +1,17 @@
 import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import { transaction } from '../infra/database.js';
-import { ARTWORK_TASK_NAME, THEME_TASK_NAME } from '../infra/queue.js';
+import { ARTWORK_TASK_NAME, CANVAS_ARTWORK_TASK_NAME, THEME_TASK_NAME } from '../infra/queue.js';
 import { publishGeneration } from '../modules/generation/execution.js';
 
-export type GenerationKind = 'theme' | 'artwork';
+export type GenerationKind = 'theme' | 'artwork' | 'canvas_artwork';
 export type PublishGenerationEvent = (jobId: string, event: unknown) => Promise<void>;
 
-const TASK_NAMES: Record<GenerationKind, string> = { theme: THEME_TASK_NAME, artwork: ARTWORK_TASK_NAME };
+const TASK_NAMES: Record<GenerationKind, string> = {
+  theme: THEME_TASK_NAME,
+  artwork: ARTWORK_TASK_NAME,
+  canvas_artwork: CANVAS_ARTWORK_TASK_NAME,
+};
 
 /** jobId 即任务 ID：已存在的队列记录会被 BullMQ 去重，重复调用是幂等的。 */
 export function enqueueGenerationJob(queue: Pick<Queue, 'add'>, kind: GenerationKind, jobId: string) {

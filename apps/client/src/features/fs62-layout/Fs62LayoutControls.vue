@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { ChevronDown, Plus, Trash2 } from 'lucide-vue-next'
-import type { LayoutEntity } from './types'
+import type { LayoutEntity, LayoutEntityKind } from './types'
 
 const props = defineProps<{
   width: number
@@ -14,6 +14,7 @@ const props = defineProps<{
   checks: string[]
   summary: string
   activeTab: 'layout' | 'art'
+  heightMm?: number
 }>()
 
 const emit = defineEmits<{
@@ -23,7 +24,7 @@ const emit = defineEmits<{
   'update:wings': [value: 'both' | 'left' | 'right' | 'none']
   'update:stations': [value: number]
   'update:activeTab': [value: 'layout' | 'art']
-  add: [kind: 'wall' | 'door' | 'fixture']
+  add: [kind: LayoutEntityKind, options: { name: string; depth?: number; height?: number; bare?: boolean; fixtureKind?: LayoutEntity['fixtureKind'] }]
   select: [id: string]
   updateSelected: [payload: Partial<LayoutEntity>]
   removeSelected: []
@@ -32,6 +33,28 @@ const emit = defineEmits<{
 const wallEntities = computed(() => props.entities.filter(entity => entity.kind === 'wall' || entity.kind === 'column'))
 const fixtureEntities = computed(() => props.entities.filter(entity => entity.kind === 'fixture' || entity.kind === 'door'))
 const selectedName = computed(() => props.selected?.name || '未选择模块')
+const doorHeight = ref(2480)
+const archSpan = ref(496)
+const archReach = ref(1984)
+const archOffset = ref(0)
+const wallModules = [
+  { name: '标准布画面墙', depth: 62 },
+  { name: '厚展示墙', depth: 434 },
+  { name: '裸框隔断', depth: 62, bare: true },
+]
+const fixtureModules = [
+  { name: '展柜', fixtureKind: 'display' }, { name: '接待台', fixtureKind: 'counter' },
+  { name: '洽谈桌椅', fixtureKind: 'meeting' }, { name: '通用家具', fixtureKind: 'other' },
+] as const
+const selectedAngle = computed(() => props.selected?.angle ?? (props.selected && props.selected.width < props.selected.depth ? 90 : 0))
+const wallLength = computed(() => selectedAngle.value === 90 ? props.selected?.depth ?? 0 : props.selected?.width ?? 0)
+const canAddArch = computed(() => Number.isInteger(archOffset.value) && archOffset.value >= 0 && archOffset.value + archSpan.value <= wallLength.value && (props.selected?.arches?.length ?? 0) < 12)
+
+function addArch() {
+  if (!canAddArch.value || props.selected?.kind !== 'wall') return
+  emit('updateSelected', { arches: [...(props.selected.arches ?? []), { span: archSpan.value, reach: archReach.value, offset: archOffset.value }] })
+  archOffset.value += archSpan.value
+}
 </script>
 
 <template>
@@ -67,7 +90,7 @@ const selectedName = computed(() => props.selected?.name || '未选择模块')
           <label>场馆限高
             <span class="fs62-input-unit"><input :value="Math.round(height * 1000)" type="number" min="2400" max="6000" step="50" @change="emit('update:height', Number(($event.target as HTMLInputElement).value) / 1000)" /><small>mm</small></span>
           </label>
-          <p class="fs62-control-hint">搭建合地面总高 2495 mm</p>
+          <p v-if="heightMm" class="fs62-control-hint">搭建含地面总高 {{ heightMm }} mm</p>
         </section>
 
         <section class="fs62-control-section">
@@ -85,39 +108,51 @@ const selectedName = computed(() => props.selected?.name || '未选择模块')
               <span><strong>{{ entity.name }}</strong><small>{{ entity.sku || 'FS62 模块' }}</small></span><b>＋</b>
             </button>
           </div>
-          <button type="button" class="fs62-outline-button" @click="emit('add', 'wall')"><Plus class="size-4" /> 添加墙体模块</button>
+          <div class="fs62-module-grid">
+            <button v-for="module in wallModules" :key="module.name" type="button" @click="emit('add', 'wall', module)">{{ module.name }} ＋</button>
+            <button type="button" @click="emit('add', 'column', { name: '62 立柱' })">62 立柱 ＋</button>
+          </div>
         </section>
 
         <section class="fs62-control-section">
           <h3>门模块</h3>
-          <label>成品门尺寸<select><option>992 × 2480 mm</option><option>992 × 2418 mm</option><option>992 × 1984 mm</option></select></label>
-          <button type="button" class="fs62-outline-button" @click="emit('add', 'door')">添加成品门 ＋</button>
+          <label>成品门尺寸<select v-model.number="doorHeight"><option v-for="size in [2480, 2418, 1984, 2976]" :key="size" :value="size">992 × {{ size }} mm</option></select></label>
+          <button type="button" class="fs62-outline-button" @click="emit('add', 'door', { name: '成品门', height: doorHeight })"><Plus class="size-4" /> 添加成品门</button>
         </section>
 
         <section class="fs62-control-section">
           <h3>功能模块 <span>{{ fixtureEntities.length }}</span></h3>
           <div class="fs62-module-grid">
-            <button type="button" @click="emit('add', 'fixture')">展柜 ＋</button>
-            <button type="button" @click="emit('add', 'fixture')">接待台 ＋</button>
-            <button type="button" @click="emit('add', 'fixture')">洽谈桌椅 ＋</button>
-            <button type="button" @click="emit('add', 'fixture')">通用家具 ＋</button>
+            <button v-for="module in fixtureModules" :key="module.name" type="button" @click="emit('add', 'fixture', module)">{{ module.name }} ＋</button>
           </div>
-        </section>
-
-        <section class="fs62-control-section">
-          <h3>顶部造型</h3>
-          <button type="button" class="fs62-arch-option" @click="emit('add', 'wall')"><span>⌒</span><strong>连续顶部门楣</strong><small>沿后墙添加顶部造型</small></button>
         </section>
 
         <section v-if="selected" class="fs62-control-section fs62-selected-section">
           <div class="fs62-selected-heading"><h3>已选模块</h3><button type="button" title="删除模块" @click="emit('removeSelected')"><Trash2 class="size-4" /></button></div>
           <strong>{{ selectedName }}</strong>
+          <button v-if="selected.unconfirmed && selected.kind === 'wall'" type="button" class="fs62-outline-button" @click="emit('updateSelected', { unconfirmed: false })">确认墙体尺寸并纳入清单</button>
           <div class="fs62-selected-grid">
             <label>X <input :value="Math.round(selected.x)" type="number" @change="emit('updateSelected', { x: Number(($event.target as HTMLInputElement).value) })" /></label>
             <label>Y <input :value="Math.round(selected.y)" type="number" @change="emit('updateSelected', { y: Number(($event.target as HTMLInputElement).value) })" /></label>
             <label>宽 <input :value="Math.round(selected.width)" type="number" @change="emit('updateSelected', { width: Number(($event.target as HTMLInputElement).value) })" /></label>
             <label>深 <input :value="Math.round(selected.depth)" type="number" @change="emit('updateSelected', { depth: Number(($event.target as HTMLInputElement).value) })" /></label>
           </div>
+          <button v-if="selected.kind === 'wall'" type="button" class="fs62-outline-button mt-2" @click="emit('updateSelected', { angle: selectedAngle === 90 ? 0 : 90, width: selected.depth, depth: selected.width })">旋转墙体 90°</button>
+          <details v-if="selected.kind === 'wall' && !selected.unconfirmed" class="mt-3">
+            <summary class="cursor-pointer text-sm font-medium">单端拱带（{{ selected.arches?.length ?? 0 }}）</summary>
+            <div class="mt-2 grid grid-cols-2 gap-2">
+              <label>带宽<select v-model.number="archSpan"><option :value="496">496 mm</option><option :value="992">992 mm</option></select></label>
+              <label>进深<select v-model.number="archReach"><option v-for="size in [992, 1488, 1984, 2480, 2976]" :key="size" :value="size">{{ size }} mm</option></select></label>
+              <label class="col-span-2">距墙起点（mm）<input v-model.number="archOffset" type="number" min="0" :max="Math.max(0, wallLength - archSpan)" step="62" /></label>
+            </div>
+            <button type="button" class="fs62-outline-button mt-2 disabled:opacity-50" :disabled="!canAddArch" @click="addArch"><Plus class="size-4" /> 添加单端拱带</button>
+            <ul v-if="selected.arches?.length" class="mt-2 space-y-1 text-xs text-muted-foreground">
+              <li v-for="(arch, index) in selected.arches" :key="index" class="flex items-center justify-between gap-2">
+                <span>{{ arch.span }} × {{ arch.reach }} mm · 偏移 {{ arch.offset }} mm</span>
+                <button type="button" class="p-1" :aria-label="`移除拱带 ${index + 1}`" @click="emit('updateSelected', { arches: selected.arches.filter((_, i) => i !== index) })"><Trash2 class="size-4" /></button>
+              </li>
+            </ul>
+          </details>
         </section>
       </template>
 
@@ -176,10 +211,6 @@ const selectedName = computed(() => props.selected?.name || '未选择模块')
 .fs62-module-grid button:nth-child(2) { background: hsl(30 60% 90%); }
 .fs62-module-grid button:nth-child(3) { background: hsl(145 28% 88%); }
 .fs62-module-grid button:nth-child(4) { background: hsl(190 15% 90%); }
-.fs62-arch-option { display: grid; grid-template-columns: 2rem 1fr; gap: .1rem .5rem; align-items: center; padding: .45rem; border: 1px solid hsl(var(--border)); border-radius: .4rem; text-align: left; }
-.fs62-arch-option span { grid-row: span 2; display: grid; place-items: center; height: 2rem; border: 1px dashed hsl(185 55% 65%); color: hsl(185 55% 45%); font-size: 1.5rem; }
-.fs62-arch-option strong { font-size: .75rem; }
-.fs62-arch-option small { color: hsl(var(--muted-foreground)); font-size: .65rem; }
 .fs62-selected-heading { display: flex; align-items: center; justify-content: space-between; }
 .fs62-selected-heading h3 { margin: 0; }
 .fs62-selected-heading button { color: hsl(var(--destructive)); }

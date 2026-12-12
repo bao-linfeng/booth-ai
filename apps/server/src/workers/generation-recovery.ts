@@ -2,6 +2,7 @@ import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import { errorCode } from '../infra/logger.js';
 import { settleArtworkJob } from '../modules/generation/artwork/execution.js';
+import { settleCanvasArtworkJob } from '../modules/generation/canvas-artwork/execution.js';
 import { settleThemeJob } from '../modules/generation/theme/execution.js';
 import { enqueueGenerationJob, type GenerationKind, type PublishGenerationEvent } from './generation-outbox.js';
 
@@ -51,7 +52,7 @@ export async function recoverGenerationJobs(
   publish: Partial<Record<GenerationKind, PublishGenerationEvent>> = {},
 ): Promise<RecoveryReport> {
   const report: RecoveryReport = { enqueued: 0, retried: 0, settled: 0, errors: [] };
-  for (const kind of ['theme', 'artwork'] as const) {
+  for (const kind of ['theme', 'artwork', 'canvas_artwork'] as const) {
     const candidates = await database.query<{ id: string } & RecoveryCandidate>(`SELECT id, status::text AS status,
       status IN ('running', 'settling') AND COALESCE(execution_deadline, updated_at + interval '30 minutes') <= now() AS expired
       FROM ${kind}_jobs
@@ -66,6 +67,7 @@ export async function recoverGenerationJobs(
         const action = decideRecovery(candidate, state);
         if (action === 'settle') {
           if (kind === 'theme') await settleThemeJob(database, candidate.id, undefined, publish.theme);
+          else if (kind === 'canvas_artwork') await settleCanvasArtworkJob(database, candidate.id, undefined, publish.canvas_artwork);
           else await settleArtworkJob(database, candidate.id, undefined, publish.artwork);
           report.settled++;
         } else if (action === 'retry') {

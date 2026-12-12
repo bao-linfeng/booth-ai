@@ -1,6 +1,6 @@
 import type pg from 'pg';
 
-export type CreditJob = { kind: 'theme' | 'artwork' | 'booth_concept'; id: string };
+export type CreditJob = { kind: 'theme' | 'artwork' | 'booth_concept' | 'canvas_artwork'; id: string };
 export type LockedCreditJob = {
   userId: string;
   status: string;
@@ -43,6 +43,17 @@ export class CreditInvariantError extends Error {
 
 const validCreditAmount = (amount: number) => Number.isSafeInteger(amount) && amount > 0 && amount <= 2147483647;
 
+function jobColumn(job: CreditJob): string {
+  if (job.kind === 'theme') return 'theme_job_id';
+  if (job.kind === 'artwork') return 'artwork_job_id';
+  if (job.kind === 'canvas_artwork') return 'canvas_artwork_job_id';
+  return 'booth_concept_job_id';
+}
+
+function jobChargeKind(job: CreditJob): string {
+  return `${job.kind}_consume`;
+}
+
 export async function lockCreditUser(client: pg.PoolClient, userId: string): Promise<void> {
   const user = await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
   if (!user.rows[0]) throw Object.assign(new Error('User not found'), { statusCode: 404, reason: 'USER_NOT_FOUND' });
@@ -56,7 +67,7 @@ export async function lockCreditUser(client: pg.PoolClient, userId: string): Pro
 export type CreditJobLocker = (client: pg.PoolClient, job: CreditJob) => Promise<LockedCreditJob | undefined>;
 
 export async function lockJobReservation(client: pg.PoolClient, job: CreditJob): Promise<JobReservation | undefined> {
-  const column = job.kind === 'theme' ? 'theme_job_id' : job.kind === 'artwork' ? 'artwork_job_id' : 'booth_concept_job_id';
+  const column = jobColumn(job);
   return (
     await client.query<JobReservation>(
       `SELECT user_id AS "userId", reserved_amount AS amount, status FROM credit_reservations WHERE ${column} = $1 FOR UPDATE`,
@@ -67,7 +78,7 @@ export async function lockJobReservation(client: pg.PoolClient, job: CreditJob):
 
 /** A job has at most one consume transaction (unique index per job column). */
 export async function findJobCharge(client: pg.PoolClient, job: CreditJob): Promise<JobCharge | undefined> {
-  const column = job.kind === 'theme' ? 'theme_job_id' : job.kind === 'artwork' ? 'artwork_job_id' : 'booth_concept_job_id';
+  const column = jobColumn(job);
   return (await client.query<JobCharge>(`SELECT user_id AS "userId", amount, kind FROM credit_transactions WHERE ${column} = $1`, [job.id]))
     .rows[0];
 }
@@ -91,7 +102,7 @@ export async function setJobReservation(
   status: JobReservation['status'],
   amount?: number,
 ): Promise<void> {
-  const column = job.kind === 'theme' ? 'theme_job_id' : job.kind === 'artwork' ? 'artwork_job_id' : 'booth_concept_job_id';
+  const column = jobColumn(job);
   await client.query(
     `UPDATE credit_reservations SET status = $2, reserved_amount = COALESCE($3, reserved_amount), updated_at = now()
     WHERE ${column} = $1`,
@@ -140,7 +151,7 @@ async function reserveJobCredits(
   if ((await availableCredits(client, userId)) < amount) {
     throw Object.assign(new Error('Insufficient credits for this request'), { statusCode: 402, reason: 'INSUFFICIENT_CREDITS' });
   }
-  const column = job.kind === 'theme' ? 'theme_job_id' : job.kind === 'artwork' ? 'artwork_job_id' : 'booth_concept_job_id';
+  const column = jobColumn(job);
   await client.query(`INSERT INTO credit_reservations (user_id, ${column}, reserved_amount) VALUES ($1, $2, $3)`, [userId, job.id, amount]);
 }
 
@@ -166,7 +177,7 @@ async function settleJobCredits(lockJob: CreditJobLocker, client: pg.PoolClient,
     throw new CreditInvariantError('CREDIT_RESERVATION_INACTIVE', 'Active credit reservation required', job);
   }
   const charge = await findJobCharge(client, job);
-  const chargeKind = job.kind === 'booth_concept' ? 'booth_concept_consume' : `${job.kind}_consume`;
+  const chargeKind = jobChargeKind(job);
   if (amount === 0) {
     if (charge) throw new CreditInvariantError('CREDIT_CHARGE_CONFLICT', 'Zero-usable job cannot have a credit charge', job);
     await setJobReservation(client, job, 'released');
@@ -177,7 +188,7 @@ async function settleJobCredits(lockJob: CreditJobLocker, client: pg.PoolClient,
       throw new CreditInvariantError('CREDIT_CHARGE_CONFLICT', 'Credit charge conflict', job);
     }
   } else {
-    const column = job.kind === 'theme' ? 'theme_job_id' : job.kind === 'artwork' ? 'artwork_job_id' : 'booth_concept_job_id';
+    const column = jobColumn(job);
     await client.query(`INSERT INTO credit_transactions (user_id, kind, amount, note, ${column}) VALUES ($1, $2, $3, $4, $5)`, [
       current.userId,
       chargeKind,
@@ -197,7 +208,7 @@ async function releaseJobCredits(lockJob: CreditJobLocker, client: pg.PoolClient
   if (await findJobCharge(client, job)) throw new CreditInvariantError('CREDIT_RELEASE_CHARGED', 'Charged job cannot release credits', job);
   await client.query(
     `UPDATE credit_reservations SET status = 'released', updated_at = now()
-    WHERE ${job.kind === 'theme' ? 'theme_job_id' : job.kind === 'artwork' ? 'artwork_job_id' : 'booth_concept_job_id'} = $1 AND status <> 'released'`,
+    WHERE ${jobColumn(job)} = $1 AND status <> 'released'`,
     [job.id],
   );
 }

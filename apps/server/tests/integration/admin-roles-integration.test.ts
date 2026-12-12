@@ -24,7 +24,13 @@ import { projectTestPool } from '../helpers/project-fixtures.js';
 const introducedBy075 = ['customer-service.read', 'customer-service.reply', 'customer-service.supervise', 'customer-service.settings'];
 const introducedBy082 = ['assets-artworks.update'];
 const introducedBy084 = ['assets-drawings.update'];
-const introducedAfter072 = [...introducedBy075, ...introducedBy082, ...introducedBy084];
+const introducedAfter072 = [
+  ...introducedBy075,
+  ...introducedBy082,
+  ...introducedBy084,
+  ...allPermissionCodes.filter(code => code.startsWith('canvas-templates.')),
+  'fs62-bom.read',
+];
 const introducedAfter061 = ['credits.sign_in_config', ...introducedAfter072];
 const grantedBy061 = allPermissionCodes.filter(code => !introducedAfter061.includes(code));
 const grantedBy072 = allPermissionCodes.filter(code => !introducedAfter072.includes(code));
