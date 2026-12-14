@@ -41,7 +41,7 @@ export function templateEntities(config: TemplateLayout): LayoutEntity[] {
     const deskX = deskCount === 1 ? width / 2 : width * (0.175 + index * 0.65 / (deskCount - 1))
     result.push({ id: `display-${index + 1}`, name: deskCount === 1 ? '试听展示台' : index ? '右侧试听展示台' : '左侧试听展示台', kind: 'fixture', x: Math.max(0, Math.min(width - 1556, deskX - 778)), y: depth * .48, width: 1556, depth: 560, height: 938, fixtureKind: 'display', movable: true })
   }
-  result.push({ id: 'hero-table', name: '主推样品台', kind: 'fixture', x: width / 2 - 600, y: depth - 650, width: 1200, depth: 480, height: 960, movable: true })
+  result.push({ id: 'hero-table', name: '主推样品台', kind: 'fixture', x: width / 2 - 600, y: depth - 650, width: 1200, depth: 480, height: 960, fixtureKind: 'display', movable: true })
   return result
 }
 

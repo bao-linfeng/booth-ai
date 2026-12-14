@@ -344,10 +344,10 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
                 <SelectContent>
                   <SelectItem value="">默认示意方块</SelectItem>
                   <template v-for="group in ['公司展具', '通用展具']" :key="group">
-                    <template v-if="fixtureModels?.filter(m => m.group === group && m.kind === (selected as LayoutEntity).fixtureKind).length">
+                    <template v-if="fixtureModels?.filter(m => m.group === group && (!(selected as LayoutEntity).fixtureKind || m.kind === (selected as LayoutEntity).fixtureKind)).length">
                       <div class="fs62-fixture-group-label">{{ group }}</div>
                       <SelectItem
-                        v-for="m in fixtureModels?.filter(x => x.group === group && x.kind === (selected as LayoutEntity).fixtureKind)"
+                        v-for="m in fixtureModels?.filter(x => x.group === group && (!(selected as LayoutEntity).fixtureKind || x.kind === (selected as LayoutEntity).fixtureKind))"
                         :key="m.id"
                         :value="m.id"
                       >
