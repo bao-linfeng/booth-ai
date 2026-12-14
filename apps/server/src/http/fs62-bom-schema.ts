@@ -108,6 +108,9 @@ export const fs62BomSchema = object(
 const fields = { id: uuid, designId: uuid, revision: int, name: text, createdAt: { type: 'string', format: 'date-time' } } as const;
 const versionKeys = ['id', 'designId', 'revision', 'name', 'createdAt'] as const;
 export const fs62VersionParams = object({ id: uuid }, ['id']);
+export const fs62FixtureModelParams = object({ id: { type: 'string', minLength: 1, maxLength: 64, pattern: '^[a-z][a-z0-9-]{0,63}$' } }, [
+  'id',
+]);
 export const fs62BomPreviewBody = object({ layout }, ['layout']);
 export const fs62BomDraftExportBody = object({ name: title, layout }, ['name', 'layout']);
 export const fs62BomSaveBody = object({ designId: uuid, name: title, layout }, ['designId', 'name', 'layout']);

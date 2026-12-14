@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
@@ -26,12 +27,77 @@ import {
   fs62ModelJobLatestQuery,
   fs62ModelJobLatestSchema,
   fs62FixtureModelsSchema,
+  fs62FixtureModelParams,
 } from '../../fs62-bom-schema.js';
 import { rateLimit } from '../../rate-limits.js';
 import { fileResponse, successResponse } from '../../schemas.js';
 import type { TypeProvider } from '../../type-provider.js';
 import type { Config } from '../../../config.js';
 import { createFs62ModelJob, getFs62ModelJob, getLatestFs62ModelJob } from '../../../modules/booth-design/model-jobs.js';
+
+type FixtureModel = {
+  id: string;
+  kind: 'counter' | 'display' | 'meeting' | 'other';
+  name: string;
+  width: number;
+  depth: number;
+  height: number;
+  group?: string;
+  publisher?: string;
+  license?: string;
+  sku?: string;
+  thumbnail?: string;
+};
+
+const FIXTURE_KINDS: readonly string[] = ['counter', 'display', 'meeting', 'other'];
+const CATALOG_GROUPS = ['通用展具', '公司展具'] as const;
+
+async function readLocalFixtureModels(assetsDirectory: string): Promise<FixtureModel[]> {
+  const catalogRoot = join(assetsDirectory, '03_Blender产品库');
+  const result: FixtureModel[] = [];
+  const seen = new Set<string>();
+  for (const group of CATALOG_GROUPS) {
+    let entries: unknown;
+    try {
+      const text = await readFile(join(catalogRoot, group, '展具目录.json'), 'utf8');
+      entries = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(entries)) continue;
+    for (const item of entries) {
+      if (!item || typeof item !== 'object') continue;
+      const raw = item as Record<string, unknown>;
+      const { id, kind, name, width, depth, height, publisher, license, sku } = raw;
+      if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(id) || seen.has(id)) continue;
+      if (!FIXTURE_KINDS.includes(kind as string)) continue;
+      if (typeof name !== 'string') continue;
+      if (!Number.isInteger(width) || !Number.isInteger(depth) || !Number.isInteger(height)) continue;
+      if ((width as number) <= 0 || (depth as number) <= 0 || (height as number) <= 0) continue;
+      seen.add(id);
+      const entry: FixtureModel = {
+        id,
+        kind: kind as FixtureModel['kind'],
+        name,
+        width: width as number,
+        depth: depth as number,
+        height: height as number,
+        group,
+        ...(typeof publisher === 'string' ? { publisher } : {}),
+        ...(typeof license === 'string' ? { license } : {}),
+        ...(typeof sku === 'string' ? { sku } : {}),
+      };
+      try {
+        await access(join(catalogRoot, group, '缩略图', `${id}.webp`));
+        entry.thumbnail = `/api/v1/client/booth-designs/bom/fixture-models/${id}/thumbnail`;
+      } catch {
+        /* 缩略图不存在，跳过 */
+      }
+      result.push(entry);
+    }
+  }
+  return result;
+}
 
 export async function registerClientFs62BomRoutes(
   app: FastifyInstance,
@@ -43,36 +109,51 @@ export async function registerClientFs62BomRoutes(
   const routes = app.withTypeProvider<TypeProvider>();
   const prefix = '/booth-designs/bom';
   routes.get(`${prefix}/fixture-models`, { schema: { response: { 200: successResponse(fs62FixtureModelsSchema) } } }, async () => {
-    type FixtureModel = {
-      id: string;
-      kind: 'counter' | 'display' | 'meeting' | 'other';
-      name: string;
-      width: number;
-      depth: number;
-      height: number;
-      group?: string;
-      publisher?: string;
-      license?: string;
-      sku?: string;
-      thumbnail?: string;
-    };
     const empty = { code: 0 as const, data: { models: [] as FixtureModel[] } };
-    if (!config.fs62.bridgeUrl) return empty;
-    try {
-      const token = (await readFile(config.fs62.bridgeTokenFile, 'utf8')).trim();
-      const headers = { Authorization: `Bearer ${token}` };
-      const res = await fetch(`${config.fs62.bridgeUrl.replace(/\/$/, '')}/fixture-models`, {
-        headers,
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!res.ok) return empty;
-      const body = (await res.json()) as { models?: unknown };
-      const models = (Array.isArray(body?.models) ? body.models : []) as FixtureModel[];
-      return { code: 0 as const, data: { models } };
-    } catch {
-      return empty;
+    // 优先从 bridge 获取（bridge 运行时返回更完整的缩略图 URL）
+    if (config.fs62.bridgeUrl) {
+      try {
+        const token = (await readFile(config.fs62.bridgeTokenFile, 'utf8')).trim();
+        const res = await fetch(`${config.fs62.bridgeUrl.replace(/\/$/, '')}/fixture-models`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          const body = (await res.json()) as { models?: unknown };
+          const models = (Array.isArray(body?.models) ? body.models : []) as FixtureModel[];
+          if (models.length > 0) return { code: 0 as const, data: { models } };
+        }
+      } catch {
+        /* bridge 不可用，降级到本地目录 */
+      }
     }
+    // 降级：直接读取 assetsDirectory/03_Blender产品库/ 下的展具目录 JSON
+    try {
+      const models = await readLocalFixtureModels(config.fs62.assetsDirectory);
+      if (models.length > 0) return { code: 0 as const, data: { models } };
+    } catch {
+      /* 目录不可读，返回空 */
+    }
+    return empty;
   });
+  app.get<{ Params: { id: string } }>(
+    `${prefix}/fixture-models/:id/thumbnail`,
+    { schema: { params: fs62FixtureModelParams, response: fileResponse('image/webp') } },
+    async (request, reply) => {
+      const { id } = request.params;
+      const catalogRoot = join(config.fs62.assetsDirectory, '03_Blender产品库');
+      for (const group of CATALOG_GROUPS) {
+        const thumbPath = join(catalogRoot, group, '缩略图', `${id}.webp`);
+        try {
+          const data = await readFile(thumbPath);
+          return reply.type('image/webp').header('Cache-Control', 'public, max-age=86400').send(data);
+        } catch {
+          continue;
+        }
+      }
+      throw Object.assign(new Error('未找到缩略图'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
+    },
+  );
   routes.get(
     `${prefix}/model-jobs/latest`,
     { schema: { querystring: fs62ModelJobLatestQuery, response: { 200: successResponse(fs62ModelJobLatestSchema) } } },
