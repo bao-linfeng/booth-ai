@@ -12,6 +12,7 @@ import { FS62_LAYOUT_DRAFT, FS62_LAYOUT_HANDOFF, templateEntities, toBomLayout, 
 import { inwardArchSide } from '@/features/fs62-layout/arch-geometry'
 import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
 import type { GeneratedLayoutDraft, LayoutArch, LayoutBrief, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
+import { listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,6 +28,9 @@ const summary = ref('')
 const checks = ref<string[]>([])
 const brief = ref<LayoutBrief>({ theme: '', decor: '' })
 const activeTab = ref<'layout' | 'art'>('layout')
+
+const fixtureModels = ref<Fs62FixtureModel[]>([])
+const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 const zoom = ref(1)
 const view = computed(() => route.query.view === 'bom' ? 'bom' : 'plan')
 const activeModule = computed(() => {
@@ -259,6 +263,12 @@ watch(() => config.wings, () => {
 })
 onMounted(async () => {
   window.addEventListener('keydown', deleteSelectedByKeyboard)
+  listFs62FixtureModels().then(models => {
+    fixtureModels.value = models
+    fixtureModelsState.value = 'ready'
+  }).catch(() => {
+    fixtureModelsState.value = 'unavailable'
+  })
   restoreDraft()
   try { sessionStorage.removeItem(FS62_LAYOUT_HANDOFF) } catch { /* browser storage unavailable */ }
   await nextTick()
@@ -306,6 +316,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
         <Fs62LayoutControls
           :width="config.width" :depth="config.depth" :height="config.height" :wings="config.wings" :stations="config.stations"
            :entities="entities" :selected="selected" :selected-arch-index="selectedArch?.index" :checks="checks" :summary="summary" :active-tab="activeTab" :height-mm="result?.heightMm" v-model:brief="brief"
+          :fixture-models="fixtureModels" :fixture-models-state="fixtureModelsState"
           @update:width="receiveConfig('width', $event)" @update:depth="receiveConfig('depth', $event)" @update:height="config.height = $event"
           @update:wings="config.wings = $event" @update:stations="receiveStations($event)" @update:active-tab="setActiveTab($event)"
           @add="addEntity" @add-top-arch="addTopArch" @select="selectEntity" @update-selected="updateSelected" @remove-selected="removeSelected" @generate-render="generateRender"
