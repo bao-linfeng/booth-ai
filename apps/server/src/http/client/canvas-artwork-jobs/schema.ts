@@ -120,6 +120,7 @@ export const canvasArtworkListSchema = {
               status: { type: 'string' },
               deliveryStatus: { type: 'string' },
               createdAt: { type: 'string', format: 'date-time' },
+              prompt: { type: 'string' },
             },
           },
         },

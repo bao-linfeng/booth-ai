@@ -1,4 +1,6 @@
-import { apiFetch } from '@/lib/api-client'
+import { API_BASE_URL, apiFetch, getVisitorId, handleUnauthorized } from '@/lib/api-client'
+import { appLocale } from '@/plugins/i18n'
+import { useAuthStore } from '@/stores/auth'
 
 async function unwrap<T>(request: Promise<{ code: number; data: T }>): Promise<T> {
   const response = await request
@@ -22,11 +24,22 @@ export interface ConceptResult {
   theme: string
 }
 
+export type ConceptDirectionStatus = 'pending' | 'submitting' | 'generated' | 'succeeded' | 'failed'
+
+export interface ConceptDirection {
+  index: number
+  status: ConceptDirectionStatus
+  reason: string | null
+  imageUrl: string | null
+  theme: string | null
+}
+
 export interface ConceptJob {
   jobId: string
   status: 'pending' | 'queued' | 'running' | 'settling' | 'succeeded' | 'partially_succeeded' | 'failed'
   mode: 'generated'
   input: ConceptInput
+  directions: ConceptDirection[]
   results: ConceptResult[]
   selected: null | { round: number; index: number }
   selectedAssetId: string | null
@@ -40,6 +53,7 @@ export interface BoothPlanPart {
   y: number
   width: number
   depth: number
+  lengthMm?: number | null
 }
 
 export interface BoothPlan {
@@ -49,6 +63,15 @@ export interface BoothPlan {
   walls: BoothPlanPart[]
   fixtures: BoothPlanPart[]
   storageRooms: BoothPlanPart[]
+  topStructures: {
+    name: string
+    kind: 'wall_arch'
+    hostWall: number
+    spanMm: 496 | 992
+    reachMm: number
+    offsetMm: number
+    direction: 'front' | 'back' | 'left' | 'right' | 'unknown'
+  }[]
 }
 
 export function getBoothDesignCapabilities() {
@@ -95,18 +118,65 @@ export function createConceptHandoff(jobId: string, index: number) {
   ))
 }
 
-export function inferBoothPlan(input: {
+export type BoothPlanInferenceStage = 'loading_images' | 'preparing_model' | 'generating' | 'validating'
+
+export async function inferBoothPlan(
+  input: {
   assetIds: string[]
   width: number
   depth: number
   height: number
   storageCorner: string
-}) {
-  return unwrap(apiFetch<{ code: number; data: BoothPlan }>('/api/v1/client/booth-designs/infer-plan', {
+  },
+  options: { signal?: AbortSignal; onProgress?: (stage: BoothPlanInferenceStage) => void } = {},
+): Promise<BoothPlan> {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    'X-CS-Visitor': '1',
+    'x-visitor-id': getVisitorId(),
+    'Accept-Language': appLocale.value === 'zh' ? 'zh-CN' : appLocale.value,
+  })
+  const token = useAuthStore().token
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+
+  const response = await fetch(`${API_BASE_URL.replace(/\/+$/, '')}/api/v1/client/booth-designs/infer-plan`, {
     method: 'POST',
-    body: input,
-    timeout: 180_000,
-  }))
+    headers,
+    credentials: 'include',
+    body: JSON.stringify(input),
+    signal: options.signal,
+  })
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null) as { error?: { reason?: string } } | null
+    if (response.status === 401) await handleUnauthorized()
+    throw Object.assign(new Error('FS62 plan inference failed'), { reason: failure?.error?.reason })
+  }
+  if (!response.body) throw new Error('FS62 plan inference stream unavailable')
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let plan: BoothPlan | undefined
+  while (true) {
+    const { done, value } = await reader.read()
+    buffer += decoder.decode(value, { stream: !done })
+    let boundary: number
+    while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+      const message = buffer.slice(0, boundary)
+      buffer = buffer.slice(boundary + 2)
+      const event = message.match(/^event: ([^\n]+)/m)?.[1]
+      const data = message.match(/^data: (.+)$/m)?.[1]
+      if (!event || !data) continue
+      const payload = JSON.parse(data) as { stage?: BoothPlanInferenceStage; reason?: string } | BoothPlan
+      if (event === 'progress' && 'stage' in payload && payload.stage) options.onProgress?.(payload.stage)
+      if (event === 'result') plan = payload as BoothPlan
+      if (event === 'error') throw Object.assign(new Error('FS62 plan inference failed'), { reason: (payload as { reason?: string }).reason })
+    }
+    if (done) break
+  }
+  if (!plan) throw new Error('FS62 plan inference stream ended without a result')
+  return plan
 }
 
 // --- Canvas Artwork ---
@@ -164,7 +234,7 @@ export function getCanvasArtworkJob(jobId: string) {
 }
 
 export function listCanvasArtworkJobs() {
-  return unwrap(apiFetch<{ code: number; data: { items: { jobId: string; status: string; deliveryStatus: string; createdAt: string }[] } }>(
+  return unwrap(apiFetch<{ code: number; data: { items: { jobId: string; status: string; deliveryStatus: string; createdAt: string; prompt?: string }[] } }>(
     '/api/v1/client/canvas-artwork-jobs',
   ))
 }

@@ -20,6 +20,9 @@ export const REASON_MESSAGES: Record<string, string> = {
   PROVIDER_IN_USE: '供应商下仍有模型，请先删除模型',
   PURPOSE_UNSUPPORTED: '所选模型不能用于该用途',
   REVISION_CONFLICT: '配置已被他人修改，请刷新后重试',
+  FS62_BOM_RULES_INVALID: '弧形框外侧画面展开长不得小于内侧',
+  FS62_RENDERER_UNAVAILABLE: '三维模型生成服务暂不可用，请稍后重试',
+  FS62_RENDER_INTERRUPTED: '三维模型生成中断，请重新提交任务',
   IDEMPOTENCY_CONFLICT:
     '重复提交且内容与上次不一致：上次提交可能已生效，请刷新后确认',
   // 项目跟进与报价

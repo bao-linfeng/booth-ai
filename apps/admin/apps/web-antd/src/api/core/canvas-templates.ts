@@ -1,5 +1,7 @@
 import { requestClient } from '#/api/request';
 
+const canvasTemplatesPath = '/v1/admin/canvas-artwork-templates';
+
 export interface CanvasTemplate {
   id: string;
   key: string;
@@ -51,23 +53,19 @@ export interface PageResult<T> {
 }
 
 export function listCanvasTemplatesApi(query: ListTemplatesQuery = {}) {
-  return requestClient.get<PageResult<CanvasTemplate>>(
-    '/v1/admin/canvas-templates',
-    { params: query },
-  );
+  return requestClient.get<PageResult<CanvasTemplate>>(canvasTemplatesPath, {
+    params: query,
+  });
 }
 
 export function getCanvasTemplateApi(id: string) {
   return requestClient.get<CanvasTemplate>(
-    `/v1/admin/canvas-templates/${encodeURIComponent(id)}`,
+    `${canvasTemplatesPath}/${encodeURIComponent(id)}`,
   );
 }
 
 export function createCanvasTemplateApi(input: CreateTemplateInput) {
-  return requestClient.post<CanvasTemplate>(
-    '/v1/admin/canvas-templates',
-    input,
-  );
+  return requestClient.post<CanvasTemplate>(canvasTemplatesPath, input);
 }
 
 export function updateCanvasTemplateApi(
@@ -75,7 +73,7 @@ export function updateCanvasTemplateApi(
   input: UpdateTemplateInput,
 ) {
   return requestClient.request<CanvasTemplate>(
-    `/v1/admin/canvas-templates/${encodeURIComponent(id)}`,
+    `${canvasTemplatesPath}/${encodeURIComponent(id)}`,
     {
       method: 'PATCH',
       data: input,

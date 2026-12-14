@@ -8,10 +8,11 @@ export interface Fs62BomLayout {
   height: number
   carpet?: 'gray' | 'charcoal' | 'sand'
   outer?: boolean
+  brief?: { theme: string; decor: string }
   walls: (Located & { id: string; length: number; thickness: number; angle: number; height?: number; bare?: boolean; arches?: { span: number; reach: number; offset: number }[] })[]
   columns: (Located & { height?: number; angle?: number })[]
-  doors: (Located & { height: number })[]
-  fixtures: (Located & { width: number; depth: number; height?: number; sku?: string; kind?: 'counter' | 'display' | 'meeting' | 'other' })[]
+  doors: (Located & { height: number; angle?: number })[]
+  fixtures: (Located & { width: number; depth: number; height?: number; sku?: string; modelId?: string; kind?: 'counter' | 'display' | 'meeting' | 'other' })[]
   checks?: string[]
 }
 
@@ -53,6 +54,32 @@ export async function saveFs62BomVersion(designId: string, name: string, layout:
   return response.data
 }
 
+export function fs62BomDesignId(draftKey: string, owner: string) {
+  const key = `${draftKey}.bom-id.${owner}`
+  const existing = localStorage.getItem(key)
+  if (existing) return existing
+  const designId = crypto.randomUUID()
+  localStorage.setItem(key, designId)
+  return designId
+}
+
+export async function saveFs62Rendering(designId: string, images: Record<'front' | 'left' | 'right', Blob>) {
+  const form = new FormData()
+  form.set('designId', designId)
+  for (const [view, image] of Object.entries(images)) form.set(view, image, `${view}.png`)
+  const response = await apiFetch<{ code: 0; data: { images: Record<'front' | 'left' | 'right', string> } }>(
+    `${base}/renderings`, { method: 'POST', body: form },
+  )
+  return response.data
+}
+
+export async function getLatestFs62Rendering(designId: string) {
+  const response = await apiFetch<{ code: 0; data: { images: Record<'front' | 'left' | 'right', string> } | null }>(
+    `${base}/renderings/latest?designId=${encodeURIComponent(designId)}`,
+  )
+  return response.data
+}
+
 export async function downloadFs62Bom(name: string, layout: Fs62BomLayout, saved?: Pick<SavedBom, 'id' | 'revision'>) {
   const response = await apiFetch.raw<Blob, 'blob'>(saved ? `${base}/versions/${encodeURIComponent(saved.id)}/xlsx` : `${base}/xlsx`, {
     ...(saved ? {} : { method: 'POST', body: { name, layout } }), responseType: 'blob', retry: 0, timeout: 120000,
@@ -66,4 +93,29 @@ export async function downloadFs62Bom(name: string, layout: Fs62BomLayout, saved
   link.click()
   link.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+}
+
+export interface Fs62FixtureModel {
+  id: string
+  kind: 'counter' | 'display' | 'meeting' | 'other'
+  name: string
+  width: number
+  depth: number
+  height: number
+  group?: string
+  publisher?: string
+  license?: string
+  sku?: string
+  thumbnail?: string
+}
+
+export async function listFs62FixtureModels(): Promise<Fs62FixtureModel[]> {
+  try {
+    const response = await apiFetch<{ code: 0; data: { models: Fs62FixtureModel[] } }>(
+      `${base}/fixture-models`,
+    )
+    return response.data.models
+  } catch {
+    return []
+  }
 }

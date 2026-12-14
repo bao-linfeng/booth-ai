@@ -8,6 +8,7 @@ const OFFICIAL_HOSTS = new Set([
   'dashscope.aliyuncs.com',
   'api.deepseek.com',
   'ark.cn-beijing.volces.com',
+  'cliapi.ai',
 ]);
 
 const blocked = new BlockList();

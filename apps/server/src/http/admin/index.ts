@@ -61,7 +61,7 @@ export async function registerAdminModule(
       await registerAdminPromptTemplateRoutes(admin, pool);
       await registerAdminGenerationJobRoutes(admin, pool, storage, redis);
       await registerAdminBoothDesignRoutes(admin, pool, storage);
-      await registerAdminFs62BomRoutes(admin, pool);
+      await registerAdminFs62BomRoutes(admin, pool, storage);
       await registerAdminCustomerServiceRoutes(admin, pool, redis);
       await registerAdminCanvasTemplateRoutes(admin, pool);
       await registerAdminArtworkJobRoutes(admin, pool, storage);

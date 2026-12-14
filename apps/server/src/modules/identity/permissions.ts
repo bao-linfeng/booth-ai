@@ -172,7 +172,7 @@ export const permissionGroups = [
   {
     key: 'generation',
     label: '生成任务',
-    routes: ['GenerationJobs', 'BoothConceptJobs', 'ArtworkJobs'],
+    routes: ['GenerationJobs', 'BoothConceptJobs', 'ArtworkJobs', 'Fs62ModelJobs'],
     actions: [
       ['read', '查看生成任务'],
       ['detail', '查看任务详情'],
@@ -255,6 +255,15 @@ export const permissionGroups = [
     ],
   },
   { key: 'fs62-bom', label: 'FS62 方案清单', routes: ['Fs62BomVersions'], actions: [['read', '查看与下载方案清单']] },
+  {
+    key: 'fs62-bom-rules',
+    label: 'FS62 算量规则',
+    routes: ['Fs62BomRules'],
+    actions: [
+      ['read', '查看算量规则'],
+      ['write', '新增、编辑和删除规则'],
+    ],
+  },
   { key: 'audit', label: '审计日志', routes: [], actions: [['read', '查看审计日志']] },
 ] as const;
 

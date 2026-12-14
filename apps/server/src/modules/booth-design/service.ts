@@ -40,6 +40,8 @@ export async function inferBoothPlan(
   userId: string,
   assetIds: string[],
   dimensions: { width: number; depth: number; height: number; storageCorner: string },
+  onProgress: (stage: 'loading_images' | 'preparing_model' | 'generating' | 'validating') => void = () => {},
+  signal?: AbortSignal,
 ): Promise<BoothPlanResult> {
   if (assetIds.length < 1 || assetIds.length > 6 || new Set(assetIds).size !== assetIds.length)
     throw Object.assign(new Error('请上传 1 至 6 张参考图'), { statusCode: 400, reason: 'IMAGE_INVALID' });
@@ -49,6 +51,7 @@ export async function inferBoothPlan(
   );
   if (assets.rows.length !== assetIds.length)
     throw Object.assign(new Error('参考图不存在或无权访问'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
+  onProgress('loading_images');
   const imageParts = await Promise.all(
     assets.rows.map(async asset => {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) || asset.byteSize > 30 * 1024 * 1024)
@@ -73,8 +76,10 @@ export async function inferBoothPlan(
   const models = await activeAiModels(pool, 'booth_plan', config.aiModelEncryptionKey);
   const model = models[0];
   if (!model) throw Object.assign(new Error('平面识图模型尚未配置'), { statusCode: 503, reason: 'BOOTH_PLAN_MODEL_UNAVAILABLE' });
+  onProgress('preparing_model');
   const template = await getActivePromptTemplate(pool, 'booth_plan');
   const prompt = buildBoothPlanPrompt(dimensions, template?.body ?? DEFAULT_BOOTH_PLAN_BODY);
+  onProgress('generating');
   const response = await textAdapter(model).complete(model, {
     messages: [
       { role: 'system', content: `${prompt}\n严格按此 JSON schema 返回：${JSON.stringify(BOOTH_PLAN_SCHEMA)}` },
@@ -82,8 +87,9 @@ export async function inferBoothPlan(
     ],
     maxTokens: 5000,
     json: true,
-    signal: AbortSignal.timeout(25_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(180_000)]) : AbortSignal.timeout(180_000),
   });
+  onProgress('validating');
   if (response.length > 100_000)
     throw Object.assign(new Error('平面识图结果过长'), { statusCode: 502, reason: 'BOOTH_PLAN_RESULT_INVALID' });
   let result: unknown;
@@ -109,6 +115,9 @@ function validateBoothPlanResult(value: unknown): BoothPlanResult {
       const part = item as Record<string, unknown>;
       if (
         typeof part.name !== 'string' ||
+        (key === 'walls' &&
+          part.lengthMm !== null &&
+          (!Number.isInteger(part.lengthMm) || Number(part.lengthMm) < 1 || Number(part.lengthMm) > 24000)) ||
         ['x', 'y', 'width', 'depth'].some(
           field =>
             !Number.isInteger(part[field]) ||
@@ -125,11 +134,37 @@ function validateBoothPlanResult(value: unknown): BoothPlanResult {
     typeof plan.summary !== 'string' ||
     plan.summary.length > 500 ||
     !Array.isArray(plan.checks) ||
-    plan.checks.length > 30 ||
+    plan.checks.length > 60 ||
     plan.checks.some(item => typeof item !== 'string' || item.length > 300) ||
     !['bottom', 'top', 'left', 'right', 'unknown'].includes(String(plan.entrance))
   )
     throw Object.assign(new Error('模型返回的平面摘要无效'), { statusCode: 502, reason: 'BOOTH_PLAN_RESULT_INVALID' });
+  if (
+    !Array.isArray(plan.topStructures) ||
+    plan.topStructures.length > 20 ||
+    plan.topStructures.some(item => {
+      if (!item || typeof item !== 'object') return true;
+      const structure = item as Record<string, unknown>;
+      return (
+        typeof structure.name !== 'string' ||
+        structure.kind !== 'wall_arch' ||
+        !Number.isInteger(structure.hostWall) ||
+        Number(structure.hostWall) < 0 ||
+        Number(structure.hostWall) >= (plan.walls as unknown[]).length ||
+        ![496, 992].includes(Number(structure.spanMm)) ||
+        !Number.isInteger(structure.reachMm) ||
+        Number(structure.reachMm) < 992 ||
+        Number(structure.reachMm) > 24000 ||
+        Number(structure.reachMm) % 496 !== 0 ||
+        !Number.isInteger(structure.offsetMm) ||
+        Number(structure.offsetMm) < 0 ||
+        Number(structure.offsetMm) > 24000 ||
+        Number(structure.offsetMm) % 62 !== 0 ||
+        !['front', 'back', 'left', 'right', 'unknown'].includes(String(structure.direction))
+      );
+    })
+  )
+    throw Object.assign(new Error('模型返回的顶部构件无效'), { statusCode: 502, reason: 'BOOTH_PLAN_RESULT_INVALID' });
   return plan as unknown as BoothPlanResult;
 }
 
@@ -260,6 +295,11 @@ export async function submitConcept(pool: pg.Pool, userId: string, requestKey: s
     );
     if (inserted.rows[0]) {
       await jobLedger.reserve(client, { kind: 'booth_concept', id }, userId, unitCredits * 3);
+      await client.query(
+        `INSERT INTO booth_concept_job_directions(job_id, ordinal, status)
+         SELECT $1, directions.ordinal, 'pending' FROM generate_series(1, 3) AS directions(ordinal)`,
+        [id],
+      );
       await client.query('INSERT INTO booth_concept_job_outbox(job_id) VALUES ($1)', [id]);
       return { jobId: id, reusedRequest: false };
     }
@@ -325,6 +365,36 @@ async function saveConceptResult(
   });
 }
 
+type ConceptDirection = {
+  ordinal: number;
+  status: 'pending' | 'submitting' | 'generated' | 'succeeded' | 'failed';
+  generatedUrl: string | null;
+  reason: string | null;
+  providerRequestId: string | null;
+};
+
+async function updateConceptDirection(
+  database: pg.Pool,
+  jobId: string,
+  lease: string,
+  ordinal: number,
+  status: ConceptDirection['status'],
+  generatedUrl: string | null = null,
+  reason: string | null = null,
+  providerRequestId: string | null = null,
+) {
+  await transaction(database, async client => {
+    await lockRunningLease(client, { kind: 'booth_concept', id: jobId }, lease);
+    await client.query(
+      `UPDATE booth_concept_job_directions
+       SET status = $3, generated_url = $4, reason = $5,
+           provider_request_id = COALESCE($6, provider_request_id), updated_at = now()
+       WHERE job_id = $1 AND ordinal = $2`,
+      [jobId, ordinal, status, generatedUrl, reason, providerRequestId],
+    );
+  });
+}
+
 export async function settleConceptJob(
   pool: pg.Pool,
   jobId: string,
@@ -338,6 +408,11 @@ export async function settleConceptJob(
       throw new ImageGenerationError('GENERATION_LEASE_BUSY', true);
     const results = await client.query('SELECT ordinal FROM booth_concept_job_results WHERE job_id = $1 ORDER BY ordinal', [jobId]);
     const count = results.rows.length;
+    await client.query(
+      `UPDATE booth_concept_job_directions SET status = 'failed', reason = COALESCE(reason, 'PROCESSING_FAILED'),
+       generated_url = NULL, updated_at = now() WHERE job_id = $1 AND status <> 'succeeded'`,
+      [jobId],
+    );
     await jobLedger.settle(client, { kind: 'booth_concept', id: jobId }, count * (job.unitCredits ?? 0));
     const status = count === 3 ? 'succeeded' : count ? 'partially_succeeded' : 'failed';
     await client.query(
@@ -395,77 +470,137 @@ export async function processConceptJob(
         [jobId],
       )
     ).rows;
+    const directions = (
+      await database.query<ConceptDirection>(
+        'SELECT ordinal,status,generated_url AS "generatedUrl",reason,provider_request_id AS "providerRequestId" FROM booth_concept_job_directions WHERE job_id = $1 ORDER BY ordinal',
+        [jobId],
+      )
+    ).rows;
     for (const attempt of attempts.filter(item => item.status === 'result_received' && item.providerResultUrl)) {
       if (existing.has(attempt.ordinal)) {
         await database.query("UPDATE booth_concept_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [
           attempt.id,
         ]);
+        await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'succeeded', null, null, null);
         continue;
       }
-      const bytes = await downloadGeneratedImage(attempt.providerResultUrl!, deadline);
+      await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'generated', attempt.providerResultUrl!, null, null);
+      let bytes: Buffer;
+      try {
+        bytes = await downloadGeneratedImage(attempt.providerResultUrl!, deadline);
+      } catch (error) {
+        if (error instanceof ImageGenerationError && error.retryable) throw error;
+        const reason = error instanceof ImageGenerationError ? error.code : 'IMAGE_DOWNLOAD_UNAVAILABLE';
+        await database.query('UPDATE booth_concept_job_provider_attempts SET status = $2, reason = $3, updated_at = now() WHERE id = $1', [
+          attempt.id,
+          'failed',
+          reason,
+        ]);
+        await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'failed', null, reason, null);
+        continue;
+      }
       await saveConceptResult(database, storage, job, lease, attempt.ordinal, bytes);
       await database.query("UPDATE booth_concept_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [
         attempt.id,
       ]);
+      await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'succeeded', null, null, null);
       existing.add(attempt.ordinal);
-    }
-    if (attempts.some(attempt => attempt.status === 'unknown' || attempt.status === 'submitting')) {
-      await database.query(
-        "UPDATE booth_concept_job_provider_attempts SET status = 'unknown', reason = 'PROVIDER_OUTCOME_UNKNOWN', updated_at = now() WHERE job_id = $1 AND status = 'submitting'",
-        [jobId],
-      );
-      await settleConceptJob(database, jobId, lease, publish);
-      return;
     }
     const pendingOrdinals = [1, 2, 3].filter(o => !existing.has(o));
     const errors: unknown[] = [];
-    await Promise.all(
-      pendingOrdinals.map(async ordinal => {
-        const priorAttempts = attempts.filter(attempt => attempt.ordinal === ordinal).length;
-        if (priorAttempts >= 3) return;
-        try {
-          for (let attemptNumber = priorAttempts; attemptNumber < 3; attemptNumber++) {
-            throwIfDraining(draining);
-            await refreshGeneration(database, { kind: 'booth_concept', id: jobId }, lease, 'provider_submitting');
-            const attemptId = await markAttempt(database, jobId, lease, ordinal, model.id, model.revision);
-            let urls: string[];
-            try {
-              urls = await adapter.edit(model, {
-                ...(reference ? { reference } : {}),
-                prompt: buildBoothConceptPrompt(job.input, ordinal - 1, job.promptBody ?? DEFAULT_BOOTH_CONCEPT_BODY),
-                count: 1,
-                deadline,
-              });
-              if (!urls.length) throw new ImageGenerationError('PROVIDER_NO_IMAGE');
-              await database.query(
-                "UPDATE booth_concept_job_provider_attempts SET status = 'result_received', provider_result_url = $2, updated_at = now() WHERE id = $1",
-                [attemptId, urls[0]],
-              );
-            } catch (error) {
-              if (error instanceof GenerationInterruptedError) throw error;
-              const failure = error instanceof ImageGenerationError ? error : undefined;
-              if (!failure) throw error;
-              await database.query(
-                'UPDATE booth_concept_job_provider_attempts SET status = $2, reason = $3, updated_at = now() WHERE id = $1',
-                [attemptId, failure.outcomeUnknown ? 'unknown' : 'failed', failure.code],
-              );
-              log.warn({ ordinal, code: failure.code }, 'Booth concept image generation failed');
-              if (failure.outcomeUnknown) return;
-              if (!failure.retryable || attemptNumber === 2) return;
-              continue;
-            }
-            const bytes = await downloadGeneratedImage(urls[0]!, deadline);
-            await saveConceptResult(database, storage, job, lease, ordinal, bytes);
-            await database.query("UPDATE booth_concept_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [
-              attemptId,
-            ]);
-            return;
+    for (const ordinal of pendingOrdinals) {
+      const direction = directions.find(item => item.ordinal === ordinal);
+      if (direction?.status === 'succeeded' || direction?.status === 'failed') continue;
+      const priorAttempts = attempts.filter(attempt => attempt.ordinal === ordinal).length;
+      if (priorAttempts >= 3) continue;
+      if (attempts.some(attempt => attempt.ordinal === ordinal && (attempt.status === 'unknown' || attempt.status === 'submitting'))) {
+        await database.query(
+          "UPDATE booth_concept_job_provider_attempts SET status = 'unknown', reason = 'PROVIDER_OUTCOME_UNKNOWN', updated_at = now() WHERE job_id = $1 AND ordinal = $2 AND status = 'submitting'",
+          [jobId, ordinal],
+        );
+        await updateConceptDirection(database, jobId, lease, ordinal, 'failed', null, 'PROVIDER_OUTCOME_UNKNOWN');
+        continue;
+      }
+      try {
+        for (let attemptNumber = priorAttempts; attemptNumber < 3; attemptNumber++) {
+          throwIfDraining(draining);
+          await refreshGeneration(database, { kind: 'booth_concept', id: jobId }, lease, 'provider_submitting');
+          const attemptId = await markAttempt(database, jobId, lease, ordinal, model.id, model.revision);
+          await updateConceptDirection(database, jobId, lease, ordinal, 'submitting');
+          let urls: string[];
+          let providerRequestId: string | undefined;
+          try {
+            urls = await adapter.edit(model, {
+              ...(reference ? { reference } : {}),
+              prompt: buildBoothConceptPrompt(job.input, ordinal - 1, job.promptBody ?? DEFAULT_BOOTH_CONCEPT_BODY),
+              count: 1,
+              deadline,
+              onProviderRequest: async id => {
+                providerRequestId = id;
+                await database.query('UPDATE booth_concept_job_provider_attempts SET provider_request_id = $2 WHERE id = $1', [
+                  attemptId,
+                  id,
+                ]);
+                await database.query(
+                  'UPDATE booth_concept_job_directions SET provider_request_id = $3, updated_at = now() WHERE job_id = $1 AND ordinal = $2',
+                  [jobId, ordinal, id],
+                );
+              },
+            });
+            if (!urls.length) throw new ImageGenerationError('PROVIDER_NO_IMAGE');
+            await database.query(
+              "UPDATE booth_concept_job_provider_attempts SET status = 'result_received', provider_result_url = $2, updated_at = now() WHERE id = $1",
+              [attemptId, urls[0]],
+            );
+            await updateConceptDirection(database, jobId, lease, ordinal, 'generated', urls[0]!, null, providerRequestId ?? null);
+          } catch (error) {
+            if (error instanceof GenerationInterruptedError) throw error;
+            const failure = error instanceof ImageGenerationError ? error : undefined;
+            if (!failure) throw error;
+            await database.query(
+              'UPDATE booth_concept_job_provider_attempts SET status = $2, reason = $3, updated_at = now() WHERE id = $1',
+              [attemptId, failure.outcomeUnknown ? 'unknown' : 'failed', failure.code],
+            );
+            await updateConceptDirection(
+              database,
+              jobId,
+              lease,
+              ordinal,
+              failure.retryable && !failure.outcomeUnknown && attemptNumber < 2 ? 'pending' : 'failed',
+              null,
+              failure.code,
+              providerRequestId ?? null,
+            );
+            log.warn({ ordinal, code: failure.code }, 'Booth concept image generation failed');
+            if (failure.outcomeUnknown) break;
+            if (!failure.retryable || attemptNumber === 2) break;
+            continue;
           }
-        } catch (error) {
-          errors.push(error);
+          let bytes: Buffer;
+          try {
+            bytes = await downloadGeneratedImage(urls[0]!, deadline);
+          } catch (error) {
+            if (error instanceof ImageGenerationError && error.retryable) throw error;
+            const reason = error instanceof ImageGenerationError ? error.code : 'IMAGE_DOWNLOAD_UNAVAILABLE';
+            await database.query(
+              'UPDATE booth_concept_job_provider_attempts SET status = $2, reason = $3, updated_at = now() WHERE id = $1',
+              [attemptId, 'failed', reason],
+            );
+            await updateConceptDirection(database, jobId, lease, ordinal, 'failed', null, reason, providerRequestId ?? null);
+            break;
+          }
+          await saveConceptResult(database, storage, job, lease, ordinal, bytes);
+          await database.query("UPDATE booth_concept_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [
+            attemptId,
+          ]);
+          await updateConceptDirection(database, jobId, lease, ordinal, 'succeeded');
+          break;
         }
-      }),
-    );
+      } catch (error) {
+        errors.push(error);
+        break;
+      }
+    }
     if (errors.length) throw errors[0];
     await refreshGeneration(database, { kind: 'booth_concept', id: jobId }, lease, 'credit_settling');
     await settleConceptJob(database, jobId, lease, publish);
@@ -493,6 +628,13 @@ type ConceptView = {
   status: 'pending' | 'queued' | 'running' | 'settling' | 'succeeded' | 'partially_succeeded' | 'failed';
   mode: 'generated';
   input: ConceptInput;
+  directions: {
+    index: number;
+    status: ConceptDirection['status'];
+    reason: string | null;
+    imageUrl: string | null;
+    theme: string | null;
+  }[];
   results: { index: number; imageUrl: string; theme: string }[];
   selected: { round: number; index: number } | null;
   selectedAssetId: string | null;
@@ -507,11 +649,28 @@ async function conceptJobView(pool: pg.Pool, storage: ConceptStorageIO, job: Con
      WHERE r.job_id = $1 ORDER BY r.ordinal`,
     [job.id],
   );
+  const directions = await pool.query<ConceptDirection>(
+    'SELECT ordinal,status,generated_url AS "generatedUrl",reason,provider_request_id AS "providerRequestId" FROM booth_concept_job_directions WHERE job_id = $1 ORDER BY ordinal',
+    [job.id],
+  );
+  const resultByOrdinal = new Map(results.rows.map(result => [result.ordinal, result]));
   return {
     jobId: job.id,
     status: job.status as ConceptView['status'],
     mode: 'generated' as const,
     input: job.input,
+    directions: await Promise.all(
+      directions.rows.map(async direction => {
+        const result = resultByOrdinal.get(direction.ordinal);
+        return {
+          index: direction.ordinal - 1,
+          status: direction.status,
+          reason: direction.reason,
+          imageUrl: result ? await storage.signDownload(result.objectKey, 900) : null,
+          theme: result ? result.theme.replace(/\.png$/i, '') : null,
+        };
+      }),
+    ),
     results: await Promise.all(
       results.rows.map(async result => ({
         index: result.ordinal - 1,

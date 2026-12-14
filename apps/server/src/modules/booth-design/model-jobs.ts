@@ -1,0 +1,350 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import type pg from 'pg';
+import type { Queue } from 'bullmq';
+import type { createStorage } from '../../infra/storage.js';
+import type { Fs62Layout } from './bom.js';
+
+type Storage = Pick<ReturnType<typeof createStorage>, 'putBuffer' | 'deleteObject' | 'signDownload'>;
+type RenderConfig = {
+  blenderExecutable: string;
+  assetsDirectory: string;
+  bridgeUrl: string;
+  bridgeTokenFile: string;
+  enabled: boolean;
+};
+type Fs62ModelJobStatus = 'pending' | 'queued' | 'running' | 'succeeded' | 'failed';
+type RenderLayout = Fs62Layout & {
+  structureOnly?: boolean;
+  cornerParts?: Record<string, string>;
+  connections?: unknown[];
+  surfaceOptions?: Record<string, unknown>;
+  previewFaces?: Record<string, string>;
+  artworkFiles?: Record<string, string>;
+};
+type ModelJob = {
+  id: string;
+  userId: string;
+  designId: string;
+  layout: RenderLayout;
+  status: string;
+  structureOnly: boolean;
+};
+
+const notFound = () => Object.assign(new Error('FS62 model job not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
+const unavailable = () =>
+  Object.assign(new Error('FS62 Blender renderer is not configured'), { statusCode: 503, reason: 'FS62_RENDERER_UNAVAILABLE' });
+
+async function renderWithHostBlender(config: RenderConfig, layout: RenderLayout, work: string) {
+  const token = (await readFile(config.bridgeTokenFile, 'utf8')).trim();
+  if (!token) throw new Error('FS62_RENDER_BRIDGE_TOKEN_MISSING');
+  const baseUrl = config.bridgeUrl.replace(/\/$/, '');
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const response = await fetch(`${baseUrl}/render`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      structureOnly: layout.structureOnly === true,
+      layout: {
+        width: layout.width,
+        depth: layout.depth,
+        height: layout.height,
+        walls: layout.walls.map(wall => ({ ...wall, finish: wall.bare ? 'bare' : 'purple', arches: wall.arches ?? [] })),
+        columns: layout.columns,
+        doors: layout.doors,
+        fixtures: layout.fixtures.map(fixture => ({ ...fixture, kind: fixture.kind ?? 'other' })),
+        ...(layout.cornerParts ? { cornerParts: layout.cornerParts } : {}),
+        ...(layout.surfaceOptions ? { surfaceOptions: layout.surfaceOptions } : {}),
+      },
+      preview_faces: layout.previewFaces ?? {},
+      artworkFiles: layout.artworkFiles ?? {},
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`FS62_RENDER_BRIDGE_HTTP_${response.status}`);
+  const created = (await response.json()) as { id?: unknown };
+  if (typeof created.id !== 'string' || !/^[0-9a-f]{32}$/.test(created.id)) throw new Error('FS62_RENDER_BRIDGE_INVALID_JOB');
+  const deadline = Date.now() + 15 * 60_000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    const statusResponse = await fetch(`${baseUrl}/jobs/${created.id}`, { headers, signal: AbortSignal.timeout(10_000) });
+    if (!statusResponse.ok) throw new Error(`FS62_RENDER_BRIDGE_HTTP_${statusResponse.status}`);
+    const status = (await statusResponse.json()) as { state?: string; error?: string; errorCode?: string };
+    if (status.state === 'error') {
+      const code = status.errorCode && /^FS62_[A-Z0-9_]+$/.test(status.errorCode) ? status.errorCode : 'FS62_RENDER_FAILED';
+      throw Object.assign(new Error('FS62_RENDER_FAILED'), { code });
+    }
+    if (status.state !== 'done') continue;
+    for (const filename of layout.structureOnly ? ['structure.glb'] : ['model.glb', 'front.png', 'left.png', 'right.png']) {
+      const asset = await fetch(`${baseUrl}/jobs/${created.id}/${filename}`, { headers, signal: AbortSignal.timeout(60_000) });
+      if (!asset.ok) throw new Error(`FS62_RENDER_BRIDGE_HTTP_${asset.status}`);
+      await writeFile(join(work, filename), Buffer.from(await asset.arrayBuffer()));
+    }
+    return;
+  }
+  throw new Error('FS62_RENDER_BRIDGE_TIMEOUT');
+}
+
+export async function createFs62ModelJob(
+  pool: pg.Pool,
+  userId: string,
+  designId: string,
+  layout: RenderLayout,
+  config: RenderConfig,
+  artwork: { previewFaces: Record<string, string>; artworkFiles: Record<string, string> },
+) {
+  if (!config.enabled || (!config.bridgeUrl && (!config.blenderExecutable || !config.assetsDirectory))) throw unavailable();
+  if (config.bridgeUrl) {
+    try {
+      const token = (await readFile(config.bridgeTokenFile, 'utf8')).trim();
+      if (token.length < 48) throw new Error('Invalid FS62 bridge token');
+    } catch {
+      throw unavailable();
+    }
+  }
+  if (!layout.walls.length && !layout.columns.length)
+    throw Object.assign(new Error('Add a wall or column before generating a model'), { statusCode: 400, reason: 'REQUEST_ERROR' });
+  const artworkEntries = Object.entries(artwork.artworkFiles);
+  if (
+    artworkEntries.length > 56 ||
+    artworkEntries.reduce((size, [face, encoded]) => size + face.length + encoded.length, 0) > 10_000_000 ||
+    artworkEntries.some(([face, encoded]) => !/^w\d{1,2}-(front|back)$/.test(face) || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) ||
+    Object.entries(artwork.previewFaces).some(([face, label]) => !/^w\d{1,2}-(front|back)$/.test(face) || label.length > 200)
+  ) {
+    throw Object.assign(new Error('Artwork payload is invalid or too large'), { statusCode: 400, reason: 'REQUEST_ERROR' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('INSERT INTO fs62_bom_designs(id, user_id) VALUES($1, $2) ON CONFLICT DO NOTHING', [designId, userId]);
+    const design = await client.query('SELECT id FROM fs62_bom_designs WHERE id = $1 AND user_id = $2 FOR UPDATE', [designId, userId]);
+    if (!design.rowCount) throw notFound();
+    const { rows } = await client.query<{ id: string }>(
+      'INSERT INTO fs62_model_jobs(user_id, design_id, layout, structure_only) VALUES($1, $2, $3, $4) RETURNING id',
+      [
+        userId,
+        designId,
+        JSON.stringify({ ...layout, previewFaces: artwork.previewFaces, artworkFiles: artwork.artworkFiles }),
+        layout.structureOnly === true,
+      ],
+    );
+    await client.query('INSERT INTO fs62_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
+    await client.query('COMMIT');
+    return { id: rows[0]!.id, status: 'pending' };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function getFs62ModelJob(pool: pg.Pool, storage: Storage, id: string, userId?: string) {
+  const { rows } = await pool.query<{
+    id: string;
+    designId: string;
+    status: Fs62ModelJobStatus;
+    structureOnly: boolean;
+    errorCode: string | null;
+    errorMessage: string | null;
+    modelKey: string | null;
+    previewKeys: Record<string, string> | null;
+    createdAt: Date;
+    completedAt: Date | null;
+  }>(
+    `SELECT id, design_id AS "designId", status, error_code AS "errorCode", error_message AS "errorMessage",
+        model_key AS "modelKey", preview_keys AS "previewKeys", structure_only AS "structureOnly", created_at AS "createdAt", completed_at AS "completedAt"
+     FROM fs62_model_jobs WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2)`,
+    [id, userId ?? null],
+  );
+  const job = rows[0];
+  if (!job) throw notFound();
+  return {
+    id: job.id,
+    designId: job.designId,
+    status: job.status,
+    errorCode: job.errorCode,
+    errorMessage: job.errorMessage,
+    modelUrl: job.modelKey ? await storage.signDownload(job.modelKey, 900) : null,
+    structureOnly: job.structureOnly,
+    previews: job.structureOnly
+      ? null
+      : job.previewKeys
+        ? Object.fromEntries(
+            await Promise.all(Object.entries(job.previewKeys).map(async ([view, key]) => [view, await storage.signDownload(key, 900)])),
+          )
+        : null,
+    createdAt: job.createdAt,
+    completedAt: job.completedAt,
+  };
+}
+
+export async function getLatestFs62ModelJob(pool: pg.Pool, storage: Storage, designId: string, userId: string, structureOnly = false) {
+  const design = await pool.query<{ ownerId: string }>('SELECT user_id AS "ownerId" FROM fs62_bom_designs WHERE id = $1', [designId]);
+  if (design.rows[0] && design.rows[0].ownerId !== userId) throw notFound();
+  if (!design.rows[0]) return null;
+
+  const { rows } = await pool.query<{ id: string }>(
+    `SELECT id FROM fs62_model_jobs WHERE design_id = $1 AND user_id = $2 AND structure_only = $3 ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [designId, userId, structureOnly],
+  );
+  if (!rows[0]) return null;
+  return getFs62ModelJob(pool, storage, rows[0].id, userId);
+}
+
+export async function listAdminFs62ModelJobs(pool: pg.Pool, query: { page: number; pageSize: number; keyword?: string; status?: string }) {
+  const keyword = query.keyword?.trim() || null;
+  const status = query.status || null;
+  const condition = `WHERE ($1::text IS NULL OR strpos(lower(u.username), lower($1)) > 0 OR j.id::text = $1 OR j.design_id::text = $1)
+      AND ($2::text IS NULL OR j.status = $2)`;
+  const [items, count] = await Promise.all([
+    pool.query<{
+      id: string;
+      designId: string;
+      status: Fs62ModelJobStatus;
+      errorCode: string | null;
+      createdAt: Date;
+      completedAt: Date | null;
+      username: string | null;
+    }>(
+      `SELECT j.id, j.design_id AS "designId", j.status, j.error_code AS "errorCode", j.created_at AS "createdAt",
+         j.completed_at AS "completedAt", u.username
+       FROM fs62_model_jobs j JOIN users u ON u.id = j.user_id ${condition}
+       ORDER BY j.created_at DESC, j.id DESC LIMIT $3 OFFSET $4`,
+      [keyword, status, query.pageSize, (query.page - 1) * query.pageSize],
+    ),
+    pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM fs62_model_jobs j JOIN users u ON u.id = j.user_id ${condition}`, [
+      keyword,
+      status,
+    ]),
+  ]);
+  return { items: items.rows, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize };
+}
+
+export async function processFs62ModelJob(pool: pg.Pool, storage: Storage, config: RenderConfig, id: string) {
+  const claimed = await pool.query<ModelJob>(
+    `UPDATE fs62_model_jobs SET status = 'running', started_at = COALESCE(started_at, now()), updated_at = now()
+     WHERE id = $1 AND (status IN ('pending', 'queued') OR (status = 'running' AND updated_at < now() - interval '30 minutes'))
+       RETURNING id, user_id AS "userId", design_id AS "designId", layout, structure_only AS "structureOnly", status`,
+    [id],
+  );
+  const job = claimed.rows[0];
+  if (!job) return;
+  const work = await mkdtemp(join(tmpdir(), 'fs62-model-'));
+  const objectKeys: string[] = [];
+  try {
+    if (config.bridgeUrl) {
+      await renderWithHostBlender(config, job.layout, work);
+    } else {
+      const configPath = join(work, 'config.json');
+      const wrappedLayout = {
+        width: job.layout.width,
+        depth: job.layout.depth,
+        height: job.layout.height,
+        walls: job.layout.walls.map(wall => ({ ...wall, finish: wall.bare ? 'bare' : 'purple', arches: wall.arches ?? [] })),
+        columns: job.layout.columns,
+        doors: job.layout.doors,
+        fixtures: job.layout.fixtures.map(fixture => ({ ...fixture, kind: fixture.kind ?? 'other' })),
+        ...(job.layout.cornerParts ? { cornerParts: job.layout.cornerParts } : {}),
+        ...(job.layout.surfaceOptions ? { surfaceOptions: job.layout.surfaceOptions } : {}),
+      };
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          layout: wrappedLayout,
+          structure: job.structureOnly,
+          preview_faces: job.layout.previewFaces ?? {},
+          artwork: null,
+        }),
+        'utf8',
+      );
+      const studio = join(config.assetsDirectory, 'FS62-Web-Demo');
+      const scene = join(config.assetsDirectory, '05_测试验收', 'FS62_耳机展台_3x6m', 'FS62_耳机展台_3x6m.blend');
+      const script = join(studio, 'render_layout_server.py');
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          config.blenderExecutable,
+          ['--background', scene, '--disable-autoexec', '--python-exit-code', '1', '--python', script, '--', work],
+          { cwd: studio, stdio: 'ignore', timeout: 900_000, windowsHide: true },
+        );
+        child.once('error', reject);
+        child.once('close', code => (code === 0 ? resolve() : reject(new Error(`Blender exited with code ${code ?? 'unknown'}`))));
+      });
+    }
+    const jobPrefix = `booth-designs/${job.userId}/fs62-models/${job.designId}/${job.id}`;
+    const model = await readFile(join(work, job.structureOnly ? 'structure.glb' : 'model.glb'));
+    const modelKey = `${jobPrefix}/${job.structureOnly ? 'structure.glb' : 'model.glb'}`;
+    objectKeys.push(modelKey);
+    await storage.putBuffer(modelKey, model, 'model/gltf-binary');
+    const previews: Record<string, string> = {};
+    for (const view of job.structureOnly ? [] : ['front', 'left', 'right']) {
+      const key = `${jobPrefix}/${view}.png`;
+      objectKeys.push(key);
+      await storage.putBuffer(key, await readFile(join(work, `${view}.png`)), 'image/png');
+      previews[view] = key;
+    }
+    await pool.query(
+      `UPDATE fs62_model_jobs SET status = 'succeeded', model_key = $2, preview_keys = $3,
+         error_code = NULL, error_message = NULL, completed_at = now(), updated_at = now() WHERE id = $1`,
+      [id, modelKey, job.structureOnly ? null : JSON.stringify(previews)],
+    );
+  } catch (error) {
+    await Promise.all(objectKeys.map(key => storage.deleteObject(key).catch(() => {})));
+    const code = error instanceof Error && 'code' in error ? String(error.code) : 'FS62_RENDER_FAILED';
+    await pool.query(
+      `UPDATE fs62_model_jobs SET status = 'failed', model_key = NULL, preview_keys = NULL,
+         error_code = $2, error_message = '三维模型生成失败，请稍后重试。',
+         completed_at = now(), updated_at = now() WHERE id = $1`,
+      [id, code],
+    );
+    throw error;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+export async function dispatchFs62ModelJobs(pool: pg.Pool, queue: Pick<Queue, 'add'>) {
+  const client = await pool.connect();
+  const queued: string[] = [];
+  try {
+    await client.query('BEGIN');
+    const pending = await client.query<{ id: string }>(
+      `SELECT o.job_id AS id FROM fs62_model_job_outbox o JOIN fs62_model_jobs j ON j.id = o.job_id
+       WHERE o.picked_at IS NULL AND j.status IN ('pending', 'queued') ORDER BY o.created_at LIMIT 5 FOR UPDATE OF o, j SKIP LOCKED`,
+    );
+    for (const { id } of pending.rows) {
+      await queue.add('fs62-render.generate', { jobId: id }, { jobId: id, attempts: 1 });
+      await client.query('UPDATE fs62_model_job_outbox SET picked_at = now() WHERE job_id = $1', [id]);
+      await client.query("UPDATE fs62_model_jobs SET status = 'queued', updated_at = now() WHERE id = $1 AND status = 'pending'", [id]);
+      queued.push(id);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  return queued.length;
+}
+
+export async function failStaleFs62ModelJobs(pool: pg.Pool) {
+  const result = await pool.query(
+    `UPDATE fs62_model_jobs
+     SET status = 'failed', error_code = 'FS62_RENDER_INTERRUPTED',
+         error_message = '三维模型生成中断，请重新提交任务。', completed_at = now(), updated_at = now()
+     WHERE status = 'running' AND updated_at < now() - interval '30 minutes'`,
+  );
+  return result.rowCount ?? 0;
+}
+
+export async function failFs62ModelJob(pool: pg.Pool, id: string, code: string) {
+  await pool.query(
+    `UPDATE fs62_model_jobs SET status = 'failed', model_key = NULL, preview_keys = NULL,
+       error_code = $2, error_message = '三维模型生成失败，请稍后重试。', completed_at = now(), updated_at = now()
+     WHERE id = $1 AND status NOT IN ('succeeded', 'failed')`,
+    [id, code],
+  );
+}

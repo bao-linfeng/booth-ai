@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Download, Loader2, RefreshCw } fro
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import StatusBadge from '@/components/StatusBadge.vue'
-import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { useAuthStore } from '@/stores/auth'
 import { createArtworkJob, createArtworkJobEventsTicket, downloadArtwork, getArtworkJob, getArtworkJobs, getArtworkOffer, openArtworkJobEvents, type ArtworkContext, type ArtworkJob, type ArtworkOffer, type ArtworkSubmission, type Direction } from '@/services/api/artwork-jobs'
@@ -261,6 +261,6 @@ onUnmounted(() => { destroyed = true; epoch++; asyncJob.stop() })
       </div>
     </template>
   </main>
-  <ImagePreviewDialog v-model:open="previewOpen" :src="preview.src" :alt="preview.title" :title="preview.title" :description="preview.description" @image-error="imageLinks.onImageError" />
+  <ImageLightbox v-model:open="previewOpen" :src="preview.src" :alt="preview.title" :title="preview.title" :description="preview.description" @image-error="imageLinks.onImageError" />
   </MainLayout>
 </template>

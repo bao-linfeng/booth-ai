@@ -45,7 +45,7 @@ export async function registerClientModule(
       await registerBoothDesignRoutes(client, pool, redis, storage, config);
       await registerClientCanvasTemplateRoutes(client, pool);
       await registerCanvasArtworkJobRoutes(client, pool, redis, storage);
-      await registerClientFs62BomRoutes(client, pool, redis);
+      await registerClientFs62BomRoutes(client, pool, redis, storage, config);
     },
     { prefix: '/api/v1/client' },
   );

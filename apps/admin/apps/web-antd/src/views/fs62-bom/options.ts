@@ -1,0 +1,69 @@
+import type { VbenFormProps } from '#/adapter/form';
+import type { VxeTableGridOptions } from '#/adapter/vxe-table';
+import type { Fs62BomVersion } from '#/api/core/fs62-bom';
+
+import { listFs62BomVersionsApi } from '#/api/core/fs62-bom';
+
+export interface Fs62BomFilters {
+  keyword?: string;
+}
+
+export const formOptions: VbenFormProps<Fs62BomFilters> = {
+  schema: [
+    {
+      component: 'Input',
+      fieldName: 'keyword',
+      label: '关键词',
+      componentProps: {
+        allowClear: true,
+        maxlength: 100,
+        placeholder: '方案名称、用户名或方案 ID',
+      },
+    },
+  ],
+  showCollapseButton: true,
+};
+
+export const gridOptions: VxeTableGridOptions<Fs62BomVersion> = {
+  columns: [
+    { field: 'name', minWidth: 170, title: '方案名称' },
+    { field: 'username', minWidth: 120, title: '用户名' },
+    {
+      field: 'revision',
+      formatter: ({ row }) => `v${row.revision}`,
+      title: '清单版本',
+      width: 95,
+    },
+    { field: 'frames', title: '实体框（片）', width: 105 },
+    { field: 'fixtures', title: '展具（件）', width: 100 },
+    { field: 'area', title: '地毯（m²）', width: 100 },
+    {
+      field: 'createdAt',
+      formatter: 'formatDateTime',
+      minWidth: 155,
+      title: '保存时间',
+    },
+    {
+      field: 'action',
+      fixed: 'right',
+      slots: { default: 'action' },
+      title: '操作',
+      width: 110,
+    },
+  ],
+  height: 'auto',
+  pagerConfig: { enabled: true, pageSize: 20, pageSizes: [10, 20, 50, 100] },
+  proxyConfig: {
+    ajax: {
+      query: ({ page }, formValues: Fs62BomFilters = {}) =>
+        listFs62BomVersionsApi({
+          keyword: formValues.keyword?.trim() || undefined,
+          page: page.currentPage,
+          pageSize: page.pageSize,
+        }),
+    },
+  },
+  rowConfig: { keyField: 'id' },
+  showOverflow: 'tooltip',
+  toolbarConfig: { custom: true, refresh: true, zoom: true },
+};

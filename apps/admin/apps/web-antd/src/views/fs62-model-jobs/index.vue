@@ -1,0 +1,190 @@
+<script setup lang="ts">
+import type {
+  Fs62ModelJob,
+  Fs62ModelJobStatus,
+} from '#/api/core/fs62-model-jobs';
+
+import { ref } from 'vue';
+
+import { Page } from '@vben/common-ui';
+import { formatDateTime } from '@vben/utils';
+
+import {
+  Button,
+  Descriptions,
+  DescriptionsItem,
+  Drawer,
+  Image,
+  Spin,
+  Tag,
+} from 'ant-design-vue';
+
+import { useVbenVxeGrid } from '#/adapter/vxe-table';
+import {
+  getFs62ModelJobApi,
+  listFs62ModelJobsApi,
+} from '#/api/core/fs62-model-jobs';
+
+const labels: Record<Fs62ModelJobStatus, string> = {
+  pending: '待处理',
+  queued: '排队中',
+  running: '生成中',
+  succeeded: '成功',
+  failed: '失败',
+};
+const colors: Record<Fs62ModelJobStatus, string> = {
+  pending: 'default',
+  queued: 'blue',
+  running: 'processing',
+  succeeded: 'success',
+  failed: 'error',
+};
+const statusOptions = Object.entries(labels).map(([value, label]) => ({
+  value,
+  label,
+}));
+const [Grid] = useVbenVxeGrid({
+  formOptions: {
+    schema: [
+      {
+        component: 'Input',
+        fieldName: 'keyword',
+        label: '用户名 / 任务 / 方案 ID',
+        componentProps: { allowClear: true },
+      },
+      {
+        component: 'Select',
+        fieldName: 'status',
+        label: '状态',
+        componentProps: { options: statusOptions, allowClear: true },
+      },
+    ],
+  },
+  gridOptions: {
+    height: 'auto',
+    showOverflow: 'tooltip',
+    toolbarConfig: { refresh: true },
+    columns: [
+      { field: 'id', title: '任务 ID', minWidth: 280 },
+      { field: 'designId', title: '方案 ID', minWidth: 280 },
+      { field: 'username', title: '用户名', minWidth: 130 },
+      {
+        field: 'status',
+        title: '状态',
+        width: 110,
+        slots: { default: 'status' },
+      },
+      { field: 'errorCode', title: '错误码', minWidth: 150 },
+      {
+        field: 'createdAt',
+        title: '创建时间',
+        minWidth: 160,
+        formatter: 'formatDateTime',
+      },
+      {
+        field: 'action',
+        title: '详情',
+        width: 80,
+        slots: { default: 'action' },
+      },
+    ],
+    pagerConfig: { enabled: true, pageSize: 20, pageSizes: [10, 20, 50, 100] },
+    proxyConfig: {
+      ajax: {
+        query: (
+          { page }: { page: { currentPage: number; pageSize: number } },
+          values: { keyword?: string; status?: Fs62ModelJobStatus } = {},
+        ) =>
+          listFs62ModelJobsApi({
+            page: page.currentPage,
+            pageSize: page.pageSize,
+            keyword: values.keyword?.trim() || undefined,
+            status: values.status,
+          }),
+      },
+    },
+  },
+});
+const open = ref(false);
+const busy = ref(false);
+const detail = ref<Fs62ModelJob>();
+async function show(id: string) {
+  open.value = true;
+  busy.value = true;
+  detail.value = undefined;
+  try {
+    detail.value = await getFs62ModelJobApi(id);
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+
+<template>
+  <Page auto-content-height>
+    <Grid>
+      <template #status="{ row }">
+<Tag :color="colors[row.status as Fs62ModelJobStatus]">
+{{
+          labels[row.status as Fs62ModelJobStatus]
+        }}
+</Tag>
+</template>
+      <template #action="{ row }">
+<Button type="link" size="small" @click="show(row.id)">
+查看
+</Button>
+</template>
+    </Grid>
+    <Drawer v-model:open="open" title="FS62 三维模型任务" width="620">
+      <Spin :spinning="busy">
+        <Descriptions v-if="detail" bordered :column="1" size="small">
+          <DescriptionsItem label="任务 ID">{{ detail.id }}</DescriptionsItem>
+          <DescriptionsItem label="方案 ID">
+{{
+            detail.designId
+          }}
+</DescriptionsItem>
+          <DescriptionsItem label="状态">
+<Tag :color="colors[detail.status]">
+{{
+              labels[detail.status]
+            }}
+</Tag>
+</DescriptionsItem>
+          <DescriptionsItem label="错误">
+{{ detail.errorCode || '—' }}
+            {{ detail.errorMessage || '' }}
+</DescriptionsItem>
+          <DescriptionsItem label="创建时间">
+{{
+            formatDateTime(detail.createdAt)
+          }}
+</DescriptionsItem>
+          <DescriptionsItem label="完成时间">
+{{
+            detail.completedAt ? formatDateTime(detail.completedAt) : '—'
+          }}
+</DescriptionsItem>
+        </Descriptions>
+        <div v-if="detail?.previews" class="mt-4 grid grid-cols-2 gap-3">
+          <Image
+            v-for="(url, view) in detail.previews"
+            :key="view"
+            :src="url"
+            :alt="view"
+          />
+        </div>
+        <Button
+          v-if="detail?.modelUrl"
+          class="mt-4"
+          type="primary"
+          :href="detail.modelUrl"
+          target="_blank"
+          >
+下载 GLB
+</Button>
+      </Spin>
+    </Drawer>
+  </Page>
+</template>

@@ -1,35 +1,24 @@
-# FS62 Studio 本机工作台
+# FS62 Blender 渲染器
 
-这是平台 FS62 概念图交接使用的本机 Python/Blender 工作台。浏览器从参展商端选择概念图后，会打开 `http://127.0.0.1:8768/`，工作台通过一次性票据读取图片、展台尺寸和限高，然后进入平面编辑器。
+FS62 方案编辑统一使用项目客户端。本目录保留 Blender 渲染脚本、FS62 场景与模型资产，以及供 Docker Worker 连接宿主机 Blender 的 Node.js bridge；本机网页工作台不再作为产品入口。
 
 ## 已迁移内容
 
-- `FS62-Web-Demo/`：工作台网页、Python 服务、渲染脚本、Three.js vendor 和示例图片。
+- `FS62-Web-Demo/`：Blender 渲染脚本和历史工作台资源。平台渲染当前调用 `render_layout_server.py` 与 `render_layout.py`。
 - `05_测试验收/FS62_耳机展台_3x6m/`：默认 FS62 Blender 场景及其示例输出。
-- `start-fs62-studio.cmd`：启动本机服务并打开工作台。
-- `install-fs62-studio-task.ps1`：可选的 Windows 登录启动与故障恢复任务安装脚本。
-
-桌面上的 `FS62-Demo-Handoff` 原目录保留不动，仓库副本现在是运行用副本。
+- `fs62-render-bridge.mjs`：Node.js HTTP bridge，接收平台 Worker 的渲染请求并启动 Blender。
+- `start-fs62-blender-bridge.cmd`：生成本机 bridge token 并启动 Node.js bridge。
+- `install-fs62-studio-task.ps1`：历史脚本路径保留，安装 Node bridge 的 Windows 登录启动任务；任务名为 `FS62 Blender Bridge`。
 
 ## 本机环境
 
-- Blender 5.2 已检测到：`C:\Program Files\Blender Foundation\Blender 5.2\blender.exe`
-- Python 3.9+；图片处理依赖见 `requirements.txt`。
+- Node.js 24 或更高版本。
+- Blender 可执行文件及全部 FS62 场景/模型资产必须在运行 bridge 的 Windows 主机可访问。
 
-服务端会自动探测 Blender，也支持通过 `BLENDER_EXE` 指定其它路径。启动脚本已优先配置当前机器的 Blender 5.2 路径。
+可通过 `BLENDER_EXE` 指定 Blender 可执行文件；启动脚本默认使用 `D:\Programs\blender\blender.exe`，该路径不存在时回退到 PATH 中的 `blender`。
 
 ## 启动
 
-双击 `start-fs62-studio.cmd`。工作台默认监听 `127.0.0.1:8768`。
+启动 `start-fs62-blender-bridge.cmd`。bridge 默认监听 `0.0.0.0:5033`，只接受 bearer token 认证。令牌保存在仓库根目录 `.local/fs62-bridge-token`，不会提交到 Git；Compose 中的 Worker 默认通过 `host.docker.internal:5033` 调用该 bridge。
 
-首次使用前，如当前 Python 环境尚未安装依赖，在本目录执行：
-
-```powershell
-python -m pip install -r requirements.txt
-```
-
-需要随 Windows 登录自动启动时，以当前用户执行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install-fs62-studio-task.ps1
-```
+bridge 仅负责 Blender 子进程、临时输入/产物和短期任务状态；任务持久化、队列、用户权限、S3 上传及结果查询仍由 `apps/server` 负责。`render_layout_server.py` 与 `render_layout.py` 由 Blender 内置 Python 执行，不需要为渲染安装普通 Python 服务依赖。

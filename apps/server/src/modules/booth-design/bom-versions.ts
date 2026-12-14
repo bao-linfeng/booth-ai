@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../../infra/database.js';
 import { calculateFs62Bom, type Fs62Bom, type Fs62Layout } from './bom.js';
+import { getFs62BomRules } from './bom-rules.js';
 
 type Version = {
   id: string;
@@ -15,19 +16,19 @@ const versionFields = 'v.id, v.design_id AS "designId", v.revision, v.name, v.cr
 const notFound = () => Object.assign(new Error('FS62 BOM version not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 
 export async function saveFs62Bom(pool: pg.Pool, userId: string, designId: string, name: string, layout: Fs62Layout) {
-  const bom = calculateFs62Bom(layout);
   const layoutJson = JSON.stringify(layout, (_key, value: unknown) =>
     value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
       : value,
   );
-  const hash = createHash('sha256')
-    .update(JSON.stringify([name, layoutJson, bom.ruleVersion]))
-    .digest('hex');
   return transaction(pool, async client => {
     await client.query('INSERT INTO fs62_bom_designs(id, user_id) VALUES($1, $2) ON CONFLICT DO NOTHING', [designId, userId]);
     const design = await client.query(`SELECT id FROM fs62_bom_designs WHERE id = $1 AND user_id = $2 FOR UPDATE`, [designId, userId]);
     if (!design.rowCount) throw notFound();
+    const rules = await getFs62BomRules(client);
+    const hash = createHash('sha256')
+      .update(JSON.stringify([name, layoutJson, rules.version]))
+      .digest('hex');
     const latest = await client.query<Version & { contentHash: string; bom: Fs62Bom }>(
       `SELECT ${versionFields}, v.content_hash AS "contentHash", v.bom
        FROM fs62_bom_versions v WHERE v.design_id = $1 ORDER BY v.revision DESC LIMIT 1`,
@@ -38,6 +39,7 @@ export async function saveFs62Bom(pool: pg.Pool, userId: string, designId: strin
       const { contentHash: _, ...saved } = current;
       return saved;
     }
+    const bom = calculateFs62Bom(layout, rules);
     const { rows } = await client.query<Version & { bom: Fs62Bom }>(
       `INSERT INTO fs62_bom_versions AS v(design_id, revision, name, layout, bom, content_hash, created_at)
        VALUES($1, $2, $3, $4, $5, $6, clock_timestamp()) RETURNING ${versionFields}, v.bom`,

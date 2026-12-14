@@ -25,6 +25,11 @@ x-server: &server
     S3_BUCKET: booth-assets
     S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Run scripts/setup.ps1 first}
     S3_SECRET_KEY: ${S3_SECRET_KEY:?Run scripts/setup.ps1 first}
+    FS62_BLENDER_EXE: ${FS62_BLENDER_EXE:-blender}
+    FS62_ASSETS_DIR: /app/fs62-studio
+    FS62_RENDER_ENABLED: ${FS62_RENDER_ENABLED:-true}
+    FS62_BRIDGE_URL: ${FS62_BRIDGE_URL:-http://host.docker.internal:5033}
+    FS62_BRIDGE_TOKEN_FILE: /run/secrets/fs62_bridge_token
     CORS_ORIGINS: http://localhost:5030,http://localhost:5031
     SESSION_SECRET: ${SESSION_SECRET:?Run scripts/setup.ps1 first}
     AI_MODEL_ENCRYPTION_KEY: ${AI_MODEL_ENCRYPTION_KEY:?Run scripts/setup.ps1 first}
@@ -44,6 +49,7 @@ x-server: &server
     - ../apps/server/src:/app/src:ro
     - ../apps/server/migrations:/app/migrations:ro
     - ../apps/server/tests:/app/tests:ro
+    - ../tools/fs62-studio:/app/fs62-studio:ro
   stop_grace_period: 30s
 
 services:
@@ -76,6 +82,12 @@ services:
   api:
     <<: *server
     command: [npm, run, 'dev:api']
+    volumes:
+      - ../apps/server/src:/app/src:ro
+      - ../apps/server/migrations:/app/migrations:ro
+      - ../apps/server/tests:/app/tests:ro
+      - ../tools/fs62-studio:/app/fs62-studio:ro
+      - ../.local/fs62-bridge-token:/run/secrets/fs62_bridge_token:ro
     ports:
       - 127.0.0.1:3030:3000
     depends_on:
@@ -96,6 +108,14 @@ services:
     # 不用 npm / tsx watch：tsx watch 收到 SIGTERM 后 5 秒即强杀子进程。直接由 init 把信号交给 node，
     # 让进行中的供应商调用跑完（单张 Seedream 约 1 分钟），worker.ts 内部 170 秒后兜底退出。
     command: [node, --import, tsx, src/worker.ts]
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ../apps/server/src:/app/src:ro
+      - ../apps/server/migrations:/app/migrations:ro
+      - ../apps/server/tests:/app/tests:ro
+      - ../tools/fs62-studio:/app/fs62-studio:ro
+      - ../.local/fs62-bridge-token:/run/secrets/fs62_bridge_token:ro
     stop_grace_period: 180s
     depends_on:
       migrate:

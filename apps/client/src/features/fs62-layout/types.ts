@@ -1,5 +1,17 @@
 export type LayoutEntityKind = 'wall' | 'column' | 'fixture' | 'door'
 
+export interface LayoutArch {
+  span: number
+  reach: number
+  offset: number
+  side?: -1 | 1
+}
+
+export interface LayoutBrief {
+  theme: string
+  decor: string
+}
+
 export interface LayoutEntity {
   id: string
   name: string
@@ -10,13 +22,14 @@ export interface LayoutEntity {
   depth: number
   color?: string
   sku?: string
+  modelId?: string
   movable?: boolean
   angle?: number
   height?: number
   bare?: boolean
   fixtureKind?: 'counter' | 'display' | 'meeting' | 'other'
   unconfirmed?: boolean
-  arches?: { span: number; reach: number; offset: number }[]
+  arches?: LayoutArch[]
 }
 
 export interface GeneratedLayoutDraft {

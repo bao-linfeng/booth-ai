@@ -7,7 +7,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 import { Pagination, PaginationList, PaginationPrev, PaginationNext } from '@/components/ui/pagination'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { generationText, getJobStatusLabels, requirementSummary, summarizeGeneration } from '@/features/searches/summary'
@@ -221,7 +221,7 @@ onMounted(() => load())
           </div>
         </template>
     </main>
-    <ImagePreviewDialog
+    <ImageLightbox
       :open="!!expandedImage"
       :src="expandedImage?.url"
       :alt="expandedImage?.label"

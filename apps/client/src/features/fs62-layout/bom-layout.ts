@@ -68,7 +68,7 @@ export function toBomLayout(config: TemplateLayout, entities: LayoutEntity[], ch
     } else if (kind === 'door') {
       if (Math.round(width) === 992) layout.doors.push({ ...location, height: height ?? 2480 })
       else layout.checks?.push(`「${name}」的门宽并非 992 mm，没有匹配的成品门料号。`)
-    } else layout.fixtures.push({ ...location, width: Math.round(width), depth: Math.round(depth), height, sku, kind: fixtureKind })
+    } else layout.fixtures.push({ ...location, width: Math.round(width), depth: Math.round(depth), height, sku, modelId: entity.modelId, kind: fixtureKind })
   }
   return layout
 }

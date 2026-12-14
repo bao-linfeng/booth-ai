@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, ChevronDown, ImagePlus, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ArrowLeft, ChevronDown, ImageOff, ImagePlus, Loader2, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
+import ExpandableTaskItem from '@/components/ExpandableTaskItem.vue'
 import { Button } from '@/components/ui/button'
 import { FileUpload } from '@/components/ui/file-upload'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -33,7 +35,6 @@ const router = useRouter()
 const authStore = useAuthStore()
 const conceptOpen = ref(false)
 const referenceOpen = ref(false)
-const dialogPhase = ref<'form' | 'generating' | 'results'>('form')
 const area = ref('18')
 const height = ref('2.5')
 const description = ref('')
@@ -48,11 +49,20 @@ const capabilitiesLoaded = ref(false)
 const liveGenerationAvailable = ref(false)
 const planGenerationAvailable = ref(false)
 const unitCredits = ref<number | null>(null)
+const conceptIndexes = [0, 1, 2]
 const activeJob = ref<ConceptJob | null>(null)
 const recentJobs = ref<ConceptJob[]>([])
+const expandedConceptJobId = ref<string | null>(null)
+const conceptJobError = ref('')
+const loadedConceptImages = ref<Partial<Record<number, string>>>({})
+const conceptInProgress = computed(() => activeJob.value !== null && isConceptInProgress(activeJob.value))
+const conceptSlots = computed(() => conceptIndexes.map(index => ({
+  index,
+  result: activeJob.value?.results.find(result => result.index === index),
+  direction: activeJob.value?.directions.find(direction => direction.index === index),
+})))
 const submitting = ref(false)
 const selectedImage = ref<string | null>(null)
-const selectionNotice = ref('')
 const handingOffIndex = ref<number | null>(null)
 const refFiles = ref<File[]>([])
 const refAssetIds = ref<string[]>([])
@@ -62,11 +72,15 @@ const referenceDepth = ref('3')
 const referenceHeight = ref('2.5')
 const storageCorner = ref('auto')
 const planBusy = ref(false)
+const planStage = ref('')
 const referenceUploadBusy = ref(false)
 const planError = ref('')
 const boothPlan = ref<BoothPlan | null>(null)
+let planController: AbortController | undefined
 let pollTimer: ReturnType<typeof setInterval> | undefined
-let polling = false
+let pollingJob: ConceptJob | null = null
+let focusResultsOnClose = false
+let disposed = false
 
 // --- Canvas Artwork State ---
 const canvasOpen = ref(false)
@@ -77,7 +91,9 @@ const canvasError = ref('')
 const canvasUnitCredits = ref<null | number>(null)
 const canvasAvailable = ref(false)
 const canvasActiveJob = ref<CanvasArtworkJob | null>(null)
-const canvasJobHistory = ref<{ jobId: string; status: string; deliveryStatus: string; createdAt: string }[]>([])
+const canvasJobHistory = ref<{ jobId: string; status: string; deliveryStatus: string; createdAt: string; prompt?: string }[]>([])
+const canvasJobDetails = ref<Record<string, CanvasArtworkJob>>({})
+const expandedCanvasJobId = ref<string | null>(null)
 let canvasPollTimer: ReturnType<typeof setInterval> | undefined
 let canvasPolling = false
 
@@ -89,8 +105,11 @@ onMounted(async () => {
     unitCredits.value = capabilities.unitCredits
     if (!authStore.isLoggedIn) return
     recentJobs.value = await listConceptJobs()
-    activeJob.value = recentJobs.value.find(job => ['pending', 'queued', 'running', 'settling'].includes(job.status)) ?? null
-    if (activeJob.value) startPolling()
+    const runningConcept = recentJobs.value.find(isConceptInProgress)
+    if (runningConcept && !disposed) {
+      expandedConceptJobId.value = runningConcept.jobId
+      showConceptJob(runningConcept)
+    }
     // Load canvas artwork capabilities & history
     try {
       const { items } = await listCanvasArtworkJobs()
@@ -98,6 +117,9 @@ onMounted(async () => {
       const running = items.find(j => ['pending', 'queued', 'running', 'settling'].includes(j.status))
       if (running) {
         canvasActiveJob.value = await getCanvasArtworkJob(running.jobId)
+        canvasJobDetails.value[running.jobId] = canvasActiveJob.value
+        rememberCanvasJob(canvasActiveJob.value, running.createdAt)
+        expandedCanvasJobId.value = running.jobId
         canvasPhase.value = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status) ? 'results' : 'generating'
         if (canvasPhase.value === 'generating') startCanvasPoll()
       }
@@ -110,8 +132,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   if (pollTimer) clearInterval(pollTimer)
   if (canvasPollTimer) clearInterval(canvasPollTimer)
+  planController?.abort()
   if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
   for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
 })
@@ -166,7 +190,6 @@ function clearReference() {
 async function generateConcepts() {
   if (submitting.value || uploadBusy.value) return
   error.value = ''
-  selectionNotice.value = ''
   submitting.value = true
   try {
     const input = {
@@ -178,10 +201,16 @@ async function generateConcepts() {
       ...(referenceAssetId.value ? { referenceAssetId: referenceAssetId.value } : {}),
     }
     const { jobId } = await submitConceptJob(crypto.randomUUID(), input)
-    activeJob.value = await getConceptJob(jobId)
-    dialogPhase.value = 'generating'
-    await refreshActiveJob()
-    if (activeJob.value && !['succeeded', 'partially_succeeded', 'failed'].includes(activeJob.value.status)) startPolling()
+    if (disposed) return
+    showConceptJob({
+      jobId, input, status: 'pending', mode: 'generated', directions: conceptIndexes.map(index => ({
+        index, status: 'pending', reason: null, imageUrl: null, theme: null,
+      })), results: [],
+      selected: null, selectedAssetId: null, createdAt: new Date().toISOString(), completedAt: null,
+    })
+    expandedConceptJobId.value = jobId
+    focusResultsOnClose = conceptOpen.value
+    conceptOpen.value = false
   } catch {
     error.value = t('fs62Studio.conceptSubmitError')
   } finally {
@@ -189,74 +218,92 @@ async function generateConcepts() {
   }
 }
 
-function startPolling() {
+function isConceptInProgress(job: ConceptJob) {
+  return job.status === 'pending' || job.status === 'queued' || job.status === 'running' || job.status === 'settling'
+}
+
+function rememberConceptJob(job: ConceptJob) {
+  const index = recentJobs.value.findIndex(item => item.jobId === job.jobId)
+  if (index === -1) recentJobs.value = [job, ...recentJobs.value].slice(0, 30)
+  else recentJobs.value[index] = job
+}
+
+function showConceptJob(job: ConceptJob) {
   if (pollTimer) clearInterval(pollTimer)
-  pollTimer = setInterval(() => void refreshActiveJob(), 2000)
+  pollTimer = isConceptInProgress(job) ? setInterval(() => void refreshActiveJob(), 2000) : undefined
+  activeJob.value = { ...job }
+  conceptJobError.value = ''
+  loadedConceptImages.value = {}
+  rememberConceptJob(job)
+  void refreshActiveJob()
+}
+
+function onConceptDialogClose(event: Event) {
+  if (!focusResultsOnClose) return
+  event.preventDefault()
+  focusResultsOnClose = false
 }
 
 function openHistoryJob(job: ConceptJob) {
-  activeJob.value = job
-  selectionNotice.value = ''
-  error.value = ''
-  if (['pending', 'queued', 'running', 'settling'].includes(job.status)) startPolling()
-  else if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = undefined
+  if (handingOffIndex.value !== null) return
+  if (expandedConceptJobId.value === job.jobId) {
+    expandedConceptJobId.value = null
+    return
   }
+  expandedConceptJobId.value = job.jobId
+  showConceptJob(job)
 }
 
 async function refreshActiveJob() {
-  if (!activeJob.value || polling) return
-  polling = true
+  const job = activeJob.value
+  if (!job || pollingJob === job) return
+  pollingJob = job
   try {
-    activeJob.value = await getConceptJob(activeJob.value.jobId)
-    if (['succeeded', 'partially_succeeded', 'failed'].includes(activeJob.value.status)) {
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined }
-      recentJobs.value = await listConceptJobs()
-      if (conceptOpen.value && dialogPhase.value === 'generating') {
-        if (activeJob.value.status === 'failed') {
-          error.value = t('fs62Studio.generationFailed')
-          dialogPhase.value = 'form'
-        } else {
-          dialogPhase.value = 'results'
-        }
-      }
+    const refreshed = await getConceptJob(job.jobId)
+    if (disposed || activeJob.value !== job) return
+    activeJob.value = refreshed
+    rememberConceptJob(refreshed)
+    conceptJobError.value = ''
+    if (!isConceptInProgress(refreshed) && pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = undefined
     }
   } catch {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined }
-    error.value = t('fs62Studio.conceptLoadError')
-    if (conceptOpen.value && dialogPhase.value === 'generating') dialogPhase.value = 'form'
+    if (!disposed && activeJob.value === job) conceptJobError.value = t('fs62Studio.conceptLoadError')
   } finally {
-    polling = false
+    if (pollingJob === job) pollingJob = null
   }
 }
 
 async function chooseConcept(index: number) {
-  if (!activeJob.value) return
+  const job = activeJob.value
+  if (job?.status !== 'succeeded' && job?.status !== 'partially_succeeded') return
   if (handingOffIndex.value !== null) return
   handingOffIndex.value = index
+  conceptJobError.value = ''
   try {
-    await selectConceptResult(activeJob.value.jobId, 0, index)
-    activeJob.value = await getConceptJob(activeJob.value.jobId)
-    const selectedResult = activeJob.value.results.find(result => result.index === index)
-    if (!selectedResult || !activeJob.value.selectedAssetId) throw new Error('Selected concept is unavailable')
-    conceptOpen.value = false
-    dialogPhase.value = 'form'
+    await selectConceptResult(job.jobId, 0, index)
+    const selectedJob = await getConceptJob(job.jobId)
+    if (disposed || activeJob.value?.jobId !== job.jobId) return
+    activeJob.value = selectedJob
+    rememberConceptJob(selectedJob)
+    const selectedResult = selectedJob.results.find(result => result.index === index)
+    if (!selectedResult || !selectedJob.selectedAssetId) throw new Error('Selected concept is unavailable')
     resetReferenceDialog()
-    refAssetIds.value = [activeJob.value.selectedAssetId]
+    refAssetIds.value = [selectedJob.selectedAssetId]
     refPreviews.value = [selectedResult.imageUrl]
     refFiles.value = []
-    const { area: jobArea } = activeJob.value.input
-    const inferredWidth = activeJob.value.input.width ?? (activeJob.value.input.depth
-      ? jobArea / activeJob.value.input.depth
+    const { area: jobArea, width, depth, height } = selectedJob.input
+    const inferredWidth = width ?? (depth
+      ? jobArea / depth
       : Math.min(24, jobArea / 0.992, Math.max(0.992, Math.sqrt(jobArea * 2))))
-    const inferredDepth = activeJob.value.input.depth ?? (activeJob.value.input.width ? jobArea / activeJob.value.input.width : jobArea / inferredWidth)
+    const inferredDepth = depth ?? jobArea / inferredWidth
     referenceWidth.value = String(Number(inferredWidth.toFixed(3)))
     referenceDepth.value = String(Number(inferredDepth.toFixed(3)))
-    referenceHeight.value = String(activeJob.value.input.height)
+    referenceHeight.value = String(height)
     referenceOpen.value = true
   } catch {
-    error.value = t('fs62Studio.conceptSelectionError')
+    conceptJobError.value = t('fs62Studio.conceptSelectionError')
   } finally {
     handingOffIndex.value = null
   }
@@ -329,7 +376,9 @@ function removeReferenceFile(index: number) {
 async function generatePlan() {
   if (planBusy.value || !refAssetIds.value.length || refAssetIds.value.length !== refPreviews.value.length) return
   planBusy.value = true
+  planStage.value = t('fs62Studio.planLoadingImages')
   planError.value = ''
+  planController = new AbortController()
   try {
     boothPlan.value = await inferBoothPlan({
       assetIds: refAssetIds.value,
@@ -337,6 +386,11 @@ async function generatePlan() {
       depth: Number(referenceDepth.value),
       height: Number(referenceHeight.value),
       storageCorner: storageCorner.value === 'auto' ? '' : storageCorner.value,
+    }, {
+      signal: planController.signal,
+      onProgress: stage => {
+        planStage.value = t(`fs62Studio.planStage.${stage}`)
+      },
     })
     sessionStorage.setItem('fs62.generated-plan.v1', JSON.stringify({
       plan: boothPlan.value,
@@ -347,20 +401,23 @@ async function generatePlan() {
     referenceOpen.value = false
     await router.push('/ai-workbench/fs62/layout')
   } catch {
+    if (planController?.signal.aborted) return
     planError.value = t('fs62Studio.planInferenceError')
   } finally {
+    planController = undefined
+    planStage.value = ''
     planBusy.value = false
   }
 }
 
 function jobStatusLabel(job: ConceptJob) {
-  if (job.status === 'pending' || job.status === 'queued' || job.status === 'running' || job.status === 'settling')
-    return t('fs62Studio.generating')
+  if (isConceptInProgress(job)) return t('fs62Studio.conceptProgress', { ready: job.results.length, total: conceptIndexes.length })
   if (job.status === 'failed') return t('fs62Studio.generationFailed')
   return job.status === 'partially_succeeded' ? t('fs62Studio.partialResults') : t('fs62Studio.generationComplete')
 }
 
 function selectConceptButtonLabel(index: number) {
+  if (handingOffIndex.value === index) return t('fs62Studio.handoffLoading')
   return activeJob.value?.selected?.index === index ? t('fs62Studio.selected') : t('fs62Studio.selectResult')
 }
 
@@ -372,21 +429,40 @@ function ensureSignedIn() {
 
 function openConceptDialog() {
   if (!ensureSignedIn()) return
-  dialogPhase.value = 'form'
-  error.value = ''
-  selectionNotice.value = ''
+  area.value = '18'
+  height.value = '2.5'
+  description.value = ''
+  width.value = ''
+  depth.value = ''
+  clearReference()
   conceptOpen.value = true
 }
 
-function backToForm() {
-  dialogPhase.value = 'form'
-  error.value = ''
+function refillConceptJob(job: ConceptJob) {
+  if (!ensureSignedIn()) return
+  area.value = String(job.input.area)
+  height.value = String(job.input.height)
+  description.value = job.input.description
+  width.value = job.input.width ? String(job.input.width) : ''
+  depth.value = job.input.depth ? String(job.input.depth) : ''
+  clearReference()
+  conceptOpen.value = true
 }
 
 // --- Canvas Artwork Functions ---
+function refillCanvasJob(jobId: string) {
+  if (!ensureSignedIn()) return
+  const item = canvasJobHistory.value.find(j => j.jobId === jobId)
+  canvasPhase.value = 'form'
+  canvasPrompt.value = item?.prompt ?? ''
+  canvasError.value = ''
+  canvasOpen.value = true
+}
+
 function openCanvasDialog() {
   if (!ensureSignedIn()) return
   canvasPhase.value = 'form'
+  canvasPrompt.value = ''
   canvasError.value = ''
   canvasOpen.value = true
 }
@@ -401,6 +477,8 @@ async function refreshCanvasJob() {
   canvasPolling = true
   try {
     canvasActiveJob.value = await getCanvasArtworkJob(canvasActiveJob.value.jobId)
+    canvasJobDetails.value[canvasActiveJob.value.jobId] = canvasActiveJob.value
+    rememberCanvasJob(canvasActiveJob.value)
     if (['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)) {
       if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = undefined }
       const { items } = await listCanvasArtworkJobs()
@@ -429,8 +507,15 @@ async function generateCanvasArtwork() {
     const requestKey = crypto.randomUUID()
     const { jobId } = await submitCanvasArtworkJob(prompt, requestKey, offerResult.offer.id)
     canvasActiveJob.value = await getCanvasArtworkJob(jobId)
-    canvasPhase.value = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status) ? 'results' : 'generating'
-    if (canvasPhase.value === 'generating') startCanvasPoll()
+    canvasJobDetails.value[jobId] = canvasActiveJob.value
+    expandedCanvasJobId.value = jobId
+    rememberCanvasJob(canvasActiveJob.value, new Date().toISOString())
+    const terminal = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)
+    canvasPhase.value = terminal ? 'results' : 'generating'
+    canvasOpen.value = false
+    if (canvasPhase.value === 'generating') {
+      startCanvasPoll()
+    }
   } catch (err) {
     const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
     const reason = e?.reason ?? e?.data?.error?.reason
@@ -456,6 +541,33 @@ function canvasStatusLabel(status: string) {
   if (['pending', 'queued', 'running', 'settling'].includes(status)) return t('fs62Studio.canvasGenerating')
   if (status === 'failed') return t('fs62Studio.canvasFailed')
   return status === 'partially_succeeded' ? t('fs62Studio.canvasPartialResults') : t('fs62Studio.canvasSucceeded')
+}
+
+function rememberCanvasJob(job: CanvasArtworkJob, createdAt?: string) {
+  const existing = canvasJobHistory.value.find(item => item.jobId === job.jobId)
+  canvasJobHistory.value = [
+    {
+      jobId: job.jobId,
+      status: job.status,
+      deliveryStatus: job.deliveryStatus,
+      createdAt: createdAt ?? existing?.createdAt ?? new Date().toISOString(),
+      prompt: existing?.prompt,
+    },
+    ...canvasJobHistory.value.filter(item => item.jobId !== job.jobId),
+  ].slice(0, 30)
+}
+
+async function toggleCanvasJob(jobId: string) {
+  if (expandedCanvasJobId.value === jobId) {
+    expandedCanvasJobId.value = null
+    return
+  }
+  expandedCanvasJobId.value = jobId
+  try {
+    canvasJobDetails.value[jobId] = await getCanvasArtworkJob(jobId)
+  } catch {
+    canvasError.value = t('fs62Studio.conceptLoadError')
+  }
 }
 </script>
 
@@ -509,21 +621,13 @@ function canvasStatusLabel(status: string) {
         </article>
       </section>
 
-      <aside class="fs62-status" role="status">
-        <span class="fs62-status__mark" aria-hidden="true">i</span>
-        <p>{{ t('fs62Studio.status') }}</p>
-      </aside>
-      <Button as-child variant="outline" class="mt-4">
-        <RouterLink to="/ai-workbench/fs62/workbench">{{ t('aiWorkbench.fs62Action') }}</RouterLink>
-      </Button>
-
       <Dialog v-model:open="conceptOpen">
-        <DialogContent :class="['fs62-dialog', dialogPhase === 'results' ? 'fs62-dialog--results' : '']">
+        <DialogContent class="fs62-dialog" @close-auto-focus="onConceptDialogClose">
           <DialogHeader>
-            <DialogTitle>{{ dialogPhase === 'results' ? t('fs62Studio.dialogResultsTitle') : t('fs62Studio.dialogTitle') }}</DialogTitle>
-            <DialogDescription>{{ dialogPhase === 'results' ? t('fs62Studio.dialogResultsDesc') : t('fs62Studio.dialogDescription') }}</DialogDescription>
+            <DialogTitle>{{ t('fs62Studio.dialogTitle') }}</DialogTitle>
+            <DialogDescription>{{ t('fs62Studio.dialogDescription') }}</DialogDescription>
           </DialogHeader>
-          <form v-if="dialogPhase === 'form'" class="fs62-form" @submit.prevent="generateConcepts">
+          <form class="fs62-form" @submit.prevent="generateConcepts">
             <div class="fs62-fields fs62-fields--two">
               <label>{{ t('fs62Studio.areaLabel') }}<Input v-model="area" type="number" min="1" max="576" step="0.001" required /></label>
               <label>{{ t('fs62Studio.heightLabel') }}<Input v-model="height" type="number" min="0.511" max="6" step="0.001" required /></label>
@@ -555,33 +659,6 @@ function canvasStatusLabel(status: string) {
               <Button type="submit" :disabled="!capabilitiesLoaded || !liveGenerationAvailable || uploadBusy || submitting">{{ submitting ? t('fs62Studio.generating') : t('fs62Studio.generate') }}<Sparkles class="size-4" aria-hidden="true" /></Button>
             </div>
           </form>
-          <div v-else-if="dialogPhase === 'generating'" class="fs62-dialog-loading">
-            <Sparkles class="fs62-dialog-loading__icon" aria-hidden="true" />
-            <p>{{ t('fs62Studio.dialogGeneratingHint') }}</p>
-            <p v-if="error" class="fs62-error" role="alert">{{ error }}</p>
-          </div>
-          <div v-else-if="dialogPhase === 'results'">
-            <div v-if="activeJob?.results.length" class="fs62-dialog-results-grid">
-              <article v-for="result in activeJob.results" :key="result.index" class="fs62-result" :class="{ 'fs62-result--selected': activeJob.selected?.index === result.index }">
-                <button class="fs62-result__image" type="button" :aria-label="t('fs62Studio.enlargeResult')" @click="selectedImage = result.imageUrl">
-                  <img :src="result.imageUrl" :alt="t('fs62Studio.resultAlt', { number: result.index + 1, theme: result.theme })" />
-                  <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
-                </button>
-                <div class="fs62-result__footer">
-                  <div><span>{{ t('fs62Studio.conceptNumber', { number: result.index + 1 }) }}</span><strong>{{ result.theme }}</strong></div>
-                  <Button size="sm" :variant="activeJob.selected?.index === result.index ? 'secondary' : 'default'" :disabled="handingOffIndex !== null" @click="chooseConcept(result.index)">
-                    {{ handingOffIndex === result.index ? t('fs62Studio.handoffLoading') : selectConceptButtonLabel(result.index) }}
-                  </Button>
-                </div>
-              </article>
-            </div>
-            <p v-else class="fs62-unavailable">{{ t('fs62Studio.generationFailed') }}</p>
-            <p v-if="selectionNotice" class="fs62-unavailable" role="status">{{ selectionNotice }}</p>
-            <p v-if="error" class="fs62-error" role="alert">{{ error }}</p>
-            <div class="fs62-dialog-footer">
-              <Button variant="outline" @click="backToForm">{{ t('fs62Studio.dialogRetry') }}</Button>
-            </div>
-          </div>
         </DialogContent>
       </Dialog>
 
@@ -622,6 +699,7 @@ function canvasStatusLabel(status: string) {
               </div>
             </details>
             <p v-if="planError" class="fs62-error" role="alert">{{ planError }}</p>
+            <p v-if="planBusy" class="fs62-unavailable" role="status">{{ planStage }}</p>
             <div class="fs62-dialog-footer">
               <Button type="button" variant="outline" @click="referenceOpen = false">{{ t('common.close') }}</Button>
               <p v-if="capabilitiesLoaded && !planGenerationAvailable" class="fs62-unavailable">{{ t('fs62Studio.planModelUnavailable') }}</p>
@@ -661,33 +739,58 @@ function canvasStatusLabel(status: string) {
         </DialogContent>
       </Dialog>
 
-      <section v-if="activeJob" class="fs62-results" aria-live="polite">
-        <div class="fs62-results__heading">
-          <div><p class="fs62-option__eyebrow">{{ t('fs62Studio.conceptEyebrow') }}</p><h2>{{ t('fs62Studio.resultsHeading') }}</h2></div>
-          <span class="fs62-job-status">{{ jobStatusLabel(activeJob) }}</span>
-        </div>
-        <div v-if="activeJob.results.length" class="fs62-results__grid">
-          <article v-for="result in activeJob.results" :key="result.index" class="fs62-result" :class="{ 'fs62-result--selected': activeJob.selected?.index === result.index }">
-            <button class="fs62-result__image" type="button" :aria-label="t('fs62Studio.enlargeResult')" @click="selectedImage = result.imageUrl">
-              <img :src="result.imageUrl" :alt="t('fs62Studio.resultAlt', { number: result.index + 1, theme: result.theme })" />
-              <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
-            </button>
-            <div class="fs62-result__footer"><div><span>{{ t('fs62Studio.conceptNumber', { number: result.index + 1 }) }}</span><strong>{{ result.theme }}</strong></div>
-              <Button size="sm" :variant="activeJob.selected?.index === result.index ? 'secondary' : 'default'" :disabled="!['succeeded','partially_succeeded'].includes(activeJob.status) || handingOffIndex !== null" @click="chooseConcept(result.index)">{{ handingOffIndex === result.index ? t('fs62Studio.handoffLoading') : selectConceptButtonLabel(result.index) }}</Button>
-            </div>
-          </article>
-        </div>
-        <p v-else-if="activeJob.status === 'failed'" class="fs62-unavailable">{{ t('fs62Studio.generationFailed') }}</p>
-        <p v-else class="fs62-unavailable">{{ t('fs62Studio.generatingDetail') }}</p>
-        <p v-if="selectionNotice" class="fs62-unavailable" role="status">{{ selectionNotice }}</p>
-        <p v-if="error" class="fs62-error" role="alert">{{ error }}</p>
-      </section>
-
       <section v-if="recentJobs.length" class="fs62-history">
-        <p class="fs62-option__eyebrow">{{ t('fs62Studio.historyEyebrow') }}</p><h2>{{ t('fs62Studio.historyTitle') }}</h2>
-        <button v-for="job in recentJobs" :key="job.jobId" type="button" class="fs62-history__item" @click="openHistoryJob(job)">
-          <span>{{ job.input.area }} m² · {{ new Date(job.createdAt).toLocaleString() }}</span><strong>{{ jobStatusLabel(job) }}</strong>
-        </button>
+        <h2>{{ t('fs62Studio.historyTitle') }}</h2>
+        <div class="fs62-history__list">
+          <ExpandableTaskItem
+            v-for="job in recentJobs"
+            :key="job.jobId"
+            :title="`${job.input.area} m²`"
+            :details="new Date(job.createdAt).toLocaleString()"
+            :status="jobStatusLabel(job)"
+            :expanded="expandedConceptJobId === job.jobId && activeJob?.jobId === job.jobId"
+            :content-id="`concept-task-${job.jobId}`"
+            @toggle="openHistoryJob(job)"
+          >
+            <template v-if="activeJob?.jobId === job.jobId">
+              <div class="fs62-task-results">
+                <div class="fs62-task-results__heading">
+                  <h3>{{ t('fs62Studio.resultsHeading') }}</h3>
+                  <span v-if="conceptInProgress">{{ t('fs62Studio.generatingDetail') }}</span>
+                  <span v-else-if="activeJob.status !== 'failed'">{{ t('fs62Studio.dialogResultsDesc') }}</span>
+                </div>
+                <div :key="activeJob.jobId" class="fs62-results__grid">
+                  <article v-for="{ index, result, direction } in conceptSlots" :key="index" class="fs62-result" :class="{ 'fs62-result--selected': activeJob.selected?.index === index }">
+                    <h4 class="fs62-result__label">{{ t('fs62Studio.conceptNumber', { number: index + 1 }) }}</h4>
+                    <button v-if="result" class="fs62-result__image" type="button" :aria-label="t('fs62Studio.enlargeConceptNumber', { number: index + 1 })" @click="selectedImage = result.imageUrl">
+                      <img
+                        :src="loadedConceptImages[index] ?? result.imageUrl"
+                        :alt="t('fs62Studio.resultAlt', { number: index + 1, theme: result.theme })"
+                        @load="loadedConceptImages[index] = ($event.currentTarget as HTMLImageElement).getAttribute('src') ?? undefined"
+                        @error="delete loadedConceptImages[index]"
+                      />
+                      <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+                    </button>
+                    <div v-else class="fs62-result__placeholder">
+                      <Loader2 v-if="direction?.status === 'submitting' || direction?.status === 'generated' || direction?.status === 'pending' && conceptInProgress" class="size-6 motion-safe:animate-spin" aria-hidden="true" />
+                      <ImageOff v-else class="size-6" aria-hidden="true" />
+                    </div>
+                    <div class="fs62-result__footer">
+                      <Button v-if="result" size="sm" :variant="activeJob.selected?.index === index ? 'secondary' : 'default'" :disabled="conceptInProgress || handingOffIndex !== null" @click="chooseConcept(index)">
+                        {{ selectConceptButtonLabel(index) }}
+                      </Button>
+                      <span v-else>{{ direction?.status === 'failed' ? t('fs62Studio.conceptDirectionFailed') : direction?.status === 'submitting' || direction?.status === 'generated' || direction?.status === 'pending' && conceptInProgress ? t('fs62Studio.generating') : t('fs62Studio.conceptNotGenerated') }}</span>
+                    </div>
+                  </article>
+                </div>
+                <p v-if="conceptJobError" class="fs62-error mt-4" role="alert">{{ conceptJobError }}</p>
+                <div v-if="!conceptInProgress" class="fs62-dialog-footer mt-4">
+                  <Button variant="outline" @click="refillConceptJob(activeJob!)">{{ t('fs62Studio.dialogRetry') }}</Button>
+                </div>
+              </div>
+            </template>
+          </ExpandableTaskItem>
+        </div>
       </section>
 
       <!-- Canvas Artwork Dialog -->
@@ -712,10 +815,6 @@ function canvasStatusLabel(status: string) {
               </Button>
             </div>
           </form>
-          <div v-else-if="canvasPhase === 'generating'" class="fs62-dialog-loading">
-            <Wand2 class="fs62-dialog-loading__icon" aria-hidden="true" />
-            <p>{{ t('fs62Studio.canvasGeneratingHint') }}</p>
-          </div>
           <div v-else-if="canvasPhase === 'results' && canvasActiveJob">
             <div class="fs62-canvas-grid">
               <div v-for="dir in canvasActiveJob.directions" :key="dir.direction" class="fs62-canvas-direction">
@@ -741,41 +840,57 @@ function canvasStatusLabel(status: string) {
         </DialogContent>
       </Dialog>
 
-      <!-- Canvas Artwork Active Job (outside dialog) -->
-      <section v-if="canvasActiveJob && !canvasOpen" class="fs62-results" aria-live="polite">
-        <div class="fs62-results__heading">
-          <div><p class="fs62-option__eyebrow">{{ t('fs62Studio.canvasEyebrow') }}</p><h2>{{ t('fs62Studio.canvasResultsHeading') }}</h2></div>
-          <span class="fs62-job-status">{{ canvasStatusLabel(canvasActiveJob.status) }}</span>
-        </div>
-        <div class="fs62-canvas-grid">
-          <div v-for="dir in canvasActiveJob.directions" :key="dir.direction" class="fs62-canvas-direction">
-            <div class="fs62-canvas-direction__label"><span>{{ canvasDirectionLabel(dir.direction) }}</span></div>
-            <div v-if="dir.previewUrl" class="fs62-canvas-direction__image">
-              <button type="button" @click="selectedImage = dir.previewUrl ?? null" class="fs62-result__image">
-                <img :src="dir.previewUrl" :alt="canvasDirectionLabel(dir.direction)" />
-                <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
-              </button>
-            </div>
-            <div v-else class="fs62-canvas-direction__placeholder">
-              <p class="text-xs text-muted-foreground">{{ dir.reason ?? t('fs62Studio.canvasGenerating') }}</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <!-- Canvas Artwork History -->
-      <section v-if="canvasJobHistory.length" class="fs62-history">
-        <p class="fs62-option__eyebrow">{{ t('fs62Studio.canvasHistoryEyebrow') }}</p>
+      <section v-if="canvasJobHistory.length" class="fs62-history fs62-canvas-history">
         <h2>{{ t('fs62Studio.canvasHistoryTitle') }}</h2>
-        <button v-for="job in canvasJobHistory" :key="job.jobId" type="button" class="fs62-history__item" @click="canvasActiveJob = null; void getCanvasArtworkJob(job.jobId).then(j => { canvasActiveJob = j; canvasPhase = 'results'; canvasOpen = true })">
-          <span>{{ new Date(job.createdAt).toLocaleString() }}</span>
-          <strong>{{ canvasStatusLabel(job.status) }}</strong>
-        </button>
+        <div class="fs62-history__list">
+          <ExpandableTaskItem
+            v-for="job in canvasJobHistory"
+            :key="job.jobId"
+            :title="t('fs62Studio.canvasHistoryTitle')"
+            :details="new Date(job.createdAt).toLocaleString()"
+            :status="canvasStatusLabel(job.status)"
+            :expanded="expandedCanvasJobId === job.jobId"
+            :content-id="`canvas-task-${job.jobId}`"
+            @toggle="toggleCanvasJob(job.jobId)"
+          >
+            <template v-if="canvasJobDetails[job.jobId]">
+              <div class="fs62-canvas-grid">
+                <div v-for="dir in canvasJobDetails[job.jobId]?.directions" :key="dir.direction" class="fs62-canvas-direction">
+                  <div class="fs62-canvas-direction__label">
+                    <span>{{ canvasDirectionLabel(dir.direction) }}</span>
+                    <span v-if="!dir.previewUrl && dir.status !== 'failed'" class="fs62-canvas-direction__status">{{ t('fs62Studio.canvasGenerating') }}</span>
+                  </div>
+                  <div v-if="dir.previewUrl" class="fs62-canvas-direction__image">
+                    <button type="button" @click="selectedImage = dir.previewUrl ?? null" class="fs62-result__image">
+                      <img :src="dir.previewUrl" :alt="canvasDirectionLabel(dir.direction)" />
+                      <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+                    </button>
+                  </div>
+                  <div v-else-if="dir.status === 'failed'" class="fs62-canvas-direction__placeholder">
+                    <p class="text-xs text-muted-foreground">{{ dir.reason ?? t('fs62Studio.canvasFailed') }}</p>
+                  </div>
+                  <div v-else class="fs62-canvas-direction__placeholder fs62-canvas-direction__placeholder--loading">
+                    <Loader2 class="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
+                  </div>
+                </div>
+              </div>
+              <p v-if="canvasError" class="fs62-error mt-2" role="alert">{{ canvasError }}</p>
+              <div v-if="['succeeded', 'partially_succeeded', 'failed'].includes(canvasJobDetails[job.jobId]?.status ?? '')" class="fs62-dialog-footer mt-4">
+                <Button variant="outline" @click="refillCanvasJob(job.jobId)">{{ t('fs62Studio.dialogRetry') }}</Button>
+              </div>
+            </template>
+            <p v-else class="fs62-task-loading" role="status">{{ t('fs62Studio.canvasGenerating') }}</p>
+          </ExpandableTaskItem>
+        </div>
       </section>
 
-      <Dialog :open="Boolean(selectedImage)" @update:open="(open) => { if (!open) selectedImage = null }">
-        <DialogContent class="fs62-lightbox"><DialogHeader><DialogTitle>{{ t('fs62Studio.resultsHeading') }}</DialogTitle></DialogHeader><img v-if="selectedImage" :src="selectedImage" alt="" /></DialogContent>
-      </Dialog>
+      <ImageLightbox
+        :open="Boolean(selectedImage)"
+        :src="selectedImage ?? undefined"
+        :title="t('fs62Studio.resultsHeading')"
+        @update:open="(open) => { if (!open) selectedImage = null }"
+      />
 
     </main>
   </MainLayout>
@@ -802,15 +917,8 @@ function canvasStatusLabel(status: string) {
 .fs62-option > p:not(.fs62-option__eyebrow) { margin: .75rem 0 0; color: hsl(var(--muted-foreground)); font-size: .9rem; line-height: 1.75; }
 .fs62-option ul { display: grid; gap: .55rem; margin: 1.2rem 0 1.5rem; padding-inline-start: 1.1rem; color: hsl(var(--muted-foreground)); font-size: .82rem; }
 .fs62-option__button { justify-content: space-between; width: 100%; margin-top: auto; }
-.fs62-status { display: flex; align-items: flex-start; gap: .75rem; margin-top: 1.25rem; padding: 1rem 1.1rem; border: 1px solid hsl(var(--border)); border-radius: .75rem; color: hsl(var(--muted-foreground)); font-size: .8rem; line-height: 1.7; }
-.fs62-status p { margin: 0; }
-.fs62-status__mark { display: grid; width: 1.2rem; height: 1.2rem; flex: 0 0 auto; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: .7rem; }
 .fs62-dialog { max-width: 720px; max-height: min(92vh, 900px); overflow-y: auto; }
 .fs62-dialog--results { max-width: 860px; }
-.fs62-dialog-loading { display: flex; flex-direction: column; align-items: center; gap: 1.25rem; padding: 3rem 1rem; text-align: center; color: hsl(var(--muted-foreground)); }
-.fs62-dialog-loading__icon { width: 2.5rem; height: 2.5rem; color: hsl(var(--primary)); animation: fs62-pulse 1.4s ease-in-out infinite; }
-.fs62-dialog-results-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; }
-@keyframes fs62-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .5; transform: scale(.88); } }
 .fs62-form { display: grid; gap: 1rem; }
 .fs62-fields { display: grid; gap: .7rem; }
 .fs62-fields--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -848,29 +956,33 @@ function canvasStatusLabel(status: string) {
 .fs62-dialog-footer { display: flex; justify-content: flex-end; gap: .6rem; }
 .fs62-results,.fs62-history { margin-top: 2rem; }
 .fs62-results__heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.fs62-results__heading--concept { align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; }
 .fs62-results__heading h2,.fs62-history h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.5rem; font-weight: 600; }
 .fs62-job-status { color: hsl(var(--muted-foreground)); font-size: .82rem; }
-.fs62-results__grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem; }
-.fs62-result { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
-.fs62-result--selected { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
+.fs62-history__list { display: grid; gap: .55rem; margin-top: 1rem; }
+.fs62-canvas-history { margin-top: 2rem; }
+.fs62-task-loading { margin: 0; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .85rem; }
+.fs62-task-results { display: grid; gap: 1rem; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); }
+.fs62-task-results__heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; }
+.fs62-task-results__heading h3 { margin: 0; color: hsl(var(--foreground)); font-size: 1.1rem; font-weight: 600; }
+.fs62-task-results__heading span { color: hsl(var(--muted-foreground)); font-size: .8rem; }
+.fs62-results__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); align-items: start; gap: .8rem; }
+.fs62-result { min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
+.fs62-result--selected { border-color: hsl(var(--primary)); }
+.fs62-result__label { margin: 0; padding: .65rem .85rem; color: hsl(var(--foreground)); font-size: .875rem; font-weight: 600; }
+.fs62-result__placeholder { display: grid; place-items: center; aspect-ratio: 16/10; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); }
 .fs62-result__image { position: relative; display: block; width: 100%; aspect-ratio: 16/10; overflow: hidden; border: 0; background: hsl(var(--muted)); padding: 0; cursor: zoom-in; }
 .fs62-result__image img { width: 100%; height: 100%; object-fit: cover; }
 .fs62-result__image > span { position: absolute; right: .6rem; bottom: .6rem; display: flex; align-items: center; gap: .35rem; border-radius: 999px; background: hsl(var(--background) / .9); padding: .35rem .6rem; color: hsl(var(--foreground)); font-size: .7rem; }
-.fs62-result__footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .8rem; }
-.fs62-result__footer div { display: grid; gap: .2rem; min-width: 0; }
-.fs62-result__footer span { color: hsl(var(--muted-foreground)); font-size: .68rem; }
-.fs62-result__footer strong { overflow: hidden; color: hsl(var(--foreground)); font-size: .85rem; text-overflow: ellipsis; white-space: nowrap; }
-.fs62-history__item { display: flex; width: 100%; justify-content: space-between; gap: 1rem; margin-top: .5rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; background: hsl(var(--card)); padding: .8rem; color: hsl(var(--foreground)); text-align: left; cursor: pointer; }
-.fs62-history__item span,.fs62-history__item strong { font-size: .8rem; }
-.fs62-history__item span { color: hsl(var(--muted-foreground)); }
-.fs62-lightbox { max-width: min(96vw, 1200px); }
-.fs62-lightbox img { width: 100%; max-height: 75vh; object-fit: contain; }
+.fs62-result > .fs62-result__image:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+.fs62-result__footer { display: flex; min-height: 3.5rem; align-items: center; justify-content: flex-end; padding: .625rem .85rem; color: hsl(var(--muted-foreground)); font-size: .875rem; }
 .fs62-canvas-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
 .fs62-canvas-direction { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
-.fs62-canvas-direction__label { display: flex; align-items: center; padding: .5rem .75rem; border-bottom: 1px solid hsl(var(--border)); font-size: .78rem; font-weight: 600; }
+.fs62-canvas-direction__label { display: flex; align-items: center; justify-content: space-between; padding: .5rem .75rem; border-bottom: 1px solid hsl(var(--border)); font-size: .78rem; font-weight: 600; }
+.fs62-canvas-direction__status { font-size: .7rem; font-weight: 400; color: hsl(var(--muted-foreground)); }
 .fs62-canvas-direction__image { display: block; }
 .fs62-canvas-direction__placeholder { display: flex; align-items: center; justify-content: center; aspect-ratio: 16/10; padding: 1rem; background: hsl(var(--muted)); }
 @media (max-width: 700px) { .fs62-options { grid-template-columns: 1fr; } .fs62-header { align-items: flex-start; } .fs62-stamp { width: 76px; height: 76px; font-size: 1rem; } .fs62-stamp span { font-size: 1.45rem; } .fs62-option { min-height: 340px; } }
-@media (max-width: 700px) { .fs62-results__grid { grid-template-columns: 1fr; } .fs62-canvas-grid { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .fs62-canvas-grid { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .fs62-fields--two { grid-template-columns: 1fr; } }
 </style>

@@ -173,10 +173,7 @@ const [Grid] = useVbenVxeGrid({
       enabled: true,
       autoLoad: true,
       ajax: {
-        query: async (
-          _params: unknown,
-          formValues: FormValues = {},
-        ) => {
+        query: async (_params: unknown, formValues: FormValues = {}) => {
           const all = await listBoothConceptJobsApi({ limit: 100 });
           const items = all.filter((job) => {
             if (formValues.status && job.status !== formValues.status)
@@ -255,7 +252,11 @@ async function openDetail(job: BoothConceptJob) {
       </template>
       <template #username="{ row }">
         <Tooltip :title="(row as BoothConceptJob).userId">
-          {{ (row as BoothConceptJob).nickname ?? (row as BoothConceptJob).username ?? (row as BoothConceptJob).userId.substring(0, 8) }}
+          {{
+            (row as BoothConceptJob).nickname ??
+            (row as BoothConceptJob).username ??
+            (row as BoothConceptJob).userId.substring(0, 8)
+          }}
         </Tooltip>
       </template>
       <template #area="{ row }">
@@ -312,33 +313,43 @@ async function openDetail(job: BoothConceptJob) {
     >
       <div v-if="detail">
         <!-- 生成图片 -->
-        <div style="margin-bottom: 20px;">
+        <div style="margin-bottom: 20px">
           <div
-            style="margin-bottom: 8px; font-size: 13px; color: rgba(0,0,0,0.45);"
+            style="
+              margin-bottom: 8px;
+              font-size: 13px;
+              color: rgb(0 0 0 / 45%);
+            "
           >
             生成图片
           </div>
           <div
             v-if="detailLoading"
-            style="display: flex; justify-content: center; padding: 32px 0;"
+            style="display: flex; justify-content: center; padding: 32px 0"
           >
             <Spin />
           </div>
           <div
             v-else-if="fullDetail && fullDetail.results.length > 0"
-            style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;"
+            style="
+              display: grid;
+              grid-template-columns: repeat(3, 1fr);
+              gap: 8px;
+            "
           >
-            <div
-              v-for="result in fullDetail.results"
-              :key="result.index"
-            >
+            <div v-for="result in fullDetail.results" :key="result.index">
               <Image
                 :src="result.imageUrl"
                 :alt="`方案 ${result.index + 1}`"
-                style="width: 100%; border-radius: 4px; display: block;"
+                style=" display: block;width: 100%; border-radius: 4px"
               />
               <div
-                style="text-align: center; font-size: 12px; color: rgba(0,0,0,0.45); margin-top: 4px;"
+                style="
+                  margin-top: 4px;
+                  font-size: 12px;
+                  color: rgb(0 0 0 / 45%);
+                  text-align: center;
+                "
               >
                 方案 {{ result.index + 1 }}
               </div>
@@ -346,7 +357,12 @@ async function openDetail(job: BoothConceptJob) {
           </div>
           <div
             v-else
-            style="text-align: center; padding: 24px 0; color: rgba(0,0,0,0.25); font-size: 13px;"
+            style="
+              padding: 24px 0;
+              font-size: 13px;
+              color: rgb(0 0 0 / 25%);
+              text-align: center;
+            "
           >
             暂无生成图片
           </div>
@@ -356,7 +372,11 @@ async function openDetail(job: BoothConceptJob) {
         <Descriptions
           :column="2"
           size="small"
-          :label-style="{ paddingBottom: '12px', color: '#6b7280', paddingTop: '0' }"
+          :label-style="{
+            paddingBottom: '12px',
+            color: '#6b7280',
+            paddingTop: '0',
+          }"
           :content-style="{ paddingBottom: '12px', paddingTop: '0' }"
         >
           <DescriptionsItem label="任务 ID" :span="2">
@@ -379,9 +399,11 @@ async function openDetail(job: BoothConceptJob) {
             </Tag>
           </DescriptionsItem>
           <DescriptionsItem label="积分对账">
-            <Tag v-if="detail.creditIssue" color="red">{{
+            <Tag v-if="detail.creditIssue" color="red">
+{{
               detail.creditIssue
-            }}</Tag>
+            }}
+</Tag>
             <Tag v-else color="success">正常</Tag>
           </DescriptionsItem>
           <DescriptionsItem label="展台面积">
@@ -390,8 +412,28 @@ async function openDetail(job: BoothConceptJob) {
           <DescriptionsItem label="限高">
             {{ detail.input.height }} m
           </DescriptionsItem>
-          <DescriptionsItem label="有文字需求">
-            {{ detail.input.hasDescription ? '是' : '否' }}
+          <DescriptionsItem
+            v-if="fullDetail?.input.width != null"
+            label="正面宽"
+            :span="fullDetail?.input.depth != null ? 1 : 2"
+          >
+            {{ fullDetail?.input.width }} m
+          </DescriptionsItem>
+          <DescriptionsItem
+            v-if="fullDetail?.input.depth != null"
+            label="进深"
+            :span="fullDetail?.input.width != null ? 1 : 2"
+          >
+            {{ fullDetail?.input.depth }} m
+          </DescriptionsItem>
+          <DescriptionsItem label="文字需求" :span="2">
+            {{
+              fullDetail
+                ? fullDetail.input.description || '—'
+                : detail.input.hasDescription
+                  ? '是'
+                  : '否'
+            }}
           </DescriptionsItem>
           <DescriptionsItem label="有参考图">
             {{ detail.input.hasReference ? '是' : '否' }}

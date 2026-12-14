@@ -21,15 +21,28 @@ const result = {
   required: ['index', 'imageUrl', 'theme'],
   properties: { index: { type: 'integer' }, imageUrl: { type: 'string' }, theme: { type: 'string' } },
 } as const;
+const direction = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['index', 'status', 'reason', 'imageUrl', 'theme'],
+  properties: {
+    index: { type: 'integer' },
+    status: { type: 'string', enum: ['pending', 'submitting', 'generated', 'succeeded', 'failed'] },
+    reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    imageUrl: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    theme: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+  },
+} as const;
 const job = {
   type: 'object',
   additionalProperties: false,
-  required: ['jobId', 'status', 'mode', 'input', 'results', 'selected', 'selectedAssetId', 'createdAt', 'completedAt'],
+  required: ['jobId', 'status', 'mode', 'input', 'directions', 'results', 'selected', 'selectedAssetId', 'createdAt', 'completedAt'],
   properties: {
     jobId: uuid,
     status: { type: 'string', enum: ['pending', 'queued', 'running', 'settling', 'succeeded', 'partially_succeeded', 'failed'] },
     mode: { type: 'string', enum: ['generated'] },
     input,
+    directions: { type: 'array', minItems: 3, maxItems: 3, items: direction },
     results: { type: 'array', maxItems: 3, items: result },
     selected: {
       anyOf: [
@@ -92,19 +105,6 @@ export const uploadSchema = {
   },
 } as const;
 
-const planPart = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['name', 'x', 'y', 'width', 'depth'],
-  properties: {
-    name: { type: 'string' },
-    x: { type: 'integer' },
-    y: { type: 'integer' },
-    width: { type: 'integer' },
-    depth: { type: 'integer' },
-  },
-} as const;
-
 export const inferPlanSchema = {
   body: {
     type: 'object',
@@ -119,19 +119,14 @@ export const inferPlanSchema = {
     },
   },
   response: {
-    200: successResponse({
-      type: 'object',
-      additionalProperties: false,
-      required: ['summary', 'checks', 'entrance', 'walls', 'fixtures', 'storageRooms'],
-      properties: {
-        summary: { type: 'string' },
-        checks: { type: 'array', items: { type: 'string' } },
-        entrance: { type: 'string', enum: ['bottom', 'top', 'left', 'right', 'unknown'] },
-        walls: { type: 'array', items: planPart },
-        fixtures: { type: 'array', items: planPart },
-        storageRooms: { type: 'array', items: planPart },
+    200: {
+      description: 'SSE 流，progress 事件报告阶段，result 事件返回平面数据，error 事件报告推理失败',
+      content: {
+        'text/event-stream': {
+          schema: { type: 'string' },
+        },
       },
-    }),
+    },
   },
 } as const;
 

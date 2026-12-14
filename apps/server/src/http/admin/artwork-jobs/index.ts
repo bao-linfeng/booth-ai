@@ -7,6 +7,7 @@ import { domainError } from '../../../lib/errors.js';
 import { signImage, loadRenditions } from '../../../modules/media/links.js';
 import { artworkFiles } from '../../../modules/generation/artwork/queries.js';
 import { DIRECTIONS } from '../../../modules/generation/artwork/types.js';
+import { getAdminArtworkJob, getAdminCanvasArtworkJob, listAdminArtworkJobs } from '../../../modules/generation/admin-queries.js';
 
 const tags = ['admin-artwork-jobs'];
 const idParams = {
@@ -81,6 +82,7 @@ export async function registerAdminArtworkJobRoutes(app: FastifyInstance, pool: 
             userId: { type: 'string', format: 'uuid' },
             status: { type: 'string' },
             schemeCode: { type: 'string' },
+            purpose: { type: 'string', enum: ['artwork', 'canvas_artwork'] },
             page: { type: 'integer', minimum: 1 },
             pageSize: { type: 'integer', minimum: 1, maximum: 100 },
           },
@@ -96,93 +98,14 @@ export async function registerAdminArtworkJobRoutes(app: FastifyInstance, pool: 
       },
     },
     async request => {
-      const { userId, status, schemeCode, page = 1, pageSize = 20 } = request.query;
-      const where: string[] = [];
-      const values: unknown[] = [];
-      if (userId) {
-        values.push(userId);
-        where.push(`j.user_id = $${values.length}`);
-      }
-      if (status) {
-        values.push(status);
-        where.push(`j.status = $${values.length}`);
-      }
-      if (schemeCode) {
-        values.push(schemeCode);
-        where.push(`j.scheme_code = $${values.length}`);
-      }
-      const condition = where.length ? ` WHERE ${where.join(' AND ')}` : '';
-      // canvas_artwork has no scheme_code – treat schemeCode filter as artwork-only when provided
-      const canvasCondition = (() => {
-        const parts: string[] = [];
-        if (userId) parts.push(`j.user_id = $1`);
-        if (status) parts.push(`j.status = $${userId ? 2 : 1}`);
-        return parts.length ? ` WHERE ${parts.join(' AND ')}` : '';
-      })();
-      const canvasValues: unknown[] = [];
-      if (userId) canvasValues.push(userId);
-      if (status) canvasValues.push(status);
-      // Build a unioned count and items query; skip canvas when schemeCode filter is set
-      const totalRes = await pool.query<{ total: string }>(
-        schemeCode
-          ? `SELECT count(*) AS total FROM artwork_jobs j${condition}`
-          : `SELECT (SELECT count(*) FROM artwork_jobs j${condition}) + (SELECT count(*) FROM canvas_artwork_jobs j${canvasCondition}) AS total`,
-        values,
-      );
-      const artworkRows = await pool.query<{
-        jobId: string;
-        userId: string;
-        userEmail: string | null;
-        purpose: string;
-        schemeCode: string | null;
-        status: string;
-        deliveryStatus: string;
-        unitCredits: number | null;
-        createdAt: Date;
-        completedAt: Date | null;
-      }>(
-        `SELECT j.id AS "jobId", j.user_id AS "userId", u.email AS "userEmail", 'artwork' AS purpose,
-           j.scheme_code AS "schemeCode",
-           j.status, j.delivery_status AS "deliveryStatus", j.unit_credits AS "unitCredits",
-           j.created_at AS "createdAt", j.completed_at AS "completedAt"
-         FROM artwork_jobs j LEFT JOIN users u ON u.id = j.user_id${condition}`,
-        values,
-      );
-      const canvasRows = schemeCode
-        ? { rows: [] }
-        : await pool.query<{
-            jobId: string;
-            userId: string;
-            userEmail: string | null;
-            purpose: string;
-            schemeCode: string | null;
-            status: string;
-            deliveryStatus: string;
-            unitCredits: number | null;
-            createdAt: Date;
-            completedAt: Date | null;
-          }>(
-            `SELECT j.id AS "jobId", j.user_id AS "userId", u.email AS "userEmail", 'canvas_artwork' AS purpose,
-           NULL AS "schemeCode",
-           j.status, j.delivery_status AS "deliveryStatus", j.unit_credits AS "unitCredits",
-           j.created_at AS "createdAt", j.completed_at AS "completedAt"
-         FROM canvas_artwork_jobs j LEFT JOIN users u ON u.id = j.user_id${canvasCondition}`,
-            canvasValues,
-          );
-      const allRows = [...artworkRows.rows, ...canvasRows.rows]
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .slice((page - 1) * pageSize, page * pageSize);
-      return {
-        code: 0,
-        data: {
-          items: allRows.map(r => ({
-            ...r,
-            createdAt: r.createdAt.toISOString(),
-            completedAt: r.completedAt ? r.completedAt.toISOString() : null,
-          })),
-          total: Number(totalRes.rows[0]?.total ?? 0),
-        },
-      } as const;
+      const { userId, status, schemeCode, purpose, page = 1, pageSize = 20 } = request.query;
+      const result = await listAdminArtworkJobs(pool, { userId, status, schemeCode, purpose, page, pageSize });
+      const items = result.items.map(row => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+        completedAt: row.completedAt ? row.completedAt.toISOString() : null,
+      }));
+      return { code: 0, data: { items, total: result.total } } as const;
     },
   );
 
@@ -215,7 +138,8 @@ export async function registerAdminArtworkJobRoutes(app: FastifyInstance, pool: 
               jobId: { type: 'string' },
               userId: { type: 'string' },
               userEmail: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-              schemeCode: { type: 'string' },
+              schemeCode: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+              prompt: { anyOf: [{ type: 'string' }, { type: 'null' }] },
               status: { type: 'string' },
               deliveryStatus: { type: 'string' },
               unitCredits: { anyOf: [{ type: 'integer' }, { type: 'null' }] },
@@ -230,57 +154,94 @@ export async function registerAdminArtworkJobRoutes(app: FastifyInstance, pool: 
     },
     async request => {
       const { jobId } = request.params;
-      const jobRes = await pool.query<{
-        userId: string;
-        userEmail: string | null;
-        schemeCode: string;
-        status: string;
-        deliveryStatus: string;
-        unitCredits: number | null;
-        snapshot: { source?: { objectKey: string; versionId: string } } | null;
-        createdAt: Date;
-        completedAt: Date | null;
-      }>(
-        `SELECT j.user_id AS "userId", u.email AS "userEmail", j.scheme_code AS "schemeCode",
-           j.status, j.delivery_status AS "deliveryStatus", j.unit_credits AS "unitCredits",
-           j.generation_snapshot AS snapshot, j.created_at AS "createdAt", j.completed_at AS "completedAt"
-         FROM artwork_jobs j LEFT JOIN users u ON u.id = j.user_id
-         WHERE j.id = $1`,
-        [jobId],
-      );
-      const job = jobRes.rows[0];
-      if (!job) throw domainError('RESOURCE_NOT_FOUND', 404);
 
-      const files = await artworkFiles(pool, jobId);
-      const states = (
-        await pool.query<{ direction: string; status: string; reason: string | null }>(
-          'SELECT direction, status, reason FROM artwork_job_directions WHERE job_id = $1',
-          [jobId],
-        )
-      ).rows;
+      // ── 先查 artwork_jobs ──────────────────────────────────────────────────
+      const job = await getAdminArtworkJob(pool, jobId);
 
-      const reference = job.snapshot?.source;
-      const versionIds = [...files.map(f => f.versionId), ...(reference ? [reference.versionId] : [])];
-      const renditions = await loadRenditions(pool, versionIds);
+      if (job) {
+        const files = await artworkFiles(pool, jobId);
+
+        const reference = job.snapshot?.source;
+        const versionIds = [...files.map(f => f.versionId), ...(reference ? [reference.versionId] : [])];
+        const renditions = await loadRenditions(pool, versionIds);
+
+        const directions = await Promise.all(
+          DIRECTIONS.map(async direction => {
+            const file = files.find(f => f.direction === direction);
+            const state = job.directions.find(s => s.direction === direction);
+            return {
+              direction,
+              status: state?.status ?? 'pending',
+              reason: state?.reason ?? null,
+              ...(file
+                ? {
+                    assetId: file.assetId,
+                    width: file.width,
+                    height: file.height,
+                    byteSize: file.byteSize,
+                    filename: file.filename,
+                    previewUrl: await signImage(
+                      storage,
+                      { objectKey: file.objectKey, renditions: renditions.get(file.versionId) },
+                      'preview',
+                      300,
+                    ),
+                  }
+                : {}),
+            };
+          }),
+        );
+
+        return {
+          code: 0,
+          data: {
+            jobId,
+            userId: job.userId,
+            userEmail: job.userEmail,
+            schemeCode: job.schemeCode,
+            prompt: null,
+            status: job.status,
+            deliveryStatus: job.deliveryStatus,
+            unitCredits: job.unitCredits,
+            directions,
+            referencePreviewUrl: reference
+              ? await signImage(
+                  storage,
+                  { objectKey: reference.objectKey, renditions: renditions.get(reference.versionId) },
+                  'preview',
+                  300,
+                )
+              : null,
+            createdAt: job.createdAt.toISOString(),
+            completedAt: job.completedAt ? job.completedAt.toISOString() : null,
+          },
+        } as const;
+      }
+
+      // ── 再查 canvas_artwork_jobs ───────────────────────────────────────────
+      const canvasJob = await getAdminCanvasArtworkJob(pool, jobId);
+      if (!canvasJob) throw domainError('RESOURCE_NOT_FOUND', 404);
 
       const directions = await Promise.all(
         DIRECTIONS.map(async direction => {
-          const file = files.find(f => f.direction === direction);
-          const state = states.find(s => s.direction === direction);
+          const file = canvasJob.files.find(f => f.direction === direction);
+          const state = canvasJob.directions.find(s => s.direction === direction);
           return {
             direction,
             status: state?.status ?? 'pending',
             reason: state?.reason ?? null,
             ...(file
               ? {
-                  assetId: file.assetId,
-                  width: file.width,
-                  height: file.height,
-                  byteSize: file.byteSize,
+                  width: file.widthPx,
+                  height: file.heightPx,
+                  byteSize: Number(file.byteSize),
                   filename: file.filename,
                   previewUrl: await signImage(
                     storage,
-                    { objectKey: file.objectKey, renditions: renditions.get(file.versionId) },
+                    {
+                      objectKey: file.objectKey,
+                      renditions: file.renditions as Parameters<typeof signImage>[1]['renditions'],
+                    },
                     'preview',
                     300,
                   ),
@@ -294,18 +255,17 @@ export async function registerAdminArtworkJobRoutes(app: FastifyInstance, pool: 
         code: 0,
         data: {
           jobId,
-          userId: job.userId,
-          userEmail: job.userEmail,
-          schemeCode: job.schemeCode,
-          status: job.status,
-          deliveryStatus: job.deliveryStatus,
-          unitCredits: job.unitCredits,
+          userId: canvasJob.userId,
+          userEmail: canvasJob.userEmail,
+          schemeCode: null,
+          prompt: canvasJob.prompt,
+          status: canvasJob.status,
+          deliveryStatus: canvasJob.deliveryStatus,
+          unitCredits: canvasJob.unitCredits,
           directions,
-          referencePreviewUrl: reference
-            ? await signImage(storage, { objectKey: reference.objectKey, renditions: renditions.get(reference.versionId) }, 'preview', 300)
-            : null,
-          createdAt: job.createdAt.toISOString(),
-          completedAt: job.completedAt ? job.completedAt.toISOString() : null,
+          referencePreviewUrl: null,
+          createdAt: canvasJob.createdAt.toISOString(),
+          completedAt: canvasJob.completedAt ? canvasJob.completedAt.toISOString() : null,
         },
       } as const;
     },

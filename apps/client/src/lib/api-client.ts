@@ -12,7 +12,7 @@ const API_TIMEOUT = 10000
 
 export { getVisitorId, rotateVisitorId } from './visitor-id'
 
-async function handleUnauthorized() {
+export async function handleUnauthorized() {
   const authStore = useAuthStore(pinia)
   if (!authStore.token) return
 

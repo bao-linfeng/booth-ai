@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { cn } from '@/lib/utils'
 import { useAsyncJob } from '@/composables/useAsyncJob'
@@ -348,7 +348,7 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
         </div>
       </template>
     </main>
-    <ImagePreviewDialog
+    <ImageLightbox
       v-model:open="imagePreviewOpen"
       :src="activeResult?.previewUrl"
       :alt="t('themeJob.imageAlt', { n: activeResultIndex + 1 })"

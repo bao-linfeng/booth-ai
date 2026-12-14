@@ -356,7 +356,7 @@ def make_portal(wall,arch,arch_index,point,u,n,wall_height):
     if artwork:
         light=bpy.data.lights.new(label+' · 顶部洗光','AREA')
         light.energy=18*arch['span']/UNIT
-        light.color=artwork['light']
+        light.color=artwork.get('light',[.93,.96,1.])
         light.shape='RECTANGLE'
         light.size=span*.75
         light.size_y=.14
@@ -689,9 +689,9 @@ fixtures=collection('功能模块 · 展具')
 fixture_models=load_fixture_models() if any(prop.get('modelId') for prop in layout['fixtures']) else {}
 fixture_collections={}
 top=material('展具 · 雾白','E5E8E6',0,.48)
-body_mat=material('展具 · 柜体',artwork['body'].lstrip('#') if artwork else '768997',0,.57)
+body_mat=material('展具 · 柜体',artwork.get('body','#768997').lstrip('#') if artwork else '768997',0,.57)
 seat_mat=material('椅面 · 青灰','81968C',0,.68)
-cartons=[print_material(p) for p in artwork['cartons']] if artwork else []
+cartons=[print_material(p) for p in artwork.get('cartons',[])] if artwork else []
 strip=material('展柜层板灯','F5F6EF',0,.48) if artwork else None
 if strip:
     shader=principled_shader(strip)

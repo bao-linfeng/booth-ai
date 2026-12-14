@@ -47,9 +47,9 @@ const groups = computed(() => {
     </div>
     <p v-if="exportError" class="mb-2 text-sm text-destructive" role="alert">{{ exportError }}</p>
     <template v-if="result">
-      <div class="bom-scroll rounded-md border" tabindex="0" role="region" aria-label="方案物料与规格">
+      <div class="rounded-md border" role="region" aria-label="方案物料与规格">
         <table class="w-full text-left text-sm" aria-label="方案物料与规格">
-          <thead class="sticky top-0 bg-muted">
+          <thead class="bg-muted">
             <tr><th scope="col">物料</th><th scope="col">料号</th><th scope="col">规格</th><th scope="col">数量</th></tr>
           </thead>
           <tbody v-for="[group, rows] in groups" :key="group">
@@ -72,9 +72,11 @@ const groups = computed(() => {
 <style scoped>
 .bom-panel { min-width: 0; min-height: 10rem; }
 .bom-panel strong { color: hsl(var(--foreground)); }
-.bom-scroll { max-height: 29rem; overflow: auto; }
-.bom-scroll table { min-width: 31rem; }
-.bom-scroll th, .bom-scroll td { padding: .48rem .65rem; }
-.bom-scroll th:first-child { width: 34%; }
-.bom-scroll th:nth-child(2) { width: 23%; }
+.bom-panel table { table-layout: fixed; }
+.bom-panel th, .bom-panel td { padding: .48rem .65rem; }
+.bom-panel th, .bom-panel td { overflow-wrap: anywhere; }
+.bom-panel th:first-child { width: 34%; }
+.bom-panel th:nth-child(2) { width: 23%; }
+.bom-panel th:nth-child(3) { width: 31%; }
+.bom-panel th:last-child { width: 12%; }
 </style>

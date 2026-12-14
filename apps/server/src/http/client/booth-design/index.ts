@@ -77,10 +77,61 @@ export async function registerBoothDesignRoutes(
       return reply.code(201).send({ code: 0, data });
     },
   );
-  routes.post('/booth-designs/infer-plan', { preHandler: rateLimit(redis, 'generation'), schema: inferPlanSchema }, async request => {
-    const { assetIds, ...dimensions } = request.body;
-    return { code: 0, data: await inferBoothPlan(pool, config, storage, clientUserId(request), assetIds, dimensions) } as const;
-  });
+  routes.post(
+    '/booth-designs/infer-plan',
+    { preHandler: rateLimit(redis, 'generation'), schema: inferPlanSchema },
+    async (request, reply) => {
+      const { assetIds, ...dimensions } = request.body;
+      const response = reply.raw;
+      const controller = new AbortController();
+      let closed = false;
+      let heartbeat: NodeJS.Timeout | undefined;
+      const close = () => {
+        closed = true;
+        controller.abort();
+      };
+      response.once('close', close);
+      reply.hijack();
+      for (const [name, value] of Object.entries(reply.getHeaders())) {
+        if (value !== undefined) response.setHeader(name, value);
+      }
+      response.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      heartbeat = setInterval(() => response.write(': keep-alive\n\n'), 15_000);
+      try {
+        const plan = await inferBoothPlan(
+          pool,
+          config,
+          storage,
+          clientUserId(request),
+          assetIds,
+          dimensions,
+          stage => {
+            response.write(`event: progress\ndata: ${JSON.stringify({ stage })}\n\n`);
+          },
+          controller.signal,
+        );
+        if (closed) return;
+        response.write(`event: result\ndata: ${JSON.stringify(plan)}\n\n`);
+        response.end();
+      } catch (error) {
+        if (closed) return;
+        const statusCode = (error as { statusCode?: number }).statusCode;
+        const reason = (error as { reason?: string }).reason;
+        response.write(
+          `event: error\ndata: ${JSON.stringify({ reason: statusCode && statusCode < 500 ? reason : 'BOOTH_PLAN_INFERENCE_FAILED' })}\n\n`,
+        );
+        response.end();
+      } finally {
+        clearInterval(heartbeat);
+        response.off('close', close);
+      }
+    },
+  );
   routes.post(
     '/booth-designs/concept-jobs',
     { preHandler: rateLimit(redis, 'generation'), schema: submitSchema },

@@ -13,6 +13,18 @@ const routes: RouteRecordRaw[] = [
         meta: { icon: 'lucide:clipboard-list', title: 'FS62 方案清单' },
       },
       {
+        name: 'Fs62BomRules',
+        path: 'fs62-bom-rules',
+        component: () => import('#/views/fs62-bom-rules/index.vue'),
+        meta: { icon: 'lucide:sliders-horizontal', title: 'FS62 算量规则' },
+      },
+      {
+        name: 'Fs62ModelJobs',
+        path: 'fs62-model-jobs',
+        component: () => import('#/views/fs62-model-jobs/index.vue'),
+        meta: { icon: 'lucide:box', title: '三维模型任务' },
+      },
+      {
         name: 'BoothConceptJobs',
         path: 'concept-jobs',
         component: () => import('#/views/booth-concept-jobs/index.vue'),

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Box, BriefcaseBusiness } from 'lucide-vue-next'
-import ImagePreviewDialog from '@/components/ImagePreviewDialog.vue'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 import { getProjectStatusLabels } from '@/features/projects/labels'
 import { contextThemeCoverUrl, type ContextDto } from '@/services/api/customer-service'
 import { schemeCoverUrl } from '@/services/api/selection'
@@ -63,7 +63,7 @@ function openPreview() {
           <template v-if="context.snapshot.openingCount"> · {{ t('customerService.openings', { count: context.snapshot.openingCount }) }}</template>
         </p>
       </div>
-      <ImagePreviewDialog
+      <ImageLightbox
         v-model:open="previewOpen"
         :src="cover"
         :alt="coverAlt"

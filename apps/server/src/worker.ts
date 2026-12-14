@@ -19,6 +19,8 @@ import {
   CS_TRANSLATE_TASK_NAME,
   BOOTH_CONCEPT_QUEUE_NAME,
   BOOTH_CONCEPT_TASK_NAME,
+  FS62_RENDER_QUEUE_NAME,
+  FS62_RENDER_TASK_NAME,
 } from './infra/queue.js';
 import { settleThemeJob, processThemeJob } from './modules/generation/theme/execution.js';
 import { processArtworkJob, settleArtworkJob } from './modules/generation/artwork/execution.js';
@@ -44,6 +46,7 @@ import { deliverCsEmails } from './workers/cs-emails.js';
 import { runCsRetention, sweepCsAgents } from './workers/cs-maintenance.js';
 import { processPendingRenditions } from './modules/media/sweeper.js';
 import { dispatchConceptOutbox, processConceptJob, recoverConceptJobs, settleConceptJob } from './modules/booth-design/service.js';
+import { dispatchFs62ModelJobs, failFs62ModelJob, failStaleFs62ModelJobs, processFs62ModelJob } from './modules/booth-design/model-jobs.js';
 
 // Liveness marker for the container healthcheck (mtime) and a JSON status report for diagnosis.
 const heartbeatPath = '/tmp/worker-ready';
@@ -70,6 +73,7 @@ async function main() {
   const canvasArtworkQueue = createQueue(producerRedis, CANVAS_ARTWORK_QUEUE_NAME, 2000);
   const csQueue = createQueue(producerRedis, CS_QUEUE_NAME, 2000);
   const conceptQueue = createQueue(producerRedis, BOOTH_CONCEPT_QUEUE_NAME, 2000);
+  const fs62RenderQueue = createQueue(producerRedis, FS62_RENDER_QUEUE_NAME, 2000);
   const jobStats = createJobStats();
   // Aborted on SIGTERM: generation jobs stop at their next checkpoint between provider calls.
   const draining = new AbortController();
@@ -178,6 +182,22 @@ async function main() {
       log.error({ queue: BOOTH_CONCEPT_QUEUE_NAME, jobId: job.id, code: errorCode(error) }, 'Unable to settle failed concept job'),
     );
   });
+  const fs62RenderWorker = new Worker(
+    FS62_RENDER_QUEUE_NAME,
+    observed(FS62_RENDER_QUEUE_NAME, async job => {
+      if (job.name !== FS62_RENDER_TASK_NAME || typeof job.data.jobId !== 'string' || job.data.jobId !== job.id)
+        throw new Error('Invalid FS62 model job');
+      return processFs62ModelJob(database, storage, config.fs62, job.data.jobId);
+    }),
+    { connection: consumerRedis, concurrency: 1 },
+  );
+  fs62RenderWorker.on('error', () => log.error({ queue: FS62_RENDER_QUEUE_NAME }, 'Worker connection error'));
+  fs62RenderWorker.on('failed', (job, error) => {
+    if (!job?.id) return;
+    void failFs62ModelJob(database, job.id, errorCode(error)).catch(failure =>
+      log.error({ queue: FS62_RENDER_QUEUE_NAME, jobId: job.id, code: errorCode(failure) }, 'Unable to persist failed FS62 model job'),
+    );
+  });
 
   // 客服翻译：每次尝试按主备顺序调用全部模型，3 次都失败后标记 failed，前端显示原文
   const csTranslation = (data: unknown): { messageId: string; locale: CsLocale } | null => {
@@ -209,6 +229,7 @@ async function main() {
   await canvasArtworkWorker.waitUntilReady();
   await csWorker.waitUntilReady();
   await conceptWorker.waitUntilReady();
+  await fs62RenderWorker.waitUntilReady();
 
   const generationQueues = { theme: themeQueue, artwork: artworkQueue, canvas_artwork: canvasArtworkQueue };
   const tasks: ScheduledTask[] = [
@@ -235,6 +256,23 @@ async function main() {
       intervalMs: 1000,
       staleAfterMs: 30_000,
       run: () => dispatchConceptOutbox(database, conceptQueue, publishConceptEvent),
+    },
+    {
+      name: 'fs62-model-outbox',
+      intervalMs: 1000,
+      staleAfterMs: 30_000,
+      run: () => dispatchFs62ModelJobs(database, fs62RenderQueue),
+    },
+    {
+      name: 'fs62-model-recovery',
+      intervalMs: 60_000,
+      staleAfterMs: 300_000,
+      critical: false,
+      lane: BACKGROUND_LANE,
+      run: async () => {
+        const failed = await failStaleFs62ModelJobs(database);
+        if (failed) log.warn({ failed }, 'Stale FS62 model jobs marked interrupted');
+      },
     },
     {
       name: 'booth-concept-recovery',
@@ -367,6 +405,7 @@ async function main() {
         themeWorker: themeWorker.isRunning(),
         artworkWorker: artworkWorker.isRunning(),
         conceptWorker: conceptWorker.isRunning(),
+        fs62RenderWorker: fs62RenderWorker.isRunning(),
         csWorker: csWorker.isRunning(),
       });
       // Right after start the first passes are still running; report "unhealthy" only once they had time to finish.
@@ -395,7 +434,13 @@ async function main() {
     log.info('Worker draining; waiting for in-flight jobs to reach a checkpoint');
     const deadline = setTimeout(() => process.exit(1), SHUTDOWN_TIMEOUT_MS).unref();
     // Close every consumer at once so none keeps taking new jobs while another is still draining.
-    const closing = Promise.all([themeWorker.close(), artworkWorker.close(), conceptWorker.close(), csWorker.close()]);
+    const closing = Promise.all([
+      themeWorker.close(),
+      artworkWorker.close(),
+      conceptWorker.close(),
+      fs62RenderWorker.close(),
+      csWorker.close(),
+    ]);
     await healthLoop;
     await rm(heartbeatPath, { force: true });
     await lanes;
@@ -403,6 +448,7 @@ async function main() {
     await themeQueue.close();
     await artworkQueue.close();
     await conceptQueue.close();
+    await fs62RenderQueue.close();
     await csQueue.close();
     consumerRedis.disconnect();
     producerRedis.disconnect();

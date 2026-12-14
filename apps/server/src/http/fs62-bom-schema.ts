@@ -1,4 +1,5 @@
 const text = { type: 'string' } as const;
+const nullableText = { type: ['string', 'null'] } as const;
 const int = { type: 'integer' } as const;
 const uuid = { type: 'string', format: 'uuid' } as const;
 const quantity = { type: 'number' } as const;
@@ -34,6 +35,7 @@ const wall = object(
           span: { type: 'integer', enum: [496, 992] },
           reach: mm(992, 4000),
           offset: mm(0, 24000),
+          side: { type: 'integer', enum: [-1, 1] },
         },
         ['span', 'reach', 'offset'],
       ),
@@ -47,7 +49,9 @@ const fixture = object(
     width: sized,
     depth: sized,
     height: mm(1, 6000),
+    angle,
     sku: { type: 'string', maxLength: 64 },
+    modelId: { type: 'string', maxLength: 64 },
     kind: { type: 'string', enum: ['counter', 'display', 'meeting', 'other'] },
   },
   ['name', 'x', 'y', 'width', 'depth'],
@@ -60,15 +64,17 @@ const layout = object(
     height: mm(511, 6000),
     outer: { type: 'boolean' },
     carpet: { type: 'string', enum: ['gray', 'charcoal', 'sand'] },
+    brief: object({ theme: { ...text, maxLength: 80 }, decor: { ...text, maxLength: 800 } }, ['theme', 'decor']),
     walls: { type: 'array', maxItems: 40, items: wall },
     columns: { type: 'array', maxItems: 40, items: object({ ...location, height: mm(496, 6000), angle }, ['name', 'x', 'y']) },
     doors: {
       type: 'array',
       maxItems: 40,
-      items: object({ ...location, height: { type: 'integer', enum: [1984, 2418, 2480, 2976] } }, ['name', 'x', 'y', 'height']),
+      items: object({ ...location, angle, height: { type: 'integer', enum: [1984, 2418, 2480, 2976] } }, ['name', 'x', 'y', 'height']),
     },
     fixtures: { type: 'array', maxItems: 80, items: fixture },
     checks: { type: 'array', maxItems: 80, items: { type: 'string', maxLength: 300 } },
+    cornerParts: { type: 'object', additionalProperties: { type: 'string' } },
   },
   ['width', 'depth', 'height', 'walls', 'columns', 'doors', 'fixtures'],
 );
@@ -105,6 +111,79 @@ export const fs62VersionParams = object({ id: uuid }, ['id']);
 export const fs62BomPreviewBody = object({ layout }, ['layout']);
 export const fs62BomDraftExportBody = object({ name: title, layout }, ['name', 'layout']);
 export const fs62BomSaveBody = object({ designId: uuid, name: title, layout }, ['designId', 'name', 'layout']);
+export const fs62RenderingQuery = object({ designId: uuid }, ['designId']);
+export const fs62RenderingSchema = object(
+  {
+    id: uuid,
+    revision: int,
+    createdAt: { type: 'string', format: 'date-time' },
+    images: object({ front: text, left: text, right: text }, ['front', 'left', 'right']),
+  },
+  ['id', 'revision', 'createdAt', 'images'],
+);
+export const fs62RenderingLatestSchema = { anyOf: [fs62RenderingSchema, { type: 'null' }] } as const;
+export const fs62ModelJobBody = object(
+  {
+    designId: uuid,
+    layout,
+    structureOnly: { type: 'boolean' },
+    preview_faces: { type: 'object', additionalProperties: { type: 'string', maxLength: 200 } },
+    artworkFiles: { type: 'object', additionalProperties: { type: 'string', maxLength: 8000000 } },
+  },
+  ['designId', 'layout'],
+);
+export const fs62ModelJobCreatedSchema = object({ id: uuid, status: text }, ['id', 'status']);
+export const fs62ModelJobSchema = object(
+  {
+    id: uuid,
+    designId: uuid,
+    status: { type: 'string', enum: ['pending', 'queued', 'running', 'succeeded', 'failed'] },
+    errorCode: nullableText,
+    errorMessage: nullableText,
+    modelUrl: nullableText,
+    previews: {
+      anyOf: [object({ front: text, left: text, right: text }, ['front', 'left', 'right']), { type: 'null' }],
+    },
+    structureOnly: { type: 'boolean' },
+    createdAt: { type: 'string', format: 'date-time' },
+    completedAt: { anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }] },
+  },
+  ['id', 'designId', 'status', 'errorCode', 'errorMessage', 'modelUrl', 'previews', 'structureOnly', 'createdAt', 'completedAt'],
+);
+export const fs62ModelJobListQuery = object(
+  {
+    page: mm(1, 100000),
+    pageSize: mm(1, 100),
+    keyword: { type: 'string', maxLength: 100 },
+    status: { type: 'string', enum: ['pending', 'queued', 'running', 'succeeded', 'failed'] },
+  },
+  [],
+);
+export const fs62ModelJobLatestQuery = object({ designId: uuid, structureOnly: { type: 'boolean' } }, ['designId']);
+export const fs62ModelJobLatestSchema = { anyOf: [fs62ModelJobSchema, { type: 'null' }] } as const;
+export const fs62ModelJobListSchema = object(
+  {
+    items: {
+      type: 'array',
+      items: object(
+        {
+          id: uuid,
+          designId: uuid,
+          status: { type: 'string' },
+          errorCode: nullableText,
+          createdAt: { type: 'string', format: 'date-time' },
+          completedAt: { anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }] },
+          username: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+        },
+        ['id', 'designId', 'status', 'errorCode', 'createdAt', 'completedAt', 'username'],
+      ),
+    },
+    total: int,
+    page: int,
+    pageSize: int,
+  },
+  ['items', 'total', 'page', 'pageSize'],
+);
 export const fs62BomSavedSchema = object({ ...fields, bom: fs62BomSchema }, [...versionKeys, 'bom']);
 export const fs62BomDetailSchema = object({ ...fields, username: text, layout, bom: fs62BomSchema }, [
   ...versionKeys,
@@ -122,3 +201,73 @@ const listRow = object({ ...fields, username: text, frames: int, fixtures: int, 
 ]);
 export const fs62BomListSchema = object({ items: { type: 'array', items: listRow }, total: int }, ['items', 'total']);
 export const fs62BomListQuery = object({ keyword: { type: 'string', maxLength: 100 }, page: mm(1, 100000), pageSize: mm(1, 100) }, []);
+
+const ruleScope = { type: 'string', enum: ['plan', 'wall', 'arch', 'column', 'door', 'fixture'] } as const;
+const ruleName = { type: 'string', minLength: 1, maxLength: 200, pattern: '\\S' } as const;
+const ruleSettings = object(
+  {
+    deckMm: mm(0, 100),
+    longEdgeThresholdMm: mm(992, 6000),
+    columnCapExposureMm: mm(0, 62),
+    cornerGraphicExtensionMm: mm(0, 62),
+    archOutsideGraphicMm: { type: 'number', minimum: 1, maximum: 2000 },
+    archInsideGraphicMm: { type: 'number', minimum: 1, maximum: 2000 },
+    rules: {
+      type: 'array',
+      maxItems: 80,
+      items: {
+        anyOf: [
+          object({ kind: { const: 'review' }, per: ruleScope, name: ruleName }, ['kind', 'per', 'name']),
+          object(
+            {
+              kind: { const: 'material' },
+              per: ruleScope,
+              name: ruleName,
+              sku: { ...ruleName, maxLength: 64 },
+              spec: { ...text, maxLength: 120 },
+              quantity: mm(1, 1000),
+              unit: { ...ruleName, maxLength: 12 },
+            },
+            ['kind', 'per', 'name', 'sku', 'spec', 'quantity', 'unit'],
+          ),
+        ],
+      },
+    },
+  },
+  [
+    'deckMm',
+    'longEdgeThresholdMm',
+    'columnCapExposureMm',
+    'cornerGraphicExtensionMm',
+    'archOutsideGraphicMm',
+    'archInsideGraphicMm',
+    'rules',
+  ],
+);
+export const fs62BomRuleVersionSchema = object({ version: int, settings: ruleSettings, createdAt: fields.createdAt }, [
+  'version',
+  'settings',
+  'createdAt',
+]);
+export const fs62BomRuleUpdateBody = object({ expectedVersion: { type: 'integer', minimum: 1 }, settings: ruleSettings }, [
+  'expectedVersion',
+  'settings',
+]);
+
+export const fs62FixtureModelItem = object(
+  {
+    id: { type: 'string' },
+    kind: { type: 'string', enum: ['counter', 'display', 'meeting', 'other'] },
+    name: text,
+    width: int,
+    depth: int,
+    height: int,
+    group: text,
+    publisher: text,
+    license: text,
+    sku: text,
+    thumbnail: text,
+  },
+  ['id', 'kind', 'name', 'width', 'depth', 'height'],
+);
+export const fs62FixtureModelsSchema = object({ models: { type: 'array', items: fs62FixtureModelItem } }, ['models']);

@@ -48,7 +48,7 @@ export const PROTOCOLS: readonly ProtocolDefinition[] = [
     listModels: listOpenAiModels,
     suggestedModels: [],
     text: { adapter: openAiChat, params: openAiChatParams },
-    image: { adapter: openAiImage, params: openAiImageParams, purposes: ['theme', 'artwork', 'booth_concept'] },
+    image: { adapter: openAiImage, params: openAiImageParams, purposes: ['theme', 'artwork', 'booth_concept', 'canvas_artwork'] },
   },
   {
     id: 'gemini',

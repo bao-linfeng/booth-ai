@@ -25,7 +25,18 @@ export async function registerAdminBoothDesignRoutes(app: FastifyInstance, pool:
           200: successResponse({
             type: 'object',
             additionalProperties: false,
-            required: ['jobId', 'status', 'mode', 'input', 'results', 'selected', 'selectedAssetId', 'createdAt', 'completedAt'],
+            required: [
+              'jobId',
+              'status',
+              'mode',
+              'input',
+              'directions',
+              'results',
+              'selected',
+              'selectedAssetId',
+              'createdAt',
+              'completedAt',
+            ],
             properties: {
               jobId: { type: 'string' },
               status: { type: 'string' },
@@ -42,6 +53,23 @@ export async function registerAdminBoothDesignRoutes(app: FastifyInstance, pool:
                   width: { type: 'number' },
                   depth: { type: 'number' },
                   referenceAssetId: { type: 'string' },
+                },
+              },
+              directions: {
+                type: 'array',
+                minItems: 3,
+                maxItems: 3,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['index', 'status', 'reason', 'imageUrl', 'theme'],
+                  properties: {
+                    index: { type: 'integer' },
+                    status: { type: 'string', enum: ['pending', 'submitting', 'generated', 'succeeded', 'failed'] },
+                    reason: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+                    imageUrl: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+                    theme: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+                  },
                 },
               },
               results: {

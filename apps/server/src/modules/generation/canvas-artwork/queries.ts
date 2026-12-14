@@ -133,11 +133,12 @@ export async function canvasArtworkJobStatus(
 
 export async function listCanvasArtworkJobs(pool: pg.Pool, userId: string) {
   const rows = (
-    await pool.query<{ jobId: string; status: string; deliveryStatus: string; createdAt: Date }>(
-      `SELECT id AS "jobId", status, delivery_status AS "deliveryStatus", created_at AS "createdAt"
+    await pool.query<{ jobId: string; status: string; deliveryStatus: string; createdAt: Date; prompt: string | null }>(
+      `SELECT id AS "jobId", status, delivery_status AS "deliveryStatus", created_at AS "createdAt",
+              generation_snapshot->>'prompt' AS "prompt"
        FROM canvas_artwork_jobs WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 20`,
       [userId],
     )
   ).rows;
-  return { items: rows.map(r => ({ ...r, createdAt: r.createdAt.toISOString() })) };
+  return { items: rows.map(r => ({ ...r, createdAt: r.createdAt.toISOString(), prompt: r.prompt ?? undefined })) };
 }

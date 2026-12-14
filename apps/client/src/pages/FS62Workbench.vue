@@ -1,13 +1,30 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { Grid3x3, LayoutPanelLeft, Package, RotateCcw, Save } from 'lucide-vue-next'
+import { useRoute, useRouter } from 'vue-router'
+import { LayoutPanelLeft, Save } from 'lucide-vue-next'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { FileUpload } from '@/components/ui/file-upload'
 import Fs62BomPanel from '@/features/fs62-layout/Fs62BomPanel.vue'
-import { FRAME_WIDTH_MM, FS62_LAYOUT_HANDOFF, TOTAL_HEIGHT_MM, templateEntities, toBomLayout, type TemplateLayout } from '@/features/fs62-layout/bom-layout'
+import Fs62LayoutControls from '@/features/fs62-layout/Fs62LayoutControls.vue'
+import Fs62WorkbenchEmptyView from '@/features/fs62-layout/Fs62WorkbenchEmptyView.vue'
+import Fs62WorkbenchPlanView from '@/features/fs62-layout/Fs62WorkbenchPlanView.vue'
+import Fs62WorkbenchArtView from '@/features/fs62-layout/Fs62WorkbenchArtView.vue'
+import Fs62WorkbenchFrameworkView from '@/features/fs62-layout/Fs62WorkbenchFrameworkView.vue'
+import Fs62ModelViewer from '@/features/fs62-layout/Fs62ModelViewer.vue'
+import { FS62_LAYOUT_HANDOFF, TOTAL_HEIGHT_MM, templateEntities, toBomLayout, type TemplateLayout } from '@/features/fs62-layout/bom-layout'
+import { outOfBoundsArchWalls } from '@/features/fs62-layout/arch-geometry'
+import type { LayoutArch, LayoutBrief, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
 import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
+import { useAuthStore } from '@/stores/auth'
 import { listCanvasTemplatesApi } from '@/services/api/canvas-templates'
+import { createCanvasArtworkOffer, getCanvasArtworkJob, submitCanvasArtworkJob, type CanvasArtworkJob } from '@/services/api/booth-design'
+import { buildFs62RenderPayload, getFs62ModelJob, getLatestFs62ModelJob, submitFs62ModelJob, type Fs62ModelJob, type Fs62RenderView } from '@/services/api/fs62-render'
+import { fs62BomDesignId, getLatestFs62Rendering, listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
 
 type ViewTab = 'orbit' | 'visual' | 'plan' | 'art' | 'framework' | 'bom'
 type CtrlTab = 'plan' | 'art'
@@ -24,23 +41,18 @@ const DEFAULT_STYLES: Record<string, StyleValue> = {
 }
 
 const artworkStyles = ref<Record<string, StyleValue>>(DEFAULT_STYLES)
-const VIEW_TABS: { id: ViewTab; label: string }[] = [
-  { id: 'orbit', label: '360° 查看' }, { id: 'visual', label: '效果图' },
-  { id: 'plan', label: '平面布局' },   { id: 'art', label: '画面稿' },
-  { id: 'framework', label: '框架图' }, { id: 'bom', label: '方案清单' },
-]
-const WINGS_OPTIONS = [
-  { value: 'both', label: '左右都有' }, { value: 'left', label: '仅左侧' },
-  { value: 'right', label: '仅右侧' }, { value: 'none', label: '仅后墙' },
-] as const
-const WALL_TYPES = [
-  { name: '标准布画面墙', desc: '单排实体框', color: '#514782' },
-  { name: '厚展示墙',     desc: '双排实体框 · 默认 310 mm 端框', color: '#aaa2a9' },
-  { name: '裸框隔断',     desc: '可见框孔', color: '#788991' },
-  { name: '62 立柱',      desc: 'W3094 · 用于连接墙端', color: '#4c786a' },
+const VIEW_TABS: { id: ViewTab; label: string; description: string }[] = [
+  { id: 'orbit', label: '360° 查看', description: '空间效果' },
+  { id: 'visual', label: '效果图', description: '三视角预览' },
+  { id: 'plan', label: '平面布局', description: '墙体与展具' },
+  { id: 'art', label: '画面稿', description: '逐面编辑' },
+  { id: 'framework', label: '框架图', description: '结构检查' },
+  { id: 'bom', label: '方案清单', description: '物料导出' },
 ]
 
 const router = useRouter()
+const route = useRoute()
+const auth = useAuthStore()
 
 const layoutConfig = reactive<TemplateLayout>({
   width: 6, depth: 3, height: 2.5,
@@ -50,8 +62,134 @@ const layoutConfig = reactive<TemplateLayout>({
 })
 const artConfig = reactive({
   style: 'coast' as StyleKey, source: 'official' as 'official' | 'ai',
-  accent: '', brand: '', title: '', subtitle: '',
+  accent: '', brand: '', title: '', subtitle: '', logo: '', product: '',
 })
+type FaceArtwork = { style?: StyleKey; title?: string; image?: string }
+const faceArtwork = reactive<Record<string, FaceArtwork>>({})
+const artworkFaceId = ref('rear-wall')
+const activeFaceArtwork = computed(() => faceArtwork[artworkFaceId.value] ?? {})
+
+// AI 自定义画面状态
+const canvasPrompt = ref('')
+const canvasSubmitting = ref(false)
+const canvasError = ref('')
+const artworkError = ref('')
+const artworkUploadBusy = reactive({ logo: false, product: false, face: false })
+const canvasActiveJob = ref<CanvasArtworkJob | null>(null)
+const canvasPhase = ref<'idle' | 'generating' | 'done' | 'failed'>('idle')
+let canvasPollTimer: ReturnType<typeof setInterval> | null = null
+let canvasPolling = false
+const renderBusy = ref(false)
+const renderError = ref('')
+const renderStatus = ref('')
+const renderImages = ref<Partial<Record<Fs62RenderView, string>>>({})
+const modelJob = ref<Fs62ModelJob | null>(null)
+const modelUrl = ref('')
+const structureModelUrl = ref('')
+const structureModelBusy = ref(false)
+const structureModelError = ref('')
+const structureRetry = ref(0)
+const draftReady = ref(false)
+const renderCamera = ref<Fs62RenderView>('right')
+let renderPollTimer: ReturnType<typeof setTimeout> | null = null
+let renderRequest = 0
+const restoringHandoff = ref(false)
+const fixtureModels = ref<Fs62FixtureModel[]>([])
+const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
+
+const renderViews: { id: Fs62RenderView; label: string }[] = [
+  { id: 'front', label: '正面平视' },
+  { id: 'left', label: '左前 45° 低机位' },
+  { id: 'right', label: '右侧鸟瞰' },
+]
+
+async function restoreRenderPreview() {
+  const owner = auth.currentUser?.id
+  if (!owner) return
+  const designId = fs62BomDesignId(draftKey, owner)
+  try {
+    const saved = await getLatestFs62Rendering(designId)
+    if (saved) {
+      renderImages.value = saved.images
+      renderStatus.value = '已从已保存方案恢复效果图。'
+    }
+  } catch { /* no saved rendering for this design */ }
+  try {
+    modelJob.value = await getLatestFs62ModelJob(designId)
+    modelUrl.value = modelJob.value?.modelUrl ?? ''
+  } catch { /* no saved model for this design */ }
+}
+
+async function generateRender() {
+  if (renderBusy.value) return
+  const invalidWalls = outOfBoundsArchWalls(entities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
+  if (invalidWalls.length) {
+    switchView('visual')
+    renderStatus.value = ''
+    renderError.value = `${invalidWalls.map(wall => wall.name).join('、')}上的顶部造型超出展位边界，请在“布局设置”中调整。`
+    return
+  }
+  renderBusy.value = true
+  renderError.value = ''
+  renderStatus.value = '正在准备当前方案…'
+  modelUrl.value = ''
+  modelJob.value = null
+  const request = ++renderRequest
+  try {
+    const artworkImages: Record<string, string> = {}
+    if (artworkFaces.value.length) {
+      if (activeView.value !== 'art') switchView('art')
+      await nextTick()
+      for (const face of artworkFaces.value) {
+        artworkFaceId.value = face.id
+        renderArt()
+        const image = artCanvasRef.value?.toDataURL('image/jpeg', 0.88)
+        if (image) {
+          artworkImages[`${face.id}:front`] = image
+          artworkImages[`${face.id}:back`] = image
+        }
+      }
+    }
+    const payload = buildFs62RenderPayload({
+      width: layoutConfig.width,
+      depth: layoutConfig.depth,
+      height: layoutConfig.height,
+      entities: entities.value,
+      brief: { theme: artConfig.title, decor: [artConfig.subtitle, artConfig.brand].filter(Boolean).join(' · ') },
+      artworkImages,
+    })
+    switchView('visual')
+    renderStatus.value = '正在提交三维模型生成…'
+    const designId = fs62BomDesignId(draftKey, auth.currentUser?.id ?? '')
+    const jobId = await submitFs62ModelJob(designId, payload)
+    while (request === renderRequest) {
+      await new Promise<void>(resolve => {
+        renderPollTimer = setTimeout(resolve, 1200)
+      })
+      if (request !== renderRequest) return
+      const job = await getFs62ModelJob(jobId)
+      modelJob.value = job
+      if (job.status === 'failed') throw new Error(job.errorMessage || '三维模型生成失败，请检查服务配置后重试。')
+      if (job.status === 'succeeded' && job.modelUrl && job.previews) {
+        modelUrl.value = job.modelUrl
+        renderImages.value = job.previews
+        renderCamera.value = 'right'
+        renderStatus.value = '三维模型和三个视角效果图已生成并保存。'
+        return
+      }
+    }
+  } catch (error) {
+    if (request === renderRequest) {
+      renderError.value = error instanceof Error ? error.message : '渲染失败，请确认 FS62 本机工作台已启动。'
+      renderStatus.value = ''
+    }
+  } finally {
+    if (request === renderRequest) {
+      renderBusy.value = false
+      renderPollTimer = null
+    }
+  }
+}
 
 async function loadCanvasTemplates() {
   try {
@@ -70,27 +208,161 @@ async function loadCanvasTemplates() {
     // 静默降级，保留内置默认值
   }
 }
-const activeView = ref<ViewTab>('visual')
-const activeCtrl = ref<CtrlTab>('plan')
+
+function startCanvasPoll() {
+  if (canvasPollTimer) clearInterval(canvasPollTimer)
+  canvasPollTimer = setInterval(() => void refreshCanvasJob(), 2500)
+}
+
+async function refreshCanvasJob() {
+  if (!canvasActiveJob.value || canvasPolling) return
+  canvasPolling = true
+  try {
+    canvasActiveJob.value = await getCanvasArtworkJob(canvasActiveJob.value.jobId)
+    if (['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)) {
+      if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = null }
+      if (canvasActiveJob.value.status === 'failed') {
+        canvasPhase.value = 'failed'
+        canvasError.value = '画面生成失败，请修改提示词后重试。'
+      } else {
+        canvasPhase.value = 'done'
+      }
+    }
+  } catch {
+    if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = null }
+  } finally {
+    canvasPolling = false
+  }
+}
+
+async function generateCanvasArtwork() {
+  const prompt = canvasPrompt.value.trim()
+  if (!prompt || canvasSubmitting.value) return
+  canvasSubmitting.value = true
+  canvasError.value = ''
+  canvasPhase.value = 'idle'
+  try {
+    const offerResult = await createCanvasArtworkOffer(prompt)
+    if (!offerResult.available) throw Object.assign(new Error(), { reason: 'MODEL_UNAVAILABLE' })
+    const requestKey = crypto.randomUUID()
+    const { jobId } = await submitCanvasArtworkJob(prompt, requestKey, offerResult.offer.id)
+    canvasActiveJob.value = await getCanvasArtworkJob(jobId)
+    const terminal = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)
+    if (terminal && canvasActiveJob.value.status === 'failed') {
+      canvasPhase.value = 'failed'
+      canvasError.value = '画面生成失败，请修改提示词后重试。'
+    } else if (terminal) {
+      canvasPhase.value = 'done'
+    } else {
+      canvasPhase.value = 'generating'
+      startCanvasPoll()
+    }
+  } catch (err) {
+    const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
+    const reason = e?.reason ?? e?.data?.error?.reason
+    canvasError.value = reason === 'MODEL_UNAVAILABLE'
+      ? '当前 AI 画面生成暂不可用，请稍后再试。'
+      : '提交失败，请稍后重试。'
+  } finally {
+    canvasSubmitting.value = false
+  }
+}
+const activeView = computed<ViewTab>(() => {
+  const requestedView = route.query.view
+  return typeof requestedView === 'string' && VIEW_TABS.some(tab => tab.id === requestedView)
+    ? requestedView as ViewTab
+    : 'visual'
+})
+const activeCtrl = ref<CtrlTab>(activeView.value === 'art' ? 'art' : 'plan')
 const draftKey = 'fs62.workbench.draft.v1'
-const entities = computed(() => templateEntities(layoutConfig))
+const entities = ref<LayoutEntity[]>(templateEntities(layoutConfig))
+const artworkFaces = computed(() => entities.value.filter(entity => entity.kind === 'wall'))
+const faceSpec = computed(() => {
+  const face = artworkFaces.value.find(entity => entity.id === artworkFaceId.value)
+  if (!face) return '—'
+  return `${Math.abs(face.angle ?? 0) === 90 ? face.depth : face.width} × 2480 mm`
+})
+watch(artworkFaces, faces => {
+  if (!faces.some(face => face.id === artworkFaceId.value)) artworkFaceId.value = faces[0]?.id ?? ''
+}, { immediate: true })
+const selectedEntityId = ref<string | null>(null)
+const selectedEntity = computed(() => entities.value.find(entity => entity.id === selectedEntityId.value) ?? null)
 const bomInput = computed(() => toBomLayout(layoutConfig, entities.value))
+const structureEntities = computed(() => entities.value.filter(entity =>
+  !entity.unconfirmed && entity.kind !== 'fixture',
+))
+const structurePayload = computed(() => buildFs62RenderPayload({
+  ...layoutConfig,
+  entities: structureEntities.value,
+  brief: { theme: '', decor: '' },
+  structureOnly: true,
+}))
+const structureLayoutKey = computed(() => JSON.stringify(structurePayload.value))
+const structureHint = computed(() => {
+  if (!auth.currentUser?.id) return '登录后即可查看实体框架。'
+  if (!structureEntities.value.length) return '添加已确认的墙体、门或立柱后即可查看框架图。'
+  const invalidWalls = outOfBoundsArchWalls(structureEntities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
+  return invalidWalls.length ? `${invalidWalls.map(wall => wall.name).join('、')}上的顶部造型超出展位边界，请先调整布局。` : ''
+})
+watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, structureHint, structureRetry],
+  ([view, ready, owner, , hint], _, onCleanup) => {
+    structureModelUrl.value = ''
+    structureModelError.value = ''
+    structureModelBusy.value = false
+    if (view !== 'framework' || !ready || !owner || hint) return
+
+    const userId = owner
+    const payload = structurePayload.value
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    onCleanup(() => {
+      cancelled = true
+      clearTimeout(timer)
+    })
+    structureModelBusy.value = true
+
+    async function poll(jobId: string) {
+      const job = await getFs62ModelJob(jobId)
+      if (cancelled) return
+      if (job.status === 'failed') throw new Error(job.errorMessage || 'FS62 实体框架生成失败。')
+      if (job.status === 'succeeded') {
+        if (!job.modelUrl) throw new Error('未找到生成的框架模型。')
+        structureModelUrl.value = job.modelUrl
+        structureModelBusy.value = false
+        return
+      }
+      timer = setTimeout(() => void poll(jobId).catch(showError), 1200)
+    }
+
+    async function generateStructureModel() {
+      try {
+        const designId = fs62BomDesignId(draftKey, userId)
+        const jobId = await submitFs62ModelJob(designId, payload, true)
+        if (!cancelled) await poll(jobId)
+      } catch (error) {
+        showError(error)
+      }
+    }
+
+    function showError(error: unknown) {
+      if (cancelled) return
+      const response = error as { data?: { error?: { reason?: string } } }
+      structureModelError.value = response?.data?.error?.reason === 'FS62_RENDERER_UNAVAILABLE'
+        ? '实体框架渲染服务暂不可用。'
+        : response?.data ? '无法生成实体框架，请检查布局后重试。' : error instanceof Error ? error.message : '无法加载实体框架。'
+      structureModelBusy.value = false
+    }
+
+    timer = setTimeout(() => void generateStructureModel(), 250)
+  },
+)
 const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(
   () => bomInput.value, () => artConfig.brand, () => activeView.value === 'bom', () => draftKey,
 )
-const displayFrameCount = computed(() => bomInput.value.walls.reduce((count, wall) => count + wall.length / FRAME_WIDTH_MM, 0))
 const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
-const validStations = computed(() => Array.from({ length: layoutConfig.width === 3 ? 3 : 6 }, (_, i) => i + 1))
-const previewArtLabel = computed(() => {
-  const rearW = bomInput.value.walls[0]?.length ?? 0
-  return `MCZ-02 · ${rearW} × 2480 mm`
-})
-
 const planCanvasRef = ref<HTMLCanvasElement | null>(null)
 const artCanvasRef = ref<HTMLCanvasElement | null>(null)
-const frameworkCanvasRef = ref<HTMLCanvasElement | null>(null)
-const frameworkView = reactive({ yaw: -0.62, pitch: 0.42, zoom: 1 })
-const frameworkDrag = reactive({ active: false, x: 0, y: 0 })
+const frameworkViewerRef = ref<InstanceType<typeof Fs62ModelViewer> | null>(null)
 let resizeObs: ResizeObserver | null = null
 
 function fitCanvas(canvas: HTMLCanvasElement | null): boolean {
@@ -114,28 +386,69 @@ function renderArt() {
   fitCanvas(cv); const ctx = cv.getContext('2d'); if (!ctx) return
   drawArtwork(ctx, cv.width, cv.height)
 }
-function renderFramework() {
-  const cv = frameworkCanvasRef.value; if (!cv) return
-  fitCanvas(cv); const ctx = cv.getContext('2d'); if (!ctx) return
-  drawFramework(ctx, cv.width, cv.height)
-}
 function switchView(view: ViewTab) {
   if (view === 'plan') {
     openLayout()
     return
   }
-  activeView.value = view
-  if (view === 'art') nextTick(renderArt)
-  else if (view === 'framework') nextTick(renderFramework)
+  void router.replace({ query: { view } })
+  if (view === 'visual') void restoreRenderPreview()
+  if (view === 'art') activeCtrl.value = 'art'
+  else if (view === 'visual' || view === 'orbit' || view === 'framework' || view === 'bom') activeCtrl.value = 'plan'
+  if (view === 'art') nextTick(() => {
+    if (artCanvasRef.value?.parentElement) resizeObs?.observe(artCanvasRef.value.parentElement)
+    renderArt()
+  })
+}
+function setActiveControl(value: CtrlTab) {
+  activeCtrl.value = value
+  if (value === 'art') switchView('art')
+  else if (activeView.value === 'art') switchView('plan')
 }
 function openLayout() {
-  try { sessionStorage.setItem(FS62_LAYOUT_HANDOFF, JSON.stringify(layoutConfig)) } catch { /* layout can open without a handoff */ }
-  void router.push('/ai-workbench/fs62/layout')
+  try { sessionStorage.setItem(FS62_LAYOUT_HANDOFF, JSON.stringify({ config: layoutConfig, entities: entities.value })) } catch { /* layout can open without a handoff */ }
+  void router.push({ path: '/ai-workbench/fs62/layout', query: { view: 'plan' } })
 }
-watch(() => layoutConfig.width, width => { if (width === 3) layoutConfig.stations = Math.min(layoutConfig.stations, 3) })
-watch([() => JSON.stringify(layoutConfig), () => JSON.stringify(artConfig)], () => {
+watch(() => route.query.view, value => {
+  activeCtrl.value = value === 'art' ? 'art' : 'plan'
+})
+watch(() => layoutConfig.width, width => {
+  if (width === 3) layoutConfig.stations = Math.min(layoutConfig.stations, 3)
+})
+watch([() => layoutConfig.width, () => layoutConfig.depth, () => layoutConfig.wings, () => layoutConfig.stations], () => {
+  if (restoringHandoff.value) return
+  entities.value = [...entities.value.filter(entity => !/^(rear-wall|left-wall|right-wall|left-column|right-column|display-\d+|hero-table)$/.test(entity.id)), ...templateEntities(layoutConfig)]
+})
+function updateSelectedEntity(patch: Partial<LayoutEntity>) {
+  const entity = selectedEntity.value
+  if (!entity) return
+  Object.assign(entity, patch)
+}
+function addTopArch(wallId: string, arch: LayoutArch) {
+  const wall = entities.value.find(entity => entity.id === wallId && entity.kind === 'wall')
+  if (!wall) return
+  wall.arches = [...(wall.arches ?? []), arch]
+  selectedEntityId.value = wallId
+}
+function addLayoutEntity(kind: LayoutEntityKind, options: { name: string; depth?: number; height?: number; bare?: boolean; fixtureKind?: LayoutEntity['fixtureKind'] }) {
+  const width = layoutConfig.width * 1000
+  const depth = layoutConfig.depth * 1000
+  const entity: LayoutEntity = {
+    ...options, id: crypto.randomUUID(), kind,
+    x: Math.max(0, width / 2 - 496), y: Math.max(0, depth / 2 - 31),
+    width: kind === 'column' ? 62 : kind === 'fixture' ? 1200 : 992,
+    depth: options.depth ?? (kind === 'fixture' ? 560 : 62), movable: true, angle: 0,
+  }
+  entities.value.push(entity)
+  selectedEntityId.value = entity.id
+}
+function removeSelectedEntity() {
+  if (!selectedEntityId.value) return
+  entities.value = entities.value.filter(entity => entity.id !== selectedEntityId.value)
+  selectedEntityId.value = null
+}
+watch([() => JSON.stringify(layoutConfig), () => JSON.stringify(artConfig), () => JSON.stringify(faceArtwork), artworkFaceId], () => {
   if (activeView.value === 'art') nextTick(renderArt)
-  else if (activeView.value === 'framework') nextTick(renderFramework)
 })
 
 function drawFloorPlan(ctx: CanvasRenderingContext2D, W: number, H: number) {
@@ -204,11 +517,18 @@ function drawFloorPlan(ctx: CanvasRenderingContext2D, W: number, H: number) {
 
 function drawArtwork(ctx: CanvasRenderingContext2D, W: number, H: number) {
   const dpr = window.devicePixelRatio || 1
-  const style = currentStyle.value
+  const override = activeFaceArtwork.value
+  const style = artworkStyles.value[override.style ?? artConfig.style] ?? currentStyle.value
   const accent = artConfig.accent || style.accent
   const brand = artConfig.brand || 'BRAND'
+  const title = override.title || artConfig.title || '耳机新品发布，喜欢深蓝色'
   ctx.fillStyle = style.paper; ctx.fillRect(0, 0, W, H)
-  if (artConfig.style === 'coast') {
+  if (override.image) {
+    drawArtworkImage(ctx, override.image, 0, 0, W, H, true)
+    return
+  }
+  const faceStyle = override.style ?? artConfig.style
+  if (faceStyle === 'coast') {
     ctx.strokeStyle = style.marks; ctx.globalAlpha = 0.1; ctx.lineWidth = 0.5 * dpr
     for (let y = 0; y < H; y += 20 * dpr) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke() }
     ctx.globalAlpha = 1
@@ -222,14 +542,18 @@ function drawArtwork(ctx: CanvasRenderingContext2D, W: number, H: number) {
     ctx.fillStyle = style.marks; ctx.font = `${Math.round(H * 0.042)}px Arial,sans-serif`
     ctx.fillText('EDITORIAL', W * 0.08, H * 0.41)
     ctx.fillStyle = style.marks; ctx.font = `${Math.round(H * 0.034)}px Arial,sans-serif`
-    ctx.fillText(artConfig.title || '耳机新品发布，喜欢深蓝色', W * 0.08, H * 0.5)
-  } else if (artConfig.style === 'launch') {
+    ctx.fillText(title, W * 0.08, H * 0.5)
+    if (artConfig.subtitle) {
+      ctx.font = `${Math.round(H * 0.03)}px Arial,sans-serif`
+      ctx.fillText(artConfig.subtitle, W * 0.08, H * 0.57)
+    }
+  } else if (faceStyle === 'launch') {
     ctx.fillStyle = accent; ctx.globalAlpha = 0.9; ctx.fillRect(W * 0.5, 0, W * 0.5, H * 0.72); ctx.globalAlpha = 1
     ctx.fillStyle = style.ink; ctx.font = `900 ${Math.round(H * 0.13)}px Arial,sans-serif`
     ctx.textAlign = 'left'; ctx.textBaseline = 'top'
     ctx.fillText(brand, W * 0.06, H * 0.09); ctx.fillText('STUDIO', W * 0.06, H * 0.24)
     ctx.fillStyle = style.marks; ctx.font = `${Math.round(H * 0.038)}px Arial,sans-serif`
-    ctx.fillText('NEW ARRIVAL', W * 0.06, H * 0.44)
+    ctx.fillText(title, W * 0.06, H * 0.44)
   } else if (artConfig.style === 'collage') {
     ctx.fillStyle = style.marks; ctx.globalAlpha = 0.06
     for (let i = 0; i < W / (5 * dpr); i++) for (let j = 0; j < H / (5 * dpr); j++) {
@@ -241,7 +565,7 @@ function drawArtwork(ctx: CanvasRenderingContext2D, W: number, H: number) {
     ctx.textAlign = 'left'; ctx.textBaseline = 'top'
     ctx.fillText(brand || 'ARCHIVE', W * 0.08, H * 0.1)
     ctx.fillStyle = style.marks; ctx.font = `${Math.round(H * 0.038)}px Georgia,serif`
-    ctx.fillText('THE SUMMER COLLECTION', W * 0.08, H * 0.25)
+    ctx.fillText(override.title || artConfig.subtitle || 'THE SUMMER COLLECTION', W * 0.08, H * 0.25)
   } else {
     const grad = ctx.createRadialGradient(W * 0.72, H * 0.28, 0, W * 0.72, H * 0.28, W * 0.6)
     grad.addColorStop(0, accent + '88'); grad.addColorStop(1, style.paper)
@@ -249,177 +573,151 @@ function drawArtwork(ctx: CanvasRenderingContext2D, W: number, H: number) {
     ctx.fillStyle = style.ink; ctx.font = `bold ${Math.round(H * 0.085)}px Arial,sans-serif`
     ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(brand || 'BEYOND', W * 0.08, H * 0.1)
     ctx.fillStyle = accent; ctx.font = `${Math.round(H * 0.048)}px Arial,sans-serif`
-    ctx.fillText('THE SURFACE', W * 0.08, H * 0.23)
+    ctx.fillText(title, W * 0.08, H * 0.23)
     ctx.strokeStyle = accent; ctx.lineWidth = 1 * dpr; ctx.globalAlpha = 0.35
     for (let r = 1; r <= 5; r++) { ctx.beginPath(); ctx.arc(W * 0.72, H * 0.5, r * W * 0.075, 0, Math.PI * 2); ctx.stroke() }
     ctx.globalAlpha = 1
   }
+  if (artConfig.logo) drawArtworkImage(ctx, artConfig.logo, W * 0.78, H * 0.08, W * 0.14, H * 0.22)
+  if (artConfig.product) drawArtworkImage(ctx, artConfig.product, W * 0.7, H * 0.42, W * 0.22, H * 0.42)
 }
 
-type FrameworkPoint = [number, number, number]
-type FrameworkSegment = { from: FrameworkPoint; to: FrameworkPoint; kind: 'frame' | 'connector' }
-
-function drawFramework(ctx: CanvasRenderingContext2D, W: number, H: number) {
-  const dpr = window.devicePixelRatio || 1
-  const width = layoutConfig.width
-  const depth = layoutConfig.depth
-  const rearPanels = (bomInput.value.walls[0]?.length ?? 0) / FRAME_WIDTH_MM
-  const rearWidth = rearPanels * 0.992
-  const height = Math.min(2.48, layoutConfig.height)
-  const floorDepth = Math.max(2.4, depth)
-  const frameColor = '#8e9aa0'
-  const connectorColor = '#456c67'
-  const floorColor = '#c9d5d0'
-  const stageColor = '#edf2ef'
-  const segments: FrameworkSegment[] = []
-
-  const addSegment = (from: FrameworkPoint, to: FrameworkPoint, kind: FrameworkSegment['kind'] = 'frame') => {
-    segments.push({ from, to, kind })
+const artworkImageCache = new Map<string, HTMLImageElement>()
+function drawArtworkImage(ctx: CanvasRenderingContext2D, src: string, x: number, y: number, width: number, height: number, cover = false) {
+  let image = artworkImageCache.get(src)
+  if (!image) {
+    image = new Image()
+    artworkImageCache.set(src, image)
+    image.onload = () => { if (activeView.value === 'art') renderArt() }
+    image.src = src
   }
-  const addWall = (startX: number, startY: number, direction: 'x' | 'y', length: number) => {
-    const count = Math.max(1, Math.round(length / 0.992))
-    const step = length / count
-    for (let index = 0; index <= count; index++) {
-      const distance = index * step
-      const x = direction === 'x' ? startX + distance : startX
-      const y = direction === 'y' ? startY + distance : startY
-      addSegment([x, y, 0], [x, y, height])
-      if (index < count) {
-        const nextX = direction === 'x' ? x + step : x
-        const nextY = direction === 'y' ? y + step : y
-        addSegment([x, y, 0], [nextX, nextY, 0], 'connector')
-        addSegment([x, y, height], [nextX, nextY, height], 'connector')
-      }
-      if (index < count) {
-        for (let level = 0.5; level < height; level += 0.5) {
-          const nextX = direction === 'x' ? x + step : x
-          const nextY = direction === 'y' ? y + step : y
-          addSegment([x, y, level], [nextX, nextY, level], 'connector')
-        }
-      }
-    }
+  if (!image.complete || !image.naturalWidth) return
+  const scale = cover ? Math.max(width / image.naturalWidth, height / image.naturalHeight) : Math.min(width / image.naturalWidth, height / image.naturalHeight)
+  const drawWidth = image.naturalWidth * scale
+  const drawHeight = image.naturalHeight * scale
+  ctx.drawImage(image, x + (width - drawWidth) / 2, y + (height - drawHeight) / 2, drawWidth, drawHeight)
+}
+
+async function readArtworkImage(file?: File): Promise<string> {
+  if (!file) return ''
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 25 * 1024 * 1024) {
+    throw new Error('请选择 25 MB 以内的 PNG、JPG 或 WebP 图片。')
   }
-
-  const rearLeft = -rearWidth / 2
-  const rearY = floorDepth / 2 - 0.08
-  addWall(rearLeft, rearY, 'x', rearWidth)
-  if (layoutConfig.wings === 'both' || layoutConfig.wings === 'left') addWall(rearLeft, rearY, 'y', 0.992)
-  if (layoutConfig.wings === 'both' || layoutConfig.wings === 'right') addWall(rearLeft + rearWidth, rearY, 'y', 0.992)
-
-  const yaw = frameworkView.yaw
-  const pitch = frameworkView.pitch
-  const cosYaw = Math.cos(yaw)
-  const sinYaw = Math.sin(yaw)
-  const cosPitch = Math.cos(pitch)
-  const sinPitch = Math.sin(pitch)
-  const project = (point: FrameworkPoint): [number, number, number] => {
-    const [x, y, z] = point
-    const horizontal = x * cosYaw - y * sinYaw
-    const depthAxis = x * sinYaw + y * cosYaw
-    return [horizontal, -z * cosPitch + depthAxis * sinPitch, depthAxis]
+  const source = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = source
+    await image.decode()
+    const scale = Math.min(1, 1440 / Math.max(image.naturalWidth, image.naturalHeight))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/webp', 0.88)
+  } finally {
+    URL.revokeObjectURL(source)
   }
-  const bounds = [
-    [-width / 2, -floorDepth / 2, 0], [width / 2, -floorDepth / 2, 0],
-    [width / 2, floorDepth / 2, 0], [-width / 2, floorDepth / 2, 0],
-    [rearLeft, rearY, height], [rearLeft + rearWidth, rearY, height],
-  ] as FrameworkPoint[]
-  const projectedBounds = bounds.map(project)
-  const rangeX = Math.max(...projectedBounds.map(point => point[0])) - Math.min(...projectedBounds.map(point => point[0]))
-  const rangeY = Math.max(...projectedBounds.map(point => point[1])) - Math.min(...projectedBounds.map(point => point[1]))
-  const scale = Math.min((W / dpr - 72) / rangeX, (H / dpr - 56) / rangeY) * frameworkView.zoom * dpr
-  const centerX = W / 2 - ((Math.min(...projectedBounds.map(point => point[0])) + Math.max(...projectedBounds.map(point => point[0]))) / 2) * scale
-  const centerY = H / 2 - ((Math.min(...projectedBounds.map(point => point[1])) + Math.max(...projectedBounds.map(point => point[1]))) / 2) * scale
-  const toScreen = (point: FrameworkPoint): [number, number, number] => {
-    const [x, y, depthValue] = project(point)
-    return [centerX + x * scale, centerY + y * scale, depthValue]
+}
+
+async function updateArtworkAsset(files: File[], key: 'logo' | 'product' | 'face') {
+  const file = files[0]
+  if (!file || artworkUploadBusy[key]) return
+  artworkUploadBusy[key] = true
+  artworkError.value = ''
+  try {
+    const image = await readArtworkImage(file)
+    if (key === 'face') faceArtwork[artworkFaceId.value] = { ...activeFaceArtwork.value, image }
+    else artConfig[key] = image
+    await nextTick(renderArt)
+  } catch (error) {
+    artworkError.value = error instanceof Error ? error.message : '图片读取失败，请重试。'
+  } finally {
+    artworkUploadBusy[key] = false
   }
-
-  ctx.fillStyle = stageColor; ctx.fillRect(0, 0, W, H)
-  const floor = [
-    toScreen([-width / 2, -floorDepth / 2, 0]), toScreen([width / 2, -floorDepth / 2, 0]),
-    toScreen([width / 2, floorDepth / 2, 0]), toScreen([-width / 2, floorDepth / 2, 0]),
-  ]
-  ctx.beginPath(); floor.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath()
-  ctx.fillStyle = floorColor; ctx.fill(); ctx.strokeStyle = '#aabbb4'; ctx.lineWidth = dpr; ctx.stroke()
-
-  segments
-    .map(segment => ({ segment, from: toScreen(segment.from), to: toScreen(segment.to) }))
-    .sort((a, b) => (b.from[2] + b.to[2]) / 2 - (a.from[2] + a.to[2]) / 2)
-    .forEach(({ segment, from, to }) => {
-      ctx.beginPath(); ctx.moveTo(from[0], from[1]); ctx.lineTo(to[0], to[1])
-      ctx.strokeStyle = segment.kind === 'connector' ? connectorColor : frameColor
-      ctx.lineWidth = (segment.kind === 'connector' ? 2.1 : 4.4) * dpr
-      ctx.lineCap = 'round'; ctx.stroke()
-    })
-
-  const jointPoints = segments.flatMap(segment => [segment.from, segment.to])
-  const uniqueJoints = new Map<string, FrameworkPoint>()
-  for (const point of jointPoints) uniqueJoints.set(point.map(value => value.toFixed(3)).join(','), point)
-  for (const point of uniqueJoints.values()) {
-    const [x, y] = toScreen(point)
-    ctx.beginPath(); ctx.arc(x, y, 3.2 * dpr, 0, Math.PI * 2)
-    ctx.fillStyle = connectorColor; ctx.fill()
-  }
-
-  ctx.fillStyle = '#61716f'; ctx.font = `${Math.max(10, Math.round(11 * dpr))}px system-ui, sans-serif`
-  ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'
-  ctx.fillText(`${rearPanels} 片后墙框 · ${displayFrameCount.value} 片实体框`, 18 * dpr, H - 15 * dpr)
-  ctx.textAlign = 'right'; ctx.fillText(`${width} × ${depth} m · 总高 ${Math.round(height * 1000)} mm`, W - 18 * dpr, H - 15 * dpr)
 }
 
-function resetFrameworkView() {
-  frameworkView.yaw = -0.62; frameworkView.pitch = 0.42; frameworkView.zoom = 1
-  nextTick(renderFramework)
+function clearFaceArtwork() {
+  delete faceArtwork[artworkFaceId.value]
+  nextTick(renderArt)
 }
-function startFrameworkDrag(event: PointerEvent) {
-  frameworkDrag.active = true; frameworkDrag.x = event.clientX; frameworkDrag.y = event.clientY
-  frameworkCanvasRef.value?.setPointerCapture(event.pointerId)
+
+function setFaceStyle(val: string) {
+  const style = val === '__default__' ? '' : val
+  faceArtwork[artworkFaceId.value] = { ...activeFaceArtwork.value, style: style || undefined }
+  nextTick(renderArt)
 }
-function moveFrameworkDrag(event: PointerEvent) {
-  if (!frameworkDrag.active) return
-  frameworkView.yaw += (event.clientX - frameworkDrag.x) * 0.012
-  frameworkView.pitch = Math.max(0.12, Math.min(1.05, frameworkView.pitch + (event.clientY - frameworkDrag.y) * 0.009))
-  frameworkDrag.x = event.clientX; frameworkDrag.y = event.clientY
-  renderFramework()
-}
-function endFrameworkDrag(event: PointerEvent) {
-  frameworkDrag.active = false
-  if (frameworkCanvasRef.value?.hasPointerCapture(event.pointerId)) frameworkCanvasRef.value.releasePointerCapture(event.pointerId)
-}
-function zoomFramework(event: WheelEvent) {
-  frameworkView.zoom = Math.max(0.72, Math.min(1.55, frameworkView.zoom * (event.deltaY > 0 ? 0.92 : 1.08)))
-  renderFramework()
-}
-function keyFramework(event: KeyboardEvent) {
-  if (event.key === 'Home' || event.key === '0') { event.preventDefault(); resetFrameworkView(); return }
-  if (event.key === '+' || event.key === '=') { event.preventDefault(); frameworkView.zoom = Math.min(1.55, frameworkView.zoom * 1.08); renderFramework() }
-  if (event.key === '-' || event.key === '_') { event.preventDefault(); frameworkView.zoom = Math.max(0.72, frameworkView.zoom * 0.92); renderFramework() }
+
+function downloadArtworkFace() {
+  const canvas = artCanvasRef.value
+  if (!canvas) return
+  const anchor = document.createElement('a')
+  anchor.href = canvas.toDataURL('image/png')
+  anchor.download = `${artworkFaces.value.find(face => face.id === artworkFaceId.value)?.name ?? '画面'}-预览稿.png`
+  anchor.click()
 }
 
 function persistDraft() {
-  localStorage.setItem(draftKey, JSON.stringify({ layout: { ...layoutConfig }, artwork: { ...artConfig } }))
+  localStorage.setItem(draftKey, JSON.stringify({ layout: { ...layoutConfig }, artwork: { ...artConfig }, faces: faceArtwork, activeFace: artworkFaceId.value }))
 }
 
 onMounted(() => {
+  void restoreRenderPreview()
+  listFs62FixtureModels().then(models => {
+    fixtureModels.value = models
+    fixtureModelsState.value = 'ready'
+  }).catch(() => {
+    fixtureModelsState.value = 'unavailable'
+  })
   try {
     const saved = localStorage.getItem(draftKey)
     if (saved) {
-      const d = JSON.parse(saved) as { layout?: Record<string, unknown>; artwork?: Record<string, unknown> }
+      const d = JSON.parse(saved) as { layout?: Record<string, unknown>; artwork?: Record<string, unknown>; faces?: Record<string, FaceArtwork>; activeFace?: string }
       if (d.layout) Object.assign(layoutConfig, d.layout)
       if (d.artwork) Object.assign(artConfig, d.artwork)
+      if (d.faces) Object.assign(faceArtwork, d.faces)
+      if (d.activeFace) artworkFaceId.value = d.activeFace
     }
   } catch { /* invalid JSON */ }
    void loadCanvasTemplates()
-  nextTick(() => { fitCanvas(planCanvasRef.value); renderPlan() })
+  const handoff = sessionStorage.getItem(FS62_LAYOUT_HANDOFF)
+  let renderOnOpen = route.query.generate === '1'
+  nextTick(async () => {
+    if (handoff) {
+      restoringHandoff.value = true
+      try {
+        const data = JSON.parse(handoff) as { config?: Partial<TemplateLayout>; entities?: LayoutEntity[]; brief?: LayoutBrief }
+        if (data.config) Object.assign(layoutConfig, data.config)
+        await nextTick()
+        if (data.entities) entities.value = data.entities
+        if (data.brief) {
+          artConfig.title = data.brief.theme
+          artConfig.subtitle = data.brief.decor
+        }
+      } catch { /* use the current workbench draft */ }
+      restoringHandoff.value = false
+      sessionStorage.removeItem(FS62_LAYOUT_HANDOFF)
+    }
+    draftReady.value = true
+    if (activeView.value === 'art') renderArt()
+    else { fitCanvas(planCanvasRef.value); renderPlan() }
+    if (renderOnOpen) {
+      renderOnOpen = false
+      void nextTick(generateRender)
+    }
+  })
   resizeObs = new ResizeObserver(() => {
     if (activeView.value === 'plan') { fitCanvas(planCanvasRef.value); renderPlan() }
     else if (activeView.value === 'art') { fitCanvas(artCanvasRef.value); renderArt() }
-    else if (activeView.value === 'framework') { fitCanvas(frameworkCanvasRef.value); renderFramework() }
   })
   if (planCanvasRef.value?.parentElement) resizeObs.observe(planCanvasRef.value.parentElement)
-  if (frameworkCanvasRef.value?.parentElement) resizeObs.observe(frameworkCanvasRef.value.parentElement)
+  if (artCanvasRef.value?.parentElement) resizeObs.observe(artCanvasRef.value.parentElement)
 })
-onUnmounted(() => { resizeObs?.disconnect() })
+onUnmounted(() => {
+  resizeObs?.disconnect()
+  if (canvasPollTimer) clearInterval(canvasPollTimer)
+  if (renderPollTimer) clearTimeout(renderPollTimer)
+  renderRequest++
+})
 </script>
 
 <template>
@@ -434,10 +732,6 @@ onUnmounted(() => { resizeObs?.disconnect() })
           <p class="wb-desc">从自己的方案或一个新想法开始。</p>
         </div>
         <div class="wb-page-actions">
-          <Button variant="outline" size="sm" as="a" href="/ai-workbench/fs62" target="_blank" rel="noopener">
-            ChatGPT 画面样例
-          </Button>
-          <Button variant="outline" size="sm" disabled>公司 API</Button>
           <Button variant="outline" size="sm" :disabled="saving" @click="save(persistDraft)">
             <Save class="size-4" aria-hidden="true" />
             {{ saving ? '保存中…' : saved ? `已保存 · v${saved.revision}` : '保存方案' }}
@@ -446,27 +740,10 @@ onUnmounted(() => { resizeObs?.disconnect() })
       </div>
       <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
 
-      <!-- Route entry cards -->
-      <section class="wb-routes" aria-label="选择设计起点">
-        <button class="wb-route" type="button" @click="router.push('/ai-workbench/fs62')">
-          <span class="wb-route-icon" aria-hidden="true">📷</span>
-          <span class="wb-route-text"><strong>我有现成方案</strong><small>上传多角度图片，在平面图上调整墙体</small></span>
-          <span aria-hidden="true">→</span>
-        </button>
-        <button class="wb-route" type="button" @click="router.push('/ai-workbench/fs62')">
-          <span class="wb-route-icon" aria-hidden="true">⚡</span>
-          <span class="wb-route-text"><strong>我想先看几个方案</strong><small>填面积和需求或参考图，每轮看三套 AI 概念</small></span>
-          <span aria-hidden="true">→</span>
-        </button>
-        <button class="wb-route wb-route--active" type="button" @click="openLayout">
-          <span class="wb-route-icon" aria-hidden="true">📐</span>
-          <span class="wb-route-text"><strong>我想自己画平面</strong><small>先摆墙体和展具，再写主题与装饰要求</small></span>
-          <span aria-hidden="true">→</span>
-        </button>
-        <button class="wb-route" type="button" @click="switchView('art'); activeCtrl = 'art'">
-          <span class="wb-route-icon" aria-hidden="true">🎨</span>
-          <span class="wb-route-text"><strong>墙面平面设计</strong><small>选官方模板或输入提示词，支持逐面编辑</small></span>
-          <span aria-hidden="true">→</span>
+      <section class="wb-routes" aria-label="方案视图">
+        <button v-for="tab in VIEW_TABS" :key="tab.id" class="wb-route" :class="{ 'wb-route--active': activeView === tab.id }"
+          type="button" :aria-pressed="activeView === tab.id" @click="switchView(tab.id)">
+          <span class="wb-route-text"><strong>{{ tab.label }}</strong><small>{{ tab.description }}</small></span>
         </button>
       </section>
 
@@ -477,70 +754,50 @@ onUnmounted(() => { resizeObs?.disconnect() })
         <section class="wb-preview card" aria-labelledby="wb-preview-h">
           <div class="wb-viewer-bar">
             <h2 id="wb-preview-h"><LayoutPanelLeft class="size-4" aria-hidden="true" /> 方案预览</h2>
-            <div class="wb-view-tabs" role="group" aria-label="预览内容">
-              <button v-for="tab in VIEW_TABS" :key="tab.id" type="button"
-                :class="['wb-view-tab', activeView === tab.id && 'wb-view-tab--active']"
-                :aria-pressed="activeView === tab.id"
-                @click="switchView(tab.id as ViewTab)"
-              >{{ tab.label }}</button>
-            </div>
+            <span class="wb-viewer-hint">{{ activeView === 'plan' ? '可拖动展具 · 点击查看属性' : VIEW_TABS.find(tab => tab.id === activeView)?.label }}</span>
           </div>
 
           <!-- Placeholder views -->
-          <div v-show="['orbit','visual'].includes(activeView)" class="wb-view-empty" role="status">
-            <Grid3x3 class="wb-empty-icon" aria-hidden="true" />
-            <p v-if="activeView === 'orbit'">生成带三维模型的效果图后，可在此旋转查看。</p>
-            <p v-else>完成平面设置后，点击「生成效果图」查看三维渲染。</p>
+          <div v-if="activeView === 'visual'" class="wb-render-view">
+            <div v-if="renderImages[renderCamera]" class="wb-render-stage">
+              <img :src="renderImages[renderCamera]" :alt="renderViews.find(view => view.id === renderCamera)?.label ?? '展台效果图'">
+            </div>
+          <Fs62WorkbenchEmptyView v-else view="visual" />
+            <div v-if="Object.keys(renderImages).length" class="wb-render-cameras" aria-label="选择效果图视角">
+              <button v-for="view in renderViews" :key="view.id" type="button" :aria-pressed="renderCamera === view.id" @click="renderCamera = view.id">
+                <img v-if="renderImages[view.id]" :src="renderImages[view.id]" alt="">
+                <span>{{ view.label }}</span>
+              </button>
+            </div>
+            <a v-if="renderImages[renderCamera]" class="wb-render-download" :href="renderImages[renderCamera]" :download="`FS62-${renderCamera}.png`">下载当前视角</a>
+            <p v-if="renderStatus" class="wb-render-status" role="status">{{ renderStatus }}</p>
+            <p v-if="renderError" class="wb-render-error" role="alert">{{ renderError }}</p>
+          </div>
+          <div v-if="activeView === 'orbit'" class="wb-orbit-stage">
+            <Fs62ModelViewer v-if="modelUrl" :src="modelUrl" />
+            <Fs62WorkbenchEmptyView v-else view="orbit" />
+            <p v-if="modelJob && ['pending', 'queued', 'running'].includes(modelJob.status)" class="wb-render-status" role="status">三维模型生成中…</p>
           </div>
 
           <!-- 平面布局 -->
-          <div v-show="activeView === 'plan'" class="wb-plan-view">
+          <Fs62WorkbenchPlanView v-if="activeView === 'plan'">
             <canvas ref="planCanvasRef" class="wb-canvas" aria-label="展台平面布局图" />
-          </div>
+          </Fs62WorkbenchPlanView>
 
           <!-- 画面稿 -->
-          <div v-show="activeView === 'art'" class="wb-art-view">
-            <div class="wb-art-label">
-              <span>连续品牌背墙 · 内侧</span>
-              <span class="wb-art-spec">{{ previewArtLabel }}</span>
-            </div>
+          <Fs62WorkbenchArtView v-if="activeView === 'art'" :spec="faceSpec" :face="artworkFaces.find(face => face.id === artworkFaceId)?.name ?? '连续品牌背墙'" @download="downloadArtworkFace">
             <canvas ref="artCanvasRef" class="wb-canvas" aria-label="画面稿预览" />
-            <div class="wb-art-foot">
-              <button class="wb-text-btn" type="button">↓ 下载本面预览稿</button>
-            </div>
-          </div>
+          </Fs62WorkbenchArtView>
 
           <!-- 框架图 -->
-          <div v-show="activeView === 'framework'" class="wb-framework-view">
-            <div class="wb-framework-toolbar">
-              <div>
-                <strong>FS62 结构预览</strong>
-                <span>拖动旋转 · 滚轮缩放 · Home 重置</span>
-              </div>
-              <button class="wb-reset-view" type="button" @click="resetFrameworkView">
-                <RotateCcw class="size-3.5" aria-hidden="true" /> 重置视角
-              </button>
+          <Fs62WorkbenchFrameworkView v-if="activeView === 'framework'" :ready="Boolean(structureModelUrl)" @reset="frameworkViewerRef?.resetView()">
+            <Fs62ModelViewer v-if="structureModelUrl" ref="frameworkViewerRef" :src="structureModelUrl" :show-controls="false" />
+            <div v-else class="wb-framework-status">
+              <p v-if="structureModelError" role="alert">{{ structureModelError }}</p>
+              <p v-else role="status">{{ structureHint || (structureModelBusy ? '正在使用 FS62 实体零件组装框架模型…' : '正在准备结构模型…') }}</p>
+              <Button v-if="structureModelError" variant="outline" size="sm" @click="structureRetry++">重试</Button>
             </div>
-            <div class="wb-framework-canvas-wrap">
-              <canvas
-                ref="frameworkCanvasRef"
-                class="wb-framework-canvas"
-                tabindex="0"
-                aria-label="FS62 展台框架图，可拖动旋转"
-                @pointerdown="startFrameworkDrag"
-                @pointermove="moveFrameworkDrag"
-                @pointerup="endFrameworkDrag"
-                @pointercancel="endFrameworkDrag"
-                @wheel.prevent="zoomFramework"
-                @keydown="keyFramework"
-              />
-            </div>
-            <div class="wb-framework-help">
-              <span><i class="wb-key wb-key--frame" aria-hidden="true" />实体直框与立柱</span>
-              <span><i class="wb-key wb-key--connector" aria-hidden="true" />连接与紧固件</span>
-              <span>当前配置：{{ displayFrameCount }} 片实体框 · {{ bomInput.walls.length }} 道墙</span>
-            </div>
-          </div>
+          </Fs62WorkbenchFrameworkView>
 
           <Fs62BomPanel v-if="activeView === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
 
@@ -554,135 +811,95 @@ onUnmounted(() => { resizeObs?.disconnect() })
         </section>
 
         <!-- ── Right: Controls panel ── -->
-        <section class="wb-ctrl-panel card" aria-labelledby="wb-ctrl-h">
-          <div class="wb-ctrl-bar">
-            <h2 id="wb-ctrl-h"><Package class="size-4" aria-hidden="true" /> 方案微调</h2>
-            <div class="wb-ctrl-tabs" role="group">
-              <button type="button" :class="['wb-ctrl-tab', activeCtrl === 'art' && 'wb-ctrl-tab--active']" @click="activeCtrl = 'art'">画面设置</button>
-              <button type="button" :class="['wb-ctrl-tab', activeCtrl === 'plan' && 'wb-ctrl-tab--active']" @click="activeCtrl = 'plan'">布局设置</button>
-            </div>
-          </div>
-
-          <!-- 布局设置 -->
-          <div v-show="activeCtrl === 'plan'" class="wb-ctrl-body">
-            <div class="wb-ctrl-row">
-              <span class="wb-ctrl-lbl">展台限高</span>
-              <div class="wb-inline-input">
-                <input class="wb-num" type="number" min="2400" max="6000" step="50"
-                  :value="Math.round(layoutConfig.height * 1000)"
-                  @change="(e) => { layoutConfig.height = Number((e.target as HTMLInputElement).value) / 1000 }" />
-                <span class="wb-unit">mm</span>
-              </div>
-            </div>
-            <p class="wb-hint">搭建含地面总高 {{ result?.heightMm ?? TOTAL_HEIGHT_MM }} mm</p>
-
-            <div class="wb-ctrl-sec">
-              <h3>展台尺寸</h3>
-              <div class="wb-ctrl-row"><span class="wb-ctrl-lbl">正面宽</span>
-                <select class="wb-select" v-model.number="layoutConfig.width">
-                  <option :value="3">3 米</option><option :value="4">4 米</option>
-                  <option :value="5">5 米</option><option :value="6">6 米</option>
-                </select>
-              </div>
-              <div class="wb-ctrl-row"><span class="wb-ctrl-lbl">展位进深</span>
-                <select class="wb-select" v-model.number="layoutConfig.depth">
-                  <option :value="3">3 米</option><option :value="4">4 米</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="wb-ctrl-sec">
-              <h3>侧墙布局</h3>
-              <div class="wb-pills">
-                <button v-for="opt in WINGS_OPTIONS" :key="opt.value" type="button"
-                  :class="['wb-pill', layoutConfig.wings === opt.value && 'wb-pill--on']"
-                  @click="(layoutConfig.wings as string) = opt.value">{{ opt.label }}</button>
-              </div>
-            </div>
-
-            <div class="wb-ctrl-sec">
-              <h3>同时试听的人数</h3>
-              <div class="wb-pills">
-                <button v-for="n in validStations" :key="n" type="button"
-                  :class="['wb-pill', layoutConfig.stations === n && 'wb-pill--on']"
-                  @click="layoutConfig.stations = n">{{ n }} 人</button>
-              </div>
-            </div>
-
-            <div class="wb-ctrl-sec">
-              <h3>添加墙体</h3>
-              <div class="wb-wall-list">
-                <div v-for="wt in WALL_TYPES" :key="wt.name" class="wb-wall-item">
-                  <span class="wb-wall-swatch" :style="{ background: wt.color }" aria-hidden="true" />
-                  <span class="wb-wall-desc"><strong>{{ wt.name }}</strong><small>{{ wt.desc }}</small></span>
-                  <button class="wb-add-btn" type="button" :aria-label="`在平面布局中添加${wt.name}`" @click="openLayout">+</button>
+        <Fs62LayoutControls
+          class="card"
+          :width="layoutConfig.width" :depth="layoutConfig.depth" :height="layoutConfig.height" :wings="layoutConfig.wings"
+          :stations="layoutConfig.stations" :entities="entities" :selected="selectedEntity" :checks="[]" :summary="''"
+          :brief="{ theme: artConfig.title, decor: artConfig.subtitle }"
+          :active-tab="activeCtrl === 'plan' ? 'layout' : 'art'" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Boolean(renderImages[renderCamera])"
+          :fixture-models="fixtureModels" :fixture-models-state="fixtureModelsState"
+          @update:width="layoutConfig.width = $event" @update:depth="layoutConfig.depth = $event" @update:height="layoutConfig.height = $event"
+           @update:wings="layoutConfig.wings = $event" @update:stations="layoutConfig.stations = $event"
+           @update:brief="artConfig.title = $event.theme; artConfig.subtitle = $event.decor"
+           @update:active-tab="setActiveControl($event === 'layout' ? 'plan' : 'art')"
+          @render-artwork="persistDraft(); switchView('art'); nextTick(renderArt)"
+          @generate-render="generateRender"
+           @add="addLayoutEntity" @add-top-arch="addTopArch" @select="selectedEntityId = $event" @update-selected="updateSelectedEntity" @remove-selected="removeSelectedEntity"
+        >
+          <template #art>
+            <div class="wb-art-settings">
+              <section class="wb-art-settings-section">
+                <h3>画面设计</h3>
+                <ToggleGroup :model-value="artConfig.source" type="single" class="wb-art-source" @update:model-value="(value) => { if (value) artConfig.source = value as 'official' | 'ai' }">
+                  <ToggleGroupItem value="official" variant="outline" class="wb-art-source-option">官方模板</ToggleGroupItem>
+                  <ToggleGroupItem value="ai" variant="outline" class="wb-art-source-option">AI 自定义画面</ToggleGroupItem>
+                </ToggleGroup>
+              </section>
+              <template v-if="artConfig.source === 'official'">
+                <div class="wb-style-grid">
+                  <Button v-for="(style, key) in artworkStyles" :key="key" type="button" variant="outline" :class="['wb-style-card', artConfig.style === key && 'active']" @click="artConfig.style = key; nextTick(renderArt)">
+                    <div class="wb-style-swatch" :style="{ background: style.paper }"><span :style="{ background: style.accent }" /><i :style="{ background: style.ink }" /></div>
+                    <span><strong>{{ style.name }}</strong><small>{{ style.desc }}</small></span>
+                  </Button>
                 </div>
-              </div>
-            </div>
-
-            <div class="wb-ctrl-sec">
-              <h3>门模块</h3>
-              <button class="wb-add-btn-full" type="button" @click="openLayout">在平面布局中添加成品门</button>
-            </div>
-
-            <div class="wb-ctrl-actions">
-              <button class="wb-action-sec" type="button" @click="activeCtrl = 'art'">填写主题与装饰</button>
-              <button class="wb-action-sec" type="button">检查三维布局</button>
-              <Button @click="activeCtrl = 'art'; switchView('art')">画面设计 →</Button>
-            </div>
-          </div>
-
-          <!-- 画面设置 -->
-          <div v-show="activeCtrl === 'art'" class="wb-ctrl-body">
-            <div class="wb-ctrl-sec">
-              <h3>画面设计</h3>
-              <div class="wb-pills">
-                <button type="button" :class="['wb-pill', artConfig.source === 'official' && 'wb-pill--on']" @click="artConfig.source = 'official'">官方模板</button>
-                <button type="button" :class="['wb-pill', artConfig.source === 'ai' && 'wb-pill--on']" @click="artConfig.source = 'ai'">AI 自定义画面</button>
-              </div>
-            </div>
-
-            <div class="wb-style-grid">
-              <button v-for="(style, key) in artworkStyles" :key="key" type="button"
-                :class="['wb-style-card', artConfig.style === key && 'wb-style-card--on']"
-                @click="artConfig.style = key; nextTick(renderArt)">
-                <div class="wb-style-swatch">
-                  <div :style="{ background: style.paper, position: 'relative', width: '100%', height: '100%' }">
-                    <div :style="{ position:'absolute', bottom:0, left:0, right:0, height:'28%', background: style.accent, opacity:'.85' }" />
-                    <div :style="{ position:'absolute', top:'30%', left:'10%', right:'40%', height:'8%', background: style.ink, opacity:'.5', borderRadius:'2px' }" />
-                  </div>
+                <label class="wb-color-row">强调色 <Input type="color" :model-value="artConfig.accent || currentStyle.accent" @update:model-value="artConfig.accent = String($event); nextTick(renderArt)" /><Button variant="link" size="sm" @click="artConfig.accent = ''; nextTick(renderArt)">恢复风格原色</Button></label>
+                <p class="wb-art-hint">调整重点色块、线条和光晕，选色后自动刷新画面稿。</p>
+              </template>
+              <template v-else>
+                <label class="wb-art-prompt"><span>画面生成提示词</span><Textarea v-model="canvasPrompt" rows="3" maxlength="360" :disabled="canvasSubmitting || canvasPhase === 'generating'" placeholder="例如：医药展，蓝白配色，细胞显微纹理，干净且有留白" /></label>
+                <p class="wb-art-hint">描述颜色、图案和氛围。每次生成都会换一套构图，主墙、侧墙等分别设计。</p>
+                <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateCanvasArtwork">{{ canvasSubmitting || canvasPhase === 'generating' ? '正在生成整套画面…' : '生成整套画面' }}</Button>
+                <p v-if="canvasError" class="wb-art-error" role="alert">{{ canvasError }}</p>
+                <p v-else-if="canvasPhase === 'generating'" class="wb-art-hint" role="status">正在按展台布局设计各面画面，请稍候。</p>
+                <p v-else-if="canvasPhase === 'done'" class="wb-art-success" role="status">✓ 整套画面已生成，可在画面稿视图中逐面查看。</p>
+              </template>
+              <section class="wb-art-settings-section">
+                <h3>品牌与商品</h3>
+                <p class="wb-art-hint">更新画面稿后，品牌、标题和商品素材会自动排版到画面上。</p>
+                <label class="wb-art-prompt"><span>品牌名称</span><Input v-model="artConfig.brand" placeholder="输入品牌名" @update:model-value="nextTick(renderArt)" /></label>
+                <label class="wb-art-prompt"><span>主标题</span><Input v-model="artConfig.title" placeholder="例如：品牌口号或新品名称" @update:model-value="nextTick(renderArt)" /></label>
+                <label class="wb-art-prompt"><span>副标题</span><Input v-model="artConfig.subtitle" placeholder="例如：新品发布 / 系列介绍" @update:model-value="nextTick(renderArt)" /></label>
+                <div class="wb-art-upload-row">
+                  <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.logo" :label="artworkUploadBusy.logo ? '正在处理 Logo…' : artConfig.logo ? 'Logo 已添加 · 点击更换' : '上传 Logo'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'logo')" />
+                  <Button v-if="artConfig.logo" type="button" variant="link" size="sm" @click="artConfig.logo = ''; nextTick(renderArt)">移除</Button>
                 </div>
-                <div class="wb-style-info"><strong>{{ style.name }}</strong><small>{{ style.desc }}</small></div>
-              </button>
+                <div class="wb-art-upload-row">
+                  <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.product" :label="artworkUploadBusy.product ? '正在处理商品图…' : artConfig.product ? '商品图已添加 · 点击更换' : '上传商品图'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'product')" />
+                  <Button v-if="artConfig.product" type="button" variant="link" size="sm" @click="artConfig.product = ''; nextTick(renderArt)">移除</Button>
+                </div>
+              </section>
+              <section class="wb-art-settings-section wb-face-settings">
+                <h3>单面画面</h3>
+                <label class="wb-art-prompt"><span>选择展台表面</span>
+                  <Select :model-value="artworkFaceId" :disabled="!artworkFaces.length" @update:model-value="artworkFaceId = String($event)">
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="face in artworkFaces" :key="face.id" :value="face.id">{{ face.name }}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </label>
+                <p v-if="artworkFaces.length" class="wb-art-hint">{{ faceSpec }} · 默认跟随整套画面设置；修改此面不会影响其他墙面。</p>
+                <label v-if="artworkFaces.length" class="wb-art-prompt"><span>此面风格</span>
+                  <Select :model-value="activeFaceArtwork.style ?? '__default__'" @update:model-value="setFaceStyle(String($event))">
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__default__">跟随当前方案</SelectItem>
+                      <SelectItem v-for="(style, key) in artworkStyles" :key="key" :value="String(key)">{{ style.name }}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </label>
+                <label v-if="artworkFaces.length" class="wb-art-prompt"><span>此面标题</span>
+                  <Input :model-value="activeFaceArtwork.title ?? ''" placeholder="使用方案默认标题" @update:model-value="faceArtwork[artworkFaceId] = { ...activeFaceArtwork, title: String($event) || undefined }; nextTick(renderArt)" />
+                </label>
+                <div v-if="artworkFaces.length" class="wb-art-upload-row">
+                  <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.face" :label="artworkUploadBusy.face ? '正在处理画面…' : activeFaceArtwork.image ? '替换此面整张画面' : '上传此面整张画面'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'face')" />
+                  <Button v-if="activeFaceArtwork.image || activeFaceArtwork.title || activeFaceArtwork.style" type="button" variant="link" size="sm" @click="clearFaceArtwork">恢复默认排版</Button>
+                </div>
+                <p v-if="artworkError" class="wb-art-error" role="alert">{{ artworkError }}</p>
+              </section>
             </div>
-
-            <div class="wb-ctrl-row" style="flex-wrap:wrap;gap:.5rem">
-              <span class="wb-ctrl-lbl">强调色</span>
-              <input type="color" class="wb-color-input"
-                :value="artConfig.accent || currentStyle.accent"
-                @input="(e) => { artConfig.accent = (e.target as HTMLInputElement).value; nextTick(renderArt) }" />
-              <button class="wb-text-btn" type="button" @click="artConfig.accent = ''; nextTick(renderArt)">
-                <RotateCcw class="size-3" aria-hidden="true" /> 恢复风格原色
-              </button>
-            </div>
-            <p class="wb-hint">调整重点色块、线条和光晕，选色后自动刷新画面稿。</p>
-            <button class="wb-text-btn" type="button" @click="switchView('art')">逐面修改</button>
-
-            <div class="wb-ctrl-sec">
-              <h3>品牌与商品</h3>
-              <p class="wb-hint">更新画面稿后，品牌、标题和商品素材会自动排版到画面上。</p>
-              <label class="wb-ctrl-field">
-                <span>品牌名称</span>
-                <input class="wb-input" placeholder="输入品牌名" v-model="artConfig.brand" @input="nextTick(renderArt)" />
-              </label>
-            </div>
-
-            <div class="wb-ctrl-actions">
-              <Button variant="outline" @click="switchView('art'); nextTick(renderArt)">更新画面稿</Button>
-              <Button @click="switchView('visual')">生成效果图</Button>
-            </div>
-          </div>
-        </section>
+          </template>
+        </Fs62LayoutControls>
       </div>
     </main>
   </MainLayout>
@@ -700,14 +917,14 @@ onUnmounted(() => { resizeObs?.disconnect() })
 .wb-page-actions { display: flex; gap: .5rem; flex-shrink: 0; }
 
 /* ── Route cards ── */
-.wb-routes { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: .6rem; margin-bottom: 1.1rem; }
-.wb-route { display: flex; align-items: center; gap: .7rem; padding: .65rem .8rem; border: 1px solid hsl(var(--border)); border-radius: .65rem; background: hsl(var(--card)); cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
-.wb-route:hover { border-color: hsl(var(--primary) / .5); background: hsl(var(--primary) / .04); }
-.wb-route--active { border-color: hsl(var(--primary)); background: hsl(var(--primary) / .05); }
-.wb-route-icon { font-size: 1.1rem; flex-shrink: 0; }
-.wb-route-text { flex: 1; display: grid; gap: .18rem; }
-.wb-route-text strong { font-size: .82rem; font-weight: 600; color: hsl(var(--foreground)); }
-.wb-route-text small { font-size: .72rem; color: hsl(var(--muted-foreground)); }
+.wb-routes { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: .55rem; margin-bottom: .75rem; }
+.wb-route { min-width: 0; display: flex; align-items: center; padding: .7rem .8rem; border: 1px solid hsl(var(--border)); border-radius: .65rem; background: hsl(var(--card)); cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
+.wb-route:hover { border-color: hsl(var(--muted-foreground) / .55); background: hsl(var(--muted) / .45); }
+.wb-route--active { border-color: hsl(var(--warning)); background: hsl(var(--warning) / .07); }
+.wb-route:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.wb-route-text { display: grid; gap: .2rem; min-width: 0; }
+.wb-route-text strong { overflow: hidden; color: hsl(var(--foreground)); font-size: .8rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.wb-route-text small { overflow: hidden; color: hsl(var(--muted-foreground)); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Workspace ── */
 .wb-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: .8rem; align-items: start; }
@@ -715,101 +932,60 @@ onUnmounted(() => { resizeObs?.disconnect() })
 
 /* ── Preview panel ── */
 .wb-preview { display: flex; flex-direction: column; }
+.wb-render-view { display: grid; gap: .65rem; padding: .7rem; }
+.wb-render-stage { display: grid; min-height: 320px; place-items: center; overflow: hidden; border-radius: .55rem; background: hsl(var(--muted) / .2); }
+.wb-render-stage img { display: block; width: 100%; max-height: 68vh; object-fit: contain; }
+.wb-render-cameras { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.wb-render-cameras button { display: grid; gap: .3rem; overflow: hidden; padding: .35rem; border: 1px solid hsl(var(--border)); border-radius: .45rem; background: hsl(var(--card)); color: hsl(var(--muted-foreground)); font-size: .68rem; cursor: pointer; }
+.wb-render-cameras button[aria-pressed="true"] { border-color: hsl(var(--primary)); color: hsl(var(--foreground)); }
+.wb-render-cameras img { width: 100%; height: 4rem; object-fit: cover; }
+.wb-render-download { justify-self: start; color: hsl(var(--primary)); font-size: .75rem; text-decoration: none; }
+.wb-render-download:hover { text-decoration: underline; }
+.wb-render-status,.wb-render-error { margin: 0; font-size: .75rem; }
+.wb-render-status { color: hsl(var(--muted-foreground)); }
+.wb-render-error { color: hsl(var(--destructive)); }
 .wb-viewer-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 1rem; border-bottom: 1px solid hsl(var(--border)); }
 .wb-viewer-bar h2 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: .88rem; font-weight: 600; }
-.wb-view-tabs { display: flex; gap: .2rem; flex-wrap: wrap; }
-.wb-view-tab { padding: .3rem .6rem; border: 1px solid transparent; border-radius: .4rem; background: none; color: hsl(var(--muted-foreground)); font-size: .77rem; cursor: pointer; transition: all .15s; }
-.wb-view-tab:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
-.wb-view-tab--active { border-color: hsl(var(--border)); background: hsl(var(--background)); color: hsl(var(--foreground)); font-weight: 500; }
+.wb-viewer-hint { color: hsl(var(--muted-foreground)); font-size: .75rem; }
+.wb-framework-status { display: flex; height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: .75rem; padding: 2rem; color: hsl(var(--muted-foreground)); font-size: .82rem; text-align: center; }
 
-/* ── View areas ── */
-.wb-view-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; padding: 3rem 2rem; min-height: 320px; color: hsl(var(--muted-foreground)); text-align: center; }
-.wb-empty-icon { width: 2.5rem; height: 2.5rem; opacity: .4; }
-.wb-plan-view, .wb-art-view { position: relative; min-height: 380px; }
-.wb-canvas { display: block; width: 100%; height: 100%; position: absolute; top: 0; left: 0; }
-.wb-plan-view, .wb-art-view { height: 400px; }
-.wb-art-label { display: flex; justify-content: space-between; align-items: center; padding: .5rem .8rem; border-bottom: 1px solid hsl(var(--border)); font-size: .78rem; }
-.wb-art-spec { color: hsl(var(--muted-foreground)); }
-.wb-art-view { display: flex; flex-direction: column; height: auto; }
-.wb-art-view .wb-canvas { position: static; height: 340px; width: 100%; }
-.wb-art-foot { padding: .4rem .8rem; border-top: 1px solid hsl(var(--border)); display: flex; gap: .5rem; }
-
-/* ── Framework view ── */
-.wb-framework-view { display: flex; flex-direction: column; min-height: 400px; }
-.wb-framework-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .65rem .9rem; border-bottom: 1px solid hsl(var(--border)); }
-.wb-framework-toolbar div { display: grid; gap: .15rem; }
-.wb-framework-toolbar strong { font-size: .8rem; font-weight: 600; }
-.wb-framework-toolbar span { color: hsl(var(--muted-foreground)); font-size: .7rem; }
-.wb-reset-view { display: inline-flex; align-items: center; gap: .3rem; padding: .35rem .55rem; border: 1px solid hsl(var(--border)); border-radius: .4rem; background: hsl(var(--card)); color: hsl(var(--muted-foreground)); font-size: .72rem; cursor: pointer; }
-.wb-reset-view:hover { border-color: hsl(var(--primary) / .6); color: hsl(var(--foreground)); background: hsl(var(--muted) / .55); }
-.wb-framework-canvas-wrap { position: relative; height: 400px; min-height: 320px; overflow: hidden; background: hsl(var(--muted) / .2); }
-.wb-framework-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline-offset: -3px; }
-.wb-framework-canvas:active { cursor: grabbing; }
-.wb-framework-canvas:focus-visible { outline: 2px solid hsl(var(--primary)); }
-.wb-framework-help { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; padding: .55rem .9rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .7rem; }
-.wb-framework-help span { display: inline-flex; align-items: center; gap: .35rem; }
-.wb-key { width: .55rem; height: .55rem; border-radius: .12rem; }
-.wb-key--frame { background: #8e9aa0; }
-.wb-key--connector { background: #456c67; }
+.wb-canvas { display: block; width: 100%; height: 100%; }
 
 /* ── BOM view ── */
 .wb-preview-foot { padding: .5rem .9rem; border-top: 1px solid hsl(var(--border)); }
 
-/* ── Controls panel ── */
-.wb-ctrl-panel { display: flex; flex-direction: column; }
-.wb-ctrl-bar { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .7rem .9rem; border-bottom: 1px solid hsl(var(--border)); }
-.wb-ctrl-bar h2 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: .88rem; font-weight: 600; }
-.wb-ctrl-tabs { display: flex; }
-.wb-ctrl-tab { padding: .3rem .65rem; border: 1px solid hsl(var(--border)); background: none; color: hsl(var(--muted-foreground)); font-size: .78rem; cursor: pointer; }
-.wb-ctrl-tab:first-child { border-radius: .4rem 0 0 .4rem; }
-.wb-ctrl-tab:last-child { border-radius: 0 .4rem .4rem 0; border-left: none; }
-.wb-ctrl-tab--active { background: hsl(var(--foreground)); color: hsl(var(--background)); border-color: hsl(var(--foreground)); }
-.wb-ctrl-body { padding: .8rem .9rem; display: flex; flex-direction: column; gap: .7rem; overflow-y: auto; max-height: calc(100vh - 320px); }
-.wb-ctrl-sec h3 { margin: 0 0 .5rem; font-size: .8rem; font-weight: 600; color: hsl(var(--foreground)); }
-.wb-ctrl-sec { display: grid; gap: .4rem; }
-.wb-ctrl-row { display: flex; align-items: center; gap: .6rem; }
-.wb-ctrl-lbl { font-size: .78rem; color: hsl(var(--muted-foreground)); flex-shrink: 0; min-width: 4rem; }
-.wb-inline-input { display: flex; align-items: center; gap: .3rem; }
-.wb-num { width: 5rem; height: 2rem; padding: 0 .4rem; border: 1px solid hsl(var(--input)); border-radius: .4rem; font-size: .82rem; background: hsl(var(--background)); }
-.wb-unit { font-size: .75rem; color: hsl(var(--muted-foreground)); }
-.wb-select { height: 2rem; border: 1px solid hsl(var(--input)); border-radius: .4rem; padding: 0 .5rem; font-size: .82rem; background: hsl(var(--background)); color: hsl(var(--foreground)); cursor: pointer; flex: 1; }
-.wb-pills { display: flex; flex-wrap: wrap; gap: .3rem; }
-.wb-pill { padding: .28rem .65rem; border: 1px solid hsl(var(--border)); border-radius: 999px; background: none; color: hsl(var(--muted-foreground)); font-size: .76rem; cursor: pointer; transition: all .15s; }
-.wb-pill:hover { border-color: hsl(var(--primary) / .6); color: hsl(var(--foreground)); }
-.wb-pill--on { border-color: hsl(var(--primary)); background: hsl(var(--primary) / .08); color: hsl(var(--foreground)); font-weight: 500; }
-.wb-wall-list { display: grid; gap: .4rem; }
-.wb-wall-item { display: flex; align-items: center; gap: .55rem; }
-.wb-wall-swatch { width: 1rem; height: 1rem; border-radius: .2rem; flex-shrink: 0; }
-.wb-wall-desc { flex: 1; display: grid; gap: .1rem; }
-.wb-wall-desc strong { font-size: .78rem; font-weight: 600; }
-.wb-wall-desc small { font-size: .7rem; color: hsl(var(--muted-foreground)); }
-.wb-add-btn { width: 1.5rem; height: 1.5rem; border: 1px solid hsl(var(--border)); border-radius: .3rem; background: none; color: hsl(var(--muted-foreground)); font-size: 1rem; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.wb-add-btn:hover { border-color: hsl(var(--primary)); color: hsl(var(--primary)); }
-.wb-add-btn-full { width: 100%; padding: .4rem; border: 1px dashed hsl(var(--border)); border-radius: .4rem; background: none; color: hsl(var(--muted-foreground)); font-size: .8rem; cursor: pointer; }
-.wb-add-btn-full:hover { border-color: hsl(var(--primary)); color: hsl(var(--primary)); }
-.wb-ctrl-actions { display: grid; gap: .4rem; padding-top: .4rem; border-top: 1px solid hsl(var(--border)); margin-top: .2rem; }
-.wb-action-sec { padding: .45rem .7rem; border: 1px solid hsl(var(--border)); border-radius: .5rem; background: none; color: hsl(var(--muted-foreground)); font-size: .8rem; cursor: pointer; text-align: left; }
-.wb-action-sec:hover { background: hsl(var(--muted)); }
-
-/* ── Style grid (artwork) ── */
-.wb-style-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
-.wb-style-card { display: flex; flex-direction: column; gap: .4rem; padding: .5rem; border: 1.5px solid hsl(var(--border)); border-radius: .6rem; background: none; cursor: pointer; text-align: left; transition: border-color .15s; }
-.wb-style-card:hover { border-color: hsl(var(--primary) / .5); }
-.wb-style-card--on { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
-.wb-style-swatch { width: 100%; aspect-ratio: 2/1; border-radius: .35rem; overflow: hidden; border: 1px solid hsl(var(--border)); }
-.wb-style-info { display: grid; gap: .1rem; }
-.wb-style-info strong { font-size: .78rem; font-weight: 600; }
-.wb-style-info small { font-size: .68rem; color: hsl(var(--muted-foreground)); }
-.wb-color-input { width: 2rem; height: 2rem; border: 1px solid hsl(var(--border)); border-radius: .35rem; padding: .1rem; cursor: pointer; }
-.wb-ctrl-field { display: grid; gap: .3rem; font-size: .8rem; font-weight: 500; }
-.wb-input { height: 2.1rem; width: 100%; border: 1px solid hsl(var(--input)); border-radius: .4rem; padding: 0 .6rem; font-size: .82rem; background: hsl(var(--background)); color: hsl(var(--foreground)); }
-.wb-input::placeholder { color: hsl(var(--muted-foreground)); }
 .wb-hint { margin: 0; font-size: .75rem; color: hsl(var(--muted-foreground)); line-height: 1.6; }
-.wb-text-btn { background: none; border: none; color: hsl(var(--primary)); font-size: .78rem; cursor: pointer; padding: 0; display: inline-flex; align-items: center; gap: .25rem; }
-.wb-text-btn:hover { text-decoration: underline; }
+.wb-art-settings { display: grid; gap: .75rem; }
+.wb-art-settings-section { display: grid; gap: .45rem; }
+.wb-art-settings-section h3 { margin: 0; font-size: .84rem; font-weight: 650; }
+.wb-art-source { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; }
+.wb-art-source-option { min-height: 2rem; height: auto; border-color: hsl(var(--border)); border-radius: .4rem; color: hsl(var(--muted-foreground)); font-size: .72rem; font-weight: 400; }
+.wb-art-source-option[data-state="on"] { border-color: hsl(var(--warning)); background: hsl(var(--warning) / .1); color: hsl(var(--foreground)); }
+.wb-style-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; }
+.wb-style-card { display: grid; height: auto; gap: .35rem; padding: .4rem; border-radius: .5rem; text-align: left; white-space: normal; }
+.wb-style-card > span { justify-self: stretch; text-align: left; }
+.wb-style-card.active { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
+.wb-style-swatch { position: relative; height: 3rem; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .3rem; }
+.wb-style-swatch span { position: absolute; right: 0; bottom: 0; left: 0; height: 28%; opacity: .85; }
+.wb-style-swatch i { position: absolute; top: 30%; left: 10%; width: 50%; height: 8%; opacity: .5; }
+.wb-style-card > span { display: grid; gap: .1rem; }
+.wb-style-card strong { font-size: .72rem; }
+.wb-style-card small,.wb-art-hint { color: hsl(var(--muted-foreground)); font-size: .68rem; line-height: 1.5; }
+.wb-color-row { display: flex; align-items: center; gap: .4rem; font-size: .72rem; }
+.wb-color-row :deep(input[type="color"]) { width: 2.4rem; height: 2.4rem; padding: .2rem; }
+.wb-art-prompt { display: grid; gap: .3rem; font-size: .72rem; }
+.wb-art-prompt :deep(input) { height: 2.4rem; font-size: .75rem; }
+.wb-art-prompt :deep(textarea) { min-height: 4.5rem; padding: .45rem .55rem; font-size: .75rem; resize: vertical; }
+.wb-art-upload-row { display: flex; align-items: center; gap: .45rem; }
+.wb-art-upload-row :deep(button[aria-label]) { padding: .75rem; }
+.wb-face-settings { padding-top: .7rem; border-top: 1px solid hsl(var(--border)); }
+.wb-face-select { width: 100%; min-height: 2.4rem; padding: .4rem .55rem; border: 1px solid hsl(var(--input)); border-radius: .4rem; background: hsl(var(--background)); color: hsl(var(--foreground)); font-size: .75rem; }
+
+.wb-art-error { color: hsl(var(--destructive)); font-size: .72rem; }
+.wb-art-success { color: hsl(var(--primary)); font-size: .72rem; }
 
 @media (max-width: 1024px) { .wb-workspace { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1100px) { .wb-routes { grid-template-columns: repeat(3, minmax(0,1fr)); } }
 @media (max-width: 700px) { .wb-routes { grid-template-columns: 1fr 1fr; } .wb-top { flex-direction: column; align-items: flex-start; } }
 @media (max-width: 480px) { .wb-routes { grid-template-columns: 1fr; } }
-@media (max-width: 560px) { .wb-framework-canvas-wrap { height: 330px; min-height: 280px; } .wb-framework-toolbar { align-items: flex-start; } .wb-framework-toolbar span { max-width: 12rem; } }
 </style>

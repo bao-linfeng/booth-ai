@@ -7,12 +7,15 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from functools import partial
 import argparse
+import base64
+import hmac
 import json
 import logging
 import math
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -37,8 +40,12 @@ from layout_cetaphil_037 import build_cetaphil_037
 
 ROOT = Path(__file__).resolve().parent
 SCENE = ROOT.parent / '05_测试验收' / 'FS62_耳机展台_3x6m' / 'FS62_耳机展台_3x6m.blend'
-PORT = 8768
+PORT = 5032
 HOST = '127.0.0.1'
+BRIDGE_HOST = os.environ.get('FS62_BRIDGE_HOST', '0.0.0.0')
+BRIDGE_PORT = 5033
+BRIDGE_TOKEN_FILE = Path(os.environ.get('FS62_BRIDGE_TOKEN_FILE', ROOT.parent.parent.parent / '.local' / 'fs62-bridge-token'))
+BRIDGE_TOKEN = ''
 PLATFORM_ORIGINS = {
     'https://boothapi.baolinfeng.cn',
     'https://boothai.baolinfeng.cn',
@@ -47,6 +54,7 @@ PLATFORM_ORIGINS = {
     'http://localhost:3030', 'http://127.0.0.1:3030',
 }
 PLATFORM_ORIGINS.update(origin.strip().rstrip('/').lower() for origin in os.environ.get('FS62_PLATFORM_ORIGINS', '').split(',') if origin.strip())
+RENDER_ORIGINS = PLATFORM_ORIGINS
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -135,6 +143,24 @@ def render(token, config):
     folder = WORK / token
     try:
         folder.mkdir()
+        artwork_files = config.pop('artworkFiles', {})
+        if artwork_files:
+            files = {}
+            if not isinstance(artwork_files, dict) or len(artwork_files) > 56:
+                raise ValueError('画面稿格式无效。')
+            for key, data_url in artwork_files.items():
+                if not re.fullmatch(r'w\d+-(?:front|back)', key) or not isinstance(data_url, str):
+                    raise ValueError('画面稿格式无效。')
+                match = re.fullmatch(r'data:image/jpeg;base64,([A-Za-z0-9+/=]+)', data_url)
+                if not match:
+                    raise ValueError('画面稿必须为 JPEG 图片。')
+                image = base64.b64decode(match.group(1), validate=True)
+                if not image or len(image) > 4_000_000:
+                    raise ValueError('画面稿文件超过大小限制。')
+                image_path = folder / f'{key}.jpg'
+                image_path.write_bytes(image)
+                files[key] = str(image_path)
+            config['artwork'] = {'files': files}
         (folder / 'config.json').write_text(json.dumps(config, ensure_ascii=False), encoding='utf-8')
         update(token, state='running')
         script = 'render_layout.py' if 'layout' in config else 'render_booth.py'
@@ -297,6 +323,13 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, bytes):
             data = json.dumps(data, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
+        origin = self.headers.get('Origin')
+        if origin in RENDER_ORIGINS and urlsplit(self.path).path.startswith('/api/render'):
+            self.send_header('Access-Control-Allow-Origin', origin)
+            self.send_header('Access-Control-Allow-Credentials', 'true')
+            if self.headers.get('Access-Control-Request-Private-Network') == 'true':
+                self.send_header('Access-Control-Allow-Private-Network', 'true')
+            self.send_header('Vary', 'Origin')
         self.send_header('Content-Type',content_type)
         self.send_header('Content-Length',str(len(data)))
         self.send_header('X-Content-Type-Options','nosniff')
@@ -309,6 +342,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def local(self):
         return self.headers.get('Host','').lower() in (f'127.0.0.1:{PORT}',f'localhost:{PORT}')
+
+    def do_OPTIONS(self):
+        origin = self.headers.get('Origin')
+        if not self.local() or origin not in RENDER_ORIGINS or not urlsplit(self.path).path.startswith('/api/render'):
+            return self.reply(403, {'error':'此页面无权访问本机渲染服务。'})
+        self.send_response(204)
+        self.send_header('Access-Control-Allow-Origin', origin)
+        self.send_header('Access-Control-Allow-Credentials', 'true')
+        if self.headers.get('Access-Control-Request-Private-Network') == 'true':
+            self.send_header('Access-Control-Allow-Private-Network', 'true')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header('Access-Control-Max-Age', '600')
+        self.send_header('Vary', 'Origin')
+        self.end_headers()
 
     def log_request(self, code='-', size='-'):
         if self.path!='/api/health' or code!=200:
@@ -415,13 +463,16 @@ class Handler(BaseHTTPRequestHandler):
         route=urlsplit(self.path).path
         if route not in ('/api/render','/api/structure','/api/layout-joints','/api/infer-layout','/api/chatgpt-config','/api/artwork','/api/artwork-background','/api/ideas','/api/runway-config','/api/company-api','/api/platform-handoff'):
             return self.reply(404,{'error':'未找到接口。'})
-        if self.headers.get('Origin') not in (None,f'http://localhost:{PORT}',f'http://127.0.0.1:{PORT}'):
+        origin = self.headers.get('Origin')
+        if origin not in (None,f'http://localhost:{PORT}',f'http://127.0.0.1:{PORT}') and not (
+            route == '/api/render' and origin in RENDER_ORIGINS
+        ):
             return self.reply(403,{'error':'请从本地设计工作台提交。'})
         if self.headers.get_content_type()!='application/json':
             return self.reply(415,{'error':'请提供 JSON 配置。'})
         try:
             size = int(self.headers.get('Content-Length','0'))
-            maximum = 12_000_000 if route in ('/api/infer-layout','/api/artwork','/api/ideas') else (
+            maximum = 32_000_000 if route in ('/api/infer-layout','/api/artwork','/api/ideas','/api/render') else (
                 2_800_000 if route=='/api/artwork-background' else 32768
             )
             if not 0 < size < maximum: raise ValueError('请求太大，请减少图片数量或缩小图片。')
@@ -632,6 +683,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,{'id':token,'variants':previews,'surfaces':surfaces})
             if 'layout' in config and not config.get('structure'):
                 config['preview_faces']={face['key']:face['edit'] for face in artwork_surfaces(config['layout'],body['layout'])}
+                if body.get('artworkFiles') is not None:
+                    config['artworkFiles'] = body['artworkFiles']
             if not config.get('structure') and 'artwork' in body:
                 chosen=body['artwork']
                 if not isinstance(chosen,dict) or not isinstance(chosen.get('id'),str) or not isinstance(chosen.get('variant'),str):
@@ -658,6 +711,113 @@ class Handler(BaseHTTPRequestHandler):
             JOBS[token]={'id':token,'state':'queued','images':{}}
         POOL.submit(render,token,config)
         self.reply(202,{'id':token})
+
+
+class BridgeHandler(BaseHTTPRequestHandler):
+    def reply(self, code, data, content_type='application/json; charset=utf-8'):
+        if not isinstance(data, bytes):
+            data = json.dumps(data, ensure_ascii=False).encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+            pass
+
+    def authorized(self):
+        supplied = self.headers.get('Authorization', '')
+        return bool(BRIDGE_TOKEN) and hmac.compare_digest(supplied, f'Bearer {BRIDGE_TOKEN}')
+
+    def do_POST(self):
+        if not self.authorized():
+            return self.reply(401, {'error': 'Unauthorized'})
+        if urlsplit(self.path).path != '/render' or self.headers.get_content_type() != 'application/json':
+            return self.reply(404, {'error': 'Not found'})
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 12_000_000:
+                raise ValueError('Invalid request size')
+            body = json.loads(self.rfile.read(size).decode('utf-8'))
+            source = body.get('layout') if isinstance(body, dict) else None
+            if not isinstance(source, dict):
+                raise ValueError('Invalid FS62 layout')
+            for index, door in enumerate(source.pop('doors', []), 1):
+                source.setdefault('walls', []).append({
+                    'id': f'door-{index}', 'name': door['name'], 'x': door['x'], 'y': door['y'],
+                    'length': 992, 'thickness': 62, 'angle': door.get('angle', 0), 'finish': 'bare',
+                    'doorSku': f"FS62-992x{door['height']}M", 'height': door['height'],
+                })
+            for wall in source.get('walls', []):
+                wall.setdefault('finish', 'bare' if wall.get('bare') else 'purple')
+            layout = validate_layout(source)
+            if not layout['walls'] and not layout.get('columns'):
+                raise ValueError('Add a wall or column before rendering')
+            check_wall_stock(layout)
+            artwork_files = body.get('artworkFiles', {})
+            preview_faces = body.get('preview_faces', {})
+            if not isinstance(artwork_files, dict) or len(artwork_files) > 56 or not isinstance(preview_faces, dict):
+                raise ValueError('Invalid artwork payload')
+            for face, data in artwork_files.items():
+                if not re.fullmatch(r'w\d{1,2}-(?:front|back)', face) or not isinstance(data, str) or len(data) > 8_000_000:
+                    raise ValueError('Invalid artwork payload')
+                if not re.fullmatch(r'[A-Za-z0-9+/]*={0,2}', data):
+                    raise ValueError('Invalid artwork image')
+            config = {
+                'layout': layout,
+                'preview_faces': preview_faces,
+                'artworkFiles': {face: f'data:image/jpeg;base64,{encoded}' for face, encoded in artwork_files.items()},
+            }
+        except (ValueError, UnicodeError, TypeError, AttributeError):
+            return self.reply(422, {'error': 'Invalid FS62 render request'})
+        if not BLENDER or not SCENE.is_file():
+            return self.reply(503, {'error': 'Blender renderer is unavailable'})
+        token = uuid.uuid4().hex
+        with LOCK:
+            if sum(job['state'] in ('running', 'queued') for job in JOBS.values()) >= 12:
+                return self.reply(429, {'error': 'Render queue is full'})
+            JOBS[token] = {'id': token, 'state': 'queued', 'images': {}}
+        POOL.submit(render, token, config)
+        return self.reply(202, {'id': token})
+
+    def do_GET(self):
+        if not self.authorized():
+            return self.reply(401, {'error': 'Unauthorized'})
+        route = urlsplit(self.path).path
+        if route == '/health':
+            return self.reply(200, {'service': 'FS62-render-bridge', 'available': bool(BLENDER and SCENE.is_file())})
+        match = re.fullmatch(r'/jobs/([0-9a-f]{32})(?:/(front\.png|left\.png|right\.png|model\.glb))?', route)
+        if not match:
+            return self.reply(404, {'error': 'Not found'})
+        token, filename = match.groups()
+        with LOCK:
+            job = JOBS.get(token, {}).copy()
+        if not job:
+            return self.reply(404, {'error': 'Render job not found'})
+        if not filename:
+            return self.reply(200, job)
+        path = WORK / token / filename
+        if job.get('state') != 'done' or not path.is_file():
+            return self.reply(409, {'error': 'Render output is not ready'})
+        content_type = 'model/gltf-binary' if filename.endswith('.glb') else 'image/png'
+        return self.reply(200, path.read_bytes(), content_type)
+
+    def log_message(self, fmt, *args):
+        if args and str(args[1]) != '200':
+            super().log_message(fmt, *args)
+
+
+def bridge_is_running():
+    try:
+        request = Request(f'http://127.0.0.1:{BRIDGE_PORT}/health', headers={'Authorization': f'Bearer {BRIDGE_TOKEN}'})
+        with urlopen(request, timeout=1.5) as response:
+            result = json.load(response)
+        return isinstance(result, dict) and result.get('service') == 'FS62-render-bridge'
+    except (OSError, HTTPError, ValueError):
+        return False
 
 
 def demo_health():
@@ -733,10 +893,11 @@ def supervise(log_dir=None):
 
 
 def main():
-    global WORK,BLENDER,PORT
+    global WORK,BLENDER,PORT,BRIDGE_TOKEN
     parser=argparse.ArgumentParser()
     parser.add_argument('--open', action='store_true')
     parser.add_argument('--port',type=int,default=PORT)
+    parser.add_argument('--bridge-only', action='store_true')
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument('--background',action='store_true')
     modes.add_argument('--supervise',action='store_true')
@@ -744,6 +905,12 @@ def main():
     if not 1024<=args.port<=65535:
         parser.error('port must be between 1024 and 65535')
     PORT=args.port
+    BRIDGE_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if not BRIDGE_TOKEN_FILE.exists():
+        BRIDGE_TOKEN_FILE.write_text(secrets.token_urlsafe(48), encoding='ascii')
+    BRIDGE_TOKEN = BRIDGE_TOKEN_FILE.read_text(encoding='ascii').strip()
+    if len(BRIDGE_TOKEN) < 48:
+        parser.error('FS62 bridge token must contain at least 48 characters')
     if args.supervise:
         supervise()
         return 0
@@ -756,6 +923,14 @@ def main():
     BLENDER=find_blender()
     with tempfile.TemporaryDirectory(prefix='fs62-local-render-') as temp:
         WORK=Path(temp)
+        if args.bridge_only:
+            with ThreadingHTTPServer((BRIDGE_HOST, BRIDGE_PORT), BridgeHandler) as bridge:
+                print(f'FS62 Blender bridge listening on {BRIDGE_HOST}:{BRIDGE_PORT}', flush=True)
+                try:
+                    bridge.serve_forever()
+                except KeyboardInterrupt:
+                    pass
+            return 0
         try:
             server=ThreadingHTTPServer((HOST,PORT),Handler)
         except OSError:
@@ -763,6 +938,15 @@ def main():
                 raise
             if args.open: webbrowser.open(f'http://{HOST}:{PORT}/')
             return
+        bridge_server = None
+        try:
+            bridge_server = ThreadingHTTPServer((BRIDGE_HOST, BRIDGE_PORT), BridgeHandler)
+        except OSError as exc:
+            if not bridge_is_running():
+                server.server_close()
+                raise RuntimeError(f'Could not start the FS62 render bridge on port {BRIDGE_PORT}') from exc
+        if bridge_server:
+            threading.Thread(target=bridge_server.serve_forever, name='fs62-render-bridge', daemon=True).start()
         with server:
             if args.open: threading.Timer(.35,partial(webbrowser.open,f'http://{HOST}:{PORT}/')).start()
             print(f'FS62 http://{HOST}:{PORT}/',flush=True)
@@ -771,6 +955,9 @@ def main():
             finally:
                 POOL.shutdown(wait=True,cancel_futures=True)
                 IDEA_POOL.shutdown(wait=True,cancel_futures=True)
+                if bridge_server:
+                    bridge_server.shutdown()
+                    bridge_server.server_close()
 
 if __name__=='__main__':
     sys.exit(main())

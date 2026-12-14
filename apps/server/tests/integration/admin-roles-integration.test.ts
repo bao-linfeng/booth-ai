@@ -30,6 +30,8 @@ const introducedAfter072 = [
   ...introducedBy084,
   ...allPermissionCodes.filter(code => code.startsWith('canvas-templates.')),
   'fs62-bom.read',
+  'fs62-bom-rules.read',
+  'fs62-bom-rules.write',
 ];
 const introducedAfter061 = ['credits.sign_in_config', ...introducedAfter072];
 const grantedBy061 = allPermissionCodes.filter(code => !introducedAfter061.includes(code));
@@ -151,8 +153,9 @@ test(
     await syncAdminRoles(config, pool, 'jwt');
     const initial = await listAdminRoles(pool);
     assert.equal(initial.length, 3);
-    assert.deepEqual((await getAdminRole(pool, 5)).permissionCodes.sort(), [...allPermissionCodes].sort());
-    const initialRevision = (await getAdminRole(pool, 5)).revision;
+    const initialAdminRole = await getAdminRole(pool, 5);
+    assert.deepEqual([...initialAdminRole.permissionCodes].sort(), [...allPermissionCodes].sort());
+    const initialRevision = initialAdminRole.revision;
     assert.deepEqual(await resolveAdminPermissions(pool, ['ROLE_ADMIN_PRODUCT']), []);
     await updateRolePermissions(pool, 4, ['schemes.read'], 0, actor);
     await updateRolePermissions(pool, 1, ['users.read'], 0, actor);
@@ -192,7 +195,7 @@ test(
       const audit = (await pool.query("SELECT detail,admin_id FROM admin_audit_logs WHERE target_id='5' ORDER BY created_at,id")).rows;
       assert.equal(audit.length, 2);
       assert.ok(audit.every(row => row.admin_id === actor));
-      assert.deepEqual(audit[0].detail, { before: [...allPermissionCodes].sort(), after: ['roles.read', 'roles.write'] });
+      assert.deepEqual(audit[0].detail, { before: initialAdminRole.permissionCodes, after: ['roles.read', 'roles.write'] });
       assert.deepEqual(audit[1].detail, { before: ['roles.read', 'roles.write'], after: winner.permissionCodes });
       assert.equal((await pool.query('SELECT count(*)::int AS count FROM admin_audit_logs')).rows[0].count, 5);
       await updateRolePermissions(pool, 5, ['projects.read', 'projects.follow-up'], initialRevision + 2, actor);

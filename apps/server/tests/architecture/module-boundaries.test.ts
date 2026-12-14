@@ -152,9 +152,10 @@ test('business modules depend on each other only through declared, acyclic edges
 // 关键表只允许归属模块写入；其他模块可以读（报表、快照），写入必须调用归属模块的能力。
 const tableOwners: { tables: RegExp; writers: string[] }[] = [
   {
-    tables: /^booth_concept_(jobs|assets|job_results|job_outbox|job_provider_attempts)$/,
+    tables: /^booth_concept_(jobs|assets|job_results|job_outbox|job_provider_attempts|job_directions)$/,
     writers: ['modules/booth-design/', 'modules/generation/execution.ts', 'modules/generation/credit-reconciliation.ts'],
   },
+  { tables: /^fs62_model_job(s|_outbox)$/, writers: ['modules/booth-design/model-jobs.ts'] },
   { tables: /^credit_(transactions|reservations)$/, writers: ['modules/credits/'] },
   { tables: /^(theme|artwork)_job(s|_[a-z_]+)$|^\$\{[a-z.]+\}_job(s|_[a-z_]+)$/, writers: ['modules/generation/', 'workers/generation-'] },
 ];

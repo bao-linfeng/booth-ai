@@ -8,8 +8,8 @@ import ts from 'typescript'
 import { createServer, transformWithEsbuild } from 'vite'
 
 const window = new Window({ url: 'http://localhost/' })
-for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'Event', 'MouseEvent', 'ResizeObserver']) {
-  Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : window[name] })
+for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'SVGElement', 'Node', 'Event', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+  Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'].includes(name) ? window[name].bind(window) : window[name] })
 }
 registerTS(() => ts)
 const server = await createServer({
@@ -27,10 +27,10 @@ const server = await createServer({
       if (id === '@/components/ui/button') return '\0button'
     },
     load(id) {
-      if (id === '\0app') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
+      if (id === '\0app') return "export { createApp, h, nextTick, ref } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
       if (id === '\0layout') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0api') return 'export const apiFetch = (...args) => globalThis.__fs62Api(...args)'
-      if (id === '\0auth') return 'export const useAuthStore = () => ({ currentUser: null })'
+      if (id === '\0auth') return "export const useAuthStore = () => ({ currentUser: { id: 'fs62-tester' } })"
       if (id === '\0button') return "import { h } from 'vue'; export const Button = { setup(_, { slots }) { return () => h('button', slots.default?.()) } }"
     },
     async transform(source, id) {
@@ -45,7 +45,125 @@ const server = await createServer({
 })
 after(async () => { delete globalThis.__fs62Api; await server.close(); await window.happyDOM.close() })
 
-test('workbench dimensions reach the layout editor and adding a door refreshes its BOM in place', async t => {
+test('unconfirmed generated walls expose their bound top arches for editing', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: LayoutControls } = await server.ssrLoadModule('/src/features/fs62-layout/Fs62LayoutControls.vue')
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({
+    render: () => h(LayoutControls, {
+      width: 6,
+      depth: 3,
+      height: 2.5,
+      wings: 'both',
+      stations: 6,
+      entities: [{
+        id: 'generated-wall-0', name: '识别后墙', kind: 'wall', x: 0, y: 0,
+        width: 5952, depth: 62, movable: true, unconfirmed: true,
+        arches: [{ span: 496, reach: 992, offset: 0, side: 1 }],
+      }],
+      selected: {
+        id: 'generated-wall-0', name: '识别后墙', kind: 'wall', x: 0, y: 0,
+        width: 5952, depth: 62, movable: true, unconfirmed: true,
+        arches: [{ span: 496, reach: 992, offset: 0, side: 1 }],
+      },
+      checks: [],
+      summary: '',
+      activeTab: 'layout',
+      brief: { theme: '', decor: '' },
+    }),
+  })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  assert.ok(root.textContent.includes('单端拱带（1）'))
+  assert.ok(Boolean(root.querySelector('[aria-label="移除拱带 1"]')))
+})
+
+test('arch reach beyond the booth boundary blocks render generation and explains the invalid wall', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: LayoutControls } = await server.ssrLoadModule('/src/features/fs62-layout/Fs62LayoutControls.vue')
+  const wall = {
+    id: 'rear-wall', name: '连续主背墙', kind: 'wall', x: 48, y: 2938,
+    width: 5952, depth: 62, angle: 0, movable: true,
+    unconfirmed: true,
+    arches: [{ span: 496, reach: 2976, offset: 0, side: 1 }],
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(LayoutControls, {
+    width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6,
+    entities: [wall], selected: wall, checks: [], summary: '',
+    activeTab: 'art', brief: { theme: '', decor: '' },
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  const generateButton = [...root.querySelectorAll('button')].find(button => button.textContent.includes('生成效果图'))
+  assert.ok(Boolean(generateButton))
+  assert.equal(generateButton.disabled, true)
+  assert.ok(root.textContent.includes('连续主背墙上的顶部造型超出展位边界'))
+})
+
+test('top arches move along the wall and resize in stock modules without crossing the booth boundary', async t => {
+  const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
+  const { default: PlanCanvas } = await server.ssrLoadModule('/src/features/fs62-layout/Fs62PlanCanvas.vue')
+  const wall = ref({
+    id: 'right-wall', name: '右侧墙', kind: 'wall', x: 5938, y: 24,
+    width: 62, depth: 2976, angle: 90,
+    arches: [{ span: 496, reach: 3968, offset: 0, side: 1 }],
+  })
+  const selectedArch = ref(null)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(PlanCanvas, {
+    widthMm: 6000, depthMm: 3000, entities: [wall.value], selectedId: null,
+    selectedArch: selectedArch.value, entrance: 'bottom',
+    onSelectArch: selection => { selectedArch.value = selection },
+    onUpdateArch: ({ index, patch }) => Object.assign(wall.value.arches[index], patch),
+    onMove: () => assert.fail('Dragging an arch must not move its host wall'),
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  const svg = root.querySelector('svg')
+  svg.getScreenCTM = () => ({ inverse: () => ({}) })
+  svg.createSVGPoint = () => ({ matrixTransform() { return this } })
+  svg.setPointerCapture = () => {}
+  svg.hasPointerCapture = () => false
+  const scale = 820 / 6000
+  const pointer = (target, type, x, y) => target.dispatchEvent(new window.PointerEvent(type, {
+    bubbles: true, pointerId: 1, clientX: 90 + x * scale, clientY: 85 + y * scale,
+  }))
+  const arch = root.querySelector('[aria-label="右侧墙顶部造型 1"]')
+  pointer(arch, 'pointerdown', 5500, 248)
+  pointer(svg, 'pointermove', 4500, 748)
+  pointer(svg, 'pointerup', 4500, 748)
+  await nextTick()
+  assert.equal(arch.getAttribute('aria-pressed'), 'true')
+  assert.equal(root.querySelectorAll('.fs62-plan-arch-handle').length, 2)
+  assert.deepEqual(wall.value.arches[0], { span: 496, reach: 3968, offset: 496, side: 1 })
+
+  pointer(root.querySelector('.fs62-plan-arch-handle--span'), 'pointerdown', 3954, 992)
+  pointer(svg, 'pointermove', 3954, 2200)
+  pointer(svg, 'pointerup', 3954, 2200)
+  await nextTick()
+  assert.equal(wall.value.arches[0].span, 992)
+
+  pointer(root.querySelector('.fs62-plan-arch-handle--reach'), 'pointerdown', 1970, 992)
+  pointer(svg, 'pointermove', 2500, 992)
+  assert.equal(wall.value.arches[0].reach, 3472)
+  pointer(svg, 'pointermove', -2000, 992)
+  pointer(svg, 'pointerup', -2000, 992)
+  assert.equal(wall.value.arches[0].reach, 3968)
+
+  pointer(arch, 'pointerdown', 5500, 992)
+  pointer(svg, 'pointermove', 5500, 5000)
+  pointer(svg, 'pointerup', 5500, 5000)
+  assert.equal(wall.value.arches[0].offset, 1984)
+})
+
+test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
   const { default: Workbench } = await server.ssrLoadModule('/src/pages/FS62Workbench.vue')
   const { default: Layout } = await server.ssrLoadModule('/src/pages/FS62Layout.vue')
@@ -54,7 +172,13 @@ test('workbench dimensions reach the layout editor and adding a door refreshes i
     { path: `${path}/workbench`, component: Workbench }, { path: `${path}/layout`, component: Layout },
   ] })
   const requests = []
+  const saves = []
   globalThis.__fs62Api = async (url, options) => {
+    if (url.includes('/bom/renderings/latest?')) return { code: 0, data: { images: {} } }
+    if (url.endsWith('/bom/versions')) {
+      saves.push(options.body)
+      return { code: 0, data: { id: 'saved', revision: 1, bom: { ruleVersion: 1 } } }
+    }
     if (!url.endsWith('/bom/preview')) return { code: 0, data: [] }
     const { layout } = options.body
     requests.push(layout)
@@ -67,10 +191,14 @@ test('workbench dimensions reach the layout editor and adding a door refreshes i
   app.use(router).mount(root)
   t.after(() => { app.unmount(); root.remove() })
   await nextTick()
-  const width = root.querySelector('select')
+  const width = root.querySelector('[role="combobox"]')
   assert.ok(Boolean(width))
-  width.value = '4'
-  width.dispatchEvent(new window.Event('change', { bubbles: true }))
+  width.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  await nextTick()
+  const widthOption = [...document.querySelectorAll('[role="option"]')].find(option => option.textContent.trim() === '4 米')
+  assert.ok(Boolean(widthOption))
+  widthOption.dispatchEvent(new window.Event('pointerup', { bubbles: true }))
+  await new Promise(resolve => setTimeout(resolve, 0))
   await nextTick()
   const click = text => {
     const button = [...root.querySelectorAll('button')].find(item => item.textContent.includes(text))
@@ -84,8 +212,9 @@ test('workbench dimensions reach the layout editor and adding a door refreshes i
     }
     assert.fail('FS62 interaction did not settle')
   }
-  click('我想自己画平面')
+  click('平面布局')
   await until(() => root.querySelector('h1')?.textContent === '平面布局')
+  assert.ok(root.textContent.includes('识别结果与待核对项'))
   click('查看方案清单')
   await until(() => requests.length > 0)
   assert.equal(requests.at(-1).width, 4000)
@@ -95,4 +224,48 @@ test('workbench dimensions reach the layout editor and adding a door refreshes i
   assert.equal(requests.at(-1).doors.length, 1)
   assert.equal(router.currentRoute.value.query.view, 'bom')
   assert.ok(root.textContent.includes('待核对项目（1）'))
+
+  click('平面布局')
+  await until(() => Boolean(root.querySelector('.fs62-plan-svg')))
+  const host = root.querySelector('[aria-label="依附墙体"]')
+  assert.ok(Boolean(host))
+  host.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  await nextTick()
+  const rightWall = [...document.querySelectorAll('[role="option"]')].find(option => option.textContent.trim() === '右侧墙')
+  assert.ok(Boolean(rightWall))
+  rightWall.dispatchEvent(new window.Event('pointerup', { bubbles: true }))
+  await until(() => host.textContent.includes('右侧墙'))
+  click('添加顶部拱形')
+  await until(() => Boolean(root.querySelector('.is-selected .fs62-plan-arch')))
+
+  assert.equal([...root.querySelectorAll('button')].some(button => button.textContent.trim() === '填写主题与装饰'), false)
+  const theme = root.querySelector('[aria-label="主题与装饰"] input')
+  const decor = root.querySelector('[aria-label="主题与装饰"] textarea')
+  const brief = { theme: '新品体验展', decor: '蓝白配色，展台主灯用暖光。' }
+  for (const [field, value] of [[theme, brief.theme], [decor, brief.decor]]) {
+    assert.ok(Boolean(field))
+    field.value = value
+    field.dispatchEvent(new window.Event('input', { bubbles: true }))
+    await nextTick()
+  }
+  click('保存方案')
+  await until(() => root.textContent.includes('已保存 · v1'))
+  assert.deepEqual(saves.at(-1).layout.brief, brief)
+  assert.deepEqual(saves.at(-1).layout.walls.find(wall => wall.id === 'right-wall').arches, [{ span: 992, reach: 3472, offset: 0 }])
+  assert.equal(saves.at(-1).layout.walls.find(wall => wall.id === 'rear-wall').arches, undefined)
+
+  click('画面设置')
+  await until(() => router.currentRoute.value.path === `${path}/workbench` && router.currentRoute.value.query.view === 'art')
+  assert.ok(root.querySelector('[aria-label="画面稿预览"]'))
+  assert.equal(root.querySelectorAll('.wb-route[aria-pressed="true"]').length, 1)
+  assert.equal(root.querySelector('.wb-route[aria-pressed="true"] .wb-route-text strong')?.textContent, '画面稿')
+  assert.ok(!root.textContent.includes('识别结果与待核对项'))
+  click('布局设置')
+  await until(() => router.currentRoute.value.path === `${path}/layout`)
+  assert.equal(root.querySelectorAll('.fs62-layout-routes [aria-pressed="true"]').length, 1)
+  assert.equal(root.querySelector('.fs62-layout-routes [aria-pressed="true"] span')?.textContent, '平面布局')
+  assert.ok(root.textContent.includes('识别结果与待核对项'))
+  assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
+  assert.equal(root.querySelector('[aria-label="主题与装饰"] textarea')?.value, brief.decor)
+  assert.equal(root.querySelectorAll('.fs62-plan-arch').length, 1)
 })

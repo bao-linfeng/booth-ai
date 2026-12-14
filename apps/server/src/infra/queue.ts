@@ -12,6 +12,8 @@ export const CS_QUEUE_NAME = 'booth-cs';
 export const CS_TRANSLATE_TASK_NAME = 'cs.translate';
 export const CANVAS_ARTWORK_QUEUE_NAME = 'booth-canvas-artwork';
 export const CANVAS_ARTWORK_TASK_NAME = 'canvas-artwork.generate';
+export const FS62_RENDER_QUEUE_NAME = 'booth-fs62-render';
+export const FS62_RENDER_TASK_NAME = 'fs62-render.generate';
 export function createQueue(connection: Redis, name: string, backoffDelay = 1000) {
   const queue = new Queue(name, {
     connection,

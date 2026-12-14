@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { LayoutEntity } from './types'
+import type { LayoutArch, LayoutEntity } from './types'
+import { ARCH_MODULE_MM, ARCH_OFFSET_STEP_MM, archFits, archFrame, archReachOptions } from './arch-geometry'
 
 const props = withDefaults(defineProps<{
   widthMm: number
@@ -8,26 +9,34 @@ const props = withDefaults(defineProps<{
   entities: LayoutEntity[]
   selectedId: string | null
   entrance: 'bottom' | 'top' | 'left' | 'right' | 'unknown'
+  selectedArch?: { wallId: string; index: number } | null
   zoom?: number
 }>(), { zoom: 1 })
 
 const emit = defineEmits<{
   select: [id: string]
   move: [payload: { id: string; x: number; y: number }]
+  resizeWall: [payload: { id: string; x: number; y: number; width: number; depth: number }]
+  selectArch: [payload: { wallId: string; index: number }]
+  updateArch: [payload: { wallId: string; index: number; patch: { offset?: number; span?: number; reach?: number } }]
 }>()
 
-const viewBox = { width: 1000, height: 680 }
+const viewBox = { width: 1000, height: 600 }
+const WALL_MODULE_MM = ARCH_MODULE_MM
+const WALL_SNAP_MM = 120
 const board = computed(() => {
   const maxWidth = 820
-  const maxHeight = 500
+  const maxHeight = 440
   const scale = Math.min(maxWidth / props.widthMm, maxHeight / props.depthMm) * props.zoom
   const width = props.widthMm * scale
   const height = props.depthMm * scale
-  return { x: (viewBox.width - width) / 2, y: 92 + (maxHeight - height) / 2, width, height, scale }
+  return { x: (viewBox.width - width) / 2, y: 70 + (maxHeight - height) / 2, width, height, scale }
 })
 const gridX = computed(() => Array.from({ length: Math.floor(props.widthMm / 500) + 1 }, (_, index) => index * 500))
 const gridY = computed(() => Array.from({ length: Math.floor(props.depthMm / 500) + 1 }, (_, index) => index * 500))
 const dragging = ref<{ id: string; dx: number; dy: number } | null>(null)
+const archGesture = ref<{ wallId: string; index: number; field: 'offset' | 'span' | 'reach'; x: number; y: number; initial: number; pointerId: number } | null>(null)
+const resizingWall = ref<{ id: string; vertical: boolean; fixed: number; thickness: number } | null>(null)
 const entranceLabel = computed(() => props.entrance === 'top' ? '↓ 主入口' : props.entrance === 'left' ? '→ 主入口' : props.entrance === 'right' ? '← 主入口' : '↑ 主入口')
 
 function xToScreen(value: number) { return board.value.x + value * board.value.scale }
@@ -35,59 +44,218 @@ function yToScreen(value: number) { return board.value.y + (props.depthMm - valu
 function entityY(entity: LayoutEntity) { return board.value.y + (props.depthMm - entity.y - entity.depth) * board.value.scale }
 function entityHeight(entity: LayoutEntity) { return entity.depth * board.value.scale }
 
-function archRect(entity: LayoutEntity, arch: NonNullable<LayoutEntity['arches']>[number]) {
-  const scale = board.value.scale
-  if (Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90) {
-    return { x: (entity.x < props.widthMm / 2 ? entity.width : -arch.reach) * scale, y: arch.offset * scale, width: arch.reach * scale, height: arch.span * scale }
+const canvasArches = computed(() => props.entities.flatMap(wall => (wall.arches ?? []).map((arch, index) => {
+  const frame = archFrame(wall, arch, props.widthMm, props.depthMm)
+  const mount = frame.mount(arch.offset)
+  return {
+    wall, index,
+    transform: `translate(${xToScreen(mount.x)}, ${board.value.y + mount.y * board.value.scale}) rotate(${frame.angle}) scale(1, ${frame.side})`,
+    span: arch.span * board.value.scale,
+    reach: arch.reach * board.value.scale,
+    vertical: Math.abs(frame.angle) === 90,
+    diagonal: frame.angle !== 0 && Math.abs(frame.angle) !== 90,
+    selected: props.selectedArch?.wallId === wall.id && props.selectedArch.index === index,
   }
-  return { x: arch.offset * scale, y: (entity.y > props.depthMm / 2 ? entity.depth : -arch.reach) * scale, width: arch.span * scale, height: arch.reach * scale }
-}
+})))
 
 function pointerToMm(event: PointerEvent) {
-  const svg = event.currentTarget as SVGSVGElement
-  const rect = svg.getBoundingClientRect()
-  const localX = (event.clientX - rect.left) / rect.width * viewBox.width
-  const localY = (event.clientY - rect.top) / rect.height * viewBox.height
+  const target = event.currentTarget as SVGElement
+  const svg = target.ownerSVGElement ?? target as SVGSVGElement
+  const matrix = svg.getScreenCTM()
+  if (!matrix) return null
+  const pointer = svg.createSVGPoint()
+  pointer.x = event.clientX
+  pointer.y = event.clientY
+  const local = pointer.matrixTransform(matrix.inverse())
   return {
-    x: (localX - board.value.x) / board.value.scale,
-    y: props.depthMm - (localY - board.value.y) / board.value.scale,
+    x: (local.x - board.value.x) / board.value.scale,
+    y: props.depthMm - (local.y - board.value.y) / board.value.scale,
   }
 }
 
 function startDrag(entity: LayoutEntity, event: PointerEvent) {
   emit('select', entity.id)
+  const target = event.currentTarget as SVGElement
+  const svg = target.ownerSVGElement
+  svg?.focus({ preventScroll: true })
   if (!entity.movable) return
   const point = pointerToMm(event)
+  if (!point) return
   dragging.value = { id: entity.id, dx: point.x - entity.x, dy: point.y - entity.y }
-  ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
+  svg?.setPointerCapture(event.pointerId)
+  event.preventDefault()
 }
 
 function moveEntity(event: PointerEvent) {
+  if (archGesture.value) {
+    updateArchGesture(event)
+    return
+  }
+  if (resizingWall.value) {
+    resizeWall(event)
+    return
+  }
   if (!dragging.value) return
   const entity = props.entities.find(item => item.id === dragging.value?.id)
   if (!entity) return
   const point = pointerToMm(event)
+  if (!point) return
   const x = Math.max(0, Math.min(props.widthMm - entity.width, point.x - dragging.value.dx))
   const y = Math.max(0, Math.min(props.depthMm - entity.depth, point.y - dragging.value.dy))
-  emit('move', { id: entity.id, x: Math.round(x / 10) * 10, y: Math.round(y / 10) * 10 })
+  const snappedX = Math.max(0, Math.min(props.widthMm - entity.width, Math.round(x / 10) * 10))
+  const snappedY = Math.max(0, Math.min(props.depthMm - entity.depth, Math.round(y / 10) * 10))
+  emit('move', { id: entity.id, x: snappedX, y: snappedY })
+}
+
+function selectArchByKeyboard(entity: LayoutEntity, index: number, event: KeyboardEvent) {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  emit('selectArch', { wallId: entity.id, index })
+}
+
+function startArchGesture(entity: LayoutEntity, index: number, field: 'offset' | 'span' | 'reach', event: PointerEvent) {
+  if (event.button !== 0 || archGesture.value || dragging.value || resizingWall.value) return
+  emit('selectArch', { wallId: entity.id, index })
+  const arch = entity.arches?.[index]
+  const point = pointerToMm(event)
+  if (!arch || !point) return
+  archGesture.value = { wallId: entity.id, index, field, ...point, initial: arch[field], pointerId: event.pointerId }
+  const svg = (event.currentTarget as SVGElement).ownerSVGElement
+  svg?.setPointerCapture(event.pointerId)
+  event.preventDefault()
+}
+
+function updateArchGesture(event: PointerEvent) {
+  const gesture = archGesture.value
+  if (!gesture || gesture.pointerId !== event.pointerId) return
+  const wall = props.entities.find(entity => entity.id === gesture.wallId)
+  const arch = wall?.arches?.[gesture.index]
+  const point = pointerToMm(event)
+  if (!wall || !arch || !point) return
+  const { field, initial } = gesture
+  const frame = archFrame(wall, arch, props.widthMm, props.depthMm)
+  const axis = field === 'reach' ? frame.direction : frame.along
+  const delta = (point.x - gesture.x) * axis.x - (point.y - gesture.y) * axis.y
+  if (Math.abs(delta) < 1e-7 && arch[field] === initial) return
+  const target = initial + delta
+  const candidates = field === 'reach'
+    ? archReachOptions(wall, arch, props.widthMm, props.depthMm)
+    : (field === 'span' ? [ARCH_MODULE_MM, ARCH_MODULE_MM * 2]
+      : Array.from({ length: Math.max(0, 1 + Math.floor((frame.length - arch.span) / ARCH_OFFSET_STEP_MM)) }, (_, i) => i * ARCH_OFFSET_STEP_MM))
+      .filter(value => archFits(wall, { ...arch, [field]: value }, props.widthMm, props.depthMm))
+  const value = candidates.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0]
+  if (value !== undefined && value !== arch[field]) {
+    const patch: Partial<LayoutArch> = { [field]: value }
+    emit('updateArch', { wallId: wall.id, index: gesture.index, patch })
+  }
+}
+
+function startResizeWall(entity: LayoutEntity, event: PointerEvent) {
+  if (entity.kind !== 'wall') return
+  emit('select', entity.id)
+  const point = pointerToMm(event)
+  if (!point) return
+  const vertical = Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90
+  resizingWall.value = {
+    id: entity.id,
+    vertical,
+    fixed: vertical ? entity.y : entity.x,
+    thickness: vertical ? entity.width : entity.depth,
+  }
+  const svg = (event.currentTarget as SVGElement).ownerSVGElement
+  svg?.setPointerCapture(event.pointerId)
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function resizeWall(event: PointerEvent) {
+  const resize = resizingWall.value
+  if (!resize) return
+  const entity = props.entities.find(item => item.id === resize.id)
+  const point = pointerToMm(event)
+  if (!entity || !point) return
+
+  const limit = resize.vertical ? props.depthMm : props.widthMm
+  const rawLength = Math.abs((resize.vertical ? point.y : point.x) - resize.fixed)
+  const maxLength = Math.floor((limit - resize.fixed) / WALL_MODULE_MM) * WALL_MODULE_MM
+  const requiredLength = Math.max(WALL_MODULE_MM, ...(entity.arches ?? []).map(arch => arch.offset + arch.span))
+  const minLength = Math.ceil(requiredLength / WALL_MODULE_MM) * WALL_MODULE_MM
+  if (maxLength < minLength) return
+  let length = Math.min(maxLength, Math.max(minLength, Math.round(rawLength / WALL_MODULE_MM) * WALL_MODULE_MM))
+  const endpoint = resize.vertical
+    ? { x: entity.x + resize.thickness / 2, y: resize.fixed + length }
+    : { x: resize.fixed + length, y: entity.y + resize.thickness / 2 }
+
+  let closestSnap: { distance: number; length: number } | null = null
+  for (const other of props.entities) {
+    if (other.kind !== 'wall' || other.id === entity.id) continue
+    const target = {
+      x: Math.max(other.x, Math.min(other.x + other.width, endpoint.x)),
+      y: Math.max(other.y, Math.min(other.y + other.depth, endpoint.y)),
+    }
+    const candidateLength = Math.round(Math.abs((resize.vertical ? target.y : target.x) - resize.fixed) / WALL_MODULE_MM) * WALL_MODULE_MM
+    if (candidateLength < minLength || candidateLength > maxLength) continue
+    const candidate = resize.vertical
+      ? { x: endpoint.x, y: resize.fixed + candidateLength }
+      : { x: resize.fixed + candidateLength, y: endpoint.y }
+    const distance = Math.hypot(target.x - candidate.x, target.y - candidate.y)
+    if (distance <= WALL_SNAP_MM && (!closestSnap || distance < closestSnap.distance)) {
+      closestSnap = { distance, length: candidateLength }
+    }
+  }
+  if (closestSnap) length = closestSnap.length
+
+  emit('resizeWall', {
+    id: entity.id,
+    x: resize.vertical ? entity.x : resize.fixed,
+    y: resize.vertical ? resize.fixed : entity.y,
+    width: resize.vertical ? resize.thickness : length,
+    depth: resize.vertical ? length : resize.thickness,
+  })
 }
 
 function endDrag(event: PointerEvent) {
+  if (archGesture.value && archGesture.value.pointerId !== event.pointerId) return
   dragging.value = null
-  const target = event.currentTarget as Element
+  archGesture.value = null
+  resizingWall.value = null
+  const target = event.currentTarget as SVGSVGElement
   if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId)
+}
+
+function moveSelected(event: KeyboardEvent) {
+  if (!props.selectedId) return
+  if (props.selectedArch) return
+  const entity = props.entities.find(item => item.id === props.selectedId)
+  if (!entity?.movable) return
+  const directions: Record<string, [number, number]> = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, 1],
+    ArrowDown: [0, -1],
+  }
+  const direction = directions[event.key]
+  if (!direction) return
+  event.preventDefault()
+  const step = event.shiftKey ? 1 : 10
+  const x = Math.max(0, Math.min(props.widthMm - entity.width, entity.x + direction[0] * step))
+  const y = Math.max(0, Math.min(props.depthMm - entity.depth, entity.y + direction[1] * step))
+  emit('move', { id: entity.id, x, y })
 }
 </script>
 
 <template>
   <svg
     class="fs62-plan-svg"
-    viewBox="0 0 1000 680"
-    role="img"
+    viewBox="0 0 1000 600"
+    role="group"
+    tabindex="0"
     aria-label="FS62 展台平面布局"
     @pointermove="moveEntity"
     @pointerup="endDrag"
     @pointercancel="endDrag"
+    @lostpointercapture="endDrag"
+    @keydown="moveSelected"
   >
     <defs>
       <filter id="fs62-plan-shadow" x="-20%" y="-20%" width="140%" height="140%">
@@ -112,9 +280,18 @@ function endDrag(event: PointerEvent) {
         :transform="`translate(${xToScreen(entity.x)}, ${entityY(entity)})`"
         @pointerdown.stop="startDrag(entity, $event)"
       >
-        <rect v-for="(arch, index) in entity.arches" :key="index" v-bind="archRect(entity, arch)" class="fs62-plan-arch" />
-        <rect :width="entity.width * board.scale" :height="entityHeight(entity)" :fill="entity.color" />
-        <rect v-if="selectedId === entity.id" class="fs62-plan-entity__selection" :width="entity.width * board.scale" :height="entityHeight(entity)" />
+        <rect class="fs62-plan-entity__body" :width="entity.width * board.scale" :height="entityHeight(entity)" :fill="entity.color" />
+        <rect v-if="selectedId === entity.id && !selectedArch" class="fs62-plan-entity__selection" :width="entity.width * board.scale" :height="entityHeight(entity)" />
+        <rect
+          v-if="selectedId === entity.id && !selectedArch && entity.kind === 'wall'"
+          :class="['fs62-plan-wall-resize', Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90 ? 'is-vertical' : 'is-horizontal']"
+          :x="(Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90 ? entity.width * board.scale / 2 - 7 : entity.width * board.scale - 7)"
+          :y="(Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90 ? -7 : entityHeight(entity) / 2 - 7)"
+          width="14"
+          height="14"
+          rx="3"
+          @pointerdown.stop="startResizeWall(entity, $event)"
+        />
         <text
           v-if="entity.kind === 'fixture' || entity.kind === 'door'"
           :x="entity.width * board.scale / 2"
@@ -123,6 +300,16 @@ function endDrag(event: PointerEvent) {
           dominant-baseline="middle"
         >{{ entity.name }}</text>
       </g>
+    </g>
+    <g v-for="arch in canvasArches" :key="`${arch.wall.id}:${arch.index}`" :transform="arch.transform" class="fs62-plan-arch-group"
+      :class="{ 'is-selected': arch.selected, 'is-vertical': arch.vertical, 'is-diagonal': arch.diagonal }">
+      <rect :width="arch.span" :height="arch.reach" class="fs62-plan-arch" role="button" tabindex="0"
+        :aria-label="`${arch.wall.name}顶部造型 ${arch.index + 1}`" :aria-pressed="arch.selected"
+        @keydown.stop="selectArchByKeyboard(arch.wall, arch.index, $event)" @pointerdown.stop="startArchGesture(arch.wall, arch.index, 'offset', $event)" />
+      <template v-if="arch.selected">
+        <circle :cx="arch.span" :cy="arch.reach / 2" r="6" class="fs62-plan-arch-handle fs62-plan-arch-handle--span" @pointerdown.stop="startArchGesture(arch.wall, arch.index, 'span', $event)"><title>拖动调整带宽</title></circle>
+        <circle :cx="arch.span / 2" :cy="arch.reach" r="6" class="fs62-plan-arch-handle fs62-plan-arch-handle--reach" @pointerdown.stop="startArchGesture(arch.wall, arch.index, 'reach', $event)"><title>拖动调整伸出深度</title></circle>
+      </template>
     </g>
     <g class="fs62-plan-dimension fs62-plan-dimension--width">
       <line :x1="board.x" :x2="board.x + board.width" :y1="board.y - 25" :y2="board.y - 25" />
@@ -141,24 +328,36 @@ function endDrag(event: PointerEvent) {
       <text class="value" :x="board.x - 50" :y="board.y + board.height / 2 + 12" text-anchor="middle">{{ depthMm }} <tspan>mm</tspan></text>
     </g>
     <text class="fs62-plan-entrance" :x="board.x + board.width / 2" :y="board.y + board.height + 39" text-anchor="middle">{{ entranceLabel }}</text>
-    <text class="fs62-plan-note" x="26" y="650">500 mm / 格 · 墙体模数 62 mm</text>
+    <text class="fs62-plan-note" x="26" y="580">{{ selectedArch ? '拖动造型沿墙移动（62 mm / 步） · 拖动手柄调整尺寸（496 mm / 步）' : '500 mm / 格 · 墙长按 496 mm 模数 · 点击顶部造型可选中' }}</text>
   </svg>
 </template>
 
 <style scoped>
 .fs62-plan-arch { fill: hsl(var(--primary) / .12); stroke: hsl(var(--primary) / .7); stroke-dasharray: 5 3; }
+.fs62-plan-arch-group { cursor: grab; }
+.fs62-plan-arch-group:active { cursor: grabbing; }
+.fs62-plan-arch-group.is-selected .fs62-plan-arch { fill: hsl(var(--primary) / .22); stroke-width: 3; }
+.fs62-plan-arch-handle { fill: hsl(var(--background)); stroke: hsl(var(--primary)); stroke-width: 2; cursor: nwse-resize; }
+.fs62-plan-arch-handle--span { cursor: ew-resize; }
+.fs62-plan-arch-handle--reach { cursor: ns-resize; }
+.is-vertical .fs62-plan-arch-handle--span { cursor: ns-resize; }
+.is-vertical .fs62-plan-arch-handle--reach { cursor: ew-resize; }
+.is-diagonal .fs62-plan-arch-handle { cursor: move; }
 .fs62-plan-svg { display: block; width: 100%; height: 100%; min-height: 450px; background: hsl(var(--muted) / .28); touch-action: none; user-select: none; }
 .fs62-plan-surface { fill: hsl(var(--muted) / .2); }
 .fs62-plan-floor { fill: hsl(var(--background)); stroke: hsl(var(--border)); stroke-width: 1.5; }
 .fs62-plan-grid line { stroke: hsl(var(--border) / .68); stroke-width: 1; stroke-dasharray: 4 5; }
 .fs62-plan-grid--minor line { stroke: hsl(var(--border) / .25); stroke-dasharray: 2 6; }
 .fs62-plan-entity { cursor: pointer; }
-.fs62-plan-entity--wall rect:first-child { fill: hsl(202 24% 30%); }
-.fs62-plan-entity--column rect:first-child { fill: hsl(163 24% 38%); }
-.fs62-plan-entity--fixture rect:first-child { fill: hsl(210 40% 88%); stroke: hsl(205 22% 58%); stroke-width: 1.2; }
-.fs62-plan-entity--door rect:first-child { fill: hsl(30 60% 90%); stroke: hsl(26 70% 55%); stroke-width: 1.2; }
+.fs62-plan-entity--wall .fs62-plan-entity__body { fill: hsl(202 24% 30%); }
+.fs62-plan-entity--column .fs62-plan-entity__body { fill: hsl(163 24% 38%); }
+.fs62-plan-entity--fixture .fs62-plan-entity__body { fill: hsl(210 40% 88%); stroke: hsl(205 22% 58%); stroke-width: 1.2; }
+.fs62-plan-entity--door .fs62-plan-entity__body { fill: hsl(30 60% 90%); stroke: hsl(26 70% 55%); stroke-width: 1.2; }
 .fs62-plan-entity text { fill: hsl(200 24% 36%); font-size: 13px; pointer-events: none; }
 .fs62-plan-entity__selection { fill: none; stroke: hsl(18 100% 62%); stroke-width: 3; stroke-dasharray: 8 5; vector-effect: non-scaling-stroke; }
+.fs62-plan-wall-resize { fill: hsl(var(--primary)); stroke: hsl(var(--background)); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.fs62-plan-wall-resize.is-horizontal { cursor: ew-resize; }
+.fs62-plan-wall-resize.is-vertical { cursor: ns-resize; }
 .fs62-plan-dimension line { stroke: hsl(162 18% 56%); stroke-width: 1.2; }
 .fs62-plan-dimension rect { fill: hsl(var(--card)); stroke: hsl(var(--border)); stroke-width: 1; }
 .fs62-plan-dimension text { fill: hsl(164 17% 36%); font-size: 11px; }

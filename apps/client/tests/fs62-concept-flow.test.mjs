@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict'
+import { readFileSync, statSync } from 'node:fs'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { compileScript, parse, registerTS } from '@vue/compiler-sfc'
+import { Window } from 'happy-dom'
+import ts from 'typescript'
+import { createServer, transformWithEsbuild } from 'vite'
+import { assertNoNode, assertSameNode } from './dom-assert.mjs'
+
+const window = new Window({ url: 'http://localhost/' })
+for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Storage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'HTMLAnchorElement', 'SVGElement', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+  Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'].includes(name) ? window[name].bind(window) : window[name] })
+}
+
+registerTS(() => ts)
+const server = await createServer({
+  root: fileURLToPath(new URL('../', import.meta.url)), configFile: false,
+  server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true, include: [] },
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('../src', import.meta.url)),
+      'vue-i18n': fileURLToPath(new URL('./mock-i18n.ts', import.meta.url)),
+    },
+  },
+  plugins: [{
+    name: 'test-fs62-concept-flow', enforce: 'pre',
+    resolveId(id) {
+      const path = id.replaceAll('\\', '/').replace(/\.ts$/, '')
+      if (id === 'virtual:test-vue') return '\0test-vue'
+      if (path.endsWith('/layouts/MainLayout.vue')) return '\0test-shell'
+      if (path.endsWith('/lib/api-client')) return '\0test-api'
+      if (path.endsWith('/stores/auth')) return '\0test-auth'
+      if (path.endsWith('/plugins/i18n') || path.endsWith('/plugins/i18n/index')) return '\0test-locale'
+    },
+    load(id) {
+      if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory } from 'vue-router'"
+      if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
+      if (id === '\0test-api') return 'export const apiFetch = (...args) => globalThis.__fs62ConceptFetch(...args); export const API_BASE_URL = ""; export const getVisitorId = () => "visitor-test"; export const handleUnauthorized = async () => {}'
+      if (id === '\0test-auth') return 'export const useAuthStore = () => ({ isLoggedIn: true, token: "test-token" })'
+      if (id === '\0test-locale') return 'export const appLocale = { value: "zh" }'
+    },
+    async transform(source, id) {
+      if (!id.endsWith('.vue')) return
+      const { descriptor } = parse(source, { filename: id })
+      const script = compileScript(descriptor, { id, inlineTemplate: true, fs: {
+        fileExists: path => { try { return statSync(path).isFile() } catch { return false } }, readFile: path => readFileSync(path, 'utf8'),
+      } })
+      return transformWithEsbuild(script.content, id + '.ts', { loader: 'ts' })
+    },
+  }],
+})
+after(async () => {
+  delete globalThis.__fs62ConceptFetch
+  await server.close()
+  await window.happyDOM.close()
+})
+
+const { createApp, h, nextTick, createRouter, createMemoryHistory } = await server.ssrLoadModule('virtual:test-vue')
+const { default: FS62Studio } = await server.ssrLoadModule('/src/pages/FS62Studio.vue')
+const originalFetch = globalThis.fetch
+
+async function settle() {
+  await nextTick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await nextTick()
+}
+
+function find(root, selector) {
+  const node = root.querySelector(selector)
+  assert.equal(node !== null, true, `Missing element: ${selector}`)
+  return node
+}
+
+function fill(root, selector, value) {
+  const field = find(root, selector)
+  field.value = value
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+const dialogSelector = '[role="dialog"]'
+const resultsSelector = '.fs62-task-results'
+
+async function submitForm(dialog) {
+  assert.equal(find(dialog, 'button[type="submit"]').disabled, false)
+  // happy-dom checks fractional steps with floating-point modulo.
+  find(dialog, 'form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+}
+
+test('FS62 displays out-of-order concepts in fixed slots and hands a usable result to the reference form', async ({ mock }) => {
+  mock.timers.enable({ apis: ['setInterval'] })
+  const api = '/api/v1/client/booth-designs'
+  const jobs = `${api}/concept-jobs`
+  const jobId = 'concept-1'
+  const input = { area: 28, width: 7, height: 3.2, description: '蓝白科技展台' }
+  const first = { index: 0, imageUrl: '/concept-first.png', theme: '蓝白' }
+  const second = { index: 1, imageUrl: '/concept-second.png?signature=1', theme: '深蓝' }
+  const refreshedSecond = { ...second, imageUrl: '/concept-second.png?signature=2' }
+  const selectedSecond = { ...second, imageUrl: '/concept-second.png?signature=3' }
+  const selectedAssetId = 'asset-selected-second'
+  const directions = [0, 1, 2].map(index => ({
+    index, status: 'pending', reason: null, imageUrl: null, theme: null,
+  }))
+  let job = {
+    jobId, input, status: 'running', mode: 'generated', directions, results: [], selected: null, selectedAssetId: null,
+    createdAt: '2026-01-01T00:00:00.000Z', completedAt: null,
+  }
+  let jobReads = 0
+  let failNextRead = false
+  let submission
+  let selection
+  let planRequest
+  const unexpectedCalls = []
+  globalThis.fetch = async (url, options) => {
+    if (url !== '/api/v1/client/booth-designs/infer-plan') throw new Error(`Unexpected fetch: ${url}`)
+    planRequest = JSON.parse(options.body)
+    const plan = { summary: '展台平面初稿', entrance: 'bottom', checks: [], walls: [], storageRooms: [], fixtures: [], topStructures: [] }
+    const events = [
+      'event: progress\ndata: {"stage":"loading_images"}\n\n',
+      `event: result\ndata: ${JSON.stringify(plan)}\n\n`,
+    ].join('')
+    return new Response(events, { headers: { 'Content-Type': 'text/event-stream' } })
+  }
+  globalThis.__fs62ConceptFetch = async (url, { method = 'GET', body } = {}) => {
+    const ok = data => ({ code: 0, data })
+    switch (`${method} ${url}`) {
+      case `GET ${api}/capabilities`:
+        return ok({ mode: 'generated', liveGenerationAvailable: true, planGenerationAvailable: true, unitCredits: 5, limits: {} })
+      case `GET ${jobs}`:
+        return ok([])
+      case 'GET /api/v1/client/canvas-artwork-jobs':
+        return ok({ items: [] })
+      case `POST ${jobs}`:
+        submission = body
+        return ok({ jobId, reusedRequest: false })
+      case `GET ${jobs}/${jobId}`:
+        jobReads++
+        if (failNextRead) {
+          failNextRead = false
+          throw new Error('Temporary polling failure')
+        }
+        return ok(structuredClone(job))
+      case `POST ${jobs}/${jobId}/selection`:
+        selection = body
+        job = { ...job, selected: body, selectedAssetId, results: [selectedSecond, first] }
+        return ok({ jobId, ...body, nextStep: 'client_booth_plan' })
+      case `POST ${api}/infer-plan`:
+        planRequest = JSON.parse(JSON.stringify(body))
+        return ok({ summary: '展台平面初稿', entrance: 'bottom', checks: [], walls: [], storageRooms: [], fixtures: [], topStructures: [] })
+      default:
+        unexpectedCalls.push(`${method} ${url}`)
+        throw new Error(`Unexpected API: ${method} ${url}`)
+    }
+  }
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+  })
+  await router.push('/ai-workbench/fs62')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(FS62Studio) }).use(router)
+  app.mount(container)
+  try {
+    await settle()
+    find(container, '.fs62-option--concept button').click()
+    await settle()
+    const conceptDialog = find(document.body, dialogSelector)
+    assert.match(conceptDialog.textContent, /用 AI 找展台方案/)
+    fill(conceptDialog, 'input[type="number"][max="576"]', '28')
+    fill(conceptDialog, 'input[type="number"][max="6"]', '3.2')
+    find(conceptDialog, 'details').open = true
+    fill(conceptDialog, 'details input[type="number"]', '7')
+    fill(conceptDialog, 'textarea', ' 蓝白科技展台 ')
+    await nextTick()
+    await submitForm(conceptDialog)
+    assert.deepEqual(submission?.input, input)
+    assert.match(submission.requestKey, /^[0-9a-f-]{36}$/i)
+    assertNoNode(document.body.querySelector(dialogSelector), 'concept request dialog after submit')
+
+    const taskTrigger = find(container, '.fs62-history .task-item__trigger')
+    const taskPanel = find(container, `#${taskTrigger.getAttribute('aria-controls')}`)
+    const results = find(taskPanel, resultsSelector)
+    assert.equal(taskTrigger.getAttribute('aria-expanded'), 'true')
+    const slots = () => [...results.querySelectorAll('.fs62-result')]
+    const imageUrls = () => slots().map(slot => slot.querySelector('img')?.getAttribute('src') ?? null)
+    const selectionButton = slot => slot.querySelector('.fs62-result__footer button')
+    const initialSlots = slots()
+    assert.deepEqual(initialSlots.map(slot => slot.querySelector('.fs62-result__label')?.textContent.trim()), ['方案 1', '方案 2', '方案 3'])
+    assert.equal(results.querySelectorAll('.fs62-result__placeholder').length, 3)
+    assert.match(taskTrigger.textContent, /已生成 0\/3 张/)
+    assert.equal(jobReads, 1)
+
+    job = {
+      ...job,
+      directions: directions.map(direction => direction.index === 1 ? { ...direction, status: 'succeeded', imageUrl: second.imageUrl, theme: second.theme } : direction),
+      results: [second],
+    }
+    mock.timers.tick(2000)
+    await settle()
+    assert.deepEqual(imageUrls(), [null, second.imageUrl, null])
+    assert.match(taskTrigger.textContent, /已生成 1\/3 张/)
+    const secondSlot = slots()[1]
+    assert.equal(selectionButton(secondSlot)?.disabled, true)
+    find(secondSlot, 'img').dispatchEvent(new Event('load'))
+    find(secondSlot, 'button[aria-label="放大查看方案 2"]').click()
+    await settle()
+    const lightbox = find(document.body, dialogSelector)
+    assert.equal(find(lightbox, 'img').getAttribute('src'), second.imageUrl)
+    lightbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    assertNoNode(document.body.querySelector(dialogSelector), 'lightbox after Escape')
+
+    failNextRead = true
+    mock.timers.tick(2000)
+    await settle()
+    assert.match(find(results, '[role="alert"]').textContent, /暂时无法加载 FS62 概念任务/)
+    assert.deepEqual(imageUrls(), [null, second.imageUrl, null])
+
+    job = { ...job, status: 'partially_succeeded', results: [refreshedSecond, first], completedAt: '2026-01-01T00:00:08.000Z' }
+    mock.timers.tick(2000)
+    await settle()
+    const finalSlots = slots()
+    finalSlots.forEach((slot, index) => assertSameNode(slot, initialSlots[index], `concept slot ${index + 1}`))
+    assert.deepEqual(imageUrls(), [first.imageUrl, second.imageUrl, null])
+    assert.match(taskTrigger.textContent, /部分概念图已生成/)
+    assertNoNode(results.querySelector('[role="alert"]'), 'polling error after recovery')
+    assert.deepEqual(finalSlots.map(slot => selectionButton(slot)?.disabled ?? null), [false, false, null])
+    assert.match(finalSlots[2].textContent, /未生成/)
+    const terminalReads = jobReads
+    mock.timers.tick(4000)
+    await settle()
+    assert.equal(jobReads, terminalReads, 'polling stops at the partial terminal state')
+
+    selectionButton(finalSlots[1]).click()
+    await settle()
+    assert.deepEqual(selection, { round: 0, index: 1 })
+    assert.equal(jobReads, terminalReads + 1, 'selection reloads the current job and its asset ID')
+    assert.equal(selectionButton(finalSlots[1]).textContent.trim(), '已选中')
+    const referenceDialog = find(document.body, dialogSelector)
+    assert.match(referenceDialog.textContent, /上传现有展台方案/)
+    assert.equal(find(referenceDialog, 'img').getAttribute('src'), selectedSecond.imageUrl)
+    assert.deepEqual([...referenceDialog.querySelectorAll('input[type="number"]')].map(field => field.value), ['7', '4', '3.2'])
+    await submitForm(referenceDialog)
+    assert.deepEqual(planRequest, { assetIds: [selectedAssetId], width: 7, depth: 4, height: 3.2, storageCorner: '' })
+    taskTrigger.click()
+    await nextTick()
+    assert.equal(taskTrigger.getAttribute('aria-expanded'), 'false')
+    assert.equal(taskPanel.style.display, 'none')
+    taskTrigger.click()
+    await settle()
+    assert.equal(taskTrigger.getAttribute('aria-expanded'), 'true')
+    assert.notEqual(taskPanel.style.display, 'none')
+    assert.deepEqual(unexpectedCalls, [])
+  } finally {
+    globalThis.fetch = originalFetch
+    app.unmount()
+    container.remove()
+  }
+})

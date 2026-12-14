@@ -40,6 +40,7 @@ export interface ArtworkJobDetail {
   userId: string;
   userEmail: null | string;
   schemeCode: null | string;
+  prompt: null | string;
   status: ArtworkJobStatus;
   deliveryStatus: string;
   unitCredits: null | number;
@@ -53,6 +54,7 @@ export interface ListArtworkJobsAdminQuery {
   userId?: string;
   status?: ArtworkJobStatus;
   schemeCode?: string;
+  purpose?: 'artwork' | 'canvas_artwork';
   page?: number;
   pageSize?: number;
 }

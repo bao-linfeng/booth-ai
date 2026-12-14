@@ -21,8 +21,9 @@ export type Fs62Layout = {
   height: number;
   carpet?: 'gray' | 'charcoal' | 'sand';
   outer?: boolean;
+  brief?: { theme: string; decor: string };
   walls: Wall[];
-  doors: { name: string; x: number; y: number; height: 1984 | 2418 | 2480 | 2976 }[];
+  doors: { name: string; x: number; y: number; height: 1984 | 2418 | 2480 | 2976; angle?: Wall['angle'] }[];
   columns: { name: string; x: number; y: number; height?: number; angle?: Wall['angle'] }[];
   fixtures: {
     name: string;
@@ -141,7 +142,7 @@ function raisedConnectorSeats(host: Wall, hostHeight: number, branch: Wall, bran
   const seats = layers(right - left, hostHeight, 0)
     .slice(0, -1)
     .filter(([, seam]) => bottom < seam && seam < bottom + branchHeight && (seam - bottom) % POST === 0).length;
-  const shared = holePositions(left, right, false, 992).some(hole => near(hole, adjacent));
+  const shared = holePositions(left, right, false, Infinity).some(hole => near(hole, adjacent));
   return { seats, extraBolts: shared ? 0 : seats };
 }
 
@@ -260,7 +261,7 @@ export function calculateFs62Bom(
       const face = otherAcross[1] > side.postAcross[1] + EPS ? 'front' : 'back';
       if (!near(face === 'front' ? side.postAcross[1] : side.postAcross[0], side.across[face === 'front' ? 1 : 0])) continue;
       const extension = faceExtensions.get(side.wall) ?? { front: 0, back: 0 };
-      extension[face] += cornerGraphicExtensionMm;
+      extension[face]++;
       faceExtensions.set(side.wall, extension);
     }
   }
@@ -313,15 +314,13 @@ export function calculateFs62Bom(
       const [front, back] = extent(wall, [-s, c]);
       const inside = dot([layout.width / 2, layout.depth / 2], [-s, c]) >= (front + back) / 2;
       const extensions = faceExtensions.get(wall);
-      const extra = wall.posts
-        ? { front: 2 * cornerGraphicExtensionMm, back: 2 * cornerGraphicExtensionMm }
-        : (extensions ?? { front: 0, back: 0 });
+      const extra = wall.posts ? { front: 2, back: 2 } : (extensions ?? { front: 0, back: 0 });
       const inward = !wall.posts && extensions?.front ? 'back' : !wall.posts && extensions?.back ? 'front' : inside ? 'front' : 'back';
       const double = Boolean(extensions?.front && extensions?.back);
       for (const face of ['front', 'back'] as const) {
         if (face === inward || layout.outer !== false) {
           const label = double ? (face === 'front' ? '正面' : '背面') : face === inward ? '内侧' : '外侧';
-          graphic(`${name} · ${label}`, wall.length + extra[face], height, location);
+          graphic(`${name} · ${label}`, wall.length + extra[face] * cornerGraphicExtensionMm, height, location);
         }
       }
       if (cornerGraphicExtensionMm && (extensions?.front || extensions?.back || wall.posts))

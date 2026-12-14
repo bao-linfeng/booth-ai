@@ -14,6 +14,8 @@ export const rateLimitPolicies = {
   fs62BomPreview: { max: 120, windowSeconds: 60, identity: 'ip' },
   fs62BomExport: { max: 20, windowSeconds: 60, identity: 'ip' },
   fs62BomSave: { max: 30, windowSeconds: 60, identity: 'user' },
+  fs62RenderingSave: { max: 20, windowSeconds: 60, identity: 'user' },
+  fs62ModelGenerate: { max: 10, windowSeconds: 60, identity: 'user' },
   csVisitorIssue: { max: 10, windowSeconds: 600, identity: 'ip' },
   csUserMessage: { max: 20, windowSeconds: 60, identity: 'user' },
   csVisitorMessage: { max: 10, windowSeconds: 60, identity: 'visitor' },

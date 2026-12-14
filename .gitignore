@@ -20,6 +20,9 @@ apps/shadcn-vue-admin-main/
 .temp/
 .output/
 .nitro/
+.local-fs62-assets/
+tools/fs62-studio/00_原始资料/
+tools/fs62-studio/03_Blender产品库/
 .eslintcache
 .stylelintcache
 

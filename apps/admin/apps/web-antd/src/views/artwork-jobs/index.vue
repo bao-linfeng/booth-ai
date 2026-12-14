@@ -106,12 +106,6 @@ const [Grid] = useVbenVxeGrid({
         slots: { default: 'jobId' },
       },
       {
-        field: 'purpose',
-        title: '类型',
-        width: 110,
-        slots: { default: 'purpose' },
-      },
-      {
         field: 'schemeCode',
         title: '方案',
         minWidth: 100,
@@ -170,6 +164,7 @@ const [Grid] = useVbenVxeGrid({
           const query: ListArtworkJobsAdminQuery = {
             page: page.currentPage,
             pageSize: page.pageSize,
+            purpose: 'canvas_artwork',
             status: formValues.status || undefined,
             schemeCode: formValues.schemeCode || undefined,
           };
@@ -211,11 +206,6 @@ function directionStatusColor(status: string) {
 <template>
   <Page auto-content-height>
     <Grid>
-      <template #purpose="{ row }">
-        <Tag :color="row.purpose === 'canvas_artwork' ? 'cyan' : 'orange'">
-          {{ row.purpose === 'canvas_artwork' ? '画面背景' : '四向图' }}
-        </Tag>
-      </template>
       <template #schemeCode="{ row }">
         <span v-if="row.schemeCode">{{ row.schemeCode }}</span>
         <span v-else class="text-muted-foreground text-xs">—</span>
@@ -266,15 +256,11 @@ function directionStatusColor(status: string) {
               <span class="font-mono text-xs">{{ detail.jobId }}</span>
             </DescriptionsItem>
             <DescriptionsItem label="方案代码">
-{{
-              detail.schemeCode
-            }}
-</DescriptionsItem>
+              {{ detail.schemeCode }}
+            </DescriptionsItem>
             <DescriptionsItem label="用户">
-{{
-              detail.userEmail ?? detail.userId
-            }}
-</DescriptionsItem>
+              {{ detail.userEmail ?? detail.userId }}
+            </DescriptionsItem>
             <DescriptionsItem label="状态">
               <Tag :color="statusColors[detail.status]">
                 {{ statusLabels[detail.status] }}
@@ -288,19 +274,18 @@ function directionStatusColor(status: string) {
               </Tag>
             </DescriptionsItem>
             <DescriptionsItem label="积分">
-{{
-              detail.unitCredits ?? '-'
-            }}
-</DescriptionsItem>
+              {{ detail.unitCredits ?? '-' }}
+            </DescriptionsItem>
             <DescriptionsItem label="创建时间">
-{{
-              formatDateTime(detail.createdAt)
-            }}
-</DescriptionsItem>
+              {{ formatDateTime(detail.createdAt) }}
+            </DescriptionsItem>
             <DescriptionsItem label="完成时间">
               {{
                 detail.completedAt ? formatDateTime(detail.completedAt) : '-'
               }}
+            </DescriptionsItem>
+            <DescriptionsItem v-if="detail.prompt" label="画面描述" :span="2">
+              <span style="white-space: pre-wrap">{{ detail.prompt }}</span>
             </DescriptionsItem>
           </Descriptions>
 
