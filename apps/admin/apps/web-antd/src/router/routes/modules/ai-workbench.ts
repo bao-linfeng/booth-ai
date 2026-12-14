@@ -37,6 +37,12 @@ const routes: RouteRecordRaw[] = [
         meta: { icon: 'lucide:layout-template', title: '官方画面模板' },
       },
       {
+        name: 'Fs62FixtureModels',
+        path: 'fixture-models',
+        component: () => import('#/views/fixture-models/index.vue'),
+        meta: { icon: 'lucide:package', title: '展具资源' },
+      },
+      {
         name: 'ArtworkJobs',
         path: 'artwork-jobs',
         component: () => import('#/views/artwork-jobs/index.vue'),

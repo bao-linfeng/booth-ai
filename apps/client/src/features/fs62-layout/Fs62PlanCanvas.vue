@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import type { LayoutArch, LayoutEntity } from './types'
 import { ARCH_MODULE_MM, ARCH_OFFSET_STEP_MM, archFits, archFrame, archReachOptions } from './arch-geometry'
+import { positionIsClear, resolveEntityPosition, WALL_SNAP_MM } from './placement-geometry'
 
 const props = withDefaults(defineProps<{
   widthMm: number
@@ -23,7 +24,6 @@ const emit = defineEmits<{
 
 const viewBox = { width: 1000, height: 600 }
 const WALL_MODULE_MM = ARCH_MODULE_MM
-const WALL_SNAP_MM = 120
 const board = computed(() => {
   const maxWidth = 820
   const maxHeight = 440
@@ -104,7 +104,8 @@ function moveEntity(event: PointerEvent) {
   const y = Math.max(0, Math.min(props.depthMm - entity.depth, point.y - dragging.value.dy))
   const snappedX = Math.max(0, Math.min(props.widthMm - entity.width, Math.round(x / 10) * 10))
   const snappedY = Math.max(0, Math.min(props.depthMm - entity.depth, Math.round(y / 10) * 10))
-  emit('move', { id: entity.id, x: snappedX, y: snappedY })
+  const resolved = resolveEntityPosition(entity, snappedX, snappedY, props.entities, props.widthMm, props.depthMm)
+  emit('move', { id: entity.id, ...resolved })
 }
 
 function selectArchByKeyboard(entity: LayoutEntity, index: number, event: KeyboardEvent) {
@@ -205,6 +206,15 @@ function resizeWall(event: PointerEvent) {
   }
   if (closestSnap) length = closestSnap.length
 
+  const candidate = {
+    ...entity,
+    x: resize.vertical ? entity.x : resize.fixed,
+    y: resize.vertical ? resize.fixed : entity.y,
+    width: resize.vertical ? resize.thickness : length,
+    depth: resize.vertical ? length : resize.thickness,
+  }
+  if (!positionIsClear(candidate, candidate.x, candidate.y, props.entities)) return
+
   emit('resizeWall', {
     id: entity.id,
     x: resize.vertical ? entity.x : resize.fixed,
@@ -240,7 +250,10 @@ function moveSelected(event: KeyboardEvent) {
   const step = event.shiftKey ? 1 : 10
   const x = Math.max(0, Math.min(props.widthMm - entity.width, entity.x + direction[0] * step))
   const y = Math.max(0, Math.min(props.depthMm - entity.depth, entity.y + direction[1] * step))
-  emit('move', { id: entity.id, x, y })
+  const gridX = Math.max(0, Math.min(props.widthMm - entity.width, Math.round(x / 10) * 10))
+  const gridY = Math.max(0, Math.min(props.depthMm - entity.depth, Math.round(y / 10) * 10))
+  const resolved = resolveEntityPosition(entity, gridX, gridY, props.entities, props.widthMm, props.depthMm)
+  emit('move', { id: entity.id, ...resolved })
 }
 </script>
 
@@ -276,11 +289,16 @@ function moveSelected(event: KeyboardEvent) {
       <g
         v-for="entity in entities"
         :key="entity.id"
-        :class="['fs62-plan-entity', `fs62-plan-entity--${entity.kind}`, selectedId === entity.id && 'is-selected']"
+        :class="['fs62-plan-entity', `fs62-plan-entity--${entity.kind}`, selectedId === entity.id && 'is-selected', entity.unconfirmed && 'is-unconfirmed']"
         :transform="`translate(${xToScreen(entity.x)}, ${entityY(entity)})`"
         @pointerdown.stop="startDrag(entity, $event)"
       >
         <rect class="fs62-plan-entity__body" :width="entity.width * board.scale" :height="entityHeight(entity)" :fill="entity.color" />
+        <rect v-if="entity.unconfirmed" class="fs62-plan-entity__review" :width="entity.width * board.scale" :height="entityHeight(entity)" />
+        <g v-if="entity.unconfirmed" class="fs62-plan-review-label" :transform="`translate(${entity.width * board.scale / 2}, ${entityHeight(entity) / 2})`">
+          <rect x="-34" y="-11" width="68" height="22" rx="11" />
+          <text text-anchor="middle" dominant-baseline="middle">待复核</text>
+        </g>
         <rect v-if="selectedId === entity.id && !selectedArch" class="fs62-plan-entity__selection" :width="entity.width * board.scale" :height="entityHeight(entity)" />
         <rect
           v-if="selectedId === entity.id && !selectedArch && entity.kind === 'wall'"
@@ -350,10 +368,14 @@ function moveSelected(event: KeyboardEvent) {
 .fs62-plan-grid--minor line { stroke: hsl(var(--border) / .25); stroke-dasharray: 2 6; }
 .fs62-plan-entity { cursor: pointer; }
 .fs62-plan-entity--wall .fs62-plan-entity__body { fill: hsl(202 24% 30%); }
+.fs62-plan-entity.is-unconfirmed .fs62-plan-entity__body { fill: hsl(var(--destructive) / .16); }
+.fs62-plan-entity__review { fill: none; stroke: hsl(var(--destructive)); stroke-width: 3; stroke-dasharray: 8 5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.fs62-plan-review-label rect { fill: hsl(var(--destructive)); stroke: hsl(var(--background)); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .fs62-plan-entity--column .fs62-plan-entity__body { fill: hsl(163 24% 38%); }
 .fs62-plan-entity--fixture .fs62-plan-entity__body { fill: hsl(210 40% 88%); stroke: hsl(205 22% 58%); stroke-width: 1.2; }
 .fs62-plan-entity--door .fs62-plan-entity__body { fill: hsl(30 60% 90%); stroke: hsl(26 70% 55%); stroke-width: 1.2; }
 .fs62-plan-entity text { fill: hsl(200 24% 36%); font-size: 13px; pointer-events: none; }
+.fs62-plan-entity .fs62-plan-review-label text { fill: hsl(var(--destructive-foreground)); font-size: 11px; font-weight: 700; }
 .fs62-plan-entity__selection { fill: none; stroke: hsl(18 100% 62%); stroke-width: 3; stroke-dasharray: 8 5; vector-effect: non-scaling-stroke; }
 .fs62-plan-wall-resize { fill: hsl(var(--primary)); stroke: hsl(var(--background)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .fs62-plan-wall-resize.is-horizontal { cursor: ew-resize; }

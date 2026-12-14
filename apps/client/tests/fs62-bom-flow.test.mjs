@@ -31,7 +31,7 @@ const server = await createServer({
       if (id === '\0layout') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0api') return 'export const apiFetch = (...args) => globalThis.__fs62Api(...args)'
       if (id === '\0auth') return "export const useAuthStore = () => ({ currentUser: { id: 'fs62-tester' } })"
-      if (id === '\0button') return "import { h } from 'vue'; export const Button = { setup(_, { slots }) { return () => h('button', slots.default?.()) } }"
+      if (id === '\0button') return "import { h } from 'vue'; export const Button = { inheritAttrs: false, setup(props, { attrs, slots }) { return () => h('button', { ...attrs, ...props }, slots.default?.()) } }"
     },
     async transform(source, id) {
       if (!id.endsWith('.vue')) return
@@ -78,6 +78,34 @@ test('unconfirmed generated walls expose their bound top arches for editing', as
   await nextTick()
   assert.ok(root.textContent.includes('单端拱带（1）'))
   assert.ok(Boolean(root.querySelector('[aria-label="移除拱带 1"]')))
+})
+
+test('unconfirmed structure requires valid FS62 dimensions before confirmation', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: LayoutControls } = await server.ssrLoadModule('/src/features/fs62-layout/Fs62LayoutControls.vue')
+  const wall = {
+    id: 'generated-wall-0', name: '识别后墙', kind: 'wall', x: 0, y: 0,
+    width: 5952, depth: 62, movable: true, unconfirmed: true,
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(LayoutControls, {
+    width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6,
+    entities: [wall], selected: wall, checks: ['墙长 6000 mm，来源及现场尺寸待复核。'], summary: '',
+    activeTab: 'layout', brief: { theme: '', decor: '' },
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  const confirm = [...root.querySelectorAll('button')].find(button => button.textContent.includes('确认构件信息'))
+  assert.ok(Boolean(confirm))
+  assert.equal(confirm.disabled, true)
+  assert.ok(root.textContent.includes('我已核对构件位置、尺寸和规格'))
+  assert.ok(Boolean(root.querySelector('.is-review-required .fs62-review-badge')))
+  const acknowledgement = root.querySelector('.fs62-review-acknowledgement input')
+  acknowledgement.click()
+  await nextTick()
+  assert.equal(confirm.disabled, false)
 })
 
 test('arch reach beyond the booth boundary blocks render generation and explains the invalid wall', async t => {

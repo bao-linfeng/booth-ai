@@ -264,6 +264,19 @@ export const permissionGroups = [
       ['write', '新增、编辑和删除规则'],
     ],
   },
+  {
+    key: 'fixture-models',
+    label: '展具模型库',
+    routes: ['Fs62FixtureModels'],
+    actions: [
+      ['read', '查看展具型号列表'],
+      ['create', '新建展具型号'],
+      ['update', '编辑型号信息'],
+      ['upload-thumbnail', '上传缩略图'],
+      ['upload-blend', '上传 .blend 模型'],
+      ['delete', '删除展具型号'],
+    ],
+  },
   { key: 'audit', label: '审计日志', routes: [], actions: [['read', '查看审计日志']] },
 ] as const;
 

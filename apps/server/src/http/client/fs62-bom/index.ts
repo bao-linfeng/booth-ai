@@ -34,6 +34,7 @@ import { fileResponse, successResponse } from '../../schemas.js';
 import type { TypeProvider } from '../../type-provider.js';
 import type { Config } from '../../../config.js';
 import { createFs62ModelJob, getFs62ModelJob, getLatestFs62ModelJob } from '../../../modules/booth-design/model-jobs.js';
+import { listEnabledFixtureModels } from '../../../modules/fixture-models/service.js';
 
 type FixtureModel = {
   id: string;
@@ -110,7 +111,14 @@ export async function registerClientFs62BomRoutes(
   const prefix = '/booth-designs/bom';
   routes.get(`${prefix}/fixture-models`, { schema: { response: { 200: successResponse(fs62FixtureModelsSchema) } } }, async () => {
     const empty = { code: 0 as const, data: { models: [] as FixtureModel[] } };
-    // 优先从 bridge 获取（bridge 运行时返回更完整的缩略图 URL）
+    // 1. DB 优先（有数据即返回）
+    try {
+      const dbModels = await listEnabledFixtureModels(pool, storage);
+      if (dbModels.length > 0) return { code: 0 as const, data: { models: dbModels as FixtureModel[] } };
+    } catch {
+      /* fall through */
+    }
+    // 2. bridge（bridge 运行时返回更完整的缩略图 URL）
     if (config.fs62.bridgeUrl) {
       try {
         const token = (await readFile(config.fs62.bridgeTokenFile, 'utf8')).trim();
@@ -127,7 +135,7 @@ export async function registerClientFs62BomRoutes(
         /* bridge 不可用，降级到本地目录 */
       }
     }
-    // 降级：直接读取 assetsDirectory/03_Blender产品库/ 下的展具目录 JSON
+    // 3. 本地文件降级
     try {
       const models = await readLocalFixtureModels(config.fs62.assetsDirectory);
       if (models.length > 0) return { code: 0 as const, data: { models } };

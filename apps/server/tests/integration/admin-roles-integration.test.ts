@@ -32,6 +32,7 @@ const introducedAfter072 = [
   'fs62-bom.read',
   'fs62-bom-rules.read',
   'fs62-bom-rules.write',
+  ...allPermissionCodes.filter(code => code.startsWith('fixture-models.')),
 ];
 const introducedAfter061 = ['credits.sign_in_config', ...introducedAfter072];
 const grantedBy061 = allPermissionCodes.filter(code => !introducedAfter061.includes(code));

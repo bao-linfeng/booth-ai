@@ -6,6 +6,7 @@ import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import type { createStorage } from '../../infra/storage.js';
 import type { Fs62Layout } from './bom.js';
+import { getFixtureBlendUrls } from '../fixture-models/service.js';
 
 type Storage = Pick<ReturnType<typeof createStorage>, 'putBuffer' | 'deleteObject' | 'signDownload'>;
 type RenderConfig = {
@@ -37,7 +38,7 @@ const notFound = () => Object.assign(new Error('FS62 model job not found'), { st
 const unavailable = () =>
   Object.assign(new Error('FS62 Blender renderer is not configured'), { statusCode: 503, reason: 'FS62_RENDERER_UNAVAILABLE' });
 
-async function renderWithHostBlender(config: RenderConfig, layout: RenderLayout, work: string) {
+async function renderWithHostBlender(config: RenderConfig, layout: RenderLayout, work: string, blendUrls: Record<string, string>) {
   const token = (await readFile(config.bridgeTokenFile, 'utf8')).trim();
   if (!token) throw new Error('FS62_RENDER_BRIDGE_TOKEN_MISSING');
   const baseUrl = config.bridgeUrl.replace(/\/$/, '');
@@ -60,6 +61,7 @@ async function renderWithHostBlender(config: RenderConfig, layout: RenderLayout,
       },
       preview_faces: layout.previewFaces ?? {},
       artworkFiles: layout.artworkFiles ?? {},
+      ...(Object.keys(blendUrls).length ? { blendUrls } : {}),
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -235,10 +237,15 @@ export async function processFs62ModelJob(pool: pg.Pool, storage: Storage, confi
   const work = await mkdtemp(join(tmpdir(), 'fs62-model-'));
   const objectKeys: string[] = [];
   try {
+    // 计算有 S3 blend 文件的 modelIds 对应的 presigned URL
+    const modelIds = (job.layout.fixtures as { modelId?: string }[])
+      .map(f => f.modelId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const blendUrls = modelIds.length ? await getFixtureBlendUrls(pool, storage, modelIds) : {};
+
     if (config.bridgeUrl) {
-      await renderWithHostBlender(config, job.layout, work);
+      await renderWithHostBlender(config, job.layout, work, blendUrls);
     } else {
-      const configPath = join(work, 'config.json');
       const wrappedLayout = {
         width: job.layout.width,
         depth: job.layout.depth,
@@ -250,6 +257,24 @@ export async function processFs62ModelJob(pool: pg.Pool, storage: Storage, confi
         ...(job.layout.cornerParts ? { cornerParts: job.layout.cornerParts } : {}),
         ...(job.layout.surfaceOptions ? { surfaceOptions: job.layout.surfaceOptions } : {}),
       };
+
+      // 下载 blend 文件到 work 目录，写入 blend_assets 供 Python 读取
+      const blendAssets: Record<string, { path: string; height: number }> = {};
+      for (const [modelId, url] of Object.entries(blendUrls)) {
+        try {
+          const resp = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+          if (resp.ok) {
+            const dest = join(work, `${modelId}.blend`);
+            await writeFile(dest, Buffer.from(await resp.arrayBuffer()));
+            const fixtureHeight = job.layout.fixtures.find((f: { modelId?: string; height?: number }) => f.modelId === modelId)?.height;
+            blendAssets[modelId] = { path: dest, height: typeof fixtureHeight === 'number' ? fixtureHeight : 1000 };
+          }
+        } catch {
+          // 下载失败降级为本地目录中的文件
+        }
+      }
+
+      const configPath = join(work, 'config.json');
       await writeFile(
         configPath,
         JSON.stringify({
@@ -257,6 +282,7 @@ export async function processFs62ModelJob(pool: pg.Pool, storage: Storage, confi
           structure: job.structureOnly,
           preview_faces: job.layout.previewFaces ?? {},
           artwork: null,
+          ...(Object.keys(blendAssets).length ? { blend_assets: blendAssets } : {}),
         }),
         'utf8',
       );

@@ -33,6 +33,7 @@ export type Fs62Layout = {
     depth: number;
     height?: number;
     sku?: string;
+    modelId?: string;
     kind?: 'counter' | 'display' | 'meeting' | 'other';
   }[];
   checks?: string[];

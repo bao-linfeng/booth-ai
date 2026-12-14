@@ -58,6 +58,7 @@ const fixtureEntities = computed(() => props.entities.filter(entity => entity.ki
 const selectedName = computed(() => props.selected?.name || '未选择模块')
 const doorHeight = ref(2480)
 const wallOrientation = ref<'horizontal' | 'vertical'>('horizontal')
+const reviewAcknowledged = ref(false)
 const archSpan = ref(496)
 const archReach = ref(1984)
 const archOffset = ref(0)
@@ -92,6 +93,30 @@ const canAddArch = computed(() => props.selected?.kind === 'wall'
   && reachOptions(props.selected, newArch.value).includes(archReach.value)
   && (props.selected.arches?.length ?? 0) < 12)
 const invalidArchWalls = computed(() => outOfBoundsArchWalls(archHosts.value, widthMm.value, depthMm.value))
+const confirmationError = computed(() => {
+  const entity = props.selected
+  if (!entity?.unconfirmed) return ''
+  const angle = Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0))
+  const vertical = angle === 90
+  const length = vertical ? entity.depth : entity.width
+  const thickness = vertical ? entity.width : entity.depth
+  const right = entity.x + entity.width
+  const bottom = entity.y + entity.depth
+
+  if (![entity.x, entity.y, entity.width, entity.depth].every(Number.isFinite)
+    || ![entity.x, entity.y, entity.width, entity.depth].every(Number.isInteger)
+    || entity.width <= 0 || entity.depth <= 0) return '请填写有效的整数毫米位置和尺寸。'
+  if (entity.x < 0 || entity.y < 0 || right > widthMm.value || bottom > depthMm.value) return '构件超出展位边界，请调整位置或尺寸后再确认。'
+  if (entity.kind === 'wall' && (![0, 90].includes(angle) || length < 496 || length % 496 !== 0 || ![62, 434, 620, 1116].includes(thickness))) return '墙体方向须为水平或垂直，墙长须为 496 mm 模数，墙厚须符合 FS62 规格。'
+  if (entity.kind === 'column' && (entity.width !== 62 || entity.depth !== 62)) return '立柱尺寸须为 62 × 62 mm。'
+  if (entity.kind === 'door' && (entity.width !== 992 || ![2480, 2418, 1984, 2976].includes(entity.height ?? 2480))) return '成品门须为 992 mm 宽，并使用标准门高。'
+  if (entity.kind === 'wall' && outOfBoundsArchWalls([entity], widthMm.value, depthMm.value).length) return '顶部造型超出可用范围或不符合 FS62 模数，请调整后再确认。'
+  return ''
+})
+watch(() => {
+  const entity = props.selected
+  return entity && [entity.id, entity.kind, entity.x, entity.y, entity.width, entity.depth, entity.height, entity.angle, widthMm.value, depthMm.value, JSON.stringify(entity.arches)]
+}, () => { reviewAcknowledged.value = false })
 
 function inwardSide(wall: LayoutEntity) {
   return inwardArchSide(wall, widthMm.value, depthMm.value)
@@ -186,7 +211,7 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
             <AccordionTrigger class="fs62-accordion-trigger"><span>识别结果与待核对项</span><template #icon><ChevronDown class="size-4" /></template></AccordionTrigger>
             <AccordionContent class="fs62-accordion-content">
               <p>{{ summary || '当前为手动画布，可继续添加墙体和功能模块。' }}</p>
-              <ol v-if="checks.length"><li v-for="(check, index) in checks" :key="`${index}-${check}`"><span class="fs62-check-number">{{ index + 1 }}</span><span>{{ check }}</span></li></ol>
+              <ol v-if="checks.length"><li v-for="(check, index) in checks" :key="`${index}-${check}`" :class="{ 'is-review-required': /待复核|待核|待确认|需现场复核|需复核/.test(check) }"><span class="fs62-check-number">{{ index + 1 }}</span><span>{{ check }}</span><strong v-if="/待复核|待核|待确认|需现场复核|需复核/.test(check)" class="fs62-review-badge">待复核</strong></li></ol>
             </AccordionContent>
           </AccordionItem>
         </Accordion>
@@ -274,7 +299,12 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
         <section v-if="selected" class="fs62-control-section fs62-selected-section">
            <div class="fs62-selected-heading"><h3>已选模块</h3><Button type="button" variant="ghost" size="icon" :aria-label="selectedArchIndex === undefined ? '删除模块' : '删除选中的顶部造型'" @click="emit('removeSelected')"><Trash2 class="size-4" /></Button></div>
           <strong>{{ selectedName }}</strong>
-          <Button v-if="selected.unconfirmed" type="button" variant="outline" class="fs62-outline-button" @click="emit('updateSelected', { unconfirmed: false })">确认构件信息并纳入清单</Button>
+          <div v-if="selected.unconfirmed" class="fs62-confirm-review">
+            <p class="fs62-control-error">请核对构件位置、尺寸和结构规格；确认后将纳入清单及框架图。</p>
+            <label class="fs62-review-acknowledgement"><input v-model="reviewAcknowledged" type="checkbox">我已核对构件位置、尺寸和规格</label>
+            <Button type="button" variant="destructive" class="fs62-confirm-button" :disabled="Boolean(confirmationError) || !reviewAcknowledged" :aria-describedby="confirmationError ? 'fs62-confirm-error' : undefined" @click="emit('updateSelected', { unconfirmed: false })">确认构件信息并纳入清单</Button>
+            <p v-if="confirmationError" id="fs62-confirm-error" class="fs62-control-error" role="alert">{{ confirmationError }}</p>
+          </div>
           <div class="fs62-selected-grid">
             <label>X <Input :model-value="Math.round(selected.x)" type="number" @change="emit('updateSelected', { x: Number(($event.target as HTMLInputElement).value) })" /></label>
             <label>Y <Input :model-value="Math.round(selected.y)" type="number" @change="emit('updateSelected', { y: Number(($event.target as HTMLInputElement).value) })" /></label>
@@ -414,13 +444,21 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 .fs62-input-unit small { color: hsl(var(--muted-foreground)); }
 .fs62-control-hint { margin: 0; color: hsl(var(--muted-foreground)); font-size: .72rem; }
 .fs62-control-error { grid-column: 1 / -1; margin: 0; color: hsl(var(--destructive)); font-size: .75rem; white-space: normal; }
+.fs62-confirm-review { display: grid; gap: .55rem; margin-top: .65rem; padding: .75rem; border: 1px solid hsl(var(--destructive) / .45); border-radius: .65rem; background: hsl(var(--destructive) / .06); }
+.fs62-review-acknowledgement { display: flex; align-items: flex-start; gap: .45rem; color: hsl(var(--foreground)); font-size: .75rem; line-height: 1.5; }
+.fs62-review-acknowledgement input { width: 1rem; height: 1rem; margin-top: .12rem; flex: 0 0 auto; accent-color: hsl(var(--destructive)); }
+.fs62-confirm-button { width: 100%; min-height: 2.65rem; font-weight: 700; }
+.fs62-confirm-button:disabled { cursor: not-allowed; opacity: .5; }
 .fs62-control-accordion { margin-bottom: .65rem; }
 .fs62-accordion-trigger { justify-content: space-between; padding: 0; color: hsl(var(--primary)); font-size: .78rem; font-weight: 700; text-decoration: none; }
 .fs62-accordion-content { padding-top: .5rem; }
 .fs62-control-section--recognition p,.fs62-control-section--recognition ul { margin: 0; color: hsl(var(--muted-foreground)); font-size: .72rem; line-height: 1.6; }
 .fs62-control-section--recognition ol { display: grid; gap: .55rem; margin: .6rem 0 0; padding: 0; list-style: none; }
 .fs62-control-section--recognition ol li { display: grid; grid-template-columns: 1.35rem minmax(0, 1fr); gap: .45rem; align-items: start; color: hsl(var(--foreground) / .82); font-size: .76rem; line-height: 1.65; }
+.fs62-control-section--recognition ol li.is-review-required { padding: .55rem; border: 1px solid hsl(var(--destructive) / .38); border-radius: .5rem; background: hsl(var(--destructive) / .06); color: hsl(var(--destructive)); }
 .fs62-check-number { display: grid; width: 1.25rem; height: 1.25rem; place-items: center; border-radius: 999px; background: hsl(var(--primary) / .12); color: hsl(var(--primary)); font-size: .68rem; font-weight: 700; line-height: 1; }
+.is-review-required .fs62-check-number { background: hsl(var(--destructive) / .14); color: hsl(var(--destructive)); }
+.fs62-review-badge { grid-column: 2; justify-self: start; padding: .05rem .4rem; border-radius: 999px; background: hsl(var(--destructive)); color: hsl(var(--destructive-foreground)); font-size: .65rem; line-height: 1.5; }
 .fs62-wall-orientation { display: flex; align-items: center; gap: .35rem; color: hsl(var(--muted-foreground)); font-size: .72rem; }
 .fs62-wall-orientation span { margin-right: auto; }
 .fs62-wall-orientation :deep(button) { min-width: 3.2rem; height: 1.8rem; padding: 0 .45rem; font-size: .72rem; }

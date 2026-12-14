@@ -80,12 +80,13 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   assets: { dependsOn: ['media', 'schemes'], exposes: ['deliverables.ts'] },
   audit: { dependsOn: [], exposes: [] },
   'canvas-templates': { dependsOn: [], exposes: [] },
-  'booth-design': { dependsOn: ['credits', 'generation', 'prompts'], exposes: ['prompt.ts'] },
+  'booth-design': { dependsOn: ['credits', 'fixture-models', 'generation', 'prompts'], exposes: ['prompt.ts'] },
   'client-sign-in': { dependsOn: ['identity', 'projects', 'selection'], exposes: [] },
   credits: { dependsOn: [], exposes: ['service.ts', 'management-service.ts'] },
   'customer-service': { dependsOn: ['selection'], exposes: [] },
   dashboard: { dependsOn: ['projects'], exposes: [] },
   dictionaries: { dependsOn: [], exposes: ['service.ts', 'language.ts', 'sizes.ts'] },
+  'fixture-models': { dependsOn: [], exposes: ['service.ts'] },
   generation: {
     dependsOn: ['credits', 'media', 'prompts'],
     exposes: ['artwork/queries.ts', 'artwork/prompt.ts', 'theme/prompt.ts', 'theme/domain.ts', 'credit-jobs.ts', 'execution.ts'],
@@ -158,6 +159,7 @@ const tableOwners: { tables: RegExp; writers: string[] }[] = [
   { tables: /^fs62_model_job(s|_outbox)$/, writers: ['modules/booth-design/model-jobs.ts'] },
   { tables: /^credit_(transactions|reservations)$/, writers: ['modules/credits/'] },
   { tables: /^(theme|artwork)_job(s|_[a-z_]+)$|^\$\{[a-z.]+\}_job(s|_[a-z_]+)$/, writers: ['modules/generation/', 'workers/generation-'] },
+  { tables: /^fs62_fixture_models$/, writers: ['modules/fixture-models/'] },
 ];
 
 test('ledger and generation job tables are only written by their owning module', async () => {

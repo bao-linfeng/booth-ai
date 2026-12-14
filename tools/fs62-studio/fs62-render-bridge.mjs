@@ -130,7 +130,15 @@ function normalizeRequest(body) {
     if (!/^w\d{1,2}-(?:front|back)$/.test(face) || typeof label !== 'string' || label.length > 200)
       throw new Error('INVALID_ARTWORK');
   }
-  return { layout, files, previewFaces, structureOnly: body.structureOnly === true };
+
+  const blendUrls = body.blendUrls ?? {};
+  if (typeof blendUrls !== 'object' || Array.isArray(blendUrls)) throw new Error('INVALID_BLEND_URLS');
+  for (const [modelId, url] of Object.entries(blendUrls)) {
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(modelId) || typeof url !== 'string' || !/^https?:\/\//.test(url))
+      throw new Error('INVALID_BLEND_URLS');
+  }
+
+  return { layout, files, previewFaces, structureOnly: body.structureOnly === true, blendUrls };
 }
 
 function runBlender(child, job) {
@@ -184,11 +192,26 @@ async function render(jobId, normalized) {
       artwork[face] = path;
     }
 
+    // 下载 S3 blend 文件到 job 目录
+    const blendAssets = {};
+    for (const [modelId, url] of Object.entries(normalized.blendUrls ?? {})) {
+      if (shuttingDown) throw new Error('FS62_BRIDGE_SHUTTING_DOWN');
+      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      if (!response.ok) throw new Error('FS62_BLEND_DOWNLOAD_FAILED');
+      const data = Buffer.from(await response.arrayBuffer());
+      if (data.length < 12) throw new Error('FS62_BLEND_INVALID');
+      const blendPath = join(directory, `${modelId}.blend`);
+      await writeFile(blendPath, data, { flag: 'wx' });
+      const fixture = normalized.layout.fixtures.find(f => f.modelId === modelId);
+      blendAssets[modelId] = { path: blendPath, height: fixture?.height ?? 1000 };
+    }
+
     const config = {
       layout: normalized.layout,
       structure: normalized.structureOnly,
       preview_faces: normalized.previewFaces,
       artwork: Object.keys(artwork).length ? { files: artwork } : null,
+      ...(Object.keys(blendAssets).length ? { blend_assets: blendAssets } : {}),
     };
     await writeFile(join(directory, 'config.json'), JSON.stringify(config), { flag: 'wx' });
     if (shuttingDown) throw new Error('FS62_BRIDGE_SHUTTING_DOWN');
