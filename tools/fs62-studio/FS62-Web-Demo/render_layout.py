@@ -12,7 +12,7 @@ from mathutils import Matrix, Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
-from fixture_catalog import ASSET_COLLECTION, load_fixture_models
+from fixture_catalog import ASSET_COLLECTION
 from layout_model import (
     COLUMN_CAP_HEIGHT, COLUMN_SIZE, DECK, DOOR_HEIGHTS, FINISHES, UNIT,
     check_wall_stock, column_artwork_extensions, layer_sizes, panel_spans, plan_frame, portal_mount_seats,
@@ -687,12 +687,7 @@ if structure:
 
 fixtures=collection('功能模块 · 展具')
 blend_assets=config.get('blend_assets',{})
-if blend_assets:
-    fixture_models={mid:{'path':Path(d['path']),'height':d.get('height',1000)} for mid,d in blend_assets.items()}
-elif any(prop.get('modelId') for prop in layout['fixtures']):
-    fixture_models=load_fixture_models()
-else:
-    fixture_models={}
+fixture_models={mid:{'path':Path(d['path']),'height':d.get('height',1000)} for mid,d in blend_assets.items()}
 fixture_collections={}
 top=material('展具 · 雾白','E5E8E6',0,.48)
 body_mat=material('展具 · 柜体',artwork.get('body','#768997').lstrip('#') if artwork else '768997',0,.57)
