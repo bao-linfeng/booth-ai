@@ -4,6 +4,23 @@ import { apiFetch } from '@/lib/api-client'
 
 const RENDER_VIEWS = ['front', 'left', 'right'] as const
 
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
+  if (value && typeof value === 'object') {
+    return `{${Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, nested]) => `${JSON.stringify(key)}:${stableJson(nested)}`)
+      .join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+export async function fs62SourceHash(source: unknown) {
+  const bytes = new TextEncoder().encode(stableJson(source))
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 export type Fs62RenderView = typeof RENDER_VIEWS[number]
 export function buildFs62RenderPayload(input: {
   width: number
@@ -92,6 +109,7 @@ export function buildFs62RenderPayload(input: {
 
 export interface Fs62ModelJob {
   id: string
+  sourceHash: string
   status: 'pending' | 'queued' | 'running' | 'succeeded' | 'failed'
   errorMessage: string | null
   modelUrl: string | null
@@ -101,11 +119,17 @@ export interface Fs62ModelJob {
 
 const base = '/api/v1/client/booth-designs/bom/model-jobs'
 
-export async function submitFs62ModelJob(designId: string, payload: ReturnType<typeof buildFs62RenderPayload>, structureOnly = false) {
+export async function submitFs62ModelJob(
+  designId: string,
+  payload: ReturnType<typeof buildFs62RenderPayload>,
+  sourceHash: string,
+  structureOnly = false,
+) {
   const artworkFiles = payload.artworkFiles as Record<string, string> | undefined
   const response = await apiFetch<{ code: 0; data: { id: string; status: string } }>(base, {
     method: 'POST', body: {
       designId,
+      sourceHash,
       layout: payload.layout,
       structureOnly,
       preview_faces: payload.preview_faces,
@@ -123,8 +147,8 @@ export async function getFs62ModelJob(jobId: string) {
   return response.data
 }
 
-export async function getLatestFs62ModelJob(designId: string, structureOnly = false) {
-  const query = new URLSearchParams({ designId, structureOnly: String(structureOnly) })
+export async function getLatestFs62ModelJob(designId: string, sourceHash: string, structureOnly = false) {
+  const query = new URLSearchParams({ designId, sourceHash, structureOnly: String(structureOnly) })
   const response = await apiFetch<{ code: 0; data: Fs62ModelJob | null }>(`${base}/latest?${query}`, { retry: 0 })
   return response.data
 }

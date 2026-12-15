@@ -49,7 +49,12 @@ export interface UpdateFixtureModelInput {
 }
 
 export function listFixtureModelsApi(
-  query: { enabled?: boolean; page?: number; pageSize?: number } = {},
+  query: {
+    enabled?: boolean;
+    groupName?: '公司展具' | '通用展具';
+    page?: number;
+    pageSize?: number;
+  } = {},
 ) {
   return requestClient.get<{ items: FixtureModel[]; total: number }>(base, {
     params: query,

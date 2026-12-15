@@ -95,7 +95,10 @@ export const createGridOptions = (): VxeGridProps<FixtureModel> => ({
     ajax: {
       query: async (
         { page },
-        formValues: { enabled?: boolean; groupName?: string } = {},
+        formValues: {
+          enabled?: boolean;
+          groupName?: '公司展具' | '通用展具';
+        } = {},
       ) => {
         const res = await listFixtureModelsApi({
           page: page.currentPage,
@@ -104,6 +107,7 @@ export const createGridOptions = (): VxeGridProps<FixtureModel> => ({
             typeof formValues.enabled === 'boolean'
               ? formValues.enabled
               : undefined,
+          groupName: formValues.groupName,
         });
         return { items: res.items, total: res.total };
       },

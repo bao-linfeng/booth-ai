@@ -60,13 +60,17 @@ function toModel(row: Row): FixtureModel {
 
 export async function listFixtureModels(
   pool: pg.Pool,
-  filters: { enabled?: boolean; page: number; pageSize: number },
+  filters: { enabled?: boolean; groupName?: string; page: number; pageSize: number },
 ): Promise<{ items: FixtureModel[]; total: number }> {
   const where: string[] = [];
   const values: unknown[] = [];
   if (filters.enabled !== undefined) {
     values.push(filters.enabled);
     where.push(`enabled = $${values.length}`);
+  }
+  if (filters.groupName !== undefined) {
+    values.push(filters.groupName);
+    where.push(`group_name = $${values.length}`);
   }
   const condition = where.length ? ` WHERE ${where.join(' AND ')}` : '';
   const offset = (filters.page - 1) * filters.pageSize;
@@ -234,17 +238,44 @@ export async function setBlend(pool: pg.Pool, storage: Storage, id: string, buff
 }
 
 export async function getFixtureBlendUrls(pool: pg.Pool, storage: Storage, modelIds: string[]): Promise<Record<string, string>> {
-  if (!modelIds.length) return {};
+  const uniqueModelIds = [...new Set(modelIds)];
+  if (!uniqueModelIds.length) return {};
   const rows = await pool.query<{ id: string; blendKey: string }>(
     'SELECT id, blend_key AS "blendKey" FROM fs62_fixture_models WHERE id = ANY($1::text[]) AND blend_key IS NOT NULL AND enabled = true',
-    [modelIds],
+    [uniqueModelIds],
   );
-  if (!rows.rowCount) return {};
+  const available = new Set(rows.rows.map(row => row.id));
+  const unavailable = uniqueModelIds.filter(id => !available.has(id));
+  if (unavailable.length) {
+    throw Object.assign(new Error('One or more fixture models are unavailable'), {
+      statusCode: 409,
+      reason: 'FIXTURE_MODEL_UNAVAILABLE',
+      details: { modelIds: unavailable },
+    });
+  }
   const result: Record<string, string> = {};
   for (const row of rows.rows) {
     result[row.id] = await storage.signDownload(row.blendKey, 900);
   }
   return result;
+}
+
+export async function assertFixtureModelsAvailable(pool: Pick<pg.Pool, 'query'>, modelIds: string[]): Promise<void> {
+  const uniqueModelIds = [...new Set(modelIds)];
+  if (!uniqueModelIds.length) return;
+  const rows = await pool.query<{ id: string }>(
+    'SELECT id FROM fs62_fixture_models WHERE id = ANY($1::text[]) AND blend_key IS NOT NULL AND enabled = true',
+    [uniqueModelIds],
+  );
+  const available = new Set(rows.rows.map(row => row.id));
+  const unavailable = uniqueModelIds.filter(id => !available.has(id));
+  if (unavailable.length) {
+    throw Object.assign(new Error('One or more fixture models are unavailable'), {
+      statusCode: 409,
+      reason: 'FIXTURE_MODEL_UNAVAILABLE',
+      details: { modelIds: unavailable },
+    });
+  }
 }
 
 export async function listEnabledFixtureModels(pool: pg.Pool, storage: Storage): Promise<PublicFixtureModel[]> {
@@ -265,11 +296,7 @@ export async function listEnabledFixtureModels(pool: pg.Pool, storage: Storage):
       ...(model.sku ? { sku: model.sku } : {}),
     };
     if (model.thumbnailKey) {
-      try {
-        entry.thumbnail = await storage.signDownload(model.thumbnailKey, 300);
-      } catch {
-        // 签名失败不影响其他展具
-      }
+      entry.thumbnail = await storage.signDownload(model.thumbnailKey, 300);
     }
     result.push(entry);
   }

@@ -128,18 +128,20 @@ export const fs62RenderingLatestSchema = { anyOf: [fs62RenderingSchema, { type: 
 export const fs62ModelJobBody = object(
   {
     designId: uuid,
+    sourceHash: { type: 'string', pattern: '^[a-f0-9]{64}$' },
     layout,
     structureOnly: { type: 'boolean' },
     preview_faces: { type: 'object', additionalProperties: { type: 'string', maxLength: 200 } },
     artworkFiles: { type: 'object', additionalProperties: { type: 'string', maxLength: 8000000 } },
   },
-  ['designId', 'layout'],
+  ['designId', 'sourceHash', 'layout'],
 );
 export const fs62ModelJobCreatedSchema = object({ id: uuid, status: text }, ['id', 'status']);
 export const fs62ModelJobSchema = object(
   {
     id: uuid,
     designId: uuid,
+    sourceHash: { type: 'string', pattern: '^[a-f0-9]{64}$' },
     status: { type: 'string', enum: ['pending', 'queued', 'running', 'succeeded', 'failed'] },
     errorCode: nullableText,
     errorMessage: nullableText,
@@ -151,7 +153,19 @@ export const fs62ModelJobSchema = object(
     createdAt: { type: 'string', format: 'date-time' },
     completedAt: { anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }] },
   },
-  ['id', 'designId', 'status', 'errorCode', 'errorMessage', 'modelUrl', 'previews', 'structureOnly', 'createdAt', 'completedAt'],
+  [
+    'id',
+    'designId',
+    'sourceHash',
+    'status',
+    'errorCode',
+    'errorMessage',
+    'modelUrl',
+    'previews',
+    'structureOnly',
+    'createdAt',
+    'completedAt',
+  ],
 );
 export const fs62ModelJobListQuery = object(
   {
@@ -162,7 +176,10 @@ export const fs62ModelJobListQuery = object(
   },
   [],
 );
-export const fs62ModelJobLatestQuery = object({ designId: uuid, structureOnly: { type: 'boolean' } }, ['designId']);
+export const fs62ModelJobLatestQuery = object(
+  { designId: uuid, sourceHash: { type: 'string', pattern: '^[a-f0-9]{64}$' }, structureOnly: { type: 'boolean' } },
+  ['designId', 'sourceHash'],
+);
 export const fs62ModelJobLatestSchema = { anyOf: [fs62ModelJobSchema, { type: 'null' }] } as const;
 export const fs62ModelJobListSchema = object(
   {

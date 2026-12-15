@@ -7,6 +7,7 @@ import ExcelJS from 'exceljs';
 import type { Redis } from 'ioredis';
 import { registerAdminAuthorization } from '../../src/http/admin/authorization.js';
 import { registerAdminFs62BomRoutes } from '../../src/http/admin/fs62-bom/index.js';
+import { registerAdminFixtureModelRoutes } from '../../src/http/admin/fixture-models/index.js';
 import { registerClientFs62BomRoutes } from '../../src/http/client/fs62-bom/index.js';
 import { defaultFs62BomRules } from '../../src/modules/booth-design/bom-rules.js';
 import type { Principal } from '../../src/modules/identity/principal.js';
@@ -57,10 +58,14 @@ test(
       request.principal = {
         site: actor === 'admin' || actor === 'viewer' ? 'admin' : 'client',
         localId: actor === 'other' ? other : actor === 'admin' || actor === 'viewer' ? operator : owner,
-        permissions: actor === 'admin' ? ['fs62-bom.read', 'fs62-bom-rules.read', 'fs62-bom-rules.write'] : ['fs62-bom-rules.read'],
+        permissions:
+          actor === 'admin'
+            ? ['fs62-bom.read', 'fs62-bom-rules.read', 'fs62-bom-rules.write', 'fixture-models.read']
+            : ['fs62-bom-rules.read'],
       } as Principal;
     });
     const storedObjects = new Set<string>();
+    let failSigning = false;
     const storage = {
       async putBuffer(key: string) {
         storedObjects.add(key);
@@ -69,9 +74,19 @@ test(
         storedObjects.delete(key);
       },
       async signDownload(key: string) {
+        if (failSigning) throw new Error('S3 signing failed');
         return `https://assets.example/${key}`;
       },
     };
+    await pool.query(
+      `INSERT INTO fs62_fixture_models(id, group_name, kind, name, width_mm, depth_mm, height_mm, blend_key, thumbnail_key)
+       VALUES ('fs62-test-fixture', '通用展具', 'counter', '测试展具', 1000, 500, 900,
+         'fs62-fixtures/fs62-test-fixture/model.blend', 'fs62-fixtures/fs62-test-fixture/thumbnail.webp')`,
+    );
+    await pool.query(
+      `INSERT INTO fs62_fixture_models(id, group_name, kind, name, width_mm, depth_mm, height_mm)
+       VALUES ('fs62-empty-fixture', '通用展具', 'counter', '缺少模型的展具', 1000, 500, 900)`,
+    );
     const config = { fs62: { blenderExecutable: 'blender', assetsDirectory: '/app/fs62-studio', enabled: true } } as never;
     await app.register(
       client => registerClientFs62BomRoutes(client, pool, { eval: async () => 1 } as unknown as Redis, storage as never, config),
@@ -83,12 +98,32 @@ test(
       async admin => {
         registerAdminAuthorization(admin);
         await registerAdminFs62BomRoutes(admin, pool, storage as never);
+        await registerAdminFixtureModelRoutes(admin, pool, storage as never);
       },
       { prefix: '/admin' },
     );
 
     const client = '/client/booth-designs/bom',
       admin = '/admin/booth-designs/bom/versions';
+    const fixtureCatalog = await app.inject({ url: `${client}/fixture-models` });
+    assert.equal(fixtureCatalog.statusCode, 200, fixtureCatalog.body);
+    assert.equal(
+      fixtureCatalog.json().data.models.find((model: { id: string }) => model.id === 'fs62-test-fixture').thumbnail,
+      'https://assets.example/fs62-fixtures/fs62-test-fixture/thumbnail.webp',
+    );
+    failSigning = true;
+    const failedFixtureCatalog = await app.inject({ url: `${client}/fixture-models` });
+    assert.equal(failedFixtureCatalog.statusCode, 500, failedFixtureCatalog.body);
+    failSigning = false;
+    const filteredFixtureModels = await app.inject({
+      url: '/admin/fixture-models?groupName=%E9%80%9A%E7%94%A8%E5%B1%95%E5%85%B7',
+      headers: { 'x-test-actor': 'admin' },
+    });
+    assert.equal(filteredFixtureModels.statusCode, 200, filteredFixtureModels.body);
+    assert.deepEqual(
+      filteredFixtureModels.json().data.items.map((item: { id: string }) => item.id),
+      ['fs62-empty-fixture', 'fs62-test-fixture'],
+    );
     const latestRenderingBeforeSave = await app.inject({
       url: `${client}/renderings/latest?designId=${designId}`,
       headers: { 'x-test-actor': 'owner' },
@@ -96,7 +131,7 @@ test(
     assert.equal(latestRenderingBeforeSave.statusCode, 200, latestRenderingBeforeSave.body);
     assert.equal(latestRenderingBeforeSave.json().data, null);
     const latestModelJobBeforeSubmit = await app.inject({
-      url: `${client}/model-jobs/latest?designId=${designId}`,
+      url: `${client}/model-jobs/latest?designId=${designId}&sourceHash=${'a'.repeat(64)}`,
       headers: { 'x-test-actor': 'owner' },
     });
     assert.equal(latestModelJobBeforeSubmit.statusCode, 200, latestModelJobBeforeSubmit.body);
@@ -110,26 +145,119 @@ test(
       columns: [],
       fixtures: [],
     };
+    const unavailableFixtureJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: {
+        designId,
+        sourceHash: 'd'.repeat(64),
+        layout: {
+          ...layout,
+          fixtures: [{ name: '缺少模型的展具', x: 0, y: 0, width: 1000, depth: 500, modelId: 'fs62-empty-fixture' }],
+        },
+      },
+    });
+    assert.equal(unavailableFixtureJob.statusCode, 409, unavailableFixtureJob.body);
+    assert.equal(unavailableFixtureJob.json().error.reason, 'FIXTURE_MODEL_UNAVAILABLE');
+    const sourceHash = 'a'.repeat(64);
     const structureJob = await app.inject({
       method: 'POST',
       url: `${client}/model-jobs`,
       headers: { 'x-test-actor': 'owner' },
-      payload: { designId, layout, structureOnly: true },
+      payload: { designId, sourceHash, layout, structureOnly: true },
     });
     assert.equal(structureJob.statusCode, 200, structureJob.body);
+    const repeatedStructureJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId, sourceHash, layout, structureOnly: true },
+    });
+    assert.equal(repeatedStructureJob.statusCode, 200, repeatedStructureJob.body);
+    assert.equal(repeatedStructureJob.json().data.id, structureJob.json().data.id);
+    await pool.query("UPDATE fs62_model_jobs SET status = 'failed' WHERE id = $1", [structureJob.json().data.id]);
+    const retriedStructureJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId, sourceHash, layout, structureOnly: true },
+    });
+    assert.equal(retriedStructureJob.statusCode, 200, retriedStructureJob.body);
+    assert.notEqual(retriedStructureJob.json().data.id, structureJob.json().data.id);
+    const changedStructureJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId, sourceHash: 'b'.repeat(64), layout: { ...layout, width: 5000 }, structureOnly: true },
+    });
+    assert.equal(changedStructureJob.statusCode, 200, changedStructureJob.body);
+    assert.notEqual(changedStructureJob.json().data.id, structureJob.json().data.id);
     const latestStructureJob = await app.inject({
-      url: `${client}/model-jobs/latest?designId=${designId}&structureOnly=true`,
+      url: `${client}/model-jobs/latest?designId=${designId}&sourceHash=${sourceHash}&structureOnly=true`,
       headers: { 'x-test-actor': 'owner' },
     });
     assert.equal(latestStructureJob.statusCode, 200, latestStructureJob.body);
     assert.equal(latestStructureJob.json().data.structureOnly, true);
     assert.equal(latestStructureJob.json().data.previews, null);
     const latestVisualJob = await app.inject({
-      url: `${client}/model-jobs/latest?designId=${designId}&structureOnly=false`,
+      url: `${client}/model-jobs/latest?designId=${designId}&sourceHash=${sourceHash}&structureOnly=false`,
       headers: { 'x-test-actor': 'owner' },
     });
     assert.equal(latestVisualJob.statusCode, 200, latestVisualJob.body);
     assert.equal(latestVisualJob.json().data, null);
+    const visualJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId, sourceHash, layout },
+    });
+    assert.equal(visualJob.statusCode, 200, visualJob.body);
+    const repeatedVisualJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId, sourceHash, layout },
+    });
+    assert.equal(repeatedVisualJob.statusCode, 200, repeatedVisualJob.body);
+    assert.equal(repeatedVisualJob.json().data.id, visualJob.json().data.id);
+    const artworkJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId, sourceHash, layout, preview_faces: { 'w1-front': '品牌画面' }, artworkFiles: { 'w1-front': 'aGVsbG8=' } },
+    });
+    assert.equal(artworkJob.statusCode, 200, artworkJob.body);
+    const repeatedArtworkJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId, sourceHash, layout, preview_faces: { 'w1-front': '品牌画面' }, artworkFiles: { 'w1-front': 'aGVsbG8=' } },
+    });
+    assert.equal(repeatedArtworkJob.statusCode, 200, repeatedArtworkJob.body);
+    assert.equal(repeatedArtworkJob.json().data.id, artworkJob.json().data.id);
+    const changedArtworkJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: {
+        designId,
+        sourceHash: 'c'.repeat(64),
+        layout,
+        preview_faces: { 'w1-front': '品牌画面' },
+        artworkFiles: { 'w1-front': 'd29ybGQ=' },
+      },
+    });
+    assert.equal(changedArtworkJob.statusCode, 200, changedArtworkJob.body);
+    assert.notEqual(changedArtworkJob.json().data.id, artworkJob.json().data.id);
+    const changedVisualJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId, sourceHash: 'b'.repeat(64), layout: { ...layout, width: 5000 } },
+    });
+    assert.equal(changedVisualJob.statusCode, 200, changedVisualJob.body);
+    assert.notEqual(changedVisualJob.json().data.id, visualJob.json().data.id);
     const preview = await app.inject({ method: 'POST', url: `${client}/preview`, payload: { layout } });
     assert.equal(preview.statusCode, 200, preview.body);
     const save = (actor?: string, depth = 3000) =>
@@ -170,7 +298,12 @@ test(
       404,
     );
     assert.equal(
-      (await app.inject({ url: `${client}/model-jobs/latest?designId=${designId}`, headers: { 'x-test-actor': 'other' } })).statusCode,
+      (
+        await app.inject({
+          url: `${client}/model-jobs/latest?designId=${designId}&sourceHash=${sourceHash}`,
+          headers: { 'x-test-actor': 'other' },
+        })
+      ).statusCode,
       404,
     );
     assert.equal((await save('other')).statusCode, 404);

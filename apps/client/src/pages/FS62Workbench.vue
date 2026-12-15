@@ -23,8 +23,8 @@ import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
 import { useAuthStore } from '@/stores/auth'
 import { listCanvasTemplatesApi } from '@/services/api/canvas-templates'
 import { createCanvasArtworkOffer, getCanvasArtworkJob, submitCanvasArtworkJob, type CanvasArtworkJob } from '@/services/api/booth-design'
-import { buildFs62RenderPayload, getFs62ModelJob, getLatestFs62ModelJob, submitFs62ModelJob, type Fs62ModelJob, type Fs62RenderView } from '@/services/api/fs62-render'
-import { fs62BomDesignId, getLatestFs62Rendering, listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
+import { buildFs62RenderPayload, fs62SourceHash, getFs62ModelJob, getLatestFs62ModelJob, submitFs62ModelJob, type Fs62ModelJob, type Fs62RenderView } from '@/services/api/fs62-render'
+import { fs62BomDesignId, listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
 
 type ViewTab = 'orbit' | 'visual' | 'plan' | 'art' | 'framework' | 'bom'
 type CtrlTab = 'plan' | 'art'
@@ -108,16 +108,19 @@ async function restoreRenderPreview() {
   if (!owner) return
   const designId = fs62BomDesignId(draftKey, owner)
   try {
-    const saved = await getLatestFs62Rendering(designId)
-    if (saved) {
-      renderImages.value = saved.images
-      renderStatus.value = '已从已保存方案恢复效果图。'
+    const sourceHash = await fs62SourceHash(fs62Source.value)
+    const savedModel = await getLatestFs62ModelJob(designId, sourceHash)
+    if (savedModel) {
+      modelJob.value = savedModel
+      modelUrl.value = savedModel.modelUrl ?? ''
+      renderImages.value = savedModel.previews ?? {}
+      if (savedModel.status === 'pending' || savedModel.status === 'queued' || savedModel.status === 'running') {
+        renderStatus.value = '当前版本的三维模型和效果图仍在生成中。'
+      } else if (savedModel.status === 'succeeded') {
+        renderStatus.value = '已恢复当前版本的三维模型和效果图。'
+      }
     }
-  } catch { /* no saved rendering for this design */ }
-  try {
-    modelJob.value = await getLatestFs62ModelJob(designId)
-    modelUrl.value = modelJob.value?.modelUrl ?? ''
-  } catch { /* no saved model for this design */ }
+  } catch { /* no saved model for this source */ }
 }
 
 async function generateRender() {
@@ -161,7 +164,8 @@ async function generateRender() {
     switchView('visual')
     renderStatus.value = '正在提交三维模型生成…'
     const designId = fs62BomDesignId(draftKey, auth.currentUser?.id ?? '')
-    const jobId = await submitFs62ModelJob(designId, payload)
+    const sourceHash = await fs62SourceHash(fs62Source.value)
+    const jobId = await submitFs62ModelJob(designId, payload, sourceHash)
     while (request === renderRequest) {
       await new Promise<void>(resolve => {
         renderPollTimer = setTimeout(resolve, 1200)
@@ -276,6 +280,19 @@ const activeView = computed<ViewTab>(() => {
 const activeCtrl = ref<CtrlTab>(activeView.value === 'art' ? 'art' : 'plan')
 const draftKey = 'fs62.workbench.draft.v1'
 const entities = ref<LayoutEntity[]>(templateEntities(layoutConfig))
+const fs62Source = computed(() => ({
+  layout: { ...layoutConfig },
+  entities: entities.value,
+  artwork: { ...artConfig },
+  faces: faceArtwork,
+}))
+const structureSourceKey = ref('')
+let sourceHashRequest = 0
+watch(fs62Source, async source => {
+  const request = ++sourceHashRequest
+  const hash = await fs62SourceHash(source)
+  if (request === sourceHashRequest) structureSourceKey.value = hash
+}, { deep: true, immediate: true })
 const artworkFaces = computed(() => entities.value.filter(entity => entity.kind === 'wall'))
 const faceSpec = computed(() => {
   const face = artworkFaces.value.find(entity => entity.id === artworkFaceId.value)
@@ -304,12 +321,12 @@ const structureHint = computed(() => {
   const invalidWalls = outOfBoundsArchWalls(structureEntities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
   return invalidWalls.length ? `${invalidWalls.map(wall => wall.name).join('、')}上的顶部造型超出展位边界，请先调整布局。` : ''
 })
-watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, structureHint, structureRetry],
+watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, structureHint, structureRetry, structureSourceKey],
   ([view, ready, owner, , hint], _, onCleanup) => {
     structureModelUrl.value = ''
     structureModelError.value = ''
     structureModelBusy.value = false
-    if (view !== 'framework' || !ready || !owner || hint) return
+    if (view !== 'framework' || !ready || !owner || !structureSourceKey.value || hint) return
 
     const userId = owner
     const payload = structurePayload.value
@@ -337,7 +354,9 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     async function generateStructureModel() {
       try {
         const designId = fs62BomDesignId(draftKey, userId)
-        const jobId = await submitFs62ModelJob(designId, payload, true)
+        const sourceHash = await fs62SourceHash(fs62Source.value)
+        if (cancelled) return
+        const jobId = await submitFs62ModelJob(designId, payload, sourceHash, true)
         if (!cancelled) await poll(jobId)
       } catch (error) {
         showError(error)
@@ -661,7 +680,6 @@ function persistDraft() {
 }
 
 onMounted(() => {
-  void restoreRenderPreview()
   listFs62FixtureModels().then(models => {
     fixtureModels.value = models
     fixtureModelsState.value = 'ready'
@@ -698,6 +716,7 @@ onMounted(() => {
       sessionStorage.removeItem(FS62_LAYOUT_HANDOFF)
     }
     draftReady.value = true
+    void restoreRenderPreview()
     if (activeView.value === 'art') renderArt()
     else { fitCanvas(planCanvasRef.value); renderPlan() }
     if (renderOnOpen) {

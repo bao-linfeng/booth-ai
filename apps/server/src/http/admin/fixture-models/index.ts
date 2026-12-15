@@ -81,6 +81,7 @@ export async function registerAdminFixtureModelRoutes(
           additionalProperties: false,
           properties: {
             enabled: { type: 'boolean' },
+            groupName: { type: 'string', enum: ['通用展具', '公司展具'] },
             page: { type: 'integer', minimum: 1 },
             pageSize: { type: 'integer', minimum: 1, maximum: 100 },
           },
@@ -100,6 +101,7 @@ export async function registerAdminFixtureModelRoutes(
         code: 0,
         data: await listFixtureModels(pool, {
           enabled: request.query.enabled,
+          groupName: request.query.groupName,
           page: request.query.page ?? 1,
           pageSize: request.query.pageSize ?? 20,
         }),

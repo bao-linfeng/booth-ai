@@ -57,12 +57,8 @@ export async function registerClientFs62BomRoutes(
   const routes = app.withTypeProvider<TypeProvider>();
   const prefix = '/booth-designs/bom';
   routes.get(`${prefix}/fixture-models`, { schema: { response: { 200: successResponse(fs62FixtureModelsSchema) } } }, async () => {
-    try {
-      const models = await listEnabledFixtureModels(pool, storage);
-      return { code: 0 as const, data: { models: models as FixtureModel[] } };
-    } catch {
-      return { code: 0 as const, data: { models: [] as FixtureModel[] } };
-    }
+    const models = await listEnabledFixtureModels(pool, storage);
+    return { code: 0 as const, data: { models: models as FixtureModel[] } };
   });
   routes.get(
     `${prefix}/model-jobs/latest`,
@@ -76,6 +72,7 @@ export async function registerClientFs62BomRoutes(
           storage,
           request.query.designId,
           clientUserId(request),
+          request.query.sourceHash,
           request.query.structureOnly ?? false,
         ),
       } as const;
@@ -95,6 +92,7 @@ export async function registerClientFs62BomRoutes(
           pool,
           clientUserId(request),
           request.body.designId,
+          request.body.sourceHash,
           { ...request.body.layout, structureOnly: request.body.structureOnly },
           config.fs62,
           {

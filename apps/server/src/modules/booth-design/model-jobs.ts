@@ -6,7 +6,7 @@ import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import type { createStorage } from '../../infra/storage.js';
 import type { Fs62Layout } from './bom.js';
-import { getFixtureBlendUrls } from '../fixture-models/service.js';
+import { assertFixtureModelsAvailable, getFixtureBlendUrls } from '../fixture-models/service.js';
 
 type Storage = Pick<ReturnType<typeof createStorage>, 'putBuffer' | 'deleteObject' | 'signDownload'>;
 type RenderConfig = {
@@ -93,6 +93,7 @@ export async function createFs62ModelJob(
   pool: pg.Pool,
   userId: string,
   designId: string,
+  sourceHash: string,
   layout: RenderLayout,
   config: RenderConfig,
   artwork: { previewFaces: Record<string, string>; artworkFiles: Record<string, string> },
@@ -123,14 +124,26 @@ export async function createFs62ModelJob(
     await client.query('INSERT INTO fs62_bom_designs(id, user_id) VALUES($1, $2) ON CONFLICT DO NOTHING', [designId, userId]);
     const design = await client.query('SELECT id FROM fs62_bom_designs WHERE id = $1 AND user_id = $2 FOR UPDATE', [designId, userId]);
     if (!design.rowCount) throw notFound();
+    if (!layout.structureOnly) {
+      const fixtureModelIds = layout.fixtures.map(fixture => fixture.modelId).filter((id): id is string => Boolean(id));
+      await assertFixtureModelsAvailable(client, fixtureModelIds);
+    }
+    const existing = await client.query<{ id: string; status: Fs62ModelJobStatus }>(
+      `SELECT id, status FROM fs62_model_jobs
+       WHERE user_id = $1 AND design_id = $2 AND structure_only = $3 AND source_hash = $4
+         AND status IN ('pending', 'queued', 'running', 'succeeded')
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [userId, designId, layout.structureOnly === true, sourceHash],
+    );
+    if (existing.rows[0]) {
+      await client.query('COMMIT');
+      return { id: existing.rows[0].id, status: existing.rows[0].status };
+    }
+    const storedLayout = { ...layout, previewFaces: artwork.previewFaces, artworkFiles: artwork.artworkFiles };
     const { rows } = await client.query<{ id: string }>(
-      'INSERT INTO fs62_model_jobs(user_id, design_id, layout, structure_only) VALUES($1, $2, $3, $4) RETURNING id',
-      [
-        userId,
-        designId,
-        JSON.stringify({ ...layout, previewFaces: artwork.previewFaces, artworkFiles: artwork.artworkFiles }),
-        layout.structureOnly === true,
-      ],
+      `INSERT INTO fs62_model_jobs(user_id, design_id, content_hash, source_hash, layout, structure_only)
+       VALUES($1, $2, $3, $3, $4, $5) RETURNING id`,
+      [userId, designId, sourceHash, sourceHash, JSON.stringify(storedLayout), layout.structureOnly === true],
     );
     await client.query('INSERT INTO fs62_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
     await client.query('COMMIT');
@@ -147,6 +160,7 @@ export async function getFs62ModelJob(pool: pg.Pool, storage: Storage, id: strin
   const { rows } = await pool.query<{
     id: string;
     designId: string;
+    sourceHash: string;
     status: Fs62ModelJobStatus;
     structureOnly: boolean;
     errorCode: string | null;
@@ -156,7 +170,7 @@ export async function getFs62ModelJob(pool: pg.Pool, storage: Storage, id: strin
     createdAt: Date;
     completedAt: Date | null;
   }>(
-    `SELECT id, design_id AS "designId", status, error_code AS "errorCode", error_message AS "errorMessage",
+    `SELECT id, design_id AS "designId", content_hash AS "sourceHash", status, error_code AS "errorCode", error_message AS "errorMessage",
         model_key AS "modelKey", preview_keys AS "previewKeys", structure_only AS "structureOnly", created_at AS "createdAt", completed_at AS "completedAt"
      FROM fs62_model_jobs WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2)`,
     [id, userId ?? null],
@@ -166,6 +180,7 @@ export async function getFs62ModelJob(pool: pg.Pool, storage: Storage, id: strin
   return {
     id: job.id,
     designId: job.designId,
+    sourceHash: job.sourceHash,
     status: job.status,
     errorCode: job.errorCode,
     errorMessage: job.errorMessage,
@@ -183,14 +198,22 @@ export async function getFs62ModelJob(pool: pg.Pool, storage: Storage, id: strin
   };
 }
 
-export async function getLatestFs62ModelJob(pool: pg.Pool, storage: Storage, designId: string, userId: string, structureOnly = false) {
+export async function getLatestFs62ModelJob(
+  pool: pg.Pool,
+  storage: Storage,
+  designId: string,
+  userId: string,
+  sourceHash: string,
+  structureOnly = false,
+) {
   const design = await pool.query<{ ownerId: string }>('SELECT user_id AS "ownerId" FROM fs62_bom_designs WHERE id = $1', [designId]);
   if (design.rows[0] && design.rows[0].ownerId !== userId) throw notFound();
   if (!design.rows[0]) return null;
 
   const { rows } = await pool.query<{ id: string }>(
-    `SELECT id FROM fs62_model_jobs WHERE design_id = $1 AND user_id = $2 AND structure_only = $3 ORDER BY created_at DESC, id DESC LIMIT 1`,
-    [designId, userId, structureOnly],
+    `SELECT id FROM fs62_model_jobs WHERE design_id = $1 AND user_id = $2 AND structure_only = $3 AND source_hash = $4
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [designId, userId, structureOnly, sourceHash],
   );
   if (!rows[0]) return null;
   return getFs62ModelJob(pool, storage, rows[0].id, userId);
@@ -238,9 +261,11 @@ export async function processFs62ModelJob(pool: pg.Pool, storage: Storage, confi
   const objectKeys: string[] = [];
   try {
     // 计算有 S3 blend 文件的 modelIds 对应的 presigned URL
-    const modelIds = (job.layout.fixtures as { modelId?: string }[])
-      .map(f => f.modelId)
-      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const modelIds = job.structureOnly
+      ? []
+      : (job.layout.fixtures as { modelId?: string }[])
+          .map(f => f.modelId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0);
     const blendUrls = modelIds.length ? await getFixtureBlendUrls(pool, storage, modelIds) : {};
 
     if (config.bridgeUrl) {
@@ -261,17 +286,16 @@ export async function processFs62ModelJob(pool: pg.Pool, storage: Storage, confi
       // 下载 blend 文件到 work 目录，写入 blend_assets 供 Python 读取
       const blendAssets: Record<string, { path: string; height: number }> = {};
       for (const [modelId, url] of Object.entries(blendUrls)) {
-        try {
-          const resp = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-          if (resp.ok) {
-            const dest = join(work, `${modelId}.blend`);
-            await writeFile(dest, Buffer.from(await resp.arrayBuffer()));
-            const fixtureHeight = job.layout.fixtures.find((f: { modelId?: string; height?: number }) => f.modelId === modelId)?.height;
-            blendAssets[modelId] = { path: dest, height: typeof fixtureHeight === 'number' ? fixtureHeight : 1000 };
-          }
-        } catch {
-          // 下载失败降级为本地目录中的文件
+        const resp = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+        if (!resp.ok) {
+          throw Object.assign(new Error('FS62_BLEND_DOWNLOAD_FAILED'), { code: 'FS62_BLEND_DOWNLOAD_FAILED' });
         }
+        const data = Buffer.from(await resp.arrayBuffer());
+        if (data.length < 12) throw Object.assign(new Error('FS62_BLEND_INVALID'), { code: 'FS62_BLEND_INVALID' });
+        const dest = join(work, `${modelId}.blend`);
+        await writeFile(dest, data);
+        const fixtureHeight = job.layout.fixtures.find((f: { modelId?: string; height?: number }) => f.modelId === modelId)?.height;
+        blendAssets[modelId] = { path: dest, height: typeof fixtureHeight === 'number' ? fixtureHeight : 1000 };
       }
 
       const configPath = join(work, 'config.json');
