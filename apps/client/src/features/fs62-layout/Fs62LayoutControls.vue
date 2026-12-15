@@ -334,15 +334,15 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
             <div v-else-if="!fixtureModels?.length" class="fs62-fixture-model-hint">展具模型库暂不可用，将使用默认示意方块。</div>
             <template v-else>
               <Select
-                :model-value="selected.modelId ?? ''"
+                :model-value="selected.modelId ?? '__default__'"
                 @update:model-value="(val: string) => {
-                  const m = val ? fixtureModels?.find(x => x.id === val) : undefined
-                  emit('updateSelected', { modelId: val || undefined, ...(m ? { width: m.width, depth: m.depth, height: m.height } : {}) })
+                  const m = val !== '__default__' ? fixtureModels?.find(x => x.id === val) : undefined
+                  emit('updateSelected', { modelId: m?.id, ...(m ? { width: m.width, depth: m.depth, height: m.height } : {}) })
                 }"
               >
                 <SelectTrigger class="fs62-select-trigger fs62-fixture-model-select"><SelectValue placeholder="默认示意方块" /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">默认示意方块</SelectItem>
+                  <SelectItem value="__default__">默认示意方块</SelectItem>
                   <template v-for="group in ['公司展具', '通用展具']" :key="group">
                     <template v-if="fixtureModels?.filter(m => m.group === group && (!(selected as LayoutEntity).fixtureKind || m.kind === (selected as LayoutEntity).fixtureKind)).length">
                       <div class="fs62-fixture-group-label">{{ group }}</div>
