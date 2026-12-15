@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronDown, Plus, Trash2 } from 'lucide-vue-next'
+import { Plus, Trash2 } from 'lucide-vue-next'
 import type { LayoutArch, LayoutBrief, LayoutEntity, LayoutEntityKind } from './types'
 import type { Fs62FixtureModel } from '@/services/api/fs62-bom'
 import { ARCH_MODULE_MM, ARCH_OFFSET_STEP_MM, archFits, archReachOptions, inwardArchSide, outOfBoundsArchWalls, wallFrame } from './arch-geometry'
@@ -55,6 +55,11 @@ const archHosts = computed(() => wallEntities.value.filter(entity => entity.kind
 const archHostId = ref('')
 const archHost = computed(() => archHosts.value.find(wall => wall.id === archHostId.value) ?? archHosts.value[0])
 const fixtureEntities = computed(() => props.entities.filter(entity => entity.kind === 'fixture' || entity.kind === 'door'))
+const selectedFixtureModel = computed(() => props.fixtureModels?.find(model => model.id === props.selected?.modelId))
+const selectedFixtureKind = computed(() => props.selected?.fixtureKind ?? selectedFixtureModel.value?.kind)
+const compatibleFixtureModels = computed(() => props.fixtureModels?.filter(model => !selectedFixtureKind.value || model.kind === selectedFixtureKind.value) ?? [])
+const selectedModelOverLimit = computed(() => Boolean(selectedFixtureModel.value && selectedFixtureModel.value.height + 15 > props.height * 1000))
+const artEntryError = ref('')
 const selectedName = computed(() => props.selected?.name || '未选择模块')
 const doorHeight = ref(2480)
 const wallOrientation = ref<'horizontal' | 'vertical'>('horizontal')
@@ -117,6 +122,16 @@ watch(() => {
   const entity = props.selected
   return entity && [entity.id, entity.kind, entity.x, entity.y, entity.width, entity.depth, entity.height, entity.angle, widthMm.value, depthMm.value, JSON.stringify(entity.arches)]
 }, () => { reviewAcknowledged.value = false })
+watch([selectedModelOverLimit, () => props.selected?.id], () => { artEntryError.value = '' })
+
+function enterArtDesign() {
+  if (selectedModelOverLimit.value) {
+    artEntryError.value = '请更换符合限高的展具型号或提高场馆限高，再进入画面设计。'
+    return
+  }
+  artEntryError.value = ''
+  emit('update:activeTab', 'art')
+}
 
 function inwardSide(wall: LayoutEntity) {
   return inwardArchSide(wall, widthMm.value, depthMm.value)
@@ -206,16 +221,6 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 
     <div class="fs62-control-scroll">
       <template v-if="activeTab === 'layout'">
-        <Accordion type="multiple" :default-value="['recognition']" class="fs62-control-accordion">
-          <AccordionItem value="recognition" class="fs62-control-section fs62-control-section--recognition">
-            <AccordionTrigger class="fs62-accordion-trigger"><span>识别结果与待核对项</span><template #icon><ChevronDown class="size-4" /></template></AccordionTrigger>
-            <AccordionContent class="fs62-accordion-content">
-              <p>{{ summary || '当前为手动画布，可继续添加墙体和功能模块。' }}</p>
-              <ol v-if="checks.length"><li v-for="(check, index) in checks" :key="`${index}-${check}`" :class="{ 'is-review-required': /待复核|待核|待确认|需现场复核|需复核/.test(check) }"><span class="fs62-check-number">{{ index + 1 }}</span><span>{{ check }}</span><strong v-if="/待复核|待核|待确认|需现场复核|需复核/.test(check)" class="fs62-review-badge">待复核</strong></li></ol>
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
-
         <section class="fs62-control-section">
           <h3>展台尺寸</h3>
           <label>正面宽
@@ -337,29 +342,39 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
                 :model-value="selected.modelId ?? '__default__'"
                 @update:model-value="(val: string) => {
                   const m = val !== '__default__' ? fixtureModels?.find(x => x.id === val) : undefined
-                  emit('updateSelected', { modelId: m?.id, ...(m ? { width: m.width, depth: m.depth, height: m.height } : {}) })
+                  emit('updateSelected', { modelId: m?.id, ...(m ? { fixtureKind: m.kind, width: m.width, depth: m.depth, height: m.height } : {}) })
                 }"
               >
-                <SelectTrigger class="fs62-select-trigger fs62-fixture-model-select"><SelectValue placeholder="默认示意方块" /></SelectTrigger>
+                <SelectTrigger class="fs62-select-trigger fs62-fixture-model-select">
+                  <SelectValue placeholder="默认示意方块">
+                    <span v-if="selectedFixtureModel" class="fs62-fixture-selected-value">
+                      <img v-if="selectedFixtureModel.thumbnail" :src="selectedFixtureModel.thumbnail" class="fs62-fixture-thumb fs62-fixture-thumb--selected" alt="" loading="lazy">
+                      <span>{{ selectedFixtureModel.name }}<small>{{ selectedFixtureModel.width }} × {{ selectedFixtureModel.depth }} × {{ selectedFixtureModel.height }} mm</small></span>
+                    </span>
+                    <span v-else>默认示意方块</span>
+                  </SelectValue>
+                </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__default__">默认示意方块</SelectItem>
                   <template v-for="group in ['公司展具', '通用展具']" :key="group">
-                    <template v-if="fixtureModels?.filter(m => m.group === group && (!(selected as LayoutEntity).fixtureKind || m.kind === (selected as LayoutEntity).fixtureKind)).length">
+                    <template v-if="compatibleFixtureModels.filter(m => m.group === group).length">
                       <div class="fs62-fixture-group-label">{{ group }}</div>
                       <SelectItem
-                        v-for="m in fixtureModels?.filter(x => x.group === group && (!(selected as LayoutEntity).fixtureKind || x.kind === (selected as LayoutEntity).fixtureKind))"
+                        v-for="m in compatibleFixtureModels.filter(x => x.group === group)"
                         :key="m.id"
                         :value="m.id"
+                        :text-value="m.name"
                       >
                         <span class="fs62-fixture-option">
                           <img v-if="m.thumbnail" :src="m.thumbnail" class="fs62-fixture-thumb" alt="" loading="lazy">
-                          <span>{{ m.name }}<small>{{ m.width }} × {{ m.depth }} × {{ m.height }} mm</small></span>
+                          <span>{{ m.name }}<small>{{ m.width }} × {{ m.depth }} × {{ m.height }} mm</small><small :class="{ 'fs62-fixture-over-limit': m.height + 15 > height * 1000 }">{{ m.height + 15 > height * 1000 ? '超出当前限高' : '符合当前限高' }}</small></span>
                         </span>
                       </SelectItem>
                     </template>
                   </template>
                 </SelectContent>
               </Select>
+              <p v-if="selectedModelOverLimit" class="fs62-fixture-over-limit" role="status">当前型号超出展台限高，请更换型号或调整场馆限高。</p>
               <p v-if="(selected as LayoutEntity).modelId" class="fs62-control-hint">
                 {{ [fixtureModels?.find(m => m.id === (selected as LayoutEntity).modelId)?.publisher, fixtureModels?.find(m => m.id === (selected as LayoutEntity).modelId)?.license].filter(Boolean).join(' · ') }}
               </p>
@@ -414,8 +429,9 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 
     <footer class="fs62-control-footer">
       <template v-if="activeTab === 'layout'">
+        <p v-if="artEntryError" class="fs62-control-error" role="alert">{{ artEntryError }}</p>
         <span v-if="!hasWalls" class="fs62-footer-hint" aria-label="先添加墙体才能进入画面设计">先添加墙体</span>
-        <Button type="button" :disabled="!hasWalls" @click="emit('update:activeTab', 'art')">画面设计 →</Button>
+        <Button type="button" :disabled="!hasWalls" @click="enterArtDesign">画面设计 →</Button>
       </template>
       <template v-else>
         <p v-if="invalidArchWalls.length" class="fs62-control-error">{{ invalidArchWalls.map(wall => wall.name).join('、') }}上的顶部造型超出展位边界，请在“布局设置”中调整。</p>
@@ -427,13 +443,13 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 </template>
 
 <style scoped>
-.fs62-control-panel { display: flex; min-height: 0; flex-direction: column; background: hsl(var(--card)); }
+.fs62-control-panel { display: flex; min-height: 0; flex-direction: column; height: 100%; background: hsl(var(--card)); }
 .fs62-control-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: 1rem; border-bottom: 1px solid hsl(var(--border)); }
 .fs62-control-header h2 { margin: 0; font-size: 1rem; font-weight: 700; }
 .fs62-control-icon { color: hsl(var(--primary)); font-size: 1.15rem; }
 .fs62-control-tabs :deep([role="tablist"]) { gap: .2rem; padding: .2rem; border-radius: .55rem; background: hsl(var(--muted) / .7); }
 .fs62-control-tabs :deep([role="tab"]) { padding: .4rem .65rem; font-size: .75rem; }
-.fs62-control-scroll { max-height: calc(100vh - 290px); overflow: auto; padding: .7rem; scrollbar-gutter: stable; }
+.fs62-control-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: .7rem; scrollbar-gutter: stable; }
 .fs62-control-section { display: grid; gap: .55rem; margin-bottom: .65rem; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: .65rem; background: hsl(var(--card)); }
 .fs62-control-section h3 { display: flex; justify-content: space-between; margin: 0; font-size: .9rem; }
 .fs62-control-section h3 span { color: hsl(var(--muted-foreground)); font-size: .75rem; font-weight: 500; }
@@ -452,13 +468,6 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 .fs62-control-accordion { margin-bottom: .65rem; }
 .fs62-accordion-trigger { justify-content: space-between; padding: 0; color: hsl(var(--primary)); font-size: .78rem; font-weight: 700; text-decoration: none; }
 .fs62-accordion-content { padding-top: .5rem; }
-.fs62-control-section--recognition p,.fs62-control-section--recognition ul { margin: 0; color: hsl(var(--muted-foreground)); font-size: .72rem; line-height: 1.6; }
-.fs62-control-section--recognition ol { display: grid; gap: .55rem; margin: .6rem 0 0; padding: 0; list-style: none; }
-.fs62-control-section--recognition ol li { display: grid; grid-template-columns: 1.35rem minmax(0, 1fr); gap: .45rem; align-items: start; color: hsl(var(--foreground) / .82); font-size: .76rem; line-height: 1.65; }
-.fs62-control-section--recognition ol li.is-review-required { padding: .55rem; border: 1px solid hsl(var(--destructive) / .38); border-radius: .5rem; background: hsl(var(--destructive) / .06); color: hsl(var(--destructive)); }
-.fs62-check-number { display: grid; width: 1.25rem; height: 1.25rem; place-items: center; border-radius: 999px; background: hsl(var(--primary) / .12); color: hsl(var(--primary)); font-size: .68rem; font-weight: 700; line-height: 1; }
-.is-review-required .fs62-check-number { background: hsl(var(--destructive) / .14); color: hsl(var(--destructive)); }
-.fs62-review-badge { grid-column: 2; justify-self: start; padding: .05rem .4rem; border-radius: 999px; background: hsl(var(--destructive)); color: hsl(var(--destructive-foreground)); font-size: .65rem; line-height: 1.5; }
 .fs62-wall-orientation { display: flex; align-items: center; gap: .35rem; color: hsl(var(--muted-foreground)); font-size: .72rem; }
 .fs62-wall-orientation span { margin-right: auto; }
 .fs62-wall-orientation :deep(button) { min-width: 3.2rem; height: 1.8rem; padding: 0 .45rem; font-size: .72rem; }
@@ -517,9 +526,13 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 .fs62-fixture-model-hint { color: hsl(var(--muted-foreground)); font-size: .72rem; }
 .fs62-fixture-model-select { width: 100%; }
 .fs62-fixture-group-label { padding: .3rem .55rem .15rem; color: hsl(var(--muted-foreground)); font-size: .68rem; font-weight: 600; }
-.fs62-fixture-option { display: flex; align-items: center; gap: .4rem; }
+.fs62-fixture-option { display: flex; align-items: center; gap: .65rem; min-height: 3.75rem; }
+.fs62-fixture-selected-value { display: flex; width: 100%; min-width: 0; align-items: center; gap: .5rem; overflow: hidden; }
+.fs62-fixture-selected-value > span { display: grid; min-width: 0; gap: .1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs62-fixture-selected-value .fs62-fixture-thumb { width: 1.8rem; height: 1.8rem; }
 .fs62-fixture-option > span { display: grid; gap: .1rem; }
 .fs62-fixture-option small { display: block; color: hsl(var(--muted-foreground)); font-size: .67rem; }
-.fs62-fixture-thumb { width: 2rem; height: 2rem; border-radius: .25rem; object-fit: cover; border: 1px solid hsl(var(--border)); flex-shrink: 0; }
-@media (max-width: 700px) { .fs62-control-scroll { max-height: none; } .fs62-control-footer { grid-template-columns: 1fr; } }
+.fs62-fixture-thumb { width: 3rem; height: 3rem; border-radius: .35rem; object-fit: cover; border: 1px solid hsl(var(--border)); background: hsl(var(--muted)); flex-shrink: 0; }
+.fs62-fixture-over-limit { color: hsl(var(--destructive)); font-size: .67rem; font-weight: 600; }
+@media (max-width: 800px) { .fs62-control-panel { height: auto; } .fs62-control-scroll { flex: none; overflow-y: visible; } .fs62-control-footer { grid-template-columns: 1fr; } }
 </style>

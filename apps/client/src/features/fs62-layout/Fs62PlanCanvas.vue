@@ -376,7 +376,7 @@ function moveSelected(event: KeyboardEvent) {
 .fs62-plan-entity--door .fs62-plan-entity__body { fill: hsl(30 60% 90%); stroke: hsl(26 70% 55%); stroke-width: 1.2; }
 .fs62-plan-entity text { fill: hsl(200 24% 36%); font-size: 13px; pointer-events: none; }
 .fs62-plan-entity .fs62-plan-review-label text { fill: hsl(var(--destructive-foreground)); font-size: 11px; font-weight: 700; }
-.fs62-plan-entity__selection { fill: none; stroke: hsl(18 100% 62%); stroke-width: 3; stroke-dasharray: 8 5; vector-effect: non-scaling-stroke; }
+.fs62-plan-entity__selection { display: none; }
 .fs62-plan-wall-resize { fill: hsl(var(--primary)); stroke: hsl(var(--background)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .fs62-plan-wall-resize.is-horizontal { cursor: ew-resize; }
 .fs62-plan-wall-resize.is-vertical { cursor: ns-resize; }

@@ -32,14 +32,14 @@ const activeTab = ref<'layout' | 'art'>('layout')
 const fixtureModels = ref<Fs62FixtureModel[]>([])
 const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 const zoom = ref(1)
-const view = computed(() => route.query.view === 'bom' ? 'bom' : 'plan')
-const activeModule = computed(() => {
-  const requested = route.query.view
-  return ['orbit', 'visual', 'plan', 'art', 'framework', 'bom'].includes(String(requested)) ? requested : 'plan'
+const view = computed(() => route.query.layoutView === 'bom' ? 'bom' : 'plan')
+const activeModule = computed<string>(() => {
+  const requested = route.query.layoutView
+  return requested === 'bom' ? 'bom' : 'plan'
 })
 function showView(value: 'plan' | 'bom') {
   activeTab.value = 'layout'
-  void router.replace({ query: { ...route.query, view: value } })
+  void router.replace({ query: { ...route.query, view: 'layout', layoutView: value } })
 }
 function showWorkbenchView(value: 'orbit' | 'visual' | 'art' | 'framework') {
   persistDraft()
@@ -282,7 +282,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
     <main id="main-content" class="fs62-layout-page">
       <header class="fs62-layout-head">
         <div>
-          <RouterLink class="fs62-layout-back" to="/ai-workbench/fs62/workbench"><ArrowLeft class="size-4" /> 返回方案设计</RouterLink>
+          <RouterLink class="fs62-layout-back" :to="{ path: '/ai-workbench/fs62/workbench', query: { view: 'visual' } }" @click="persistDraft(); persistLayoutHandoff()"><ArrowLeft class="size-4" /> 返回方案设计</RouterLink>
           <div class="fs62-layout-crumb">FS62 Studio <span>/</span> 方案设计 <span>/</span> 平面布局</div>
           <h1>平面布局</h1>
           <p>调整墙体、展具与入口位置，确认展台的真实落地尺寸。</p>
@@ -328,7 +328,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 </template>
 
 <style scoped>
-.fs62-layout-page { width: min(100% - 2rem, 1320px); margin: 0 auto; padding: 1.3rem 0 3.5rem; }
+.fs62-layout-page { display: flex; width: min(100% - 2rem, 1320px); min-height: 0; flex: 1; flex-direction: column; margin: 0 auto; padding: 1.3rem 0 1.5rem; }
 .fs62-layout-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin: .4rem 0 1rem; }
 .fs62-layout-back { display: inline-flex; align-items: center; gap: .35rem; color: hsl(var(--muted-foreground)); font-size: .75rem; text-decoration: none; }
 .fs62-layout-back:hover { color: hsl(var(--foreground)); }
@@ -344,12 +344,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 .fs62-layout-routes button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 .fs62-layout-routes span { color: hsl(var(--foreground)); font-size: .78rem; font-weight: 700; }
 .fs62-layout-routes small { color: hsl(var(--muted-foreground)); font-size: .65rem; }
-.fs62-layout-workspace { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(350px, .88fr); gap: .8rem; align-items: start; }
-.fs62-layout-preview { display: flex; min-width: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .75rem; background: hsl(var(--card)); }
+.fs62-layout-workspace { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1.7fr) minmax(350px, .88fr); gap: .8rem; align-items: stretch; overflow: hidden; }
+.fs62-layout-preview { display: flex; min-width: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .75rem; background: hsl(var(--card)); align-self: start; height: min(640px, calc(100vh - 350px)); }
 .fs62-layout-panel-head { display: flex; align-items: center; justify-content: space-between; gap: .7rem; min-height: 3.2rem; padding: 0 1rem; border-bottom: 1px solid hsl(var(--border)); }
 .fs62-layout-panel-head h2 { margin: 0; font-size: 1rem; }
 .fs62-layout-panel-head span { color: hsl(var(--muted-foreground)); font-size: .7rem; }
-.fs62-layout-board { min-height: 560px; background: hsl(var(--muted) / .18); }
+.fs62-layout-board { min-height: 360px; flex: 1; background: hsl(var(--muted) / .18); }
 .fs62-layout-toolbar,.fs62-layout-foot { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 2.5rem; padding: 0 .8rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .7rem; }
 .fs62-layout-toolbar-actions { display: inline-flex; align-items: center; gap: .8rem; }
 .fs62-bom-link { color: hsl(var(--muted-foreground)); font-size: .7rem; }
