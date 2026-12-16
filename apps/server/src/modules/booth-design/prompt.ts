@@ -6,11 +6,15 @@ export type ConceptPromptInput = {
   description: string;
   width?: number;
   depth?: number;
+  referenceAssetId?: string;
 };
+
+const LEGACY_REFERENCE_CLAUSE = /\s*Match relevant visual cues from the attached reference image when provided\./g;
+const ATTACHED_REFERENCE_INSTRUCTION = 'Match relevant visual cues from the attached reference image.';
 
 export const DEFAULT_BOOTH_CONCEPT_BODY = `Single realistic {{area}} m² exhibition booth inside an indoor convention hall, {{width}} m frontage × {{depth}} m depth, maximum height {{height}} m. Trade show floor, full booth and carpet boundary in a three-quarter front view. Physical modular straight-frame fabric walls, buildable low fixtures, visible aisles; no suspended rig or multi-storey elements.
 Client display preferences: {{description}}
-{{directionDescription}} {{directionLabel}}. Match relevant visual cues from the attached reference image when provided. Show only an indoor trade show booth, no collage. Create a buildable concept with clear structure, realistic materials, welcoming lighting and a wide 16:9 camera view. No text, no logos, no watermark. Make this direction visually distinct from typical exhibition booths.`;
+{{directionDescription}} {{directionLabel}}. Show only an indoor trade show booth, no collage. Create a buildable concept with clear structure, realistic materials, welcoming lighting and a wide 16:9 camera view. No text, no logos, no watermark. Make this direction visually distinct from typical exhibition booths.`;
 
 export const BOOTH_CONCEPT_DIRECTIONS = [
   { label: 'Open display', description: 'One straight rear wall, open front and sides, two separate freestanding product tables.' },
@@ -32,16 +36,20 @@ export function buildBoothConceptPrompt(input: ConceptPromptInput, index: number
   const depth = input.depth ?? (input.width ? input.area / input.width : input.area / width);
   const direction = BOOTH_CONCEPT_DIRECTIONS[index];
   if (!direction) throw new Error('Booth concept direction is invalid');
+  const hasReference = Boolean(input.referenceAssetId);
   const body = renderPrompt('booth_concept', templateBody ?? DEFAULT_BOOTH_CONCEPT_BODY, {
     area: String(input.area),
     width: String(Number(width.toFixed(3))),
     depth: String(Number(depth.toFixed(3))),
     height: String(input.height),
-    description: input.description.trim() || 'Follow the attached reference image.',
+    description: input.description.trim() || (hasReference ? 'Follow the attached reference image.' : 'Follow the booth specifications.'),
     directionLabel: direction.label,
     directionDescription: direction.description,
   });
-  return body;
+  // Never mention an attached reference image when none was sent; multimodal image models reject text-only calls otherwise.
+  const normalized = body.replace(LEGACY_REFERENCE_CLAUSE, '').trim();
+  if (!hasReference) return normalized;
+  return normalized.includes(ATTACHED_REFERENCE_INSTRUCTION) ? normalized : `${normalized}\n${ATTACHED_REFERENCE_INSTRUCTION}`;
 }
 
 export const DEFAULT_BOOTH_PLAN_BODY = `你是展览设计师。请根据本次上传的同一展台所有参考图，把原案还原成可编辑的俯视平面初稿。逐张交叉核对主入口、开敞侧、连续背墙、侧墙、真实落地立边、展具和顶部构件；同一实体在多张图中只记录一次。通过地台轮廓、墙脚、地毯边、门净空、转角遮挡和不同视角重复出现的特征判断位置。
@@ -120,9 +128,9 @@ export const BOOTH_PLAN_SCHEMA = {
           name: { type: 'string', maxLength: 80 },
           kind: { type: 'string', enum: ['wall_arch'] },
           hostWall: { type: 'integer', minimum: 0, maximum: 39 },
-          spanMm: { type: 'integer', enum: [496, 992] },
-          reachMm: { type: 'integer', minimum: 992, maximum: 24000, multipleOf: 496 },
-          offsetMm: { type: 'integer', minimum: 0, maximum: 24000, multipleOf: 62 },
+          spanMm: { type: 'integer', minimum: 248, maximum: 1240 },
+          reachMm: { type: 'integer', minimum: 1, maximum: 24000 },
+          offsetMm: { type: 'integer', minimum: 0, maximum: 24000 },
           direction: { type: 'string', enum: ['front', 'back', 'left', 'right', 'unknown'] },
         },
       },

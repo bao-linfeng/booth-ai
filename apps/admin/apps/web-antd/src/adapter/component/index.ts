@@ -51,6 +51,7 @@ import {
   onUnmounted,
   ref,
   render,
+  toRaw,
   unref,
   watch,
 } from 'vue';
@@ -408,12 +409,23 @@ function cropImage(file: File, aspectRatio: string | undefined) {
 }
 
 /**
+ * 表单状态经 selector 透传时可能带 readonly 代理，解包为可变条目供 UploadList 写入 thumbUrl/preview
+ */
+function toMutableFileList(list?: UploadProps['fileList']): UploadFile[] {
+  if (!list) return [];
+  return toRaw(list).map((item) => {
+    const rawItem = toRaw(item);
+    return Object.isFrozen(rawItem) ? { ...rawItem } : rawItem;
+  });
+}
+
+/**
  * 带预览功能的上传组件
  */
 const withPreviewUpload = () => {
   return defineComponent({
     name: Upload.name,
-    emits: ['update:modelValue'],
+    emits: ['update:modelValue', 'update:fileList'],
     setup(
       props: any,
       { attrs, slots, emit }: { attrs: any; emit: any; slots: any },
@@ -421,9 +433,16 @@ const withPreviewUpload = () => {
       const previewVisible = ref<boolean>(false);
       const placeholder = attrs?.placeholder || $t('ui.placeholder.upload');
       const listType = attrs?.listType || attrs?.['list-type'] || 'text';
-      const fileList = ref<UploadProps['fileList']>(
-        attrs?.fileList || attrs?.['file-list'] || [],
+      const fileList = ref<UploadFile[]>(
+        toMutableFileList(
+          attrs?.modelValue ?? attrs?.fileList ?? attrs?.['file-list'],
+        ),
       );
+
+      const emitFileList = (next: undefined | UploadFile[]) => {
+        emit('update:modelValue', next);
+        emit('update:fileList', next);
+      };
 
       const maxSize = computed(() => attrs?.maxSize ?? attrs?.['max-size']);
       const aspectRatio = computed(
@@ -466,13 +485,11 @@ const withPreviewUpload = () => {
         } catch (error) {
           console.error(error);
         }
-        fileList.value = event.fileList.filter(
+        const nextFiles = event.fileList.filter(
           (file) => file.status !== 'removed',
         );
-        emit(
-          'update:modelValue',
-          event.fileList?.length ? fileList.value : undefined,
-        );
+        fileList.value = nextFiles;
+        emitFileList(nextFiles.length > 0 ? nextFiles : undefined);
       };
 
       const handlePreview = async (file: UploadFile) => {
@@ -554,7 +571,7 @@ const withPreviewUpload = () => {
             }
 
             attrs.onDragSort?.(oldIndex, newIndex);
-            emit('update:modelValue', fileList.value);
+            emitFileList(fileList.value);
           },
         });
 
@@ -563,10 +580,14 @@ const withPreviewUpload = () => {
 
       // 监听表单值变化
       watch(
-        () => attrs.modelValue,
+        () => attrs.modelValue ?? attrs.fileList,
         (res) => {
-          fileList.value = res;
+          if (res && toRaw(res) === toRaw(fileList.value)) {
+            return;
+          }
+          fileList.value = toMutableFileList(res);
         },
+        { immediate: true },
       );
 
       onMounted(initSortable);
@@ -584,6 +605,7 @@ const withPreviewUpload = () => {
             {
               ...props,
               ...attrs,
+              'onUpdate:fileList': undefined,
               fileList: fileList.value,
               beforeUpload: handleBeforeUpload,
               onChange: handleChange,

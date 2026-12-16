@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { validateConceptInput, type ConceptInput } from '../../src/modules/booth-design/service.js';
+import { validateBoothPlanResult, validateConceptInput, type ConceptInput } from '../../src/modules/booth-design/service.js';
 import {
   BOOTH_PLAN_SCHEMA,
   buildBoothConceptPrompt,
@@ -36,6 +36,21 @@ test('FS62 concept prompts carry dimensions and distinct demo directions', () =>
   assert.match(prompts[0]!, /two separate freestanding product tables/);
   assert.match(prompts[1]!, /L-shaped booth/);
   assert.match(prompts[2]!, /separate short screen on the rear right/);
+  assert.doesNotMatch(prompts[0]!, /attached reference image/i);
+});
+
+test('FS62 concept prompts include reference instructions only when a reference image is provided', () => {
+  const legacyTemplate =
+    'Area {{area}} {{width}}x{{depth}} {{height}} {{description}} {{directionDescription}} {{directionLabel}}. Match relevant visual cues from the attached reference image when provided.';
+  const textOnly = buildBoothConceptPrompt(valid, 0, legacyTemplate);
+  assert.doesNotMatch(textOnly, /attached reference image/i);
+
+  const withReference = buildBoothConceptPrompt({ ...valid, referenceAssetId: 'ref-1' }, 0, legacyTemplate);
+  assert.match(withReference, /Match relevant visual cues from the attached reference image\./);
+
+  const referenceOnly = buildBoothConceptPrompt({ ...valid, description: '', referenceAssetId: 'ref-1' }, 0);
+  assert.match(referenceOnly, /Follow the attached reference image\./);
+  assert.match(referenceOnly, /Match relevant visual cues from the attached reference image\./);
 });
 
 test('FS62 booth-plan prompt renders the admin-configurable dimensions and storage hint', () => {
@@ -52,4 +67,60 @@ test('FS62 booth-plan prompt renders the admin-configurable dimensions and stora
   assert.doesNotMatch(prompt, /{{(?:width|depth|height|storageCorner)}}/);
   assert.deepEqual(BOOTH_PLAN_SCHEMA.required, ['summary', 'checks', 'entrance', 'walls', 'fixtures', 'storageRooms', 'topStructures']);
   assert.equal(BOOTH_PLAN_SCHEMA.properties.topStructures.maxItems, 20);
+});
+
+test('FS62 booth-plan rounds top structure dimensions to the nearest allowed module', () => {
+  const plan = validateBoothPlanResult({
+    summary: '平面方案',
+    checks: [],
+    entrance: 'bottom',
+    walls: [{ name: '后墙', x: 0, y: 900, width: 1000, depth: 100, lengthMm: null }],
+    fixtures: [],
+    storageRooms: [],
+    topStructures: [
+      {
+        name: '顶部拱带',
+        kind: 'wall_arch',
+        hostWall: 0,
+        spanMm: 750,
+        reachMm: 1242,
+        offsetMm: 101,
+        direction: 'front',
+      },
+    ],
+  });
+
+  assert.deepEqual(plan.topStructures[0], {
+    name: '顶部拱带',
+    kind: 'wall_arch',
+    hostWall: 0,
+    spanMm: 992,
+    reachMm: 1488,
+    offsetMm: 124,
+    direction: 'front',
+  });
+});
+
+test('FS62 booth-plan reports wall and top-structure validation failures separately', () => {
+  const plan = {
+    summary: '平面方案',
+    checks: [],
+    entrance: 'bottom',
+    walls: [{ name: '后墙', x: 0, y: 900, width: 1000, depth: 100, lengthMm: null }],
+    fixtures: [],
+    storageRooms: [],
+    topStructures: [],
+  };
+
+  assert.throws(() => validateBoothPlanResult({ ...plan, walls: 'invalid' }), {
+    reason: 'BOOTH_PLAN_WALLS_INVALID',
+  });
+  assert.throws(
+    () =>
+      validateBoothPlanResult({
+        ...plan,
+        topStructures: [{ name: '顶部构件', kind: 'unknown' }],
+      }),
+    { reason: 'BOOTH_PLAN_TOP_STRUCTURE_INVALID' },
+  );
 });

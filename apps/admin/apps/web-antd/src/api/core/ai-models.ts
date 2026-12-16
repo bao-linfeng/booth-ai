@@ -94,24 +94,6 @@ export interface PurposeAssignment {
   items: AssignmentItem[];
 }
 
-export interface BoothConceptJobRecord {
-  jobId: string;
-  userId: string;
-  status: string;
-  input: {
-    area: number;
-    height: number;
-    hasDescription: boolean;
-    hasReference: boolean;
-  };
-  requestedCount: number;
-  usableCount: number;
-  unitCredits: null | number;
-  selectedAssetId: null | string;
-  creditIssue: null | string;
-  createdAt: string;
-}
-
 export interface ProviderInput {
   name: string;
   baseUrl?: null | string;
@@ -193,12 +175,6 @@ export function deleteAiModelApi(id: string) {
 export function getAiModelAssignmentsApi() {
   return requestClient.get<PurposeAssignment[]>(
     '/v1/admin/ai-model-assignments',
-  );
-}
-
-export function getBoothConceptJobsApi(limit = 50) {
-  return requestClient.get<BoothConceptJobRecord[]>(
-    `/v1/admin/booth-concept-jobs?limit=${limit}`,
   );
 }
 

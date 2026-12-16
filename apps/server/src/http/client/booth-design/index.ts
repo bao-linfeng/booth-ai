@@ -33,6 +33,7 @@ import {
 import { listEnabledCanvasTemplates } from '../../../modules/canvas-templates/service.js';
 import type { TypeProvider } from '../../type-provider.js';
 import { assignedAiModels } from '../../../infra/ai/config.js';
+import { errorCode, logger } from '../../../infra/logger.js';
 
 export async function registerBoothDesignRoutes(
   app: FastifyInstance,
@@ -89,6 +90,7 @@ export async function registerBoothDesignRoutes(
       const controller = new AbortController();
       let closed = false;
       let heartbeat: NodeJS.Timeout | undefined;
+      let stage: 'loading_images' | 'preparing_model' | 'generating' | 'validating' = 'loading_images';
       const close = () => {
         closed = true;
         controller.abort();
@@ -113,8 +115,9 @@ export async function registerBoothDesignRoutes(
           clientUserId(request),
           assetIds,
           dimensions,
-          stage => {
-            response.write(`event: progress\ndata: ${JSON.stringify({ stage })}\n\n`);
+          progressStage => {
+            stage = progressStage;
+            response.write(`event: progress\ndata: ${JSON.stringify({ stage: progressStage })}\n\n`);
           },
           controller.signal,
         );
@@ -124,10 +127,25 @@ export async function registerBoothDesignRoutes(
       } catch (error) {
         if (closed) return;
         const statusCode = (error as { statusCode?: number }).statusCode;
-        const reason = (error as { reason?: string }).reason;
-        response.write(
-          `event: error\ndata: ${JSON.stringify({ reason: statusCode && statusCode < 500 ? reason : 'BOOTH_PLAN_INFERENCE_FAILED' })}\n\n`,
+        const reason = (error as { reason?: string }).reason ?? boothPlanStageFailureReason(stage);
+        const providerCode = (error as { providerCode?: string }).providerCode;
+        const diagnosticCode = (error as { diagnosticCode?: string }).diagnosticCode;
+        const providerStatus = (error as { providerStatus?: number }).providerStatus;
+        const modelId = (error as { modelId?: string }).modelId;
+        logger.warn(
+          {
+            operation: 'booth_plan_inference',
+            requestId: request.id,
+            stage,
+            reason,
+            code: providerCode ?? diagnosticCode ?? errorCode(error),
+            ...(modelId ? { modelId } : {}),
+            ...(providerStatus ? { providerStatus } : {}),
+            ...(statusCode ? { statusCode } : {}),
+          },
+          'Booth plan inference failed',
         );
+        response.write(`event: error\ndata: ${JSON.stringify({ reason })}\n\n`);
         response.end();
       } finally {
         clearInterval(heartbeat);
@@ -209,4 +227,11 @@ export async function registerBoothDesignRoutes(
       return { code: 0, data: { templates } } as const;
     },
   );
+}
+
+function boothPlanStageFailureReason(stage: 'loading_images' | 'preparing_model' | 'generating' | 'validating') {
+  if (stage === 'loading_images') return 'BOOTH_PLAN_IMAGE_LOADING_FAILED';
+  if (stage === 'preparing_model') return 'BOOTH_PLAN_MODEL_PREPARATION_FAILED';
+  if (stage === 'generating') return 'BOOTH_PLAN_PROVIDER_REQUEST_FAILED';
+  return 'BOOTH_PLAN_VALIDATION_FAILED';
 }

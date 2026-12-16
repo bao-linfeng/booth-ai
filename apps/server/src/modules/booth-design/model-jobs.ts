@@ -1,14 +1,15 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import type { createStorage } from '../../infra/storage.js';
-import type { Fs62Layout } from './bom.js';
+import { calculateFs62Bom, type Fs62Layout } from './bom.js';
 import { assertFixtureModelsAvailable, getFixtureBlendUrls } from '../fixture-models/service.js';
+import { listFs62RendererAssetObjectKeys, listFs62RendererAssetUrls } from '../fs62-renderer-assets/service.js';
 
-type Storage = Pick<ReturnType<typeof createStorage>, 'putBuffer' | 'deleteObject' | 'signDownload'>;
+type Storage = Pick<ReturnType<typeof createStorage>, 'putBuffer' | 'deleteObject' | 'signDownload' | 'getBuffer'>;
 type RenderConfig = {
   blenderExecutable: string;
   assetsDirectory: string;
@@ -38,7 +39,40 @@ const notFound = () => Object.assign(new Error('FS62 model job not found'), { st
 const unavailable = () =>
   Object.assign(new Error('FS62 Blender renderer is not configured'), { statusCode: 503, reason: 'FS62_RENDERER_UNAVAILABLE' });
 
-async function renderWithHostBlender(config: RenderConfig, layout: RenderLayout, work: string, blendUrls: Record<string, string>) {
+function requiredStockCodes(layout: RenderLayout): Set<string> {
+  const codes = new Set(
+    calculateFs62Bom(layout)
+      .rows.map(row => row.sku.replaceAll('×', 'x'))
+      .filter(Boolean),
+  );
+  for (const code of ['FS62-496x496', 'FS62-496x992', 'FS62-992x992', 'FS62-992x2480', 'FS62-AC0001']) codes.add(code);
+  for (const door of layout.doors) codes.add(`FS62-992x${door.height}M`);
+  for (const wall of layout.walls) for (const arch of wall.arches ?? []) codes.add(`FS62-4Y992×${arch.span}`);
+  return codes;
+}
+
+async function downloadRendererAssets(storage: Storage, assetKeys: Record<string, string>, work: string) {
+  const assetsDirectory = join(work, 'renderer-assets');
+  await mkdir(assetsDirectory, { recursive: true });
+  const paths: Record<string, string> = {};
+  for (const [key, objectKey] of Object.entries(assetKeys)) {
+    const filename = key === 'scene' ? 'scene.blend' : key === 'parts-library' ? 'parts-library.blend' : `${key.slice(4)}.STL`;
+    const path = join(assetsDirectory, filename);
+    const data = await storage.getBuffer(objectKey, 100 * 1024 * 1024);
+    if (!data.length) throw Object.assign(new Error('FS62_RENDERER_ASSET_INVALID'), { code: 'FS62_RENDERER_ASSET_INVALID' });
+    await writeFile(path, data);
+    paths[key] = path;
+  }
+  return paths;
+}
+
+async function renderWithHostBlender(
+  config: RenderConfig,
+  layout: RenderLayout,
+  work: string,
+  blendUrls: Record<string, string>,
+  rendererAssets: Record<string, string>,
+) {
   const token = (await readFile(config.bridgeTokenFile, 'utf8')).trim();
   if (!token) throw new Error('FS62_RENDER_BRIDGE_TOKEN_MISSING');
   const baseUrl = config.bridgeUrl.replace(/\/$/, '');
@@ -62,6 +96,8 @@ async function renderWithHostBlender(config: RenderConfig, layout: RenderLayout,
       preview_faces: layout.previewFaces ?? {},
       artworkFiles: layout.artworkFiles ?? {},
       ...(Object.keys(blendUrls).length ? { blendUrls } : {}),
+      rendererAssets,
+      fixtureModels: layout.fixtures,
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -124,9 +160,10 @@ export async function createFs62ModelJob(
     await client.query('INSERT INTO fs62_bom_designs(id, user_id) VALUES($1, $2) ON CONFLICT DO NOTHING', [designId, userId]);
     const design = await client.query('SELECT id FROM fs62_bom_designs WHERE id = $1 AND user_id = $2 FOR UPDATE', [designId, userId]);
     if (!design.rowCount) throw notFound();
+    let fixtureKinds = new Map<string, string>();
     if (!layout.structureOnly) {
       const fixtureModelIds = layout.fixtures.map(fixture => fixture.modelId).filter((id): id is string => Boolean(id));
-      await assertFixtureModelsAvailable(client, fixtureModelIds);
+      fixtureKinds = await assertFixtureModelsAvailable(client, fixtureModelIds);
     }
     const existing = await client.query<{ id: string; status: Fs62ModelJobStatus }>(
       `SELECT id, status FROM fs62_model_jobs
@@ -139,10 +176,18 @@ export async function createFs62ModelJob(
       await client.query('COMMIT');
       return { id: existing.rows[0].id, status: existing.rows[0].status };
     }
-    const storedLayout = { ...layout, previewFaces: artwork.previewFaces, artworkFiles: artwork.artworkFiles };
+    const storedLayout = {
+      ...layout,
+      fixtures: layout.fixtures.map(fixture => ({
+        ...fixture,
+        ...(fixture.modelId && fixtureKinds.has(fixture.modelId) ? { kind: fixtureKinds.get(fixture.modelId)! } : {}),
+      })),
+      previewFaces: artwork.previewFaces,
+      artworkFiles: artwork.artworkFiles,
+    };
     const { rows } = await client.query<{ id: string }>(
       `INSERT INTO fs62_model_jobs(user_id, design_id, content_hash, source_hash, layout, structure_only)
-       VALUES($1, $2, $3, $3, $4, $5) RETURNING id`,
+       VALUES($1, $2, $3, $4, $5, $6) RETURNING id`,
       [userId, designId, sourceHash, sourceHash, JSON.stringify(storedLayout), layout.structureOnly === true],
     );
     await client.query('INSERT INTO fs62_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
@@ -267,9 +312,26 @@ export async function processFs62ModelJob(pool: pg.Pool, storage: Storage, confi
           .map(f => f.modelId)
           .filter((id): id is string => typeof id === 'string' && id.length > 0);
     const blendUrls = modelIds.length ? await getFixtureBlendUrls(pool, storage, modelIds) : {};
+    const allRendererAssetKeys = await listFs62RendererAssetObjectKeys(pool);
+    const requiredCodes = requiredStockCodes(job.layout);
+    const selectedRendererAssetKeys = Object.fromEntries(
+      Object.entries(allRendererAssetKeys).filter(
+        ([key]) => !key.startsWith('stl:') || requiredCodes.has(key.slice(4).replaceAll('×', 'x')),
+      ),
+    );
+    if (!selectedRendererAssetKeys['scene'] || !selectedRendererAssetKeys['parts-library']) {
+      throw Object.assign(new Error('FS62 renderer assets are not configured'), { code: 'FS62_RENDERER_ASSETS_MISSING' });
+    }
+    const rendererAssetUrls = config.bridgeUrl
+      ? await listFs62RendererAssetUrls(pool, storage, Object.keys(selectedRendererAssetKeys))
+      : {};
+    const selectedRendererAssetUrls = Object.fromEntries(Object.keys(selectedRendererAssetKeys).map(key => [key, rendererAssetUrls[key]!]));
+    const rendererAssetPaths = config.bridgeUrl
+      ? selectedRendererAssetUrls
+      : await downloadRendererAssets(storage, selectedRendererAssetKeys, work);
 
     if (config.bridgeUrl) {
-      await renderWithHostBlender(config, job.layout, work, blendUrls);
+      await renderWithHostBlender(config, job.layout, work, blendUrls, selectedRendererAssetUrls);
     } else {
       const wrappedLayout = {
         width: job.layout.width,
@@ -304,20 +366,22 @@ export async function processFs62ModelJob(pool: pg.Pool, storage: Storage, confi
         JSON.stringify({
           layout: wrappedLayout,
           structure: job.structureOnly,
+          renderer_assets: rendererAssetPaths,
+          fixture_models: job.layout.fixtures,
           preview_faces: job.layout.previewFaces ?? {},
           artwork: null,
           ...(Object.keys(blendAssets).length ? { blend_assets: blendAssets } : {}),
         }),
         'utf8',
       );
-      const studio = join(config.assetsDirectory, 'FS62-Web-Demo');
-      const scene = join(config.assetsDirectory, '05_测试验收', 'FS62_耳机展台_3x6m', 'FS62_耳机展台_3x6m.blend');
-      const script = join(studio, 'render_layout_server.py');
+      const renderer = config.assetsDirectory;
+      const scene = rendererAssetPaths['scene']!;
+      const script = join(renderer, 'render_layout_server.py');
       await new Promise<void>((resolve, reject) => {
         const child = spawn(
           config.blenderExecutable,
           ['--background', scene, '--disable-autoexec', '--python-exit-code', '1', '--python', script, '--', work],
-          { cwd: studio, stdio: 'ignore', timeout: 900_000, windowsHide: true },
+          { cwd: renderer, stdio: 'ignore', timeout: 900_000, windowsHide: true },
         );
         child.once('error', reject);
         child.once('close', code => (code === 0 ? resolve() : reject(new Error(`Blender exited with code ${code ?? 'unknown'}`))));

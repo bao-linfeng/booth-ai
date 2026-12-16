@@ -92,7 +92,8 @@ export function promptDefinitions() {
       label: 'FS62 Studio · 概念方案生图',
       defaultBody: DEFAULT_BOOTH_CONCEPT_BODY,
       defaultVersion: PROMPT_DEFAULT_VERSION,
-      fixedInstructions: '系统固定生成三张不同方向的方案图。用户需求作为内容，不可改变展台面积、尺寸、限高和安全边界。',
+      fixedInstructions:
+        '系统固定生成三张不同方向的方案图。用户需求作为内容，不可改变展台面积、尺寸、限高和安全边界；仅在用户上传参考图时自动注入参考图视觉匹配指令。',
       variables: [
         { name: 'area', label: '展台面积', source: '用户输入面积', example: '18', fallback: '必填' },
         { name: 'width', label: '正面宽', source: '用户输入或按面积推算', example: '6', fallback: '按面积估算' },
@@ -103,7 +104,7 @@ export function promptDefinitions() {
           label: '设计需求',
           source: '用户填写的展台描述',
           example: '耳机新品发布，深海蓝',
-          fallback: 'Follow the attached reference image.',
+          fallback: '未填写且有参考图时默认参考附图',
         },
         {
           name: 'directionDescription',
@@ -124,7 +125,7 @@ export function promptDefinitions() {
       inputs: [
         '展台面积、正面宽、进深和限高均自动注入。',
         '三张图片分别使用不同的固定结构方向，用户需求不会覆盖尺寸约束。',
-        '上传的参考图作为图像编辑接口的输入。',
+        '上传参考图时作为图像编辑接口输入并注入参考图视觉指引；未上传时走纯文生图，不附带参考图指引。',
       ],
     },
     {

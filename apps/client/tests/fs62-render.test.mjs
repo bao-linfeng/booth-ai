@@ -51,6 +51,21 @@ test('includes unconfirmed entities in the FS62 render payload', () => {
   assert.deepEqual(payload.layout.brief, { theme: '新品体验展', decor: '蓝白配色' })
 })
 
+test('preserves model-backed fixture kinds in the FS62 render payload', () => {
+  const payload = buildFs62RenderPayload({
+    width: 6,
+    depth: 3,
+    height: 2.5,
+    brief: { theme: '', decor: '' },
+    entities: [
+      { id: 'counter', name: '接待台', kind: 'fixture', x: 0, y: 0, width: 1528, depth: 536, fixtureKind: 'counter', modelId: 'company-zl-jdt005' },
+    ],
+  })
+
+  assert.equal(payload.layout.fixtures[0].kind, 'counter')
+  assert.equal(payload.layout.fixtures[0].modelId, 'company-zl-jdt005')
+})
+
 test('maps the rendered artwork onto each wall face', () => {
   const payload = buildFs62RenderPayload({
     width: 3,

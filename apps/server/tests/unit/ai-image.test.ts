@@ -630,3 +630,36 @@ test('every image adapter sends supplementary references after the primary image
   ]);
   assert.deepEqual(qwenSingle.input.messages[0].content, [{ image: dataUrl(reference) }, { text: 'prompt' }]);
 });
+
+test('providerJson logs safe error tokens and request_id from non-2xx responses without leaking error messages', async t => {
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  const observed: string[] = [];
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        request_id: 'req_err_123',
+        error: { code: 'GPT_IMAGE_TARGET_MISSING', type: 'request_error', message: 'secret upstream token' },
+      }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    );
+  await assert.rejects(
+    imageAdapter(activeModel('openai', 'booth_concept')).edit(activeModel('openai', 'booth_concept'), {
+      prompt: 'prompt',
+      count: 1,
+      deadline: deadline(),
+      onProviderRequest: id => {
+        observed.push(id);
+      },
+    }),
+    error =>
+      error instanceof ImageGenerationError &&
+      error.code === 'PROVIDER_REQUEST_FAILED' &&
+      !error.retryable &&
+      !error.outcomeUnknown &&
+      !error.message.includes('secret'),
+  );
+  assert.deepEqual(observed, ['req_err_123']);
+});

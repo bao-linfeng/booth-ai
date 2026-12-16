@@ -61,10 +61,6 @@ const groups = computed(() => {
           </tbody>
         </table>
       </div>
-      <details class="mt-3 text-sm text-muted-foreground">
-        <summary class="cursor-pointer font-medium text-foreground">待核对项目（{{ result.notes.length }}）</summary>
-        <ul class="ml-5 mt-2 list-disc space-y-1"><li v-for="note in result.notes" :key="note">{{ note }}</li></ul>
-      </details>
     </template>
   </div>
 </template>

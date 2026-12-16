@@ -23,6 +23,18 @@ export interface FixtureModel {
   updatedAt: string;
 }
 
+export interface FixtureModelWithUrl extends FixtureModel {
+  thumbnailUrl?: string;
+}
+
+export async function withThumbnailUrl(model: FixtureModel, storage: Pick<Storage, 'signDownload'>): Promise<FixtureModelWithUrl> {
+  if (!model.thumbnailKey) return model;
+  return {
+    ...model,
+    thumbnailUrl: await storage.signDownload(model.thumbnailKey, 300),
+  };
+}
+
 export interface PublicFixtureModel {
   id: string;
   group: string;
@@ -260,14 +272,14 @@ export async function getFixtureBlendUrls(pool: pg.Pool, storage: Storage, model
   return result;
 }
 
-export async function assertFixtureModelsAvailable(pool: Pick<pg.Pool, 'query'>, modelIds: string[]): Promise<void> {
+export async function assertFixtureModelsAvailable(pool: Pick<pg.Pool, 'query'>, modelIds: string[]): Promise<Map<string, string>> {
   const uniqueModelIds = [...new Set(modelIds)];
-  if (!uniqueModelIds.length) return;
-  const rows = await pool.query<{ id: string }>(
-    'SELECT id FROM fs62_fixture_models WHERE id = ANY($1::text[]) AND blend_key IS NOT NULL AND enabled = true',
+  if (!uniqueModelIds.length) return new Map();
+  const rows = await pool.query<{ id: string; kind: string }>(
+    'SELECT id, kind FROM fs62_fixture_models WHERE id = ANY($1::text[]) AND blend_key IS NOT NULL AND enabled = true',
     [uniqueModelIds],
   );
-  const available = new Set(rows.rows.map(row => row.id));
+  const available = new Map(rows.rows.map(row => [row.id, row.kind]));
   const unavailable = uniqueModelIds.filter(id => !available.has(id));
   if (unavailable.length) {
     throw Object.assign(new Error('One or more fixture models are unavailable'), {
@@ -276,6 +288,7 @@ export async function assertFixtureModelsAvailable(pool: Pick<pg.Pool, 'query'>,
       details: { modelIds: unavailable },
     });
   }
+  return available;
 }
 
 export async function listEnabledFixtureModels(pool: pg.Pool, storage: Storage): Promise<PublicFixtureModel[]> {

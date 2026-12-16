@@ -85,7 +85,7 @@ export const createGridOptions = (): VxeGridProps<PromptTemplate> => ({
     {
       field: 'purpose',
       title: '用途',
-      width: 160,
+      width: 240,
       slots: { default: 'purpose' },
     },
     {

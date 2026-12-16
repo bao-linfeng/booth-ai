@@ -14,6 +14,7 @@ import {
   setBlend,
   setThumbnail,
   updateFixtureModel,
+  withThumbnailUrl,
 } from '../../../modules/fixture-models/service.js';
 
 const tags = ['admin-fixture-models'];
@@ -47,6 +48,7 @@ const fixtureModelSchema = {
     license: { type: 'string' },
     sku: { type: 'string' },
     thumbnailKey: { type: 'string' },
+    thumbnailUrl: { type: 'string' },
     blendKey: { type: 'string' },
     enabled: { type: 'boolean' },
     sortOrder: { type: 'integer' },
@@ -96,16 +98,21 @@ export async function registerAdminFixtureModelRoutes(
         },
       },
     },
-    async request =>
-      ({
+    async request => {
+      const list = await listFixtureModels(pool, {
+        enabled: request.query.enabled,
+        groupName: request.query.groupName,
+        page: request.query.page ?? 1,
+        pageSize: request.query.pageSize ?? 20,
+      });
+      return {
         code: 0,
-        data: await listFixtureModels(pool, {
-          enabled: request.query.enabled,
-          groupName: request.query.groupName,
-          page: request.query.page ?? 1,
-          pageSize: request.query.pageSize ?? 20,
-        }),
-      }) as const,
+        data: {
+          items: await Promise.all(list.items.map(item => withThumbnailUrl(item, storage))),
+          total: list.total,
+        },
+      } as const;
+    },
   );
 
   routes.get(
@@ -117,7 +124,7 @@ export async function registerAdminFixtureModelRoutes(
     async request => {
       const model = await getFixtureModel(pool, request.params.id);
       if (!model) throw domainError('RESOURCE_NOT_FOUND', 404);
-      return { code: 0, data: model } as const;
+      return { code: 0, data: await withThumbnailUrl(model, storage) } as const;
     },
   );
 
@@ -212,7 +219,8 @@ export async function registerAdminFixtureModelRoutes(
         }
       }
       if (!file?.length) throw Object.assign(new Error('请上传缩略图文件'), { statusCode: 400, reason: 'REQUEST_ERROR' });
-      return { code: 0, data: await setThumbnail(pool, storage, (request.params as { id: string }).id, file, mimeType) } as const;
+      const updated = await setThumbnail(pool, storage, (request.params as { id: string }).id, file, mimeType);
+      return { code: 0, data: await withThumbnailUrl(updated, storage) } as const;
     },
   );
 

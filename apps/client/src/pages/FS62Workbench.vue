@@ -129,7 +129,18 @@ async function generateRender() {
   if (invalidWalls.length) {
     switchView('visual')
     renderStatus.value = ''
-    renderError.value = `${invalidWalls.map(wall => wall.name).join('、')}上的顶部造型超出展位边界，请在“布局设置”中调整。`
+    renderError.value = `${invalidWalls.map(wall => wall.name).join('、')}上的顶部造型超出展位边界，请在”布局设置”中调整。`
+    return
+  }
+  const boothHeightMm = Math.round(layoutConfig.height * 1000)
+  const overLimitFixtures = entities.value
+    .filter(e => e.kind === 'fixture' && e.modelId)
+    .flatMap(e => {
+      const model = fixtureModels.value.find(m => m.id === e.modelId)
+      return model && model.height + 15 > boothHeightMm ? [{ name: e.name, model }] : []
+    })
+  if (overLimitFixtures.length) {
+    renderError.value = `${overLimitFixtures.map(f => `${f.name}（${f.model.name}，${f.model.height} mm）`).join('、')} 超出展台限高，请更换型号或提高场馆限高后重试。`
     return
   }
   renderBusy.value = true
@@ -426,7 +437,7 @@ function setActiveControl(value: CtrlTab) {
 }
 function openLayout() {
   try { sessionStorage.setItem(FS62_LAYOUT_HANDOFF, JSON.stringify({ config: layoutConfig, entities: entities.value })) } catch { /* layout can open without a handoff */ }
-  void router.push({ path: '/ai-workbench/fs62/layout', query: { view: 'plan' } })
+  void router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'layout' } })
 }
 watch(() => route.query.view, value => {
   activeCtrl.value = value === 'art' ? 'art' : 'plan'
@@ -925,7 +936,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.wb-page { width: min(100% - 2rem, 1280px); margin: 0 auto; padding: 1.5rem 0 4rem; }
+.wb-page { width: min(100% - 2rem, 1280px); flex: 1; margin: 0 auto; padding: 1.5rem 0 4rem; }
 
 /* ── Header ── */
 .wb-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin: 1.5rem 0 1.25rem; }

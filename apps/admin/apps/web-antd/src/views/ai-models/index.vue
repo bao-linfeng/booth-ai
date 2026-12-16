@@ -3,7 +3,6 @@ import type {
   AiModelRecord,
   AiProtocol,
   AiProviderRecord,
-  BoothConceptJobRecord,
   PurposeAssignment,
 } from '#/api/core/ai-models';
 
@@ -12,14 +11,13 @@ import { onMounted, ref } from 'vue';
 import { Page } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
-import { Button, message, Modal, Table, TabPane, Tabs, Tag } from 'ant-design-vue';
+import { Button, message, Modal, TabPane, Tabs, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   deleteAiModelApi,
   deleteAiProviderApi,
   getAiModelAssignmentsApi,
-  getBoothConceptJobsApi,
   getAiProtocolsApi,
   refreshAiProviderCatalogApi,
 } from '#/api/core/ai-models';
@@ -36,7 +34,6 @@ import { createProviderGridOptions } from './options';
 const protocols = ref<AiProtocol[]>([]);
 const providers = ref<AiProviderRecord[]>([]);
 const assignments = ref<PurposeAssignment[]>([]);
-const boothConceptJobs = ref<BoothConceptJobRecord[]>([]);
 const activeTab = ref('providers');
 const refreshingIds = ref(new Set<string>());
 
@@ -55,10 +52,6 @@ function protocolLabel(id: string) {
 
 async function loadAssignments() {
   assignments.value = await getAiModelAssignmentsApi();
-}
-
-async function loadBoothConceptJobs() {
-  boothConceptJobs.value = await getBoothConceptJobsApi();
 }
 
 async function reload() {
@@ -114,7 +107,6 @@ function confirmDeleteModel(model: AiModelRecord) {
 onMounted(async () => {
   protocols.value = await getAiProtocolsApi();
   await loadAssignments();
-  await loadBoothConceptJobs();
 });
 </script>
 
@@ -208,41 +200,6 @@ onMounted(async () => {
           :providers="providers"
           @reload="reload"
         />
-      </TabPane>
-      <TabPane key="fs62-concepts" tab="FS62 概念任务" class="h-full overflow-y-auto">
-        <div class="rounded-lg border bg-card p-4">
-          <div class="mb-4 flex items-center justify-between">
-            <div>
-              <h2 class="m-0 text-base font-semibold">FS62 概念方案任务</h2>
-              <p class="mb-0 mt-1 text-xs text-muted-foreground">仅展示任务摘要和状态；不显示参考图内容或供应商凭证。</p>
-            </div>
-            <Button @click="loadBoothConceptJobs">刷新</Button>
-          </div>
-          <Table
-            :data-source="boothConceptJobs"
-            :pagination="{ pageSize: 20 }"
-            row-key="jobId"
-            :columns="[
-              { title: '任务 ID', dataIndex: 'jobId', key: 'jobId' },
-              { title: '用户 ID', dataIndex: 'userId', key: 'userId' },
-              { title: '面积', dataIndex: ['input', 'area'], key: 'area' },
-              { title: '图片/单价', key: 'charge' },
-              { title: '已选参考图', dataIndex: 'selectedAssetId', key: 'selectedAssetId' },
-              { title: '积分对账', dataIndex: 'creditIssue', key: 'creditIssue' },
-              { title: '需求/参考图', key: 'input' },
-              { title: '状态', dataIndex: 'status', key: 'status' },
-              { title: '创建时间', dataIndex: 'createdAt', key: 'createdAt' },
-            ]"
-          >
-            <template #bodyCell="{ column, text, record }">
-              <Tag v-if="column.key === 'status'" color="blue">{{ text }}</Tag>
-              <span v-else-if="column.key === 'charge'">{{ record.usableCount }}/{{ record.requestedCount }} · {{ record.unitCredits ?? '—' }} 积分/张</span>
-              <span v-else-if="column.key === 'input'">{{ record.input.hasDescription ? '有文字需求' : '仅参考图' }}{{ record.input.hasReference ? ' · 有参考图' : '' }}</span>
-              <span v-else-if="column.key === 'createdAt'">{{ formatDateTime(text) }}</span>
-              <span v-else>{{ text }}</span>
-            </template>
-          </Table>
-        </div>
       </TabPane>
       <TabPane
         key="theme-settings"

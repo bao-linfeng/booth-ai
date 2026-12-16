@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { logger } from '../logger.js';
 import { assertPublicEndpoint } from './endpoint.js';
 import type { ProviderRequestObserver } from './types.js';
 
@@ -145,6 +146,43 @@ async function observeProviderRequest(observe: ProviderRequestObserver | undefin
     } catch {}
 }
 
+function safeToken(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[\w.:-]{1,64}$/.test(value) ? value : undefined;
+}
+
+async function readErrorBody(response: Response): Promise<unknown> {
+  if (!response.body) return undefined;
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < 8192) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const slice = size + value.byteLength > 8192 ? value.subarray(0, 8192 - size) : value;
+      chunks.push(slice);
+      size += slice.byteLength;
+      if (size >= 8192) break;
+    }
+    if (!size) return undefined;
+    return JSON.parse(Buffer.concat(chunks, size).toString('utf8')) as unknown;
+  } catch {
+    return undefined;
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+function errorTokens(body: unknown): { upstreamCode?: string; upstreamType?: string } {
+  if (!body || typeof body !== 'object') return {};
+  const record = body as { code?: unknown; type?: unknown; error?: unknown };
+  const nested = record.error && typeof record.error === 'object' ? (record.error as { code?: unknown; type?: unknown }) : {};
+  const upstreamCode = safeToken(nested.code) ?? safeToken(record.code);
+  const upstreamType = safeToken(nested.type) ?? safeToken(record.type);
+  return { ...(upstreamCode ? { upstreamCode } : {}), ...(upstreamType ? { upstreamType } : {}) };
+}
+
 export async function imageMimeType(bytes: Buffer): Promise<string> {
   const { format } = await sharp(bytes, { limitInputPixels: IMAGE_LIMITS.maxPixels }).metadata();
   return format === 'jpeg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
@@ -169,8 +207,18 @@ export async function providerJson(
     const response = await fetch(url, { ...init, redirect: 'error', signal: controller.signal });
     const bodyEnd = Math.min(Date.now() + BODY_TIMEOUT_MS, deadline.getTime());
     if (!response.ok) {
-      await observeProviderRequest(observe, response.headers, undefined);
-      await response.body?.cancel().catch(() => {});
+      const errorBody = await readErrorBody(response);
+      await observeProviderRequest(observe, response.headers, errorBody);
+      const requestId = providerRequestId(response.headers, errorBody);
+      logger.warn(
+        {
+          upstreamStatus: response.status,
+          ...errorTokens(errorBody),
+          ...(requestId ? { requestId } : {}),
+          submitting,
+        },
+        'Image provider returned error status',
+      );
       throw new ImageGenerationError(
         response.status === 429 ? 'PROVIDER_RATE_LIMITED' : 'PROVIDER_REQUEST_FAILED',
         response.status === 429 || (!submitting && response.status >= 500),

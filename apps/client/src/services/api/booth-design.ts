@@ -162,18 +162,39 @@ export function watchConceptJob(
       let buffer = ''
       while (true) {
         const { done, value } = await reader.read()
-        buffer += decoder.decode(value, { stream: !done })
+        if (value) buffer += decoder.decode(value, { stream: true })
+        if (done) buffer += decoder.decode()
+        buffer = buffer.replace(/\r\n/g, '\n')
         let boundary: number
         while ((boundary = buffer.indexOf('\n\n')) >= 0) {
           const message = buffer.slice(0, boundary)
           buffer = buffer.slice(boundary + 2)
-          const eventName = message.match(/^event: ([^\n]+)/m)?.[1]
-          const data = message.match(/^data: (.+)$/m)?.[1]
-          if (eventName !== 'update' || !data) continue
-          const event = JSON.parse(data) as ConceptJobSSEEvent
-          options.onUpdate?.(event)
+          const eventName = message.match(/^event:[ \t]*(.+)$/m)?.[1]?.trim()
+          const data = [...message.matchAll(/^data:[ \t]?(.*)$/gm)].map(match => match[1]).join('\n').trim()
+          // 心跳事件或空对象 `{}` 不包含有效业务事件类型，直接忽略
+          if (!data || eventName === 'ping') continue
+          if (eventName && eventName !== 'update') continue
+          let parsed: unknown
+          try {
+            parsed = JSON.parse(data)
+          } catch {
+            continue
+          }
+          if (
+            !parsed
+            || typeof parsed !== 'object'
+            || !('type' in parsed)
+            || typeof (parsed as { type?: unknown }).type !== 'string'
+            || !(parsed as { type: string }).type
+          ) {
+            continue
+          }
+          options.onUpdate?.(parsed as ConceptJobSSEEvent)
         }
-        if (done) break
+        if (done) {
+          if (!signal.aborted) options.onError?.()
+          break
+        }
       }
     } catch {
       if (!signal.aborted) options.onError?.()

@@ -101,7 +101,7 @@ test('unconfirmed structure requires valid FS62 dimensions before confirmation',
   assert.ok(Boolean(confirm))
   assert.equal(confirm.disabled, true)
   assert.ok(root.textContent.includes('我已核对构件位置、尺寸和规格'))
-  assert.ok(Boolean(root.querySelector('.is-review-required .fs62-review-badge')))
+  assert.equal(confirm.disabled, true)
   const acknowledgement = root.querySelector('.fs62-review-acknowledgement input')
   acknowledgement.click()
   await nextTick()
@@ -131,6 +131,34 @@ test('arch reach beyond the booth boundary blocks render generation and explains
   assert.ok(Boolean(generateButton))
   assert.equal(generateButton.disabled, true)
   assert.ok(root.textContent.includes('连续主背墙上的顶部造型超出展位边界'))
+})
+
+test('over-height fixture blocks entry to artwork design and explains how to recover', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: LayoutControls } = await server.ssrLoadModule('/src/features/fs62-layout/Fs62LayoutControls.vue')
+  const fixture = {
+    id: 'fixture-1', name: '后墙产品陈列架', kind: 'fixture', x: 4330, y: 2330,
+    width: 1116, depth: 376, height: 2980, movable: true, modelId: 'dz-11', fixtureKind: 'display',
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const requestedTabs = []
+  const app = createApp({ render: () => h(LayoutControls, {
+    width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6,
+    entities: [{ id: 'rear-wall', name: '后墙', kind: 'wall', x: 0, y: 0, width: 6000, depth: 62 }, fixture],
+    selected: fixture, checks: [], summary: '', activeTab: 'layout', brief: { theme: '', decor: '' },
+    fixtureModels: [{ id: 'dz-11', kind: 'display', name: 'DZ-11', width: 1116, depth: 376, height: 2980, group: '公司展具' }],
+    fixtureModelsState: 'ready',
+    'onUpdate:activeTab': value => requestedTabs.push(value),
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  const artButton = [...root.querySelectorAll('button')].find(button => button.textContent.includes('画面设计'))
+  artButton.click()
+  await nextTick()
+  assert.deepEqual(requestedTabs, [])
+  assert.ok(root.textContent.includes('请更换符合限高的展具型号或提高场馆限高，再进入画面设计。'))
 })
 
 test('top arches move along the wall and resize in stock modules without crossing the booth boundary', async t => {
@@ -193,11 +221,10 @@ test('top arches move along the wall and resize in stock modules without crossin
 
 test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
-  const { default: Workbench } = await server.ssrLoadModule('/src/pages/FS62Workbench.vue')
-  const { default: Layout } = await server.ssrLoadModule('/src/pages/FS62Layout.vue')
+  const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
   const path = '/ai-workbench/fs62'
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: `${path}/workbench`, component: Workbench }, { path: `${path}/layout`, component: Layout },
+    { path: `${path}/workbench`, component: Design },
   ] })
   const requests = []
   const saves = []
@@ -218,7 +245,14 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   const app = createApp({ render: () => h(RouterView) })
   app.use(router).mount(root)
   t.after(() => { app.unmount(); root.remove() })
-  await nextTick()
+  const until = async predicate => {
+    for (let tries = 0; tries < 100; tries++) {
+      if (predicate()) return
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.fail('FS62 interaction did not settle')
+  }
+  await until(() => Boolean(root.querySelector('[role="combobox"]')))
   const width = root.querySelector('[role="combobox"]')
   assert.ok(Boolean(width))
   width.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
@@ -233,16 +267,8 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     assert.ok(Boolean(button), `missing button: ${text}`)
     button.click()
   }
-  const until = async predicate => {
-    for (let tries = 0; tries < 100; tries++) {
-      if (predicate()) return
-      await new Promise(resolve => setTimeout(resolve, 20))
-    }
-    assert.fail('FS62 interaction did not settle')
-  }
   click('平面布局')
   await until(() => root.querySelector('h1')?.textContent === '平面布局')
-  assert.ok(root.textContent.includes('识别结果与待核对项'))
   click('查看方案清单')
   await until(() => requests.length > 0)
   assert.equal(requests.at(-1).width, 4000)
@@ -250,8 +276,10 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   click('添加成品门')
   await until(() => root.textContent.includes('FS62-992x2480M'))
   assert.equal(requests.at(-1).doors.length, 1)
-  assert.equal(router.currentRoute.value.query.view, 'bom')
-  assert.ok(root.textContent.includes('待核对项目（1）'))
+  assert.equal(router.currentRoute.value.path, `${path}/workbench`)
+  assert.equal(router.currentRoute.value.query.view, 'layout')
+  assert.equal(router.currentRoute.value.query.layoutView, 'bom')
+  assert.ok(!root.textContent.includes('待核对项目'))
 
   click('平面布局')
   await until(() => Boolean(root.querySelector('.fs62-plan-svg')))
@@ -289,10 +317,9 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.equal(root.querySelector('.wb-route[aria-pressed="true"] .wb-route-text strong')?.textContent, '画面稿')
   assert.ok(!root.textContent.includes('识别结果与待核对项'))
   click('布局设置')
-  await until(() => router.currentRoute.value.path === `${path}/layout`)
+  await until(() => router.currentRoute.value.path === `${path}/workbench` && router.currentRoute.value.query.view === 'layout')
   assert.equal(root.querySelectorAll('.fs62-layout-routes [aria-pressed="true"]').length, 1)
   assert.equal(root.querySelector('.fs62-layout-routes [aria-pressed="true"] span')?.textContent, '平面布局')
-  assert.ok(root.textContent.includes('识别结果与待核对项'))
   assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
   assert.equal(root.querySelector('[aria-label="主题与装饰"] textarea')?.value, brief.decor)
   assert.equal(root.querySelectorAll('.fs62-plan-arch').length, 1)

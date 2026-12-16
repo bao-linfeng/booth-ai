@@ -14,6 +14,7 @@ export interface FixtureModel {
   license?: string;
   sku?: string;
   thumbnailKey?: string;
+  thumbnailUrl?: string;
   blendKey?: string;
   enabled: boolean;
   sortOrder: number;
@@ -59,6 +60,10 @@ export function listFixtureModelsApi(
   return requestClient.get<{ items: FixtureModel[]; total: number }>(base, {
     params: query,
   });
+}
+
+export function getFixtureModelApi(id: string) {
+  return requestClient.get<FixtureModel>(`${base}/${encodeURIComponent(id)}`);
 }
 
 export function createFixtureModelApi(input: CreateFixtureModelInput) {

@@ -99,14 +99,15 @@ async function handleToggle(row: PromptTemplate) {
           v-access:code="['prompts.create']"
           type="primary"
           @click="handleCreate"
-          >
-新建模板
-</Button>
+        >
+          新建模板
+        </Button>
       </template>
 
       <!-- 列插槽 -->
       <template #purpose="{ row }">
         <Tag
+          class="!mr-0"
           :color="
             row.purpose === 'theme'
               ? 'blue'
@@ -168,9 +169,9 @@ async function handleToggle(row: PromptTemplate) {
           type="link"
           size="small"
           @click="handlePreview(row)"
-          >
-预览
-</Button>
+        >
+          预览
+        </Button>
         <Tooltip title="编辑">
           <Button
             v-access:code="['prompts.update']"

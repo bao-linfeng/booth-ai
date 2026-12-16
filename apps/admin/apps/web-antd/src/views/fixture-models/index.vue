@@ -1,30 +1,30 @@
 <script setup lang="ts">
-import type { UploadProps } from 'ant-design-vue';
-
 import type { FixtureModel } from '#/api/core/fixture-models';
 
 import { ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 
-import { Button, message, Modal, Tag, Upload } from 'ant-design-vue';
+import { Button, message, Modal, Switch, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   deleteFixtureModelApi,
   updateFixtureModelApi,
-  uploadBlendApi,
-  uploadThumbnailApi,
 } from '#/api/core/fixture-models';
 
 import FixtureModelFormModal from './components/FixtureModelFormModal.vue';
 import { createFormOptions, createGridOptions } from './options';
+
+const { hasAccessByCodes } = useAccess();
 
 const formOptions = createFormOptions();
 const gridOptions = createGridOptions();
 const [Grid, gridApi] = useVbenVxeGrid({ formOptions, gridOptions });
 
 const formModalRef = ref<InstanceType<typeof FixtureModelFormModal>>();
+const togglingIds = ref(new Set<string>());
 
 function handleCreate() {
   formModalRef.value?.open();
@@ -35,15 +35,24 @@ function handleEdit(row: FixtureModel) {
 }
 
 async function handleToggle(row: FixtureModel) {
+  if (togglingIds.value.has(row.id)) return;
+  const nextEnabled = !row.enabled;
+  togglingIds.value = new Set(togglingIds.value).add(row.id);
   try {
     await updateFixtureModelApi(row.id, {
-      enabled: !row.enabled,
+      enabled: nextEnabled,
       expectedRevision: row.revision,
     });
-    message.success(row.enabled ? '已停用' : '已启用');
+    row.enabled = nextEnabled;
+    row.revision += 1;
+    message.success(nextEnabled ? '已启用' : '已停用');
     gridApi.reload();
   } catch {
     message.error('操作失败，请刷新后重试');
+  } finally {
+    const next = new Set(togglingIds.value);
+    next.delete(row.id);
+    togglingIds.value = next;
   }
 }
 
@@ -59,32 +68,6 @@ function handleDelete(row: FixtureModel) {
     },
   });
 }
-
-const thumbnailBeforeUpload =
-  (row: FixtureModel): UploadProps['beforeUpload'] =>
-  async (file) => {
-    try {
-      await uploadThumbnailApi(row.id, file as File);
-      message.success('缩略图已上传');
-      gridApi.reload();
-    } catch {
-      message.error('缩略图上传失败');
-    }
-    return false;
-  };
-
-const blendBeforeUpload =
-  (row: FixtureModel): UploadProps['beforeUpload'] =>
-  async (file) => {
-    try {
-      await uploadBlendApi(row.id, file as File);
-      message.success('.blend 文件已上传');
-      gridApi.reload();
-    } catch {
-      message.error('.blend 上传失败');
-    }
-    return false;
-  };
 
 function onReload() {
   gridApi.reload();
@@ -117,43 +100,29 @@ function onReload() {
       </template>
 
       <template #enabled="{ row }: { row: FixtureModel }">
-        <Tag :color="row.enabled ? 'green' : 'red'">
-          {{ row.enabled ? '启用' : '停用' }}
-        </Tag>
+        <Switch
+          :checked="row.enabled"
+          :disabled="!hasAccessByCodes(['fixture-models.update'])"
+          :loading="togglingIds.has(row.id)"
+          checked-children="启用"
+          size="small"
+          un-checked-children="停用"
+          @change="handleToggle(row)"
+        />
       </template>
 
       <template #action="{ row }: { row: FixtureModel }">
         <Button
-          v-access:code="['fixture-models.update']"
+          v-access:code="[
+            'fixture-models.update',
+            'fixture-models.upload-thumbnail',
+            'fixture-models.upload-blend',
+          ]"
           size="small"
           type="link"
           @click="handleEdit(row)"
         >
           编辑
-        </Button>
-        <Upload
-          v-access:code="['fixture-models.upload-thumbnail']"
-          :before-upload="thumbnailBeforeUpload(row)"
-          :show-upload-list="false"
-          accept="image/webp,image/png,image/jpeg"
-        >
-          <Button size="small" type="link">缩略图</Button>
-        </Upload>
-        <Upload
-          v-access:code="['fixture-models.upload-blend']"
-          :before-upload="blendBeforeUpload(row)"
-          :show-upload-list="false"
-          accept=".blend,application/x-blender,application/octet-stream"
-        >
-          <Button size="small" type="link">.blend</Button>
-        </Upload>
-        <Button
-          v-access:code="['fixture-models.update']"
-          size="small"
-          type="link"
-          @click="handleToggle(row)"
-        >
-          {{ row.enabled ? '停用' : '启用' }}
         </Button>
         <Button
           v-access:code="['fixture-models.delete']"

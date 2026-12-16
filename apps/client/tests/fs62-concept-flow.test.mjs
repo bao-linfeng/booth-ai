@@ -259,3 +259,113 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     container.remove()
   }
 })
+
+test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction loading until results sync', async () => {
+  const api = '/api/v1/client/booth-designs'
+  const jobs = `${api}/concept-jobs`
+  const jobId = 'concept-sse-1'
+  const input = { area: 12, height: 2.5, description: '紫色科技展台' }
+  const first = { index: 0, imageUrl: '/concept-sse-1.png', theme: '方案 1' }
+  const second = { index: 1, imageUrl: '/concept-sse-2.png', theme: '方案 2' }
+  const third = { index: 2, imageUrl: '/concept-sse-3.png', theme: '方案 3' }
+  const baseDirections = [0, 1, 2].map(index => ({
+    index, status: 'pending', reason: null, imageUrl: null, theme: null,
+  }))
+  let currentJob = {
+    jobId, input, status: 'running', mode: 'generated', directions: baseDirections, results: [],
+    selected: null, selectedAssetId: null, createdAt: '2026-01-01T00:00:00.000Z', completedAt: null,
+  }
+  let releasePendingSync
+  let holdNextSync = false
+  let controller
+  const encoder = new TextEncoder()
+  const pushSse = (chunk) => controller.enqueue(encoder.encode(chunk))
+
+  globalThis.fetch = async (url) => {
+    if (url !== `${jobs}/${jobId}/events`) throw new Error(`Unexpected fetch: ${url}`)
+    const stream = new ReadableStream({
+      start(c) {
+        controller = c
+        pushSse(`event: update\ndata: ${JSON.stringify({ type: 'snapshot', ...currentJob })}\n\n`)
+      },
+    })
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+  }
+
+  globalThis.__fs62ConceptFetch = async (url, { method = 'GET' } = {}) => {
+    const ok = data => ({ code: 0, data })
+    switch (`${method} ${url}`) {
+      case `GET ${api}/capabilities`:
+        return ok({ mode: 'generated', liveGenerationAvailable: true, planGenerationAvailable: true, unitCredits: 5, limits: {} })
+      case `GET ${jobs}`:
+        return ok([structuredClone(currentJob)])
+      case 'GET /api/v1/client/canvas-artwork-jobs':
+        return ok({ items: [] })
+      case `GET ${jobs}/${jobId}`:
+        if (holdNextSync) {
+          holdNextSync = false
+          await new Promise(resolve => { releasePendingSync = resolve })
+        }
+        return ok(structuredClone(currentJob))
+      default:
+        throw new Error(`Unexpected API: ${method} ${url}`)
+    }
+  }
+
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+  })
+  await router.push('/ai-workbench/fs62')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(FS62Studio) }).use(router)
+  app.mount(container)
+  try {
+    await settle()
+    const taskTrigger = find(container, '.fs62-history .task-item__trigger')
+    const taskPanel = find(container, `#${taskTrigger.getAttribute('aria-controls')}`)
+    const results = find(taskPanel, resultsSelector)
+    const slots = () => [...results.querySelectorAll('.fs62-result')]
+
+    holdNextSync = true
+    pushSse('event: ping\ndata: {}\n\n')
+    pushSse('event: update\ndata: {}\n\n')
+    pushSse(`event: update\ndata: ${JSON.stringify({ type: 'direction_updated', direction: { index: 0, status: 'succeeded', reason: null } })}\n\n`)
+    pushSse('event: ping\ndata: {}\n\n')
+    await settle()
+
+    // While image URL sync is still in flight, slot 1 must stay in loading state rather than 未生成/生成失败
+    assert.match(slots()[0].textContent, /生成中/)
+    assert.doesNotMatch(slots()[0].textContent, /未生成|生成失败/)
+    assertNoNode(results.querySelector('[role="alert"]'), 'no SSE error on {} payloads')
+
+    currentJob = {
+      ...currentJob,
+      directions: baseDirections.map(d => d.index === 0 ? { ...d, status: 'succeeded', imageUrl: first.imageUrl, theme: first.theme } : d),
+      results: [first],
+    }
+    releasePendingSync()
+    await settle()
+
+    assert.equal(slots()[0].querySelector('img')?.getAttribute('src'), first.imageUrl)
+    assert.match(taskTrigger.textContent, /已生成 1\/3 张/)
+
+    currentJob = {
+      ...currentJob,
+      status: 'succeeded',
+      directions: [first, second, third].map(r => ({ index: r.index, status: 'succeeded', reason: null, imageUrl: r.imageUrl, theme: r.theme })),
+      results: [first, second, third],
+      completedAt: '2026-01-01T00:01:00.000Z',
+    }
+    pushSse(`event: update\ndata: ${JSON.stringify({ type: 'settled', status: 'succeeded', results: [{ ordinal: 1 }, { ordinal: 2 }, { ordinal: 3 }] })}\n\n`)
+    controller.close()
+    await settle()
+
+    assert.deepEqual(slots().map(s => s.querySelector('img')?.getAttribute('src')), [first.imageUrl, second.imageUrl, third.imageUrl])
+    assert.match(taskTrigger.textContent, /三张概念图已生成/)
+  } finally {
+    globalThis.fetch = originalFetch
+    app.unmount()
+    container.remove()
+  }
+})

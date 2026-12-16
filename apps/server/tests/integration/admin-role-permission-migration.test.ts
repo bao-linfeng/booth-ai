@@ -50,3 +50,88 @@ test(
     }
   },
 );
+
+test(
+  'renderer asset migration grants all asset permissions to ROLE_ADMIN once',
+  { skip: !process.env.ADMIN_ROLE_TEST_DATABASE_URL },
+  async () => {
+    const client = new pg.Client({ connectionString: process.env.ADMIN_ROLE_TEST_DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`CREATE TEMP TABLE admin_roles (
+        id bigint PRIMARY KEY, name text NOT NULL, active boolean NOT NULL DEFAULT true,
+        permission_codes text[] NOT NULL, revision integer NOT NULL,
+        updated_at timestamptz NOT NULL DEFAULT '2026-01-01'
+      ) ON COMMIT DROP`);
+      await client.query(
+        "INSERT INTO admin_roles(id,name,permission_codes,revision) VALUES (1,'ROLE_ADMIN',ARRAY['users.read'],7),(2,'ROLE_VIEWER',ARRAY['users.read'],3)",
+      );
+      const migration = await readFile(new URL('../../migrations/120_grant_fs62_renderer_assets_to_admin.sql', import.meta.url), 'utf8');
+      await client.query(migration);
+      const admin = await client.query<{ permission_codes: string[]; revision: number }>(
+        "SELECT permission_codes, revision FROM admin_roles WHERE name='ROLE_ADMIN'",
+      );
+      assert.deepEqual(admin.rows[0]!.permission_codes, [
+        'fs62-renderer-assets.delete',
+        'fs62-renderer-assets.read',
+        'fs62-renderer-assets.upload',
+        'users.read',
+      ]);
+      assert.equal(admin.rows[0]!.revision, 8);
+      assert.deepEqual((await client.query("SELECT permission_codes, revision FROM admin_roles WHERE name='ROLE_VIEWER'")).rows[0], {
+        permission_codes: ['users.read'],
+        revision: 3,
+      });
+      await client.query(migration);
+      assert.equal((await client.query("SELECT revision FROM admin_roles WHERE name='ROLE_ADMIN'")).rows[0]!.revision, 8);
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
+  },
+);
+
+test(
+  'renderer asset permission completion repairs partial grants without touching other roles',
+  { skip: !process.env.ADMIN_ROLE_TEST_DATABASE_URL },
+  async () => {
+    const client = new pg.Client({ connectionString: process.env.ADMIN_ROLE_TEST_DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`CREATE TEMP TABLE admin_roles (
+        id bigint PRIMARY KEY, name text NOT NULL, active boolean NOT NULL DEFAULT true,
+        permission_codes text[] NOT NULL, revision integer NOT NULL,
+        updated_at timestamptz NOT NULL DEFAULT '2026-01-01'
+      ) ON COMMIT DROP`);
+      await client.query(
+        "INSERT INTO admin_roles(id,name,permission_codes,revision) VALUES (1,'ROLE_ADMIN',ARRAY['fs62-renderer-assets.read','users.read'],9),(2,'ROLE_VIEWER',ARRAY['users.read'],3)",
+      );
+      const migration = await readFile(
+        new URL('../../migrations/121_complete_fs62_renderer_asset_permissions.sql', import.meta.url),
+        'utf8',
+      );
+      await client.query(migration);
+      const admin = await client.query<{ permission_codes: string[]; revision: number }>(
+        "SELECT permission_codes, revision FROM admin_roles WHERE name='ROLE_ADMIN'",
+      );
+      assert.deepEqual(admin.rows[0]!.permission_codes, [
+        'fs62-renderer-assets.delete',
+        'fs62-renderer-assets.read',
+        'fs62-renderer-assets.upload',
+        'users.read',
+      ]);
+      assert.equal(admin.rows[0]!.revision, 10);
+      await client.query(migration);
+      assert.equal((await client.query("SELECT revision FROM admin_roles WHERE name='ROLE_ADMIN'")).rows[0]!.revision, 10);
+      assert.deepEqual((await client.query("SELECT permission_codes, revision FROM admin_roles WHERE name='ROLE_VIEWER'")).rows[0], {
+        permission_codes: ['users.read'],
+        revision: 3,
+      });
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
+  },
+);

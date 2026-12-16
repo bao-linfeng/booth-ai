@@ -82,6 +82,7 @@ let planController: AbortController | undefined
 let pollTimer: ReturnType<typeof setInterval> | undefined  // SSE 不可用时的兜底轮询
 let pollingJob: ConceptJob | null = null
 let conceptStopWatcher: (() => void) | undefined
+let conceptRefreshVersion = 0
 let focusResultsOnClose = false
 let disposed = false
 
@@ -233,6 +234,7 @@ function rememberConceptJob(job: ConceptJob) {
 }
 
 function showConceptJob(job: ConceptJob) {
+  conceptRefreshVersion++
   if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined }
   conceptStopWatcher?.(); conceptStopWatcher = undefined
   activeJob.value = { ...job }
@@ -246,12 +248,46 @@ function showConceptJob(job: ConceptJob) {
   }
 }
 
+function isConceptDirectionLoading(direction: ConceptJob['directions'][number] | undefined) {
+  if (!direction) return conceptInProgress.value
+  if (direction.status === 'failed') return false
+  if (direction.status === 'submitting' || direction.status === 'generated') return true
+  return (direction.status === 'pending' || direction.status === 'succeeded') && conceptInProgress.value
+}
+
+async function syncConceptJobResults(watchedJobId: string) {
+  const version = ++conceptRefreshVersion
+  try {
+    const refreshed = await getConceptJob(watchedJobId)
+    if (disposed || version !== conceptRefreshVersion || activeJob.value?.jobId !== watchedJobId) return
+    const current = activeJob.value
+    if (!isConceptInProgress(refreshed)) {
+      activeJob.value = refreshed
+      rememberConceptJob(refreshed)
+      return
+    }
+    const resultByIndex = new Map(refreshed.results.map(item => [item.index, item]))
+    activeJob.value = {
+      ...current,
+      results: refreshed.results.length >= current.results.length ? refreshed.results : current.results,
+      directions: current.directions.map(direction => {
+        const result = resultByIndex.get(direction.index)
+        return result
+          ? { ...direction, imageUrl: result.imageUrl, theme: result.theme }
+          : direction
+      }),
+    }
+    rememberConceptJob(activeJob.value)
+  } catch { /* 保留 SSE 事件已更新的本地状态 */ }
+}
+
 function startConceptWatcher(jobId: string) {
   conceptStopWatcher = watchConceptJob(jobId, {
     onUpdate: event => void handleConceptEvent(event, jobId),
     onError: () => {
-      // SSE 不可用，降级到轮询
+      // SSE 不可用，降级到轮询并立即同步一次
       if (!pollTimer && !disposed && activeJob.value?.jobId === jobId && isConceptInProgress(activeJob.value)) {
+        void refreshActiveJob()
         pollTimer = setInterval(() => void refreshActiveJob(), 2000)
       }
     },
@@ -260,8 +296,10 @@ function startConceptWatcher(jobId: string) {
 
 async function handleConceptEvent(event: ConceptJobSSEEvent, watchedJobId: string) {
   if (disposed || activeJob.value?.jobId !== watchedJobId) return
+  if (!event || typeof event !== 'object' || !('type' in event) || !event.type) return
 
   if (event.type === 'snapshot') {
+    conceptRefreshVersion++
     const { type: _t, ...job } = event as { type: 'snapshot' } & ConceptJob
     activeJob.value = job
     rememberConceptJob(activeJob.value)
@@ -282,16 +320,26 @@ async function handleConceptEvent(event: ConceptJobSSEEvent, watchedJobId: strin
         d.index === index ? { ...d, status: status as ConceptJob['directions'][0]['status'], reason } : d,
       ),
     }
+    rememberConceptJob(activeJob.value)
+    if (status === 'succeeded') {
+      void syncConceptJobResults(watchedJobId)
+    }
   } else if (event.type === 'settled') {
     // 任务终态：停止 SSE，补取一次完整视图（含签名 URL）
+    const version = ++conceptRefreshVersion
     conceptStopWatcher?.(); conceptStopWatcher = undefined
     try {
       const refreshed = await getConceptJob(watchedJobId)
-      if (!disposed && activeJob.value?.jobId === watchedJobId) {
+      if (!disposed && version === conceptRefreshVersion && activeJob.value?.jobId === watchedJobId) {
         activeJob.value = refreshed
         rememberConceptJob(refreshed)
       }
-    } catch { /* 保留 SSE 事件已更新的本地状态 */ }
+    } catch {
+      if (!disposed && version === conceptRefreshVersion && activeJob.value?.jobId === watchedJobId) {
+        activeJob.value = { ...activeJob.value, status: event.status as ConceptJob['status'] }
+        rememberConceptJob(activeJob.value)
+      }
+    }
   }
 }
 
@@ -430,6 +478,37 @@ function removeReferenceFile(index: number) {
   planError.value = ''
 }
 
+function boothPlanErrorMessage(reason?: string) {
+  const messages: Record<string, string> = {
+    BOOTH_PLAN_MODEL_UNAVAILABLE: 'fs62Studio.planModelUnavailable',
+    BOOTH_PLAN_PROVIDER_AUTH_FAILED: 'fs62Studio.planProviderAuthFailed',
+    BOOTH_PLAN_PROVIDER_REQUEST_REJECTED: 'fs62Studio.planProviderRequestRejected',
+    BOOTH_PLAN_PROVIDER_REQUEST_FAILED: 'fs62Studio.planProviderRequestFailed',
+    BOOTH_PLAN_PROVIDER_RATE_LIMITED: 'fs62Studio.planProviderRateLimited',
+    BOOTH_PLAN_PROVIDER_TIMEOUT: 'fs62Studio.planProviderTimeout',
+    BOOTH_PLAN_PROVIDER_UNAVAILABLE: 'fs62Studio.planProviderUnavailable',
+    BOOTH_PLAN_IMAGE_LOADING_FAILED: 'fs62Studio.planImageUnavailable',
+    BOOTH_PLAN_MODEL_PREPARATION_FAILED: 'fs62Studio.planInferenceError',
+    BOOTH_PLAN_VALIDATION_FAILED: 'fs62Studio.planResponseShapeInvalid',
+    BOOTH_PLAN_IMAGE_INVALID: 'fs62Studio.planImageInvalid',
+    BOOTH_PLAN_IMAGE_UNAVAILABLE: 'fs62Studio.planImageUnavailable',
+    BOOTH_PLAN_RESPONSE_NOT_JSON: 'fs62Studio.planResponseNotJson',
+    BOOTH_PLAN_RESPONSE_TOO_LARGE: 'fs62Studio.planResponseTooLarge',
+    BOOTH_PLAN_WALLS_INVALID: 'fs62Studio.planWallsInvalid',
+    BOOTH_PLAN_LAYOUT_INVALID: 'fs62Studio.planLayoutInvalid',
+    BOOTH_PLAN_SUMMARY_INVALID: 'fs62Studio.planSummaryInvalid',
+    BOOTH_PLAN_CHECKS_INVALID: 'fs62Studio.planChecksInvalid',
+    BOOTH_PLAN_ENTRANCE_INVALID: 'fs62Studio.planEntranceInvalid',
+    BOOTH_PLAN_RESPONSE_SHAPE_INVALID: 'fs62Studio.planResponseShapeInvalid',
+    BOOTH_PLAN_FIXTURES_INVALID: 'fs62Studio.planFixturesInvalid',
+    BOOTH_PLAN_STORAGE_ROOMS_INVALID: 'fs62Studio.planStorageRoomsInvalid',
+    BOOTH_PLAN_TOP_STRUCTURES_INVALID: 'fs62Studio.planTopStructuresInvalid',
+    BOOTH_PLAN_TOP_STRUCTURE_INVALID: 'fs62Studio.planTopStructureInvalid',
+  }
+  const key = reason ? messages[reason] : undefined
+  return key ? t(key) : t('fs62Studio.planInferenceError')
+}
+
 async function generatePlan() {
   if (planBusy.value || !refAssetIds.value.length || refAssetIds.value.length !== refPreviews.value.length) return
   planBusy.value = true
@@ -457,9 +536,10 @@ async function generatePlan() {
     }))
     referenceOpen.value = false
     await router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'layout' } })
-  } catch {
+  } catch (failure) {
     if (planController?.signal.aborted) return
-    planError.value = t('fs62Studio.planInferenceError')
+    const reason = (failure as { reason?: string } | null)?.reason
+    planError.value = boothPlanErrorMessage(reason)
   } finally {
     planController = undefined
     planStage.value = ''
@@ -829,14 +909,14 @@ async function toggleCanvasJob(jobId: string) {
                       <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
                     </button>
                     <div v-else class="fs62-result__placeholder">
-                      <Loader2 v-if="direction?.status === 'submitting' || direction?.status === 'generated' || direction?.status === 'pending' && conceptInProgress" class="size-6 motion-safe:animate-spin" aria-hidden="true" />
+                      <Loader2 v-if="isConceptDirectionLoading(direction)" class="size-6 motion-safe:animate-spin" aria-hidden="true" />
                       <ImageOff v-else class="size-6" aria-hidden="true" />
                     </div>
                     <div class="fs62-result__footer">
                       <Button v-if="result" size="sm" :variant="activeJob.selected?.index === index ? 'secondary' : 'default'" :disabled="conceptInProgress || handingOffIndex !== null" @click="chooseConcept(index)">
                         {{ selectConceptButtonLabel(index) }}
                       </Button>
-                      <span v-else>{{ direction?.status === 'failed' ? t('fs62Studio.conceptDirectionFailed') : direction?.status === 'submitting' || direction?.status === 'generated' || direction?.status === 'pending' && conceptInProgress ? t('fs62Studio.generating') : t('fs62Studio.conceptNotGenerated') }}</span>
+                      <span v-else>{{ direction?.status === 'failed' ? t('fs62Studio.conceptDirectionFailed') : isConceptDirectionLoading(direction) ? t('fs62Studio.generating') : t('fs62Studio.conceptNotGenerated') }}</span>
                     </div>
                   </article>
                 </div>

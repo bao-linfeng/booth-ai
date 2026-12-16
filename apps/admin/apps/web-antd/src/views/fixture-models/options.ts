@@ -76,14 +76,14 @@ export const createGridOptions = (): VxeGridProps<FixtureModel> => ({
     {
       field: 'enabled',
       title: '状态',
-      width: 70,
+      width: 80,
       slots: { default: 'enabled' },
     },
     { field: 'updatedAt', title: '更新时间', width: 170 },
     {
       field: 'action',
       title: '操作',
-      width: 220,
+      width: 120,
       fixed: 'right' as const,
       slots: { default: 'action' },
     },

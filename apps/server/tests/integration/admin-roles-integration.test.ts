@@ -29,10 +29,10 @@ const introducedAfter072 = [
   ...introducedBy082,
   ...introducedBy084,
   ...allPermissionCodes.filter(code => code.startsWith('canvas-templates.')),
-  'fs62-bom.read',
-  'fs62-bom-rules.read',
-  'fs62-bom-rules.write',
+  ...allPermissionCodes.filter(code => code.startsWith('fs62-bom.')),
+  ...allPermissionCodes.filter(code => code.startsWith('fs62-bom-rules.')),
   ...allPermissionCodes.filter(code => code.startsWith('fixture-models.')),
+  ...allPermissionCodes.filter(code => code.startsWith('fs62-renderer-assets.')),
 ];
 const introducedAfter061 = ['credits.sign_in_config', ...introducedAfter072];
 const grantedBy061 = allPermissionCodes.filter(code => !introducedAfter061.includes(code));

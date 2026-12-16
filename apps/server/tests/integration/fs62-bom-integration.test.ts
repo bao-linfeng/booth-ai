@@ -87,7 +87,7 @@ test(
       `INSERT INTO fs62_fixture_models(id, group_name, kind, name, width_mm, depth_mm, height_mm)
        VALUES ('fs62-empty-fixture', '通用展具', 'counter', '缺少模型的展具', 1000, 500, 900)`,
     );
-    const config = { fs62: { blenderExecutable: 'blender', assetsDirectory: '/app/fs62-studio', enabled: true } } as never;
+    const config = { fs62: { blenderExecutable: 'blender', assetsDirectory: '/app/fs62-renderer', enabled: true } } as never;
     await app.register(
       client => registerClientFs62BomRoutes(client, pool, { eval: async () => 1 } as unknown as Redis, storage as never, config),
       {
@@ -160,6 +160,25 @@ test(
     });
     assert.equal(unavailableFixtureJob.statusCode, 409, unavailableFixtureJob.body);
     assert.equal(unavailableFixtureJob.json().error.reason, 'FIXTURE_MODEL_UNAVAILABLE');
+    const fixtureModelJob = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: {
+        designId,
+        sourceHash: 'e'.repeat(64),
+        layout: {
+          ...layout,
+          fixtures: [{ name: '测试展具', kind: 'other', x: 0, y: 0, width: 1000, depth: 500, modelId: 'fs62-test-fixture' }],
+        },
+      },
+    });
+    assert.equal(fixtureModelJob.statusCode, 200, fixtureModelJob.body);
+    const storedFixtureLayout = await pool.query<{ kind: string }>(
+      "SELECT layout->'fixtures'->0->>'kind' AS kind FROM fs62_model_jobs WHERE id = $1",
+      [fixtureModelJob.json().data.id],
+    );
+    assert.equal(storedFixtureLayout.rows[0]?.kind, 'counter');
     const sourceHash = 'a'.repeat(64);
     const structureJob = await app.inject({
       method: 'POST',
