@@ -226,6 +226,17 @@ export const redeemHandoffSchema = {
   },
 } as const;
 
+export const conceptJobEventsSchema = {
+  params: { type: 'object', additionalProperties: false, required: ['jobId'], properties: { jobId: uuid } },
+  response: {
+    200: {
+      description:
+        'SSE 流：连接后推完整快照（type:snapshot），方向进度（type:direction_updated），状态变更（type:status_changed），终态（type:settled）后服务器关闭流',
+      content: { 'text/event-stream': { schema: { type: 'string' } } },
+    },
+  },
+} as const;
+
 export const canvasTemplatesSchema = {
   response: {
     200: successResponse({

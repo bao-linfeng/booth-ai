@@ -5,6 +5,7 @@ import type { createStorage } from '../../../infra/storage.js';
 import { clientUserId } from '../../authentication.js';
 import { readUploadedFile } from '../../uploads.js';
 import { rateLimit } from '../../rate-limits.js';
+import { streamEvents } from '../../sse.js';
 import {
   getConceptJob,
   listConceptJobs,
@@ -14,6 +15,7 @@ import {
   createConceptHandoff,
   redeemConceptHandoff,
   inferBoothPlan,
+  accessConceptJob,
 } from '../../../modules/booth-design/service.js';
 import {
   canvasTemplatesSchema,
@@ -26,6 +28,7 @@ import {
   submitSchema,
   uploadSchema,
   inferPlanSchema,
+  conceptJobEventsSchema,
 } from './schema.js';
 import { listEnabledCanvasTemplates } from '../../../modules/canvas-templates/service.js';
 import type { TypeProvider } from '../../type-provider.js';
@@ -152,6 +155,28 @@ export async function registerBoothDesignRoutes(
   routes.get('/booth-designs/concept-jobs/:jobId', { schema: jobIdSchema }, async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store');
     return { code: 0, data: await getConceptJob(pool, storage, clientUserId(request), request.params.jobId) } as const;
+  });
+  routes.get('/booth-designs/concept-jobs/:jobId/events', { schema: conceptJobEventsSchema }, async (request, reply) => {
+    const userId = clientUserId(request);
+    const { jobId } = request.params;
+    await accessConceptJob(pool, userId, jobId);
+    reply.header('Cache-Control', 'private, no-store');
+    await streamEvents(redis, reply, {
+      channels: [`booth-concept-job:${jobId}`],
+      replay: async () => {
+        const job = await getConceptJob(pool, storage, userId, jobId);
+        return [{ type: 'snapshot', ...job }];
+      },
+      onHeartbeat: async () => {
+        try {
+          const { status } = await accessConceptJob(pool, userId, jobId);
+          if (['succeeded', 'partially_succeeded', 'failed'].includes(status)) return false;
+        } catch {
+          return false;
+        }
+      },
+      heartbeatMs: 30_000,
+    });
   });
   routes.post('/booth-designs/concept-jobs/:jobId/selection', { schema: selectResultSchema }, async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store');

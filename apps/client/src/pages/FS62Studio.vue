@@ -21,12 +21,14 @@ import {
   submitConceptJob,
   uploadConceptReference,
   inferBoothPlan,
+  watchConceptJob,
   createCanvasArtworkOffer,
   submitCanvasArtworkJob,
   getCanvasArtworkJob,
   listCanvasArtworkJobs,
   type BoothPlan,
   type ConceptJob,
+  type ConceptJobSSEEvent,
   type CanvasArtworkJob,
 } from '@/services/api/booth-design'
 
@@ -77,8 +79,9 @@ const referenceUploadBusy = ref(false)
 const planError = ref('')
 const boothPlan = ref<BoothPlan | null>(null)
 let planController: AbortController | undefined
-let pollTimer: ReturnType<typeof setInterval> | undefined
+let pollTimer: ReturnType<typeof setInterval> | undefined  // SSE 不可用时的兜底轮询
 let pollingJob: ConceptJob | null = null
+let conceptStopWatcher: (() => void) | undefined
 let focusResultsOnClose = false
 let disposed = false
 
@@ -134,6 +137,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   if (pollTimer) clearInterval(pollTimer)
+  conceptStopWatcher?.()
   if (canvasPollTimer) clearInterval(canvasPollTimer)
   planController?.abort()
   if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
@@ -229,13 +233,66 @@ function rememberConceptJob(job: ConceptJob) {
 }
 
 function showConceptJob(job: ConceptJob) {
-  if (pollTimer) clearInterval(pollTimer)
-  pollTimer = isConceptInProgress(job) ? setInterval(() => void refreshActiveJob(), 2000) : undefined
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined }
+  conceptStopWatcher?.(); conceptStopWatcher = undefined
   activeJob.value = { ...job }
   conceptJobError.value = ''
   loadedConceptImages.value = {}
   rememberConceptJob(job)
-  void refreshActiveJob()
+  if (isConceptInProgress(job)) {
+    startConceptWatcher(job.jobId)
+  } else {
+    void refreshActiveJob()
+  }
+}
+
+function startConceptWatcher(jobId: string) {
+  conceptStopWatcher = watchConceptJob(jobId, {
+    onUpdate: event => void handleConceptEvent(event, jobId),
+    onError: () => {
+      // SSE 不可用，降级到轮询
+      if (!pollTimer && !disposed && activeJob.value?.jobId === jobId && isConceptInProgress(activeJob.value)) {
+        pollTimer = setInterval(() => void refreshActiveJob(), 2000)
+      }
+    },
+  })
+}
+
+async function handleConceptEvent(event: ConceptJobSSEEvent, watchedJobId: string) {
+  if (disposed || activeJob.value?.jobId !== watchedJobId) return
+
+  if (event.type === 'snapshot') {
+    const { type: _t, ...job } = event as { type: 'snapshot' } & ConceptJob
+    activeJob.value = job
+    rememberConceptJob(activeJob.value)
+    return
+  }
+
+  const job = activeJob.value
+  if (!job) return
+
+  if (event.type === 'status_changed') {
+    activeJob.value = { ...job, status: event.status as ConceptJob['status'] }
+    rememberConceptJob(activeJob.value)
+  } else if (event.type === 'direction_updated') {
+    const { index, status, reason } = event.direction
+    activeJob.value = {
+      ...job,
+      directions: job.directions.map(d =>
+        d.index === index ? { ...d, status: status as ConceptJob['directions'][0]['status'], reason } : d,
+      ),
+    }
+  } else if (event.type === 'settled') {
+    // 任务终态：停止 SSE，补取一次完整视图（含签名 URL）
+    conceptStopWatcher?.(); conceptStopWatcher = undefined
+    try {
+      const refreshed = await getConceptJob(watchedJobId)
+      if (!disposed && activeJob.value?.jobId === watchedJobId) {
+        activeJob.value = refreshed
+        rememberConceptJob(refreshed)
+      }
+    } catch { /* 保留 SSE 事件已更新的本地状态 */ }
+  }
 }
 
 function onConceptDialogClose(event: Event) {
@@ -399,7 +456,7 @@ async function generatePlan() {
       height: Number(referenceHeight.value),
     }))
     referenceOpen.value = false
-    await router.push('/ai-workbench/fs62/layout')
+    await router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'layout' } })
   } catch {
     if (planController?.signal.aborted) return
     planError.value = t('fs62Studio.planInferenceError')

@@ -168,6 +168,16 @@ function validateBoothPlanResult(value: unknown): BoothPlanResult {
   return plan as unknown as BoothPlanResult;
 }
 
+/** 轻量鉴权：确认任务归属，不加载签名 URL；任务不存在或不属于该用户时抛 404。 */
+export async function accessConceptJob(pool: pg.Pool, userId: string, jobId: string): Promise<{ status: string }> {
+  const result = await pool.query<{ status: string }>('SELECT status FROM booth_concept_jobs WHERE id = $1 AND user_id = $2', [
+    jobId,
+    userId,
+  ]);
+  if (!result.rows[0]) throw Object.assign(new Error('资源不存在'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
+  return result.rows[0];
+}
+
 export async function uploadConceptReference(
   pool: pg.Pool,
   storage: ConceptStorage,
@@ -382,6 +392,7 @@ async function updateConceptDirection(
   generatedUrl: string | null = null,
   reason: string | null = null,
   providerRequestId: string | null = null,
+  publish: (id: string, event: unknown) => Promise<void> = async () => {},
 ) {
   await transaction(database, async client => {
     await lockRunningLease(client, { kind: 'booth_concept', id: jobId }, lease);
@@ -393,6 +404,7 @@ async function updateConceptDirection(
       [jobId, ordinal, status, generatedUrl, reason, providerRequestId],
     );
   });
+  await publishGeneration(publish, jobId, { type: 'direction_updated', direction: { index: ordinal - 1, status, reason: reason ?? null } });
 }
 
 export async function settleConceptJob(
@@ -419,7 +431,7 @@ export async function settleConceptJob(
       'UPDATE booth_concept_jobs SET status = $2, usable_count = $3, phase = NULL, lease_token = NULL, lease_until = NULL, completed_at = now(), updated_at = now() WHERE id = $1',
       [jobId, status, count],
     );
-    return { status, results: results.rows };
+    return { type: 'settled' as const, status, results: results.rows };
   });
   if (event) await publishGeneration(publish, jobId, event);
 }
@@ -445,7 +457,7 @@ export async function processConceptJob(
     ).rows[0];
     if (!job) throw new Error('Concept job not found');
     const log = logger.child({ jobKind: 'booth_concept', jobId });
-    await publishGeneration(publish, jobId, { status: 'running' });
+    await publishGeneration(publish, jobId, { type: 'status_changed', status: 'running' });
     const model = (await activeAiModels(database, 'booth_concept', config.aiModelEncryptionKey)).find(
       item => item.id === job.modelId && item.revision === job.modelRevision,
     );
@@ -481,10 +493,10 @@ export async function processConceptJob(
         await database.query("UPDATE booth_concept_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [
           attempt.id,
         ]);
-        await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'succeeded', null, null, null);
+        await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'succeeded', null, null, null, publish);
         continue;
       }
-      await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'generated', attempt.providerResultUrl!, null, null);
+      await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'generated', attempt.providerResultUrl!, null, null, publish);
       let bytes: Buffer;
       try {
         bytes = await downloadGeneratedImage(attempt.providerResultUrl!, deadline);
@@ -496,14 +508,14 @@ export async function processConceptJob(
           'failed',
           reason,
         ]);
-        await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'failed', null, reason, null);
+        await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'failed', null, reason, null, publish);
         continue;
       }
       await saveConceptResult(database, storage, job, lease, attempt.ordinal, bytes);
       await database.query("UPDATE booth_concept_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [
         attempt.id,
       ]);
-      await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'succeeded', null, null, null);
+      await updateConceptDirection(database, jobId, lease, attempt.ordinal, 'succeeded', null, null, null, publish);
       existing.add(attempt.ordinal);
     }
     const pendingOrdinals = [1, 2, 3].filter(o => !existing.has(o));
@@ -518,7 +530,7 @@ export async function processConceptJob(
           "UPDATE booth_concept_job_provider_attempts SET status = 'unknown', reason = 'PROVIDER_OUTCOME_UNKNOWN', updated_at = now() WHERE job_id = $1 AND ordinal = $2 AND status = 'submitting'",
           [jobId, ordinal],
         );
-        await updateConceptDirection(database, jobId, lease, ordinal, 'failed', null, 'PROVIDER_OUTCOME_UNKNOWN');
+        await updateConceptDirection(database, jobId, lease, ordinal, 'failed', null, 'PROVIDER_OUTCOME_UNKNOWN', undefined, publish);
         continue;
       }
       try {
@@ -526,7 +538,7 @@ export async function processConceptJob(
           throwIfDraining(draining);
           await refreshGeneration(database, { kind: 'booth_concept', id: jobId }, lease, 'provider_submitting');
           const attemptId = await markAttempt(database, jobId, lease, ordinal, model.id, model.revision);
-          await updateConceptDirection(database, jobId, lease, ordinal, 'submitting');
+          await updateConceptDirection(database, jobId, lease, ordinal, 'submitting', null, null, null, publish);
           let urls: string[];
           let providerRequestId: string | undefined;
           try {
@@ -552,7 +564,7 @@ export async function processConceptJob(
               "UPDATE booth_concept_job_provider_attempts SET status = 'result_received', provider_result_url = $2, updated_at = now() WHERE id = $1",
               [attemptId, urls[0]],
             );
-            await updateConceptDirection(database, jobId, lease, ordinal, 'generated', urls[0]!, null, providerRequestId ?? null);
+            await updateConceptDirection(database, jobId, lease, ordinal, 'generated', urls[0]!, null, providerRequestId ?? null, publish);
           } catch (error) {
             if (error instanceof GenerationInterruptedError) throw error;
             const failure = error instanceof ImageGenerationError ? error : undefined;
@@ -570,6 +582,7 @@ export async function processConceptJob(
               null,
               failure.code,
               providerRequestId ?? null,
+              publish,
             );
             log.warn({ ordinal, code: failure.code }, 'Booth concept image generation failed');
             if (failure.outcomeUnknown) break;
@@ -586,14 +599,14 @@ export async function processConceptJob(
               'UPDATE booth_concept_job_provider_attempts SET status = $2, reason = $3, updated_at = now() WHERE id = $1',
               [attemptId, 'failed', reason],
             );
-            await updateConceptDirection(database, jobId, lease, ordinal, 'failed', null, reason, providerRequestId ?? null);
+            await updateConceptDirection(database, jobId, lease, ordinal, 'failed', null, reason, providerRequestId ?? null, publish);
             break;
           }
           await saveConceptResult(database, storage, job, lease, ordinal, bytes);
           await database.query("UPDATE booth_concept_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [
             attemptId,
           ]);
-          await updateConceptDirection(database, jobId, lease, ordinal, 'succeeded');
+          await updateConceptDirection(database, jobId, lease, ordinal, 'succeeded', null, null, null, publish);
           break;
         }
       } catch (error) {
@@ -805,7 +818,7 @@ export async function dispatchConceptOutbox(
     }
     return ids;
   });
-  for (const jobId of queued) await publishGeneration(publish, jobId, { status: 'queued' });
+  for (const jobId of queued) await publishGeneration(publish, jobId, { type: 'status_changed', status: 'queued' });
   return queued.length;
 }
 

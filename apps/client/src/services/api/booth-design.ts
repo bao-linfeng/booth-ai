@@ -1,7 +1,6 @@
 import { API_BASE_URL, apiFetch, getVisitorId, handleUnauthorized } from '@/lib/api-client'
 import { appLocale } from '@/plugins/i18n'
 import { useAuthStore } from '@/stores/auth'
-
 async function unwrap<T>(request: Promise<{ code: number; data: T }>): Promise<T> {
   const response = await request
   if (response.code !== 0) throw new Error('FS62 request unavailable')
@@ -116,6 +115,72 @@ export function createConceptHandoff(jobId: string, index: number) {
     `/api/v1/client/booth-designs/concept-jobs/${jobId}/handoff`,
     { method: 'POST', body: { index } },
   ))
+}
+
+/** SSE 事件联合类型：snapshot 是连接建立后的完整快照，其余为增量更新 */
+export type ConceptJobSSEEvent =
+  | ({ type: 'snapshot' } & ConceptJob)
+  | { type: 'status_changed'; status: string }
+  | { type: 'direction_updated'; direction: { index: number; status: string; reason: string | null } }
+  | { type: 'settled'; status: string; results: Array<{ ordinal: number }> }
+
+/**
+ * 用 SSE 订阅概念方案任务进度。
+ * 返回取消订阅函数。
+ */
+export function watchConceptJob(
+  jobId: string,
+  options: {
+    signal?: AbortSignal
+    onUpdate?: (event: ConceptJobSSEEvent) => void
+    onError?: () => void
+  } = {},
+): () => void {
+  const inner = new AbortController()
+  const signal = options.signal ? AbortSignal.any([options.signal, inner.signal]) : inner.signal
+
+  void (async () => {
+    const headers = new Headers({
+      Accept: 'text/event-stream',
+      'X-CS-Visitor': '1',
+      'x-visitor-id': getVisitorId(),
+      'Accept-Language': appLocale.value === 'zh' ? 'zh-CN' : appLocale.value,
+    })
+    const token = useAuthStore().token
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+
+    try {
+      const url = `${API_BASE_URL.replace(/\/+$/, '')}/api/v1/client/booth-designs/concept-jobs/${encodeURIComponent(jobId)}/events`
+      const response = await fetch(url, { headers, credentials: 'include', signal })
+      if (!response.ok || !response.body) {
+        if (response.status === 401) await handleUnauthorized()
+        if (!signal.aborted) options.onError?.()
+        return
+      }
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        buffer += decoder.decode(value, { stream: !done })
+        let boundary: number
+        while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+          const message = buffer.slice(0, boundary)
+          buffer = buffer.slice(boundary + 2)
+          const eventName = message.match(/^event: ([^\n]+)/m)?.[1]
+          const data = message.match(/^data: (.+)$/m)?.[1]
+          if (eventName !== 'update' || !data) continue
+          const event = JSON.parse(data) as ConceptJobSSEEvent
+          options.onUpdate?.(event)
+        }
+        if (done) break
+      }
+    } catch {
+      if (!signal.aborted) options.onError?.()
+    }
+  })()
+
+  return () => inner.abort()
 }
 
 export type BoothPlanInferenceStage = 'loading_images' | 'preparing_model' | 'generating' | 'validating'
