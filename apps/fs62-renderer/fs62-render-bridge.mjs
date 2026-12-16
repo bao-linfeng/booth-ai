@@ -9,8 +9,7 @@ import { finished } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const studio = join(root, 'FS62-Web-Demo');
-const scene = join(root, '05_测试验收', 'FS62_耳机展台_3x6m', 'FS62_耳机展台_3x6m.blend');
+const renderer = root;
 const host = process.env.FS62_BRIDGE_HOST || '0.0.0.0';
 const port = Number(process.env.FS62_BRIDGE_PORT || 5033);
 const tokenFile = resolve(process.env.FS62_BRIDGE_TOKEN_FILE || join(root, '..', '..', '.local', 'fs62-bridge-token'));
@@ -29,8 +28,7 @@ try {
   throw new Error('FS62 bridge token file is unavailable');
 }
 if (token.length < 48) throw new Error('FS62 bridge token must contain at least 48 characters');
-await access(scene);
-await access(join(studio, 'render_layout_server.py'));
+await access(join(renderer, 'render_layout_server.py'));
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('FS62 bridge port is invalid');
 const workRoot = await mkdtemp(join(tmpdir(), 'fs62-render-bridge-'));
 
@@ -138,7 +136,16 @@ function normalizeRequest(body) {
       throw new Error('INVALID_BLEND_URLS');
   }
 
-  return { layout, files, previewFaces, structureOnly: body.structureOnly === true, blendUrls };
+  const rendererAssets = body.rendererAssets ?? {};
+  if (!rendererAssets || typeof rendererAssets !== 'object' || Array.isArray(rendererAssets)) throw new Error('INVALID_RENDERER_ASSETS');
+  for (const [key, url] of Object.entries(rendererAssets)) {
+    if (!/^(?:scene|parts-library|stl:[A-Za-z0-9_-]+)$/.test(key) || typeof url !== 'string' || !/^https?:\/\//.test(url))
+      throw new Error('INVALID_RENDERER_ASSETS');
+  }
+  const fixtureModels = body.fixtureModels ?? [];
+  if (!Array.isArray(fixtureModels)) throw new Error('INVALID_FIXTURE_MODELS');
+
+  return { layout, files, previewFaces, structureOnly: body.structureOnly === true, blendUrls, rendererAssets, fixtureModels };
 }
 
 function runBlender(child, job) {
@@ -206,25 +213,57 @@ async function render(jobId, normalized) {
       blendAssets[modelId] = { path: blendPath, height: fixture?.height ?? 1000 };
     }
 
+    const rendererAssets = {};
+    for (const [key, url] of Object.entries(normalized.rendererAssets ?? {})) {
+      rendererAssets[key] = url;
+      if (key.startsWith('stl:')) continue;
+      if (shuttingDown) throw new Error('FS62_BRIDGE_SHUTTING_DOWN');
+      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      if (!response.ok) throw new Error('FS62_RENDERER_ASSET_DOWNLOAD_FAILED');
+      const data = Buffer.from(await response.arrayBuffer());
+      if (!data.length) throw new Error('FS62_RENDERER_ASSET_INVALID');
+      const filename = key === 'scene' ? 'scene.blend' : key === 'parts-library' ? 'parts-library.blend' : `${key.slice(4)}.STL`;
+      const assetPath = join(directory, filename);
+      await writeFile(assetPath, data, { flag: 'wx' });
+      rendererAssets[key] = assetPath;
+    }
+    if (!rendererAssets.scene || !rendererAssets['parts-library']) throw new Error('FS62_RENDERER_ASSETS_MISSING');
+    const fixtureModels = {};
+    for (const fixture of normalized.fixtureModels ?? []) {
+      if (!fixture.modelId) continue;
+      const blendAsset = blendAssets[fixture.modelId];
+      if (!blendAsset) continue;
+      fixtureModels[fixture.modelId] = {
+        id: fixture.modelId,
+        kind: fixture.kind ?? 'other',
+        name: fixture.name ?? fixture.modelId,
+        width: fixture.width,
+        depth: fixture.depth,
+        height: fixture.height,
+        path: blendAsset.path,
+      };
+    }
     const config = {
       layout: normalized.layout,
       structure: normalized.structureOnly,
       preview_faces: normalized.previewFaces,
       artwork: Object.keys(artwork).length ? { files: artwork } : null,
+      renderer_assets: rendererAssets,
+      fixture_models: fixtureModels,
       ...(Object.keys(blendAssets).length ? { blend_assets: blendAssets } : {}),
     };
     await writeFile(join(directory, 'config.json'), JSON.stringify(config), { flag: 'wx' });
     if (shuttingDown) throw new Error('FS62_BRIDGE_SHUTTING_DOWN');
-    const script = join(studio, 'render_layout_server.py');
+    const script = join(renderer, 'render_layout_server.py');
     const logPath = join(directory, 'render.log');
     const log = createWriteStream(logPath, { flags: 'wx' });
     const child = spawn(blenderAvailable, [
-      '--background', scene,
+      '--background', rendererAssets.scene,
       '--disable-autoexec',
       '--python-exit-code', '1',
       '--python', script,
       '--', directory,
-    ], { cwd: studio, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    ], { cwd: renderer, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     job.child = child;
     job.close = new Promise(resolveClose => child.once('close', resolveClose));
     child.stdout.pipe(log, { end: false });

@@ -2,6 +2,7 @@
 import json
 import math
 import sys
+from urllib.request import urlopen
 from collections import Counter
 from itertools import product
 from pathlib import Path
@@ -12,7 +13,7 @@ from mathutils import Matrix, Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
-from fixture_catalog import ASSET_COLLECTION
+from fixture_catalog import ASSET_COLLECTION, configure_fixture_models
 from layout_model import (
     COLUMN_CAP_HEIGHT, COLUMN_SIZE, DECK, DOOR_HEIGHTS, FINISHES, UNIT,
     check_wall_stock, column_artwork_extensions, layer_sizes, panel_spans, plan_frame, portal_mount_seats,
@@ -29,7 +30,24 @@ preview_faces = config.get('preview_faces',{})
 column_prints = column_artwork_extensions(layout)
 surface_options = layout.get('surfaceOptions',{})
 deleted_faces = {key for key,setting in surface_options.items() if setting.get('deleted')}
-root = Path(__file__).parent.parent
+renderer_assets = config.get('renderer_assets', {})
+fixture_models_config = config.get('fixture_models', {})
+if isinstance(fixture_models_config, list):
+    blend_assets = config.get('blend_assets', {})
+    fixture_models_config = {
+        item['modelId']: {
+            'id': item['modelId'],
+            'kind': item.get('kind', 'other'),
+            'name': item.get('name', item['modelId']),
+            'width': item['width'],
+            'depth': item['depth'],
+            'height': item.get('height', 1000),
+            'path': blend_assets[item['modelId']]['path'],
+        }
+        for item in fixture_models_config
+        if item.get('modelId') in blend_assets
+    }
+configure_fixture_models(fixture_models_config)
 carpet = bpy.data.materials['展位地毯 · 灰色短绒植绒']
 carpet.use_fake_user = True
 scene = bpy.context.scene
@@ -44,7 +62,7 @@ deck = DECK / 1000
 unit = UNIT / 1000
 up = Vector((0, 0, 1))
 
-library = root/'03_Blender产品库'/'FS62_实体零件库.blend'
+library = Path(renderer_assets['parts-library'])
 codes = {'FS62-496x496','FS62-496x992','FS62-992x992','FS62-992x2480','FS62-AC0001'}
 codes.update(wall['doorSku'] for wall in layout['walls'] if wall.get('doorSku'))
 columns=[*layout.get('columns',[]),*(post for wall in layout['walls'] for post in thick_wall_posts(wall,layout['height']))]
@@ -74,7 +92,13 @@ assets = {col.name:col.objects[0].data for col in imported.collections}
 
 
 def import_stock(code):
-    path=root/'00_原始资料'/'SolidWorks模型'/(code+'.STL')
+    source=renderer_assets.get('stl:'+code.replace('×', 'x'))
+    path=job/(code+'.STL')
+    if source and source.startswith(('http://','https://')):
+        with urlopen(source,timeout=60) as response:
+            path.write_bytes(response.read())
+    elif source:
+        path=Path(source)
     if not path.is_file():
         raise ValueError(f'缺少 FS62 实体零件 {code}')
     if not code.removeprefix('FS62-')[0].isdigit():

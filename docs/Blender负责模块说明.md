@@ -29,7 +29,7 @@
 
 - `apps/client/src/pages/FS62Workbench.vue`
 - `apps/server/src/modules/booth-design/model-jobs.ts`
-- `tools/fs62-studio/FS62-Web-Demo/render_layout.py`
+- `apps/fs62-renderer/render_layout.py`
 
 用户在前端调整或确认以下参数：
 
@@ -144,7 +144,7 @@ BOM 与以下实际生成对象直接关联：
 
 ## 6. 预设 6×3 米展台效果图
 
-`render_booth.py` 用于另一条较早的预设展台渲染流程，基于默认的 `FS62_耳机展台_3x6m.blend`。
+`render_booth.py` 用于另一条较早的预设展台渲染流程，当前未接入平台客户端任务。
 
 **可调参数：**
 

@@ -6,6 +6,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 job = Path(sys.argv[-1])
 config_path = job / 'config.json'
 config = json.loads(config_path.read_text(encoding='utf-8'))
+from fixture_catalog import configure_fixture_models
+fixture_models = config.get('fixture_models', {})
+if isinstance(fixture_models, list):
+    blend_assets = config.get('blend_assets', {})
+    fixture_models = {
+        item['modelId']: {
+            'id': item['modelId'], 'kind': item.get('kind', 'other'), 'name': item.get('name', item['modelId']),
+            'width': item['width'], 'depth': item['depth'], 'height': item.get('height', 1000),
+            'path': blend_assets[item['modelId']]['path'],
+        }
+        for item in fixture_models if item.get('modelId') in blend_assets
+    }
+configure_fixture_models(fixture_models)
 from layout_model import validate_layout
 
 layout = config['layout']

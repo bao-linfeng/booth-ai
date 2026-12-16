@@ -26,7 +26,7 @@ x-server: &server
     S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Run scripts/setup.ps1 first}
     S3_SECRET_KEY: ${S3_SECRET_KEY:?Run scripts/setup.ps1 first}
     FS62_BLENDER_EXE: ${FS62_BLENDER_EXE:-blender}
-    FS62_ASSETS_DIR: /app/fs62-studio
+    FS62_ASSETS_DIR: /app/fs62-renderer
     FS62_RENDER_ENABLED: ${FS62_RENDER_ENABLED:-true}
     FS62_BRIDGE_URL: ${FS62_BRIDGE_URL:-http://host.docker.internal:5033}
     FS62_BRIDGE_TOKEN_FILE: /run/secrets/fs62_bridge_token
@@ -49,7 +49,7 @@ x-server: &server
     - ../apps/server/src:/app/src:ro
     - ../apps/server/migrations:/app/migrations:ro
     - ../apps/server/tests:/app/tests:ro
-    - ../tools/fs62-studio:/app/fs62-studio:ro
+    - ../apps/fs62-renderer:/app/fs62-renderer:ro
   stop_grace_period: 30s
 
 services:
@@ -86,7 +86,7 @@ services:
       - ../apps/server/src:/app/src:ro
       - ../apps/server/migrations:/app/migrations:ro
       - ../apps/server/tests:/app/tests:ro
-      - ../tools/fs62-studio:/app/fs62-studio:ro
+      - ../apps/fs62-renderer:/app/fs62-renderer:ro
       - ../.local/fs62-bridge-token:/run/secrets/fs62_bridge_token:ro
     ports:
       - 127.0.0.1:3030:3000
@@ -114,7 +114,7 @@ services:
       - ../apps/server/src:/app/src:ro
       - ../apps/server/migrations:/app/migrations:ro
       - ../apps/server/tests:/app/tests:ro
-      - ../tools/fs62-studio:/app/fs62-studio:ro
+      - ../apps/fs62-renderer:/app/fs62-renderer:ro
       - ../.local/fs62-bridge-token:/run/secrets/fs62_bridge_token:ro
     stop_grace_period: 180s
     depends_on:

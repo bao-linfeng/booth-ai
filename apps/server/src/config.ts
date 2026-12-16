@@ -141,7 +141,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     externalApiUrl: url('EXTERNAL_API_URL', ['http:', 'https:']),
     fs62: {
       blenderExecutable: env.FS62_BLENDER_EXE?.trim() || 'blender',
-      assetsDirectory: env.FS62_ASSETS_DIR?.trim() || '/app/fs62-studio',
+      assetsDirectory: env.FS62_ASSETS_DIR?.trim() || '/app/fs62-renderer',
       bridgeUrl: env.FS62_BRIDGE_URL?.trim() || '',
       bridgeTokenFile: env.FS62_BRIDGE_TOKEN_FILE?.trim() || '/run/secrets/fs62_bridge_token',
       enabled: env.FS62_RENDER_ENABLED?.trim() === 'true',
