@@ -30,6 +30,7 @@ import { registerAdminCustomerServiceRoutes } from './customer-service/index.js'
 import { registerAdminCanvasTemplateRoutes } from './canvas-templates/index.js';
 import { registerAdminArtworkJobRoutes } from './artwork-jobs/index.js';
 import { registerAdminFixtureModelRoutes } from './fixture-models/index.js';
+import { registerAdminFs62RendererAssetRoutes } from './fs62-renderer-assets/index.js';
 
 export async function registerAdminModule(
   app: FastifyInstance,
@@ -67,6 +68,7 @@ export async function registerAdminModule(
       await registerAdminCanvasTemplateRoutes(admin, pool);
       await registerAdminArtworkJobRoutes(admin, pool, storage);
       await registerAdminFixtureModelRoutes(admin, pool, storage);
+      await registerAdminFs62RendererAssetRoutes(admin, pool, storage);
     },
     { prefix: '/api/v1/admin' },
   );

@@ -277,6 +277,16 @@ export const permissionGroups = [
       ['delete', '删除展具型号'],
     ],
   },
+  {
+    key: 'fs62-renderer-assets',
+    label: 'FS62 渲染资源',
+    routes: ['Fs62RendererAssets'],
+    actions: [
+      ['read', '查看 FS62 渲染资源'],
+      ['upload', '上传或替换 FS62 渲染资源'],
+      ['delete', '删除 FS62 渲染资源'],
+    ],
+  },
   { key: 'audit', label: '审计日志', routes: [], actions: [['read', '查看审计日志']] },
 ] as const;
 

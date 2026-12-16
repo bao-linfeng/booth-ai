@@ -43,6 +43,12 @@ const routes: RouteRecordRaw[] = [
         meta: { icon: 'lucide:package', title: '展具资源' },
       },
       {
+        name: 'Fs62RendererAssets',
+        path: 'fs62-renderer-assets',
+        component: () => import('#/views/fs62-renderer-assets/index.vue'),
+        meta: { icon: 'lucide:package-open', title: 'FS62 渲染资源' },
+      },
+      {
         name: 'ArtworkJobs',
         path: 'artwork-jobs',
         component: () => import('#/views/artwork-jobs/index.vue'),
