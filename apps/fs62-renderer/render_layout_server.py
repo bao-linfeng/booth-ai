@@ -8,8 +8,8 @@ config_path = job / 'config.json'
 config = json.loads(config_path.read_text(encoding='utf-8'))
 from fixture_catalog import configure_fixture_models
 fixture_models = config.get('fixture_models', {})
+blend_assets = config.get('blend_assets', {})
 if isinstance(fixture_models, list):
-    blend_assets = config.get('blend_assets', {})
     fixture_models = {
         item['modelId']: {
             'id': item['modelId'], 'kind': item.get('kind', 'other'), 'name': item.get('name', item['modelId']),
@@ -17,6 +17,11 @@ if isinstance(fixture_models, list):
             'path': blend_assets[item['modelId']]['path'],
         }
         for item in fixture_models if item.get('modelId') in blend_assets
+    }
+elif isinstance(fixture_models, dict):
+    fixture_models = {
+        mid: {**item, 'height': item.get('height', blend_assets.get(mid, {}).get('height', 1000))}
+        for mid, item in fixture_models.items()
     }
 configure_fixture_models(fixture_models)
 from layout_model import validate_layout

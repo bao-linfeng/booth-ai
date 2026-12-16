@@ -210,7 +210,7 @@ async function render(jobId, normalized) {
       const blendPath = join(directory, `${modelId}.blend`);
       await writeFile(blendPath, data, { flag: 'wx' });
       const fixture = normalized.layout.fixtures.find(f => f.modelId === modelId);
-      blendAssets[modelId] = { path: blendPath, height: fixture?.height ?? 1000 };
+      blendAssets[modelId] = { path: blendPath, height: fixture?.height ?? 1000, name: fixture?.name ?? modelId };
     }
 
     const rendererAssets = {};
@@ -239,7 +239,7 @@ async function render(jobId, normalized) {
         name: fixture.name ?? fixture.modelId,
         width: fixture.width,
         depth: fixture.depth,
-        height: fixture.height,
+        height: fixture.height ?? blendAsset.height ?? 1000,
         path: blendAsset.path,
       };
     }

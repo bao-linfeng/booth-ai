@@ -32,8 +32,8 @@ surface_options = layout.get('surfaceOptions',{})
 deleted_faces = {key for key,setting in surface_options.items() if setting.get('deleted')}
 renderer_assets = config.get('renderer_assets', {})
 fixture_models_config = config.get('fixture_models', {})
+blend_assets = config.get('blend_assets', {})
 if isinstance(fixture_models_config, list):
-    blend_assets = config.get('blend_assets', {})
     fixture_models_config = {
         item['modelId']: {
             'id': item['modelId'],
@@ -46,6 +46,11 @@ if isinstance(fixture_models_config, list):
         }
         for item in fixture_models_config
         if item.get('modelId') in blend_assets
+    }
+elif isinstance(fixture_models_config, dict):
+    fixture_models_config = {
+        mid: {**item, 'height': item.get('height', blend_assets.get(mid, {}).get('height', 1000))}
+        for mid, item in fixture_models_config.items()
     }
 configure_fixture_models(fixture_models_config)
 carpet = bpy.data.materials['展位地毯 · 灰色短绒植绒']
@@ -711,7 +716,7 @@ if structure:
 
 fixtures=collection('功能模块 · 展具')
 blend_assets=config.get('blend_assets',{})
-fixture_models={mid:{'path':Path(d['path']),'height':d.get('height',1000)} for mid,d in blend_assets.items()}
+fixture_models={mid:{'path':Path(d['path']),'height':d.get('height',1000),'name':d.get('name',mid)} for mid,d in blend_assets.items()}
 fixture_collections={}
 top=material('展具 · 雾白','E5E8E6',0,.48)
 body_mat=material('展具 · 柜体',artwork.get('body','#768997').lstrip('#') if artwork else '768997',0,.57)
