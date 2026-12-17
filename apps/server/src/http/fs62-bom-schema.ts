@@ -171,7 +171,9 @@ export const fs62ModelJobListQuery = object(
   {
     page: mm(1, 100000),
     pageSize: mm(1, 100),
-    keyword: { type: 'string', maxLength: 100 },
+    username: { type: 'string', maxLength: 100 },
+    jobId: { type: 'string', maxLength: 100 },
+    designId: { type: 'string', maxLength: 100 },
     status: { type: 'string', enum: ['pending', 'queued', 'running', 'succeeded', 'failed'] },
   },
   [],

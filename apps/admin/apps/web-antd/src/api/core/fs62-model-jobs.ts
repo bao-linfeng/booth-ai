@@ -8,29 +8,33 @@ export type Fs62ModelJobStatus =
   | 'succeeded';
 
 export interface Fs62ModelJob {
-  id: string;
-  designId: string;
-  status: Fs62ModelJobStatus;
-  errorCode: null | string;
-  createdAt: string;
   completedAt: null | string;
-  username?: null | string;
+  createdAt: string;
+  designId: string;
+  errorCode: null | string;
+  errorMessage?: null | string;
+  id: string;
   modelUrl?: null | string;
   previews?: null | Record<string, string>;
-  errorMessage?: null | string;
+  sourceHash?: string;
+  status: Fs62ModelJobStatus;
+  structureOnly?: boolean;
+  username?: null | string;
 }
 
 export function listFs62ModelJobsApi(params: {
+  designId?: string;
+  jobId?: string;
   page: number;
   pageSize: number;
-  keyword?: string;
   status?: Fs62ModelJobStatus;
+  username?: string;
 }) {
   return requestClient.get<{
     items: Fs62ModelJob[];
-    total: number;
     page: number;
     pageSize: number;
+    total: number;
   }>('/v1/admin/fs62-model-jobs', { params });
 }
 

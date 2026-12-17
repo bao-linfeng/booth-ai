@@ -25,6 +25,8 @@ import {
   listFs62ModelJobsApi,
 } from '#/api/core/fs62-model-jobs';
 
+import Fs62ModelViewer from './components/Fs62ModelViewer.vue';
+
 const labels: Record<Fs62ModelJobStatus, string> = {
   pending: '待处理',
   queued: '排队中',
@@ -48,9 +50,21 @@ const [Grid] = useVbenVxeGrid({
     schema: [
       {
         component: 'Input',
-        fieldName: 'keyword',
-        label: '用户名 / 任务 / 方案 ID',
-        componentProps: { allowClear: true },
+        fieldName: 'username',
+        label: '用户名',
+        componentProps: { allowClear: true, placeholder: '请输入用户名' },
+      },
+      {
+        component: 'Input',
+        fieldName: 'jobId',
+        label: '任务 ID',
+        componentProps: { allowClear: true, placeholder: '请输入任务 ID' },
+      },
+      {
+        component: 'Input',
+        fieldName: 'designId',
+        label: '方案 ID',
+        componentProps: { allowClear: true, placeholder: '请输入方案 ID' },
       },
       {
         component: 'Select',
@@ -93,12 +107,19 @@ const [Grid] = useVbenVxeGrid({
       ajax: {
         query: (
           { page }: { page: { currentPage: number; pageSize: number } },
-          values: { keyword?: string; status?: Fs62ModelJobStatus } = {},
+          values: {
+            designId?: string;
+            jobId?: string;
+            status?: Fs62ModelJobStatus;
+            username?: string;
+          } = {},
         ) =>
           listFs62ModelJobsApi({
             page: page.currentPage,
             pageSize: page.pageSize,
-            keyword: values.keyword?.trim() || undefined,
+            username: values.username?.trim() || undefined,
+            jobId: values.jobId?.trim() || undefined,
+            designId: values.designId?.trim() || undefined,
             status: values.status,
           }),
       },
@@ -108,14 +129,22 @@ const [Grid] = useVbenVxeGrid({
 const open = ref(false);
 const busy = ref(false);
 const detail = ref<Fs62ModelJob>();
+let detailRequestId = 0;
+
 async function show(id: string) {
+  const current = ++detailRequestId;
   open.value = true;
   busy.value = true;
   detail.value = undefined;
   try {
-    detail.value = await getFs62ModelJobApi(id);
+    const result = await getFs62ModelJobApi(id);
+    if (current === detailRequestId) {
+      detail.value = result;
+    }
   } finally {
-    busy.value = false;
+    if (current === detailRequestId) {
+      busy.value = false;
+    }
   }
 }
 </script>
@@ -124,49 +153,56 @@ async function show(id: string) {
   <Page auto-content-height>
     <Grid>
       <template #status="{ row }">
-<Tag :color="colors[row.status as Fs62ModelJobStatus]">
-{{
-          labels[row.status as Fs62ModelJobStatus]
-        }}
-</Tag>
-</template>
+        <Tag :color="colors[row.status as Fs62ModelJobStatus]">
+          {{ labels[row.status as Fs62ModelJobStatus] }}
+        </Tag>
+      </template>
       <template #action="{ row }">
-<Button type="link" size="small" @click="show(row.id)">
-查看
-</Button>
-</template>
+        <Button type="link" size="small" @click="show(row.id)"> 查看 </Button>
+      </template>
     </Grid>
-    <Drawer v-model:open="open" title="FS62 三维模型任务" width="620">
+    <Drawer
+      v-model:open="open"
+      destroy-on-close
+      title="FS62 三维模型任务"
+      width="680"
+    >
       <Spin :spinning="busy">
         <Descriptions v-if="detail" bordered :column="1" size="small">
           <DescriptionsItem label="任务 ID">{{ detail.id }}</DescriptionsItem>
           <DescriptionsItem label="方案 ID">
-{{
-            detail.designId
-          }}
-</DescriptionsItem>
+            {{ detail.designId }}
+          </DescriptionsItem>
           <DescriptionsItem label="状态">
-<Tag :color="colors[detail.status]">
-{{
-              labels[detail.status]
-            }}
-</Tag>
-</DescriptionsItem>
+            <Tag :color="colors[detail.status]">
+              {{ labels[detail.status] }}
+            </Tag>
+          </DescriptionsItem>
           <DescriptionsItem label="错误">
-{{ detail.errorCode || '—' }}
+            {{ detail.errorCode || '—' }}
             {{ detail.errorMessage || '' }}
-</DescriptionsItem>
+          </DescriptionsItem>
           <DescriptionsItem label="创建时间">
-{{
-            formatDateTime(detail.createdAt)
-          }}
-</DescriptionsItem>
+            {{ formatDateTime(detail.createdAt) }}
+          </DescriptionsItem>
           <DescriptionsItem label="完成时间">
-{{
-            detail.completedAt ? formatDateTime(detail.completedAt) : '—'
-          }}
-</DescriptionsItem>
+            {{ detail.completedAt ? formatDateTime(detail.completedAt) : '—' }}
+          </DescriptionsItem>
         </Descriptions>
+        <div v-if="open && detail?.modelUrl" class="mt-4 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-medium">三维模型预览</span>
+            <Button
+              type="primary"
+              size="small"
+              :href="detail.modelUrl"
+              target="_blank"
+            >
+              下载 GLB
+            </Button>
+          </div>
+          <Fs62ModelViewer :src="detail.modelUrl" />
+        </div>
         <div v-if="detail?.previews" class="mt-4 grid grid-cols-2 gap-3">
           <Image
             v-for="(url, view) in detail.previews"
@@ -175,15 +211,6 @@ async function show(id: string) {
             :alt="view"
           />
         </div>
-        <Button
-          v-if="detail?.modelUrl"
-          class="mt-4"
-          type="primary"
-          :href="detail.modelUrl"
-          target="_blank"
-          >
-下载 GLB
-</Button>
       </Spin>
     </Drawer>
   </Page>

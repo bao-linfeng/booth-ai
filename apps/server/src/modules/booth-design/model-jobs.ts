@@ -264,11 +264,18 @@ export async function getLatestFs62ModelJob(
   return getFs62ModelJob(pool, storage, rows[0].id, userId);
 }
 
-export async function listAdminFs62ModelJobs(pool: pg.Pool, query: { page: number; pageSize: number; keyword?: string; status?: string }) {
-  const keyword = query.keyword?.trim() || null;
+export async function listAdminFs62ModelJobs(
+  pool: pg.Pool,
+  query: { page: number; pageSize: number; username?: string; jobId?: string; designId?: string; status?: string },
+) {
+  const username = query.username?.trim() || null;
+  const jobId = query.jobId?.trim() || null;
+  const designId = query.designId?.trim() || null;
   const status = query.status || null;
-  const condition = `WHERE ($1::text IS NULL OR strpos(lower(u.username), lower($1)) > 0 OR j.id::text = $1 OR j.design_id::text = $1)
-      AND ($2::text IS NULL OR j.status = $2)`;
+  const condition = `WHERE ($1::text IS NULL OR strpos(lower(u.username), lower($1)) > 0)
+      AND ($2::text IS NULL OR strpos(lower(j.id::text), lower($2)) > 0)
+      AND ($3::text IS NULL OR strpos(lower(j.design_id::text), lower($3)) > 0)
+      AND ($4::text IS NULL OR j.status = $4)`;
   const [items, count] = await Promise.all([
     pool.query<{
       id: string;
@@ -282,11 +289,13 @@ export async function listAdminFs62ModelJobs(pool: pg.Pool, query: { page: numbe
       `SELECT j.id, j.design_id AS "designId", j.status, j.error_code AS "errorCode", j.created_at AS "createdAt",
          j.completed_at AS "completedAt", u.username
        FROM fs62_model_jobs j JOIN users u ON u.id = j.user_id ${condition}
-       ORDER BY j.created_at DESC, j.id DESC LIMIT $3 OFFSET $4`,
-      [keyword, status, query.pageSize, (query.page - 1) * query.pageSize],
+       ORDER BY j.created_at DESC, j.id DESC LIMIT $5 OFFSET $6`,
+      [username, jobId, designId, status, query.pageSize, (query.page - 1) * query.pageSize],
     ),
     pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM fs62_model_jobs j JOIN users u ON u.id = j.user_id ${condition}`, [
-      keyword,
+      username,
+      jobId,
+      designId,
       status,
     ]),
   ]);

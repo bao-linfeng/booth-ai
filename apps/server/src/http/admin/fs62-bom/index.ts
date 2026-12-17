@@ -34,7 +34,9 @@ export async function registerAdminFs62BomRoutes(app: FastifyInstance, pool: pg.
         data: await listAdminFs62ModelJobs(pool, {
           page: request.query.page ?? 1,
           pageSize: request.query.pageSize ?? 20,
-          keyword: request.query.keyword,
+          username: request.query.username,
+          jobId: request.query.jobId,
+          designId: request.query.designId,
           status: request.query.status,
         }),
       }) as const,
