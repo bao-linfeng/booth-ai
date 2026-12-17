@@ -35,6 +35,7 @@ const board = computed(() => {
 const gridX = computed(() => Array.from({ length: Math.floor(props.widthMm / 500) + 1 }, (_, index) => index * 500))
 const gridY = computed(() => Array.from({ length: Math.floor(props.depthMm / 500) + 1 }, (_, index) => index * 500))
 const dragging = ref<{ id: string; dx: number; dy: number } | null>(null)
+const pointerFocused = ref(false)
 const archGesture = ref<{ wallId: string; index: number; field: 'offset' | 'span' | 'reach'; x: number; y: number; initial: number; pointerId: number } | null>(null)
 const resizingWall = ref<{ id: string; vertical: boolean; fixed: number; thickness: number } | null>(null)
 const entranceLabel = computed(() => props.entrance === 'top' ? '↓ 主入口' : props.entrance === 'left' ? '→ 主入口' : props.entrance === 'right' ? '← 主入口' : '↑ 主入口')
@@ -233,6 +234,12 @@ function endDrag(event: PointerEvent) {
   if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId)
 }
 
+function handleFocusOut(event: FocusEvent) {
+  const svg = event.currentTarget as SVGSVGElement
+  if (event.relatedTarget instanceof Node && svg.contains(event.relatedTarget)) return
+  pointerFocused.value = false
+}
+
 function moveSelected(event: KeyboardEvent) {
   if (!props.selectedId) return
   if (props.selectedArch) return
@@ -259,11 +266,14 @@ function moveSelected(event: KeyboardEvent) {
 
 <template>
   <svg
-    class="fs62-plan-svg"
+    :class="['fs62-plan-svg', pointerFocused && 'is-pointer-focus']"
     viewBox="0 0 1000 600"
     role="group"
     tabindex="0"
     aria-label="FS62 展台平面布局"
+    @pointerdown.capture="pointerFocused = true"
+    @focusout="handleFocusOut"
+    @keydown.tab="pointerFocused = false"
     @pointermove="moveEntity"
     @pointerup="endDrag"
     @pointercancel="endDrag"
@@ -299,7 +309,15 @@ function moveSelected(event: KeyboardEvent) {
           <rect x="-34" y="-11" width="68" height="22" rx="11" />
           <text text-anchor="middle" dominant-baseline="middle">待复核</text>
         </g>
-        <rect v-if="selectedId === entity.id && !selectedArch" class="fs62-plan-entity__selection" :width="entity.width * board.scale" :height="entityHeight(entity)" />
+        <rect
+          v-if="selectedId === entity.id && !selectedArch"
+          class="fs62-plan-entity__selection"
+          x="-2.5"
+          y="-2.5"
+          :width="entity.width * board.scale + 5"
+          :height="entityHeight(entity) + 5"
+          rx="3"
+        />
         <rect
           v-if="selectedId === entity.id && !selectedArch && entity.kind === 'wall'"
           :class="['fs62-plan-wall-resize', Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90 ? 'is-vertical' : 'is-horizontal']"
@@ -361,7 +379,11 @@ function moveSelected(event: KeyboardEvent) {
 .is-vertical .fs62-plan-arch-handle--span { cursor: ns-resize; }
 .is-vertical .fs62-plan-arch-handle--reach { cursor: ew-resize; }
 .is-diagonal .fs62-plan-arch-handle { cursor: move; }
-.fs62-plan-svg { display: block; width: 100%; height: 100%; min-height: 450px; background: hsl(var(--muted) / .28); touch-action: none; user-select: none; }
+.fs62-plan-svg { display: block; width: 100%; height: 100%; min-height: 450px; background: hsl(var(--muted) / .28); touch-action: none; user-select: none; outline: none; }
+.fs62-plan-svg:focus { outline: none; }
+.fs62-plan-svg:not(.is-pointer-focus):focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+.fs62-plan-arch:focus { outline: none; }
+.fs62-plan-svg:not(.is-pointer-focus) .fs62-plan-arch:focus-visible { stroke: hsl(var(--ring)); stroke-width: 2.5; }
 .fs62-plan-surface { fill: hsl(var(--muted) / .2); }
 .fs62-plan-floor { fill: hsl(var(--background)); stroke: hsl(var(--border)); stroke-width: 1.5; }
 .fs62-plan-grid line { stroke: hsl(var(--border) / .68); stroke-width: 1; stroke-dasharray: 4 5; }
@@ -375,8 +397,9 @@ function moveSelected(event: KeyboardEvent) {
 .fs62-plan-entity--fixture .fs62-plan-entity__body { fill: hsl(210 40% 88%); stroke: hsl(205 22% 58%); stroke-width: 1.2; }
 .fs62-plan-entity--door .fs62-plan-entity__body { fill: hsl(30 60% 90%); stroke: hsl(26 70% 55%); stroke-width: 1.2; }
 .fs62-plan-entity text { fill: hsl(200 24% 36%); font-size: 13px; pointer-events: none; }
+.fs62-plan-entity.is-selected text { fill: hsl(var(--foreground)); font-weight: 700; }
 .fs62-plan-entity .fs62-plan-review-label text { fill: hsl(var(--destructive-foreground)); font-size: 11px; font-weight: 700; }
-.fs62-plan-entity__selection { display: none; }
+.fs62-plan-entity__selection { fill: hsl(var(--primary) / .12); stroke: hsl(var(--primary)); stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .fs62-plan-wall-resize { fill: hsl(var(--primary)); stroke: hsl(var(--background)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .fs62-plan-wall-resize.is-horizontal { cursor: ew-resize; }
 .fs62-plan-wall-resize.is-vertical { cursor: ns-resize; }

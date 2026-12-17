@@ -219,6 +219,46 @@ test('top arches move along the wall and resize in stock modules without crossin
   assert.equal(wall.value.arches[0].offset, 1984)
 })
 
+test('clicking a plan entity renders its selection highlight and marks pointer focus on the canvas', async t => {
+  const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
+  const { default: PlanCanvas } = await server.ssrLoadModule('/src/features/fs62-layout/Fs62PlanCanvas.vue')
+  const fixture = {
+    id: 'fixture-1', name: '中央产品展示台', kind: 'fixture', x: 1000, y: 1000,
+    width: 1200, depth: 560, movable: true,
+  }
+  const selectedId = ref(null)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(PlanCanvas, {
+    widthMm: 4000, depthMm: 3000, entities: [fixture], selectedId: selectedId.value,
+    selectedArch: null, entrance: 'bottom',
+    onSelect: id => { selectedId.value = id },
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+
+  const svg = root.querySelector('svg.fs62-plan-svg')
+  svg.getScreenCTM = () => ({ inverse: () => ({}) })
+  svg.createSVGPoint = () => ({ matrixTransform() { return this } })
+  svg.setPointerCapture = () => {}
+  svg.hasPointerCapture = () => false
+
+  assert.equal(root.querySelector('.fs62-plan-entity__selection'), null)
+  const entityGroup = root.querySelector('.fs62-plan-entity')
+  entityGroup.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: 200, clientY: 200 }))
+  await nextTick()
+
+  assert.equal(selectedId.value, 'fixture-1')
+  assert.ok(entityGroup.classList.contains('is-selected'))
+  assert.ok(Boolean(entityGroup.querySelector('.fs62-plan-entity__selection')))
+  assert.ok(svg.classList.contains('is-pointer-focus'))
+
+  svg.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  await nextTick()
+  assert.equal(svg.classList.contains('is-pointer-focus'), false)
+})
+
 test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
   const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
