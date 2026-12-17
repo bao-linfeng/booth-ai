@@ -527,8 +527,9 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 .fs62-fixture-model-select { width: 100%; }
 .fs62-fixture-group-label { padding: .3rem .55rem .15rem; color: hsl(var(--muted-foreground)); font-size: .68rem; font-weight: 600; }
 .fs62-fixture-option { display: flex; align-items: center; gap: .65rem; min-height: 3.75rem; }
-.fs62-fixture-selected-value { display: flex; width: 100%; min-width: 0; align-items: center; gap: .5rem; overflow: hidden; }
-.fs62-fixture-selected-value > span { display: grid; min-width: 0; gap: .1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs62-fixture-selected-value { display: flex; width: 100%; min-width: 0; align-items: center; gap: .45rem; overflow: hidden; }
+.fs62-fixture-selected-value > span { display: grid; min-width: 0; gap: 0; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs62-fixture-selected-value small { display: block; color: hsl(var(--muted-foreground)); font-size: .65rem; line-height: 1.1; }
 .fs62-fixture-selected-value .fs62-fixture-thumb { width: 1.8rem; height: 1.8rem; }
 .fs62-fixture-option > span { display: grid; gap: .1rem; }
 .fs62-fixture-option small { display: block; color: hsl(var(--muted-foreground)); font-size: .67rem; }
