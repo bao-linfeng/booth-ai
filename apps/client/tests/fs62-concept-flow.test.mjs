@@ -418,7 +418,12 @@ test('background history lets users explicitly target a new, local or saved desi
     assertNoNode(container.querySelector('.fs62-options'))
     find(container, '.fs62-canvas-history button[aria-expanded]').click()
     await settle()
-    const apply = [...container.querySelectorAll('button')].find(button => button.textContent.includes('应用到展台方案'))
+    const taskContent = find(container, '#canvas-task-background')
+    const grid = find(taskContent, '.fs62-canvas-grid')
+    const footer = find(taskContent, '.fs62-dialog-footer')
+    const contentChildren = [...taskContent.children]
+    assert.equal(contentChildren.indexOf(footer) > contentChildren.indexOf(grid), true)
+    const apply = [...footer.querySelectorAll('button')].find(button => button.textContent.includes('应用到展台方案'))
     assert.equal(Boolean(apply), true)
     apply.click()
     await settle()

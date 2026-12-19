@@ -991,7 +991,6 @@ async function toggleCanvasJob(jobId: string) {
             </div>
           </form>
           <div v-else-if="canvasPhase === 'results' && canvasActiveJob">
-            <Button v-if="canvasActiveJob.directions.some(item => item.previewUrl)" @click="useCanvas(canvasActiveJob.jobId)">{{ t('aiWorkbench.applyArtwork') }}</Button>
             <div class="fs62-canvas-grid">
               <div v-for="dir in canvasActiveJob.directions" :key="dir.direction" class="fs62-canvas-direction">
                 <div class="fs62-canvas-direction__label">
@@ -1011,6 +1010,7 @@ async function toggleCanvasJob(jobId: string) {
             <p v-if="canvasError" class="fs62-error mt-2" role="alert">{{ canvasError }}</p>
             <div class="fs62-dialog-footer mt-4">
               <Button variant="outline" @click="canvasPhase = 'form'; canvasError = ''">{{ t('fs62Studio.dialogRetry') }}</Button>
+              <Button v-if="canvasActiveJob.directions.some(item => item.previewUrl)" @click="useCanvas(canvasActiveJob.jobId)">{{ t('aiWorkbench.applyArtwork') }}</Button>
             </div>
           </div>
         </DialogContent>
@@ -1031,7 +1031,6 @@ async function toggleCanvasJob(jobId: string) {
             @toggle="toggleCanvasJob(job.jobId)"
           >
             <template v-if="canvasJobDetails[job.jobId]">
-              <Button v-if="canvasJobDetails[job.jobId]?.directions.some(item => item.previewUrl)" @click="useCanvas(job.jobId)">{{ t('aiWorkbench.applyArtwork') }}</Button>
               <div class="fs62-canvas-grid">
                 <div v-for="dir in canvasJobDetails[job.jobId]?.directions" :key="dir.direction" class="fs62-canvas-direction">
                   <div class="fs62-canvas-direction__label">
@@ -1053,8 +1052,19 @@ async function toggleCanvasJob(jobId: string) {
                 </div>
               </div>
               <p v-if="canvasError" class="fs62-error mt-2" role="alert">{{ canvasError }}</p>
-              <div v-if="['succeeded', 'partially_succeeded', 'failed'].includes(canvasJobDetails[job.jobId]?.status ?? '')" class="fs62-dialog-footer mt-4">
-                <Button variant="outline" @click="refillCanvasJob(job.jobId)">{{ t('fs62Studio.dialogRetry') }}</Button>
+              <div
+                v-if="['succeeded', 'partially_succeeded', 'failed'].includes(canvasJobDetails[job.jobId]?.status ?? '') || canvasJobDetails[job.jobId]?.directions.some(item => item.previewUrl)"
+                class="fs62-dialog-footer mt-4"
+              >
+                <Button
+                  v-if="['succeeded', 'partially_succeeded', 'failed'].includes(canvasJobDetails[job.jobId]?.status ?? '')"
+                  variant="outline"
+                  @click="refillCanvasJob(job.jobId)"
+                >{{ t('fs62Studio.dialogRetry') }}</Button>
+                <Button
+                  v-if="canvasJobDetails[job.jobId]?.directions.some(item => item.previewUrl)"
+                  @click="useCanvas(job.jobId)"
+                >{{ t('aiWorkbench.applyArtwork') }}</Button>
               </div>
             </template>
             <p v-else-if="canvasError" role="alert" class="fs62-error">{{ canvasError }}</p>
