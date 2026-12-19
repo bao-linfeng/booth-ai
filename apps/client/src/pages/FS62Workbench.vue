@@ -25,7 +25,7 @@ import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
 import { useAuthStore } from '@/stores/auth'
 import { listCanvasTemplatesApi } from '@/services/api/canvas-templates'
 import { createCanvasArtworkOffer, getCanvasArtworkJob, submitCanvasArtworkJob, type CanvasArtworkJob } from '@/services/api/booth-design'
-import { buildFs62RenderPayload, downloadFs62Glb, fs62SourceHash, getFs62ModelJob, getLatestFs62ModelJob, submitFs62ModelJob, type Fs62ModelJob, type Fs62RenderView } from '@/services/api/fs62-render'
+import { buildFs62RenderPayload, downloadFs62Glb, downloadFs62Render, fs62SourceHash, getFs62ModelJob, getLatestFs62ModelJob, submitFs62ModelJob, type Fs62ModelJob, type Fs62RenderView } from '@/services/api/fs62-render'
 import { listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
 
 import { DEFAULT_STYLES, paintArtwork, type StyleValue } from '../../../../packages/fs62-artwork'
@@ -71,7 +71,9 @@ let disposed = false
 const renderBusy = ref(false)
 const renderError = ref('')
 const renderStatus = ref('')
-const renderImages = ref<Partial<Record<Fs62RenderView, string>>>({})
+// 重新生成期间仍展示上一次的效果图，下载时使用对应的任务。
+const renderJob = ref<Fs62ModelJob | null>(null)
+const renderImages = computed(() => renderJob.value?.previews ?? {})
 const modelJob = ref<Fs62ModelJob | null>(null)
 const structureJob = ref<Fs62ModelJob | null>(null)
 const modelUrl = computed(() => modelJob.value?.modelUrl)
@@ -99,6 +101,25 @@ const structureModelError = ref('')
 const structureRetry = ref(0)
 const draftReady = ref(false)
 const renderCamera = ref<Fs62RenderView>('right')
+const downloadingRender = ref(false)
+const renderDownloadError = ref('')
+watch([renderJob, renderCamera], () => { renderDownloadError.value = '' })
+
+async function downloadCurrentView() {
+  const job = renderJob.value
+  const view = renderCamera.value
+  if (!job || downloadingRender.value) return
+  downloadingRender.value = true
+  renderDownloadError.value = ''
+  try {
+    await downloadFs62Render(job.id, view)
+  } catch {
+    if (job === renderJob.value && view === renderCamera.value) renderDownloadError.value = '效果图下载失败，请重试。'
+  } finally {
+    downloadingRender.value = false
+  }
+}
+
 let renderPollTimer: ReturnType<typeof setTimeout> | null = null
 let renderRequest = 0
 const fixtureModels = ref<Fs62FixtureModel[]>([])
@@ -121,7 +142,7 @@ async function restoreRenderPreview() {
     if (request !== renderRequest) return
     if (savedModel) {
       modelJob.value = savedModel
-      renderImages.value = savedModel.previews ?? {}
+      renderJob.value = savedModel
       if (savedModel.status === 'pending' || savedModel.status === 'queued' || savedModel.status === 'running') {
         renderStatus.value = '当前版本的三维模型和效果图仍在生成中。'
         renderPollTimer = setTimeout(() => {
@@ -202,7 +223,7 @@ async function generateRender() {
       modelJob.value = job
       if (job.status === 'failed') throw new Error(job.errorMessage || '三维模型生成失败，请检查服务配置后重试。')
       if (job.status === 'succeeded' && job.modelUrl && job.previews) {
-        renderImages.value = job.previews
+        renderJob.value = job
         renderCamera.value = 'right'
         renderStatus.value = '三维模型和三个视角效果图已生成并保存。'
         return
@@ -322,7 +343,7 @@ watch(fs62Source, () => {
   renderBusy.value = false
   renderStatus.value = ''
   modelJob.value = null
-  renderImages.value = {}
+  renderJob.value = null
 }, { deep: true })
 
 const artworkFaces = computed(() => entities.value.filter(entity => entity.kind === 'wall'))
@@ -408,7 +429,7 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     timer = setTimeout(() => void generateStructureModel(), 250)
   },
 )
-const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(() => activeView.value === 'bom')
+const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(() => activeView.value === 'bom')
 const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
 const planCanvasRef = ref<HTMLCanvasElement | null>(null)
 const artCanvasRef = ref<HTMLCanvasElement | null>(null)
@@ -721,7 +742,7 @@ onUnmounted(() => {
   <MainLayout>
     <main id="main-content" class="wb-page">
 
-      <Fs62EditorHeader :active="activeView" :saving="saving" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)">
+      <Fs62EditorHeader :active="activeView" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)">
         <Button v-if="modelJob && modelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(modelJob)">
           <Download class="size-4" aria-hidden="true" />
           {{ downloadingId === modelJob.id ? '下载中…' : '下载展台模型（GLB）' }}
@@ -756,7 +777,10 @@ onUnmounted(() => {
                 <span>{{ view.label }}</span>
               </button>
             </div>
-            <a v-if="renderImages[renderCamera]" class="wb-render-download" :href="renderImages[renderCamera]" :download="`FS62-${renderCamera}.png`">下载当前视角</a>
+            <button v-if="renderImages[renderCamera]" type="button" class="wb-render-download" :disabled="downloadingRender" @click="downloadCurrentView">
+              {{ downloadingRender ? '下载中…' : '下载当前视角' }}
+            </button>
+            <p v-if="renderDownloadError" class="text-sm text-destructive" role="alert">{{ renderDownloadError }}</p>
             <p v-if="renderStatus" class="wb-render-status" role="status">{{ renderStatus }}</p>
             <p v-if="renderError" class="wb-render-error" role="alert">{{ renderError }}</p>
           </div>
@@ -913,12 +937,13 @@ onUnmounted(() => {
 /* ── Preview panel ── */
 .wb-preview { display: flex; flex-direction: column; }
 .wb-render-view { display: grid; gap: .65rem; padding: .7rem; }
-.wb-render-stage { display: grid; min-height: 320px; place-items: center; overflow: hidden; border-radius: .55rem; background: hsl(var(--muted) / .2); }
-.wb-render-stage img { display: block; width: 100%; max-height: 68vh; object-fit: contain; }
-.wb-render-cameras { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
-.wb-render-cameras button { display: grid; gap: .3rem; overflow: hidden; padding: .35rem; border: 1px solid hsl(var(--border)); border-radius: .45rem; background: hsl(var(--card)); color: hsl(var(--muted-foreground)); font-size: .68rem; cursor: pointer; }
+.wb-render-stage { width: 100%; aspect-ratio: 1; min-height: 320px; max-height: 68vh; overflow: hidden; border-radius: .55rem; background: hsl(var(--muted) / .2); }
+.wb-render-stage img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.wb-render-cameras { --thumb-height: clamp(4rem, 10vw, 8rem); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.wb-render-cameras button { display: grid; grid-template-rows: var(--thumb-height) auto; align-items: start; gap: .3rem; overflow: hidden; padding: .35rem; border: 1px solid hsl(var(--border)); border-radius: .45rem; background: hsl(var(--card)); color: hsl(var(--muted-foreground)); font-size: .68rem; cursor: pointer; }
 .wb-render-cameras button[aria-pressed="true"] { border-color: hsl(var(--primary)); color: hsl(var(--foreground)); }
-.wb-render-cameras img { width: 100%; height: 4rem; object-fit: cover; }
+.wb-render-cameras img { width: 100%; height: 100%; object-fit: contain; background: hsl(var(--muted) / .2); }
+.wb-render-cameras span { grid-row: 2; }
 .wb-render-download { justify-self: start; color: hsl(var(--primary)); font-size: .75rem; text-decoration: none; }
 .wb-render-download:hover { text-decoration: underline; }
 .wb-render-status,.wb-render-error { margin: 0; font-size: .75rem; }

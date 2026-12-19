@@ -4,7 +4,8 @@ import { useAuthStore } from '@/stores/auth'
 import { getDesign, saveDesign, type DesignDraft } from '@/services/api/fs62-designs'
 import { templateEntities, toBomLayout, type TemplateLayout } from './bom-layout'
 
-const designKey: InjectionKey<ReturnType<typeof provideDesign>> = Symbol('fs62-design')
+// 热更新后异步布局页可能加载另一份模块，父子组件仍需使用同一个注入键。
+const designKey: InjectionKey<ReturnType<typeof provideDesign>> = Symbol.for('booth-ai:fs62-design')
 
 interface Session {
   id: string

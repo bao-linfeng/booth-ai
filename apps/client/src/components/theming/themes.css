@@ -782,6 +782,7 @@ html[class*='theme-'] {
   --background: 220 24% 97%;
   --foreground: 224 32% 11%;
   --card: 220 40% 99.6%;
+  --toolbar: 0 0% 100%;
   --card-foreground: 224 32% 11%;
   --popover: 220 40% 99.6%;
   --popover-foreground: 224 32% 11%;
@@ -805,6 +806,7 @@ html[class*='theme-'].dark {
   --background: 224 26% 6%;
   --foreground: 216 25% 94%;
   --card: 223 22% 9%;
+  --toolbar: var(--card);
   --card-foreground: 216 25% 94%;
   --popover: 223 22% 10%;
   --popover-foreground: 216 25% 94%;

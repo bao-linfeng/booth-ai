@@ -11,11 +11,11 @@ export type ViewTab = typeof VIEW_TABS[number]['id']
 </script>
 
 <script setup lang="ts">
-import { ArrowLeft, Save } from 'lucide-vue-next'
+import { ArrowLeft, Check, LoaderCircle, Save } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { useDesign } from './design'
 
-defineProps<{ active: ViewTab; saving: boolean; revision?: number }>()
+defineProps<{ active: ViewTab; saving: boolean; saveSuccess: boolean; revision?: number }>()
 defineEmits<{ select: [view: ViewTab]; save: [] }>()
 const { session, name, synced, cache } = useDesign()
 const { config } = session.draft
@@ -35,8 +35,11 @@ const { config } = session.draft
     </div>
     <div class="flex flex-wrap gap-2">
       <slot />
-      <Button variant="outline" size="sm" :disabled="saving" @click="$emit('save')">
-        <Save class="size-4" aria-hidden="true" /> 保存方案
+      <Button type="button" variant="outline" size="sm" :disabled="saving" aria-live="polite" @click="$emit('save')">
+        <LoaderCircle v-if="saving" class="size-4 animate-spin" aria-hidden="true" />
+        <Check v-else-if="saveSuccess && synced" class="size-4 text-success" aria-hidden="true" />
+        <Save v-else class="size-4" aria-hidden="true" />
+        {{ saving ? '保存中…' : saveSuccess && synced ? '保存成功' : '保存方案' }}
       </Button>
     </div>
   </header>

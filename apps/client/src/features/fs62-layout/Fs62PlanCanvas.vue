@@ -379,7 +379,7 @@ function moveSelected(event: KeyboardEvent) {
 .is-vertical .fs62-plan-arch-handle--span { cursor: ns-resize; }
 .is-vertical .fs62-plan-arch-handle--reach { cursor: ew-resize; }
 .is-diagonal .fs62-plan-arch-handle { cursor: move; }
-.fs62-plan-svg { display: block; width: 100%; height: 100%; min-height: 450px; background: hsl(var(--muted) / .28); touch-action: none; user-select: none; outline: none; }
+.fs62-plan-svg { display: block; width: 100%; height: 100%; background: hsl(var(--muted) / .28); touch-action: none; user-select: none; outline: none; }
 .fs62-plan-svg:focus { outline: none; }
 .fs62-plan-svg:not(.is-pointer-focus):focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
 .fs62-plan-arch:focus { outline: none; }

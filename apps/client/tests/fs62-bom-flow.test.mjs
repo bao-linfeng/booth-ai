@@ -259,6 +259,27 @@ test('clicking a plan entity renders its selection highlight and marks pointer f
   assert.equal(svg.classList.contains('is-pointer-focus'), false)
 })
 
+test('a separately loaded layout module injects the parent design session', async t => {
+  const { createApp, createRouter, createMemoryHistory, h } = await server.ssrLoadModule('virtual:app')
+  const { provideDesign } = await server.ssrLoadModule('/src/features/fs62-layout/design.ts')
+  const { useDesign } = await server.ssrLoadModule('/src/features/fs62-layout/design.ts?layout')
+  let parent, child
+  const Layout = { setup() {
+    child = useDesign()
+    return () => null
+  } }
+  const app = createApp({ setup() {
+    parent = provideDesign()
+    return () => h(Layout)
+  } })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: Layout }] })
+  await router.push('/')
+  app.use(router)
+  app.mount(document.createElement('div'))
+  t.after(() => app.unmount())
+  assert.ok(child && child === parent)
+})
+
 test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
   const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
@@ -270,6 +291,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   const requests = []
   const saves = []
   const designs = []
+  let failVersionSave = false
   globalThis.__fs62Api = async (url, options) => {
     if (url.includes('/bom/renderings/latest?')) return { code: 0, data: { images: {} } }
     if (url.includes('/fs62-designs/')) {
@@ -277,6 +299,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
       return { code: 0, data: structuredClone(designs.at(-1)) }
     }
     if (url.endsWith('/bom/versions')) {
+      if (failVersionSave) throw new Error('offline')
       saves.push(options.body)
       return { code: 0, data: { id: 'saved', revision: 1, bom: { ruleVersion: 1 } } }
     }
@@ -356,7 +379,10 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   }
   assert.equal(root.querySelector('h1')?.textContent, brief.theme)
   click('保存方案')
+  await nextTick()
+  assert.ok(root.querySelector('button[aria-live="polite"]:disabled')?.textContent.includes('保存中'))
   await until(() => root.textContent.includes('已保存 · v1'))
+  assert.ok(root.textContent.includes('保存成功'))
   assert.equal(designs.at(-1).designId, saves.at(-1).designId)
   assert.deepEqual(designs.at(-1).draft.brief, brief)
   assert.ok(designs.at(-1).draft.entities.some(item => item.kind === 'door'))
@@ -371,6 +397,14 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
   assert.equal(root.querySelector('nav[aria-label="展台设计视图"] [aria-pressed="true"] span')?.textContent, '展台画面')
   assert.ok(!root.textContent.includes('识别结果与待核对项'))
+  assert.ok(!root.textContent.includes('保存成功'))
+  click('保存方案')
+  await until(() => root.textContent.includes('保存成功'))
+  failVersionSave = true
+  click('保存成功')
+  await until(() => root.textContent.includes('服务端未保存清单版本'))
+  assert.ok(!root.textContent.includes('保存成功'))
+  failVersionSave = false
   click('布局设置')
   await until(() => router.currentRoute.value.path === `${path}/workbench` && router.currentRoute.value.query.view === 'layout')
   assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)

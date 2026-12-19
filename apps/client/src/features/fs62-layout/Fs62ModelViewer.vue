@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Box3, DirectionalLight, HemisphereLight, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { Button } from '@/components/ui/button'
 
 const props = withDefaults(defineProps<{ src: string; showControls?: boolean }>(), { showControls: true })
 const canvas = ref<HTMLCanvasElement | null>(null)
@@ -103,7 +104,7 @@ onBeforeUnmount(() => {
   <div class="fs62-model-viewer">
     <canvas ref="canvas" aria-label="可旋转查看的展台三维模型" />
     <div v-if="error" class="fs62-model-error" role="alert">{{ error }}</div>
-    <button v-if="showControls" type="button" class="fs62-model-reset" @click="resetView">重置视角</button>
+    <Button v-if="showControls" type="button" variant="outline" size="sm" class="absolute right-3 top-3" @click="resetView">重置视角</Button>
     <p v-if="showControls">拖动旋转 · 滚轮缩放</p>
   </div>
 </template>
@@ -111,7 +112,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .fs62-model-viewer { position: relative; min-height: 400px; height: 100%; background: hsl(var(--muted) / .2); }
 canvas { display: block; width: 100%; height: 100%; min-height: 400px; touch-action: none; }
-.fs62-model-reset { position: absolute; right: .75rem; top: .75rem; padding: .4rem .65rem; border: 1px solid hsl(var(--border)); border-radius: .4rem; background: hsl(var(--card)); color: hsl(var(--foreground)); }
 .fs62-model-viewer p { position: absolute; left: .75rem; bottom: .25rem; color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .fs62-model-error { position: absolute; inset: 0; display: grid; place-items: center; color: hsl(var(--destructive)); background: hsl(var(--background) / .85); }
 </style>

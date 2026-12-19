@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue'
+import { refAutoReset } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { downloadFs62Bom, previewFs62Bom, saveFs62BomVersion, type Fs62Bom, type Fs62BomLayout } from '@/services/api/fs62-bom'
 import { useDesign } from './design'
@@ -15,6 +16,7 @@ export function useFs62Bom(visible: () => boolean) {
   const saveError = ref('')
   const exportError = ref('')
   const saving = ref(false)
+  const saveSuccess = refAutoReset(false, 3000)
   const downloading = ref(false)
   const retry = ref(0)
   const archived = ref<{ id: string; revision: number; input: string; owner: string; ruleVersion: number }>()
@@ -57,6 +59,7 @@ export function useFs62Bom(visible: () => boolean) {
 
   async function save(persistDraft: () => void) {
     if (saving.value) return
+    saveSuccess.value = false
     saveError.value = ''
     try {
       persistDraft()
@@ -81,7 +84,10 @@ export function useFs62Bom(visible: () => boolean) {
       if (auth.currentUser?.id !== owner) return
       const version = await saveFs62BomVersion(id, savedTitle, snapshot)
       const archive = { id: version.id, revision: version.revision, input: versionInput, owner, ruleVersion: version.bom.ruleVersion }
-      if (auth.currentUser?.id === owner && draftKey() === scope) archived.value = archive
+      if (auth.currentUser?.id === owner && draftKey() === scope) {
+        archived.value = archive
+        saveSuccess.value = true
+      }
       try { localStorage.setItem(`${scope}.bom-version.${owner}`, JSON.stringify(archive)) } catch { /* server version is saved */ }
     } catch {
       saveError.value = '服务端未保存清单版本，本机草稿已保留。请检查布局后重试。'
@@ -99,5 +105,5 @@ export function useFs62Bom(visible: () => boolean) {
     } finally { downloading.value = false }
   }
 
-  return { result, previewError, saveError, exportError, saving, downloading, saved, retry: () => { retry.value++ }, save, download }
+  return { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry: () => { retry.value++ }, save, download }
 }

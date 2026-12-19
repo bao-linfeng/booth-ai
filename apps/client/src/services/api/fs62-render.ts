@@ -159,11 +159,29 @@ export async function downloadFs62Glb(jobId: string) {
   if (header.byteLength < 12 || header.getUint32(0) !== 0x676c5446 || header.getUint32(8, true) !== blob.size) {
     throw new Error('无效的 GLB 文件')
   }
+  saveBlob(blob, job.structureOnly ? 'FS62-framework.glb' : 'FS62.glb')
+}
+
+export async function downloadFs62Render(jobId: string, view: Fs62RenderView) {
+  const job = await getFs62ModelJob(jobId)
+  const url = job.previews?.[view]
+  if (!url) throw new Error('效果图尚未就绪')
+  const response = await fetch(url, { credentials: 'omit' })
+  if (!response.ok) throw new Error('效果图下载失败')
+  const blob = await response.blob()
+  const header = new DataView(await blob.slice(0, 8).arrayBuffer())
+  if (header.byteLength < 8 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a) {
+    throw new Error('无效的 PNG 文件')
+  }
+  saveBlob(blob, `FS62-${view}.png`)
+}
+
+function saveBlob(blob: Blob, filename: string) {
   const link = document.createElement('a')
   const url = URL.createObjectURL(blob)
   try {
     link.href = url
-    link.download = job.structureOnly ? 'FS62-framework.glb' : 'FS62.glb'
+    link.download = filename
     link.click()
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 1000)

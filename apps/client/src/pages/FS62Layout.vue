@@ -55,7 +55,7 @@ function setActiveTab(value: 'layout' | 'art') {
 
 const selected = computed(() => entities.value.find(entity => entity.id === selectedId.value) ?? null)
 const ready = ref(false)
-const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(() => ready.value && view.value === 'bom')
+const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(() => ready.value && view.value === 'bom')
 const infoLine = computed(() => {
   const size = `${Math.round(config.width * 1000)} × ${Math.round(config.depth * 1000)} mm`
   if (result.value) return `${size} · 总高 ${result.value.heightMm} mm · ${result.value.walls} 道墙 · ${result.value.fixtures} 件展具 · ${result.value.doors} 樘门 · ${result.value.arches} 处拱形`
@@ -230,7 +230,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 <template>
   <MainLayout>
     <main id="main-content" class="fs62-layout-page">
-      <Fs62EditorHeader :active="view" :saving="saving" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)" />
+      <Fs62EditorHeader :active="view" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)" />
       <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
       <div class="fs62-layout-workspace">
         <section class="fs62-layout-preview">
@@ -265,7 +265,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 .fs62-layout-panel-head h2 { margin: 0; font-size: 1rem; }
 .fs62-layout-panel-head span { color: hsl(var(--muted-foreground)); font-size: .7rem; }
 .fs62-layout-board { min-height: 360px; flex: 1; background: hsl(var(--muted) / .18); }
-.fs62-layout-toolbar,.fs62-layout-foot { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 2.5rem; padding: 0 .8rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .7rem; }
+.fs62-layout-toolbar,.fs62-layout-foot { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 2.5rem; padding: 0 .8rem; border-top: 1px solid hsl(var(--border)); background: hsl(var(--toolbar, var(--card))); color: hsl(var(--muted-foreground)); font-size: .7rem; }
 .fs62-layout-toolbar-actions { display: inline-flex; align-items: center; gap: .8rem; }
 .fs62-bom-link { color: hsl(var(--muted-foreground)); font-size: .7rem; }
 .fs62-bom-link:hover { color: hsl(var(--foreground)); }

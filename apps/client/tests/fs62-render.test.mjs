@@ -21,7 +21,8 @@ const server = await createServer({
       if (id === 'virtual:fs62-api') return `
         export async function apiFetch(path) {
           const id = path.split('/').pop()
-          return { data: { modelUrl: 'https://storage.example/' + id, structureOnly: id === 'framework' } }
+          const modelUrl = 'https://storage.example/' + id
+          return { data: { modelUrl, structureOnly: id === 'framework', previews: { right: modelUrl + '/right.png', left: modelUrl + '/left.png' } } }
         }
       `
     },
@@ -29,9 +30,9 @@ const server = await createServer({
 })
 after(() => server.close())
 
-const { buildFs62RenderPayload, downloadFs62Glb } = await server.ssrLoadModule('/src/services/api/fs62-render.ts')
+const { buildFs62RenderPayload, downloadFs62Glb, downloadFs62Render } = await server.ssrLoadModule('/src/services/api/fs62-render.ts')
 
-test('downloads model and framework as local GLB files and rejects invalid responses', async t => {
+function captureDownloads(t) {
   const files = []
   globalThis.document = {
     createElement: () => ({
@@ -42,6 +43,25 @@ test('downloads model and framework as local GLB files and rejects invalid respo
     }),
   }
   t.after(() => { delete globalThis.document })
+  return files
+}
+
+test('downloads the selected render as a local PNG without opening the storage URL', async t => {
+  const files = captureDownloads(t)
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.credentials, 'omit')
+    if (url.endsWith('/left.png')) return new Response('<html>error</html>')
+    assert.equal(url, 'https://storage.example/saved/right.png')
+    return new Response(Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10))
+  })
+  await downloadFs62Render('saved', 'right')
+  await assert.rejects(downloadFs62Render('saved', 'left'), /无效的 PNG/)
+  await assert.rejects(downloadFs62Render('saved', 'front'), /尚未就绪/)
+  assert.deepEqual(files, ['FS62-right.png'])
+})
+
+test('downloads model and framework as local GLB files and rejects invalid responses', async t => {
+  const files = captureDownloads(t)
   const requests = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.credentials, 'omit')
