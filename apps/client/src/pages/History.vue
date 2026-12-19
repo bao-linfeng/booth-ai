@@ -9,7 +9,7 @@ import HistoryNav from '@/components/HistoryNav.vue'
 import DesignCollection from '@/features/fs62-layout/DesignCollection.vue'
 import { Button } from '@/components/ui/button'
 
-const Studio = defineAsyncComponent(() => import('@/pages/FS62Studio.vue'))
+const DesignStudio = defineAsyncComponent(() => import('@/pages/Design.vue'))
 const route = useRoute()
 const auth = useAuthStore()
 const { t } = useI18n()
@@ -37,7 +37,7 @@ const tab = computed(() => {
       </header>
       <HistoryNav :active="tab" />
       <DesignCollection v-if="tab === 'designs'" from="designs" />
-      <Studio v-else-if="auth.currentUser" :key="tab + auth.currentUser.id" :history-tab="tab" />
+      <DesignStudio v-else-if="auth.currentUser" :key="tab + auth.currentUser.id" :history-tab="tab" />
       <RouterLink v-else :to="{ path: '/login', query: { redirect: route.fullPath } }">{{ t('aiWorkbench.loginHistory') }}</RouterLink>
     </main>
   </MainLayout>

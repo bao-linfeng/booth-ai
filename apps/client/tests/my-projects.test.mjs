@@ -56,7 +56,7 @@ after(async () => {
   await window.happyDOM.close()
 })
 const { createApp, h, nextTick, createRouter, createMemoryHistory } = await server.ssrLoadModule('virtual:test-vue')
-const { default: MyProjects } = await server.ssrLoadModule('/src/pages/MyProjects.vue')
+const { default: Projects } = await server.ssrLoadModule('/src/pages/Projects.vue')
 const { pageContext } = (await server.ssrLoadModule('/src/features/customer-service/useCustomerService.ts')).useCustomerService()
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -119,7 +119,7 @@ async function mount({ path = '/projects', loggedIn = true, list = () => ({ item
   await router.isReady()
   const container = document.createElement('div')
   document.body.append(container)
-  const app = createApp({ render: () => h(MyProjects) })
+  const app = createApp({ render: () => h(Projects) })
   app.use(router)
   app.mount(container)
   await settle()

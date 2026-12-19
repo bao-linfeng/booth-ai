@@ -5,15 +5,15 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
  * 地址已是新对象而页面仍操作旧对象，所以按业务身份重建组件；其余 query（如 cs=open、bomRevision）变化不重建。
  */
 const identityQuery: Record<string, string[]> = {
-  FS62Studio: [],
+  Design: [],
   Background: [],
-  FS62Workbench: [],
-  ArtworkGeneration: ['themeJobId', 'projectId'],
-  ArtworkJob: ['projectId'],
+  Editor: [],
+  SchemeArtwork: ['themeJobId', 'projectId'],
+  Artwork: ['projectId'],
   SchemeDetail: ['searchId'],
   SchemeTheme: ['searchId'],
-  ThemeJob: [],
-  QuoteRequest: ['themeJobId', 'artworkJobId', 'searchId'],
+  Theme: [],
+  SchemeQuote: ['themeJobId', 'artworkJobId', 'searchId'],
 }
 
 export function pageKey(route: RouteLocationNormalizedLoaded): string | undefined {

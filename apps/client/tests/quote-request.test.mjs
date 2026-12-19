@@ -49,7 +49,7 @@ const server = await createServer({
 })
 after(async () => { delete globalThis.__quoteRequest; await server.close(); await window.happyDOM.close() })
 const { createApp, h, nextTick, createRouter, createMemoryHistory } = await server.ssrLoadModule('virtual:test-vue')
-const { default: QuoteRequest } = await server.ssrLoadModule('/src/pages/QuoteRequest.vue')
+const { default: SchemeQuote } = await server.ssrLoadModule('/src/pages/SchemeQuote.vue')
 const { default: SendContextButton } = await server.ssrLoadModule('/src/features/customer-service/SendContextButton.vue')
 const cs = await server.ssrLoadModule('/src/features/customer-service/useCustomerService.ts')
 const { emptyRequirement } = await server.ssrLoadModule('/src/features/selection/types.ts')
@@ -99,12 +99,12 @@ async function mount({ manual = false, form = {}, description = '需要科技感
   }
   const container = document.createElement('div'); document.body.append(container)
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/custom-request', name: 'ManualRequest', component: { render: () => null } },
-    { path: '/schemes/:code/quote', name: 'QuoteRequest', component: { render: () => null } },
+    { path: '/custom-request', name: 'CustomRequest', component: { render: () => null } },
+    { path: '/schemes/:code/quote', name: 'SchemeQuote', component: { render: () => null } },
     { path: '/:pathMatch(.*)*', component: { render: () => null } },
   ] })
   await router.push(manual ? '/custom-request' : `/schemes/SC-6030/quote${query}`); await router.isReady()
-  const app = createApp({ render: () => customerService ? h('div', [h(QuoteRequest), h(SendContextButton)]) : h(QuoteRequest) }); app.use(router); app.mount(container); await settle()
+  const app = createApp({ render: () => customerService ? h('div', [h(SchemeQuote), h(SendContextButton)]) : h(SchemeQuote) }); app.use(router); app.mount(container); await settle()
   return { container, calls, close: async () => { app.unmount(); container.remove(); await settle() } }
 }
 function input(container, selector, value) { const e = container.querySelector(selector); assert.ok(e, selector); e.value = value; e.dispatchEvent(new Event('input', { bubbles: true })) }

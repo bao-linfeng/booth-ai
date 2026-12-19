@@ -25,7 +25,7 @@ const router = useRouter()
 const { t } = useI18n()
 const auth = useAuthStore()
 const code = String(route.params.code)
-const manual = route.name === 'ManualRequest'
+const manual = route.name === 'CustomRequest'
 const draft = useRequestDraft(manual ? manualDraftKey : quoteDraftKey(code, route.query.themeJobId, route.query.artworkJobId), auth.currentUser, manual ? readManualHandoff() : null)
 const { form, pending, pendingManual, receipt, originalDescription, confirmedRequirements, unresolvedQuestions, unconfirmedGuestSubmission } = draft
 const error = ref('')

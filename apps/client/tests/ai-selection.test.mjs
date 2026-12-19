@@ -57,7 +57,7 @@ after(async () => {
 })
 const { createApp, h, nextTick, createRouter, createMemoryHistory } = await server.ssrLoadModule('virtual:test-vue')
 const { createI18n } = await server.ssrLoadModule('vue-i18n')
-const { default: AISelection } = await server.ssrLoadModule('/src/pages/AISelection.vue')
+const { default: Match } = await server.ssrLoadModule('/src/pages/Match.vue')
 const { emptyRequirement } = await server.ssrLoadModule('/src/features/selection/types.ts')
 const { readManualHandoff, readSelectionQuoteHandoff, writeManualHandoff } = await server.ssrLoadModule('/src/features/selection/handoff.ts')
 const sessionKey = 'booth-ai:ai-selection'
@@ -113,7 +113,7 @@ async function mount({ restore = false, status = 'matched', schemeImages, parsed
   await router.isReady()
   const container = document.createElement('div')
   document.body.append(container)
-  const app = createApp({ render: () => h(AISelection) })
+  const app = createApp({ render: () => h(Match) })
   app.use(router)
   app.use(createI18n())
   app.mount(container)

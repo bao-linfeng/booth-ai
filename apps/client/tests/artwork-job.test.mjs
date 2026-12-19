@@ -60,7 +60,7 @@ after(async () => {
   await window.happyDOM.close()
 })
 const { createApp, h, nextTick, createRouter, createMemoryHistory } = await server.ssrLoadModule('virtual:test-vue')
-const { default: ArtworkJob } = await server.ssrLoadModule('/src/pages/ArtworkJob.vue')
+const { default: Artwork } = await server.ssrLoadModule('/src/pages/Artwork.vue')
 
 const createPath = '/schemes/SC-6030/artwork?themeJobId=theme-1'
 const context = { schemeCode: 'SC-6030', themeJobId: 'theme-1', resultId: 'result-1', selectionRevision: 3 }
@@ -117,7 +117,7 @@ async function mount({ path = createPath, keepStorage = false, offers = [offer()
   await router.isReady()
   const container = document.createElement('div')
   document.body.append(container)
-  const app = createApp({ render: () => h(ArtworkJob) })
+  const app = createApp({ render: () => h(Artwork) })
   app.use(router)
   app.mount(container)
   await settle()

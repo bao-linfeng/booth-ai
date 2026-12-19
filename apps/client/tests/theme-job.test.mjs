@@ -60,7 +60,7 @@ after(async () => {
   await window.happyDOM.close()
 })
 const { createApp, h, nextTick, createRouter, createMemoryHistory } = await server.ssrLoadModule('virtual:test-vue')
-const { default: ThemeJob } = await server.ssrLoadModule('/src/pages/ThemeJob.vue')
+const { default: Theme } = await server.ssrLoadModule('/src/pages/Theme.vue')
 const { pageContext } = (await server.ssrLoadModule('/src/features/customer-service/useCustomerService.ts')).useCustomerService()
 const jobId = '12345678-1234-1234-1234-123456789012'
 const endpoint = `/api/v1/client/theme-jobs/${jobId}`
@@ -103,7 +103,7 @@ async function mount({ get = () => job(), save = body => ({ resultId: body.resul
   await router.isReady()
   const container = document.createElement('div')
   document.body.append(container)
-  const app = createApp({ render: () => h(ThemeJob) })
+  const app = createApp({ render: () => h(Theme) })
   app.use(router)
   app.mount(container)
   await settle()

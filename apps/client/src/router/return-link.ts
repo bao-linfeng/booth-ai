@@ -8,7 +8,7 @@ export function useReturnLink(fallback: string) {
   const { t } = useI18n()
   return computed(() => {
     const { from, projectId } = route.query
-    if ((route.name === 'ArtworkJob' || route.name === 'ArtworkGeneration') && typeof projectId === 'string' && projectId) {
+    if ((route.name === 'Artwork' || route.name === 'SchemeArtwork') && typeof projectId === 'string' && projectId) {
       return { to: '/projects/' + encodeURIComponent(projectId), label: t('nav.backToProject') }
     }
     if (from === 'matches') return { to: '/history/matches', label: t('nav.backToMatches') }

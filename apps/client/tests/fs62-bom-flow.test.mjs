@@ -285,10 +285,10 @@ test('a separately loaded layout module injects the parent design session', asyn
 
 test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
-  const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
+  const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/', component: { render: () => null } },
-    { path: '/editor/:designId', name: 'FS62Workbench', component: Design },
+    { path: '/editor/:designId', name: 'Editor', component: Editor },
   ] })
   const requests = []
   const saves = []

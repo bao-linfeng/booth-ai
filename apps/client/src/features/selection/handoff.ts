@@ -1,7 +1,7 @@
 import type { MatchItem, Requirement } from './types'
 import { isRecord, isRequirement, isStringArray, readSelectionSession, selectionSnapshot } from './session'
 
-// 智选页 → 报价页 / 人工需求页的交接数据。写入方只有 AISelection，读取方只有 QuoteRequest；结构变更只改这里。
+// 智选页 → 报价页 / 人工需求页的交接数据。写入方只有 Match，读取方只有 SchemeQuote；结构变更只改这里。
 const manualContextKey = 'booth:manual-context'
 /** 人工需求页的表单草稿；由 QuoteRequest 维护，智选页只在没有进行中的提交时预填联系人 */
 export const manualDraftKey = 'booth:manual-draft'

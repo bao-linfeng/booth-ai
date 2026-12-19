@@ -19,5 +19,5 @@ watchEffect(() => {
     <component :is="Component" :key="pageKey(viewRoute)" />
   </RouterView>
   <!-- 在线客服悬浮按钮与面板全局常驻（含首页与回复邮件的 ?cs=open 落地页），登录页不显示 -->
-  <ChatLauncher v-if="route.name !== 'SignIn'" />
+  <ChatLauncher v-if="route.name !== 'Login'" />
 </template>

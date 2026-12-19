@@ -76,8 +76,8 @@ export const failReceiptEmail = (
 export function renderReceiptEmail(email: ReceiptEmail, clientPublicUrl: string) {
   const m = receiptEmailMessages[email.locale] ?? receiptEmailMessages.zh;
   const link = email.accountBound
-    ? `${clientPublicUrl}/my-projects/${encodeURIComponent(email.projectId)}`
-    : `${clientPublicUrl}/auth/sign-in?redirect=${encodeURIComponent('/my-projects')}`;
+    ? `${clientPublicUrl}/projects/${encodeURIComponent(email.projectId)}`
+    : `${clientPublicUrl}/login?redirect=${encodeURIComponent('/projects')}`;
   const rows: [string, string][] = [
     [m.typeLabel, email.sourceType === 'quote_request' ? m.typeQuote : m.typeManual],
     [m.projectNo, email.projectNo],

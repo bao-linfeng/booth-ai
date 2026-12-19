@@ -53,7 +53,7 @@ after(async () => {
   await window.happyDOM.close()
 })
 const { createApp, h, nextTick, createRouter, createMemoryHistory } = await server.ssrLoadModule('virtual:test-vue')
-const { default: MySearches } = await server.ssrLoadModule('/src/pages/MySearches.vue')
+const { default: HistoryMatches } = await server.ssrLoadModule('/src/pages/HistoryMatches.vue')
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function settle() { for (let i = 0; i < 4; i++) { await nextTick(); await sleep(5) } }
@@ -94,7 +94,7 @@ async function mount({ loggedIn = true, get = () => ({ items: [record()], total:
   await router.isReady()
   const container = document.createElement('div')
   document.body.append(container)
-  const app = createApp({ render: () => h(MySearches) })
+  const app = createApp({ render: () => h(HistoryMatches) })
   app.use(router)
   app.mount(container)
   await settle()

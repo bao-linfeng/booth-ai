@@ -21,8 +21,8 @@ void load(designId, create, typeof legacy === 'string' ? legacy : undefined).the
     void router.replace({ path: editorPath(session.id), query, hash: route.hash })
   }
 })
-const LayoutView = defineAsyncComponent(() => import('@/pages/FS62Layout.vue'))
-const WorkbenchView = defineAsyncComponent(() => import('@/pages/FS62Workbench.vue'))
+const LayoutView = defineAsyncComponent(() => import('@/pages/EditorLayout.vue'))
+const WorkbenchView = defineAsyncComponent(() => import('@/pages/EditorWorkbench.vue'))
 const activeView = computed(() => route.query.view === 'layout' || route.query.layoutView === 'bom' ? LayoutView : WorkbenchView)
 </script>
 

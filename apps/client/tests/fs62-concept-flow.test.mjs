@@ -57,7 +57,7 @@ after(async () => {
 })
 
 const { createApp, h, nextTick, createRouter, createMemoryHistory } = await server.ssrLoadModule('virtual:test-vue')
-const { default: FS62Studio } = await server.ssrLoadModule('/src/pages/FS62Studio.vue')
+const { default: Design } = await server.ssrLoadModule('/src/pages/Design.vue')
 const originalFetch = globalThis.fetch
 
 async function settle() {
@@ -160,7 +160,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
   })
   await router.push('/design')
   const container = document.body.appendChild(document.createElement('div'))
-  const app = createApp({ render: () => h(FS62Studio) }).use(router)
+  const app = createApp({ render: () => h(Design) }).use(router)
   app.mount(container)
   try {
     await settle()
@@ -257,15 +257,15 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     assert.equal(router.currentRoute.value.query.generated, '1')
     const { designId } = router.currentRoute.value.params
     assert.match(designId, /^[0-9a-f-]{36}$/)
-    const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
-    await server.ssrLoadModule('/src/pages/FS62Layout.vue')
+    const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
+    await server.ssrLoadModule('/src/pages/EditorLayout.vue')
     const editor = document.body.appendChild(document.createElement('div'))
     let snapshot
     globalThis.__fs62ConceptFetch = async (url, options) => {
       if (url.endsWith('/fs62-designs/' + designId) && options.method === 'PUT') snapshot = options.body
       return { code: 0, data: [] }
     }
-    const workbench = createApp({ render: () => h(Design) }).use(router)
+    const workbench = createApp({ render: () => h(Editor) }).use(router)
     workbench.mount(editor)
     try {
       for (let n = 0; n < 100 && !snapshot; n++) await settle()
@@ -343,7 +343,7 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
   })
   await router.push('/design')
   const container = document.body.appendChild(document.createElement('div'))
-  const app = createApp({ render: () => h(FS62Studio) }).use(router)
+  const app = createApp({ render: () => h(Design) }).use(router)
   app.mount(container)
   try {
     await settle()
@@ -411,7 +411,7 @@ test('background history lets users explicitly target a new, local or saved desi
   await router.push('/history/backgrounds')
   localStorage.setItem('fs62.active.v3.test-owner', 'local')
   const container = document.body.appendChild(document.createElement('div'))
-  const app = createApp({ render: () => h(FS62Studio, { historyTab: 'art' }) }).use(router)
+  const app = createApp({ render: () => h(Design, { historyTab: 'art' }) }).use(router)
   app.mount(container)
   try {
     await settle()
@@ -443,8 +443,8 @@ test('background history lets users explicitly target a new, local or saved desi
 })
 
 test('workbench prioritizes tasks and opens the paginated design history with the correct design', async () => {
-  const { default: Home } = await server.ssrLoadModule('/src/pages/AIWorkbench.vue')
-  const { default: History } = await server.ssrLoadModule('/src/pages/WorkbenchHistory.vue')
+  const { default: Home } = await server.ssrLoadModule('/src/pages/Home.vue')
+  const { default: History } = await server.ssrLoadModule('/src/pages/History.vue')
   const { RouterView } = await import('vue-router')
   const router = createRouter({
     history: createMemoryHistory(),

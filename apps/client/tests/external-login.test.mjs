@@ -116,28 +116,34 @@ test('ordinary homepage and other pages do not trigger external login', async ()
   assert.equal(auth.token, 'previous-session')
 })
 
-test('old client bookmarks resolve to their new sections without losing context', async () => {
-  for (const [url, expected, section] of [
-    ['/ai-workbench?cs=open#home', '/?cs=open#home', 'design'],
-    ['/ai-selection', '/match', 'design'],
-    ['/ai-workbench/fs62', '/design', 'design'],
-    ['/ai-workbench/fs62?mode=art&cs=open', '/background?cs=open', 'design'],
-    ['/ai-workbench/fs62/workbench?designId=d1&view=art&artworkJobId=a#face', '/editor/d1?view=art&artworkJobId=a#face', 'design'],
-    ['/ai-workbench/fs62/workbench?view=layout&fresh=1&blank=1', '/editor/new?view=layout&fresh=1&blank=1', 'design'],
-    ['/ai-workbench/fs62/workbench', '/editor/new?resume=1', 'design'],
-    ['/manual-request', '/custom-request', 'design'],
-    ['/theme-jobs/t', '/themes/t', 'design'],
-    ['/artwork-jobs/a?projectId=p', '/artworks/a?projectId=p', 'design'],
-    ['/history', '/history/designs', 'history'],
-    ['/ai-workbench/history?tab=concept', '/history/concepts', 'history'],
-    ['/ai-workbench/history?tab=art', '/history/backgrounds', 'history'],
-    ['/my-searches', '/history/matches', 'history'],
-    ['/my-projects', '/projects', 'projects'],
-    ['/my-projects/p', '/projects/p', 'projects'],
-    ['/auth/sign-in?redirect=/my-projects', '/login?redirect=/my-projects', undefined],
+test('client routes resolve to their expected names and sections, and unknown paths fall back to home', async () => {
+  for (const [url, expectedPath, name, section] of [
+    ['/', '/', 'Home', 'design'],
+    ['/match', '/match', 'Match', 'design'],
+    ['/design', '/design', 'Design', 'design'],
+    ['/background', '/background', 'Background', 'design'],
+    ['/editor/d1?view=art#face', '/editor/d1?view=art#face', 'Editor', 'design'],
+    ['/custom-request', '/custom-request', 'CustomRequest', 'design'],
+    ['/schemes/SC-1', '/schemes/SC-1', 'SchemeDetail', 'design'],
+    ['/schemes/SC-1/theme', '/schemes/SC-1/theme', 'SchemeTheme', 'design'],
+    ['/schemes/SC-1/artwork', '/schemes/SC-1/artwork', 'SchemeArtwork', 'design'],
+    ['/schemes/SC-1/quote', '/schemes/SC-1/quote', 'SchemeQuote', 'design'],
+    ['/themes/t', '/themes/t', 'Theme', 'design'],
+    ['/artworks/a?projectId=p', '/artworks/a?projectId=p', 'Artwork', 'design'],
+    ['/history', '/history/designs', 'HistoryDesigns', 'history'],
+    ['/history/designs', '/history/designs', 'HistoryDesigns', 'history'],
+    ['/history/matches', '/history/matches', 'HistoryMatches', 'history'],
+    ['/history/concepts', '/history/concepts', 'HistoryConcepts', 'history'],
+    ['/history/backgrounds', '/history/backgrounds', 'HistoryBackgrounds', 'history'],
+    ['/projects', '/projects', 'Projects', 'projects'],
+    ['/projects/p', '/projects/p', 'ProjectDetail', 'projects'],
+    ['/profile', '/profile', 'Profile', undefined],
+    ['/login?redirect=/projects', '/login?redirect=/projects', 'Login', undefined],
+    ['/unknown-legacy-route', '/', 'Home', 'design'],
   ]) {
     const route = await navigate(url)
-    assert.equal(route.fullPath, expected, url)
+    assert.equal(route.fullPath, expectedPath, url)
+    assert.equal(route.name, name, url)
     assert.equal(route.meta.section, section, url)
   }
 })

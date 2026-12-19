@@ -1,7 +1,7 @@
 import { getVisitorId } from '@/lib/visitor-id'
 import type { MatchResponse, ParseResponse, Requirement, SelectionState } from './types'
 
-// 智选会话（sessionStorage）的唯一读写入口：AISelection 经 useSelectionSession 保存/恢复，报价页经 handoff.ts 取交接数据。
+// 智选会话（sessionStorage）的唯一读写入口：Match 经 useSelectionSession 保存/恢复，报价页经 handoff.ts 取交接数据。
 // 结构变更时只需在此处升级版本号，读写双方自动保持一致。
 const selectionSessionKey = 'booth-ai:ai-selection'
 const selectionSessionVersion = 5

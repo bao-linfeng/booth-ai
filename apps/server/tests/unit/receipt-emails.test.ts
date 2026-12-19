@@ -26,7 +26,7 @@ const email: ReceiptEmail = {
 test('receipt email links guests to sign-in and account holders to the project, escaping customer input', () => {
   const guest = renderReceiptEmail(email, 'https://booth.example.test');
   assert.equal(guest.subject, '申请已受理 · PJ-00000001');
-  assert.ok(guest.text.includes('https://booth.example.test/auth/sign-in?redirect=%2Fmy-projects'));
+  assert.ok(guest.text.includes('https://booth.example.test/login?redirect=%2Fprojects'));
   assert.ok(guest.text.includes('Visitor@Example.com'));
   assert.ok(guest.text.includes('标准展台 (S-001)'));
   assert.ok(guest.html.includes('&lt;b&gt;访客&lt;/b&gt;'));
@@ -35,7 +35,7 @@ test('receipt email links guests to sign-in and account holders to the project, 
     { ...email, accountBound: true, sourceType: 'manual_request', schemeCode: null, schemeName: null, exhibition: null },
     'https://booth.example.test',
   );
-  assert.ok(member.text.includes('https://booth.example.test/my-projects/project-1'));
+  assert.ok(member.text.includes('https://booth.example.test/projects/project-1'));
   assert.ok(member.text.includes('人工需求'));
   assert.ok(!member.text.includes('方案:'));
   assert.ok(renderReceiptEmail({ ...email, locale: 'ar' }, 'https://booth.example.test').html.includes('dir="rtl"'));

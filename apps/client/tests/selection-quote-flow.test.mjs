@@ -54,9 +54,9 @@ const server = await createServer({
 after(async () => { delete globalThis.__selectionQuote; await server.close(); await window.happyDOM.close() })
 const { createApp, h, nextTick, createRouter, createMemoryHistory, RouterView } = await server.ssrLoadModule('virtual:test-vue')
 const { createI18n } = await server.ssrLoadModule('vue-i18n')
-const { default: AISelection } = await server.ssrLoadModule('/src/pages/AISelection.vue')
+const { default: Match } = await server.ssrLoadModule('/src/pages/Match.vue')
 const { default: SchemeDetail } = await server.ssrLoadModule('/src/pages/SchemeDetail.vue')
-const { default: QuoteRequest } = await server.ssrLoadModule('/src/pages/QuoteRequest.vue')
+const { default: SchemeQuote } = await server.ssrLoadModule('/src/pages/SchemeQuote.vue')
 const { default: SchemeTheme } = await server.ssrLoadModule('/src/pages/SchemeTheme.vue')
 
 const user = { id: 'test-user', username: '测试用户', nickname: '测试用户', city: '上海', email: '', mobile: '', company: '' }
@@ -118,9 +118,9 @@ async function mount() {
   }
   const container = document.createElement('div'); document.body.append(container)
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/match', component: AISelection },
+    { path: '/match', component: Match },
     { path: '/schemes/:code', component: SchemeDetail },
-    { path: '/schemes/:code/quote', name: 'QuoteRequest', component: QuoteRequest },
+    { path: '/schemes/:code/quote', name: 'SchemeQuote', component: SchemeQuote },
     { path: '/schemes/:code/theme', component: SchemeTheme },
     { path: '/:pathMatch(.*)*', component: { render: () => null } },
   ] })
