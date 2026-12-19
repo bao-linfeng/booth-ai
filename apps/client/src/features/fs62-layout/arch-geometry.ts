@@ -56,3 +56,13 @@ export function outOfBoundsArchWalls(entities: LayoutEntity[], width: number, de
     || (arch.span !== ARCH_MODULE_MM && arch.span !== 2 * ARCH_MODULE_MM),
   ))
 }
+
+// The plan's origin is the front left. Use the outward normal so mirrored
+// walls get the same elevation regardless of their drawing direction.
+export function artworkDirection(wall: LayoutEntity, width: number, depth: number) {
+  const { normal } = wallFrame(wall, depth)
+  const outward = -inwardArchSide(wall, width, depth)
+  return Math.abs(normal.x) > Math.abs(normal.y)
+    ? (normal.x * outward > 0 ? 'right' : 'left')
+    : (normal.y * outward > 0 ? 'front' : 'back')
+}

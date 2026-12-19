@@ -1,10 +1,35 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { activeDesignId } from '@/features/fs62-layout/design'
+import { listDesigns } from '@/services/api/fs62-designs'
+import { useAuthStore } from '@/stores/auth'
 import { ArrowUpRight, Box, Image, Sparkles } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
 
 const { t } = useI18n()
+const auth = useAuthStore()
+const localId = computed(() => activeDesignId(auth.currentUser?.id))
+const page = ref(1)
+function hasLocalDraft(key: string) {
+  try { return Boolean(localStorage.getItem(key)) } catch { return false }
+}
+const designs = ref<Awaited<ReturnType<typeof listDesigns>>>()
+const failed = ref(false)
+const retry = ref(0)
+watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => {
+  let cancelled = false
+  cleanup(() => { cancelled = true })
+  designs.value = undefined
+  failed.value = false
+  if (!owner) return
+  try {
+    const result = await listDesigns(page.value)
+    if (!cancelled) designs.value = result
+  } catch { if (!cancelled) failed.value = true }
+}, { immediate: true })
+
 const workspaces = [
   {
     title: 'aiWorkbench.fs62Title',
@@ -32,7 +57,7 @@ const workspaces = [
     description: 'aiWorkbench.visualDescription',
     detail: 'aiWorkbench.visualDetail',
     icon: Image,
-    href: '/ai-selection',
+    href: '/ai-workbench/fs62?mode=art',
     accent: 'workbench-card--green',
     action: 'aiWorkbench.visualAction',
   },
@@ -55,6 +80,33 @@ const workspaces = [
         </div>
         <div class="workbench-orbit workbench-orbit--one" aria-hidden="true" />
         <div class="workbench-orbit workbench-orbit--two" aria-hidden="true" />
+      </section>
+
+      <section class="workbench-section" :aria-label="t('aiWorkbench.myDesigns')">
+        <div class="workbench-section__heading">
+          <h2>{{ t('aiWorkbench.myDesigns') }}</h2>
+          <Button as-child><RouterLink to="/ai-workbench/fs62/workbench?view=layout&fresh=1">{{ t('aiWorkbench.newDesign') }}</RouterLink></Button>
+        </div>
+        <div class="flex flex-wrap gap-3 text-sm text-muted-foreground">
+          <RouterLink v-if="localId" :to="{ path: '/ai-workbench/fs62/workbench', query: { view: 'layout', designId: localId } }">{{ t('aiWorkbench.localDesign') }}</RouterLink>
+          <RouterLink v-if="hasLocalDraft('fs62.layout.draft.v1')" to="/ai-workbench/fs62/workbench?view=layout&legacy=layout">{{ t('aiWorkbench.oldLayout') }}</RouterLink>
+          <RouterLink v-if="hasLocalDraft('fs62.workbench.draft.v1')" to="/ai-workbench/fs62/workbench?view=art&legacy=workbench">{{ t('aiWorkbench.oldArtwork') }}</RouterLink>
+        </div>
+        <RouterLink v-if="!auth.currentUser" to="/auth/sign-in?redirect=/ai-workbench">{{ t('aiWorkbench.login') }}</RouterLink>
+        <Button v-else-if="failed" variant="outline" @click="retry++">{{ t('aiWorkbench.retry') }}</Button>
+        <template v-else-if="designs">
+          <p v-if="!designs.items.length" class="text-muted-foreground">{{ t('aiWorkbench.empty') }}</p>
+          <RouterLink v-for="design in designs.items" :key="design.designId" class="flex items-center justify-between gap-4 border-b py-3 hover:text-primary"
+            :to="{ path: '/ai-workbench/fs62/workbench', query: { view: 'layout', designId: design.designId } }">
+            <span class="truncate">{{ design.name }}</span>
+            <span class="text-sm text-muted-foreground">{{ new Date(design.updatedAt).toLocaleString() }} · {{ t('aiWorkbench.edit') }}</span>
+          </RouterLink>
+          <div v-if="designs.total > 10" class="mt-3 flex justify-end gap-2">
+            <Button variant="outline" :disabled="page === 1" @click="page--">{{ t('aiWorkbench.prev') }}</Button>
+            <Button variant="outline" :disabled="page * 10 >= designs.total" @click="page++">{{ t('aiWorkbench.next') }}</Button>
+          </div>
+        </template>
+        <p v-else>{{ t('aiWorkbench.loading') }}</p>
       </section>
 
       <section class="workbench-section" aria-labelledby="workbench-spaces-title">

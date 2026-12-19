@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { LayoutPanelLeft, Save } from 'lucide-vue-next'
+import { Download, LayoutPanelLeft, Save } from 'lucide-vue-next'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -16,29 +16,23 @@ import Fs62WorkbenchPlanView from '@/features/fs62-layout/Fs62WorkbenchPlanView.
 import Fs62WorkbenchArtView from '@/features/fs62-layout/Fs62WorkbenchArtView.vue'
 import Fs62WorkbenchFrameworkView from '@/features/fs62-layout/Fs62WorkbenchFrameworkView.vue'
 import Fs62ModelViewer from '@/features/fs62-layout/Fs62ModelViewer.vue'
-import { FS62_LAYOUT_HANDOFF, TOTAL_HEIGHT_MM, templateEntities, toBomLayout, type TemplateLayout } from '@/features/fs62-layout/bom-layout'
+import { useDesign } from '@/features/fs62-layout/design'
+import { artworkDirection } from '@/features/fs62-layout/arch-geometry'
+import { TOTAL_HEIGHT_MM, templateEntities } from '@/features/fs62-layout/bom-layout'
 import { outOfBoundsArchWalls } from '@/features/fs62-layout/arch-geometry'
-import type { LayoutArch, LayoutBrief, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
+import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
 import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
 import { useAuthStore } from '@/stores/auth'
 import { listCanvasTemplatesApi } from '@/services/api/canvas-templates'
 import { createCanvasArtworkOffer, getCanvasArtworkJob, submitCanvasArtworkJob, type CanvasArtworkJob } from '@/services/api/booth-design'
-import { buildFs62RenderPayload, fs62SourceHash, getFs62ModelJob, getLatestFs62ModelJob, submitFs62ModelJob, type Fs62ModelJob, type Fs62RenderView } from '@/services/api/fs62-render'
-import { fs62BomDesignId, listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
+import { buildFs62RenderPayload, downloadFs62Glb, fs62SourceHash, getFs62ModelJob, getLatestFs62ModelJob, submitFs62ModelJob, type Fs62ModelJob, type Fs62RenderView } from '@/services/api/fs62-render'
+import { listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
+
+import { DEFAULT_STYLES, paintArtwork, type StyleValue } from '../../../../packages/fs62-artwork'
 
 type ViewTab = 'orbit' | 'visual' | 'plan' | 'art' | 'framework' | 'bom'
 type CtrlTab = 'plan' | 'art'
 type StyleKey = string
-
-type StyleValue = { name: string; desc: string; paper: string; ink: string; accent: string; marks: string }
-
-// 降级默认值：API 加载失败时保留原4款
-const DEFAULT_STYLES: Record<string, StyleValue> = {
-  coast:    { name: '极简杂志', desc: '留白 · 细线',    paper: '#F3F0E7', ink: '#102D37', accent: '#72C6AF', marks: '#62938F' },
-  launch:   { name: '大字撞色', desc: '粗体 · 几何色块', paper: '#F1F3FD', ink: '#172785', accent: '#FF684E', marks: '#718CFF' },
-  collage:  { name: '复古拼贴', desc: '纸张 · 网点',    paper: '#EDE0C7', ink: '#3D262C', accent: '#C44E39', marks: '#806047' },
-  gradient: { name: '霓虹渐变', desc: '光晕 · 层次',    paper: '#F0F1FF', ink: '#111732', accent: '#8470FD', marks: '#5F6FDF' },
-}
 
 const artworkStyles = ref<Record<string, StyleValue>>(DEFAULT_STYLES)
 const VIEW_TABS: { id: ViewTab; label: string; description: string }[] = [
@@ -54,23 +48,25 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
-const layoutConfig = reactive<TemplateLayout>({
-  width: 6, depth: 3, height: 2.5,
-  wings: 'both' as 'both' | 'left' | 'right' | 'none',
-  outer: true,
-  stations: 6, carpet: 'gray',
-})
+const { session, cache: persistDraft, sync, layout } = useDesign()
+const { config: layoutConfig, brief } = session.draft
+const entities = toRef(session.draft, 'entities')
 const artConfig = reactive({
   style: 'coast' as StyleKey, source: 'official' as 'official' | 'ai',
   accent: '', brand: '', title: '', subtitle: '', logo: '', product: '',
 })
-type FaceArtwork = { style?: StyleKey; title?: string; image?: string }
+Object.assign(artConfig, session.draft.artwork, { title: brief.theme, subtitle: brief.decor })
+session.draft.artwork = artConfig
+watch([() => artConfig.title, () => artConfig.subtitle], ([theme, decor]) => Object.assign(brief, { theme, decor }), { flush: 'sync' })
+type FaceArtwork = { direction?: string; style?: StyleKey; title?: string; image?: string }
 const faceArtwork = reactive<Record<string, FaceArtwork>>({})
-const artworkFaceId = ref('rear-wall')
+Object.assign(faceArtwork, session.draft.faces)
+session.draft.faces = faceArtwork
+const artworkFaceId = toRef(session.draft, 'activeFace', 'rear-wall')
 const activeFaceArtwork = computed(() => faceArtwork[artworkFaceId.value] ?? {})
 
 // AI 自定义画面状态
-const canvasPrompt = ref('')
+const canvasPrompt = toRef(session.draft, 'prompt', '')
 const canvasSubmitting = ref(false)
 const canvasError = ref('')
 const artworkError = ref('')
@@ -79,13 +75,33 @@ const canvasActiveJob = ref<CanvasArtworkJob | null>(null)
 const canvasPhase = ref<'idle' | 'generating' | 'done' | 'failed'>('idle')
 let canvasPollTimer: ReturnType<typeof setInterval> | null = null
 let canvasPolling = false
+let disposed = false
 const renderBusy = ref(false)
 const renderError = ref('')
 const renderStatus = ref('')
 const renderImages = ref<Partial<Record<Fs62RenderView, string>>>({})
 const modelJob = ref<Fs62ModelJob | null>(null)
-const modelUrl = ref('')
-const structureModelUrl = ref('')
+const structureJob = ref<Fs62ModelJob | null>(null)
+const modelUrl = computed(() => modelJob.value?.modelUrl)
+const structureModelUrl = computed(() => structureJob.value?.modelUrl)
+const downloadingId = ref('')
+const downloadError = ref('')
+
+watch([modelUrl, structureModelUrl], () => { downloadError.value = '' })
+
+async function downloadModel(job: Fs62ModelJob) {
+  if (downloadingId.value) return
+  downloadingId.value = job.id
+  downloadError.value = ''
+  try {
+    await downloadFs62Glb(job.id)
+  } catch {
+    downloadError.value = job.structureOnly ? '框架下载失败，请重试。' : '模型下载失败，请重试。'
+  } finally {
+    downloadingId.value = ''
+  }
+}
+
 const structureModelBusy = ref(false)
 const structureModelError = ref('')
 const structureRetry = ref(0)
@@ -93,7 +109,6 @@ const draftReady = ref(false)
 const renderCamera = ref<Fs62RenderView>('right')
 let renderPollTimer: ReturnType<typeof setTimeout> | null = null
 let renderRequest = 0
-const restoringHandoff = ref(false)
 const fixtureModels = ref<Fs62FixtureModel[]>([])
 const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 
@@ -105,17 +120,21 @@ const renderViews: { id: Fs62RenderView; label: string }[] = [
 
 async function restoreRenderPreview() {
   const owner = auth.currentUser?.id
-  if (!owner) return
-  const designId = fs62BomDesignId(draftKey, owner)
+  if (!owner || renderBusy.value) return
+  const request = ++renderRequest
+  const designId = session.id
   try {
     const sourceHash = await fs62SourceHash(fs62Source.value)
     const savedModel = await getLatestFs62ModelJob(designId, sourceHash)
+    if (request !== renderRequest) return
     if (savedModel) {
       modelJob.value = savedModel
-      modelUrl.value = savedModel.modelUrl ?? ''
       renderImages.value = savedModel.previews ?? {}
       if (savedModel.status === 'pending' || savedModel.status === 'queued' || savedModel.status === 'running') {
         renderStatus.value = '当前版本的三维模型和效果图仍在生成中。'
+        renderPollTimer = setTimeout(() => {
+          if (request === renderRequest) void restoreRenderPreview()
+        }, 2500)
       } else if (savedModel.status === 'succeeded') {
         renderStatus.value = '已恢复当前版本的三维模型和效果图。'
       }
@@ -146,22 +165,24 @@ async function generateRender() {
   renderBusy.value = true
   renderError.value = ''
   renderStatus.value = '正在准备当前方案…'
-  modelUrl.value = ''
   modelJob.value = null
   const request = ++renderRequest
   try {
+    if (artConfig.source === 'ai' && session.artworkJobId && canvasPhase.value !== 'done') {
+      throw new Error('请等待 AI 画面生成完成，或切换为官方模板。')
+    }
     const artworkImages: Record<string, string> = {}
     if (artworkFaces.value.length) {
-      if (activeView.value !== 'art') switchView('art')
+      if (activeView.value !== 'art') await switchView('art')
       await nextTick()
       for (const face of artworkFaces.value) {
         artworkFaceId.value = face.id
-        renderArt()
+        await prepareArtwork()
+        if (request !== renderRequest) return
         const image = artCanvasRef.value?.toDataURL('image/jpeg', 0.88)
-        if (image) {
-          artworkImages[`${face.id}:front`] = image
-          artworkImages[`${face.id}:back`] = image
-        }
+        if (!image || image === 'data:,') throw new Error('画面尚未加载完成，请重试。')
+        artworkImages[`${face.id}:front`] = image
+        artworkImages[`${face.id}:back`] = image
       }
     }
     const payload = buildFs62RenderPayload({
@@ -172,10 +193,12 @@ async function generateRender() {
       brief: { theme: artConfig.title, decor: [artConfig.subtitle, artConfig.brand].filter(Boolean).join(' · ') },
       artworkImages,
     })
-    switchView('visual')
+    await switchView('visual')
     renderStatus.value = '正在提交三维模型生成…'
-    const designId = fs62BomDesignId(draftKey, auth.currentUser?.id ?? '')
+    await sync()
+    const designId = session.id
     const sourceHash = await fs62SourceHash(fs62Source.value)
+    if (request !== renderRequest) return
     const jobId = await submitFs62ModelJob(designId, payload, sourceHash)
     while (request === renderRequest) {
       await new Promise<void>(resolve => {
@@ -183,10 +206,10 @@ async function generateRender() {
       })
       if (request !== renderRequest) return
       const job = await getFs62ModelJob(jobId)
+      if (request !== renderRequest) return
       modelJob.value = job
       if (job.status === 'failed') throw new Error(job.errorMessage || '三维模型生成失败，请检查服务配置后重试。')
       if (job.status === 'succeeded' && job.modelUrl && job.previews) {
-        modelUrl.value = job.modelUrl
         renderImages.value = job.previews
         renderCamera.value = 'right'
         renderStatus.value = '三维模型和三个视角效果图已生成并保存。'
@@ -195,6 +218,7 @@ async function generateRender() {
     }
   } catch (error) {
     if (request === renderRequest) {
+      await switchView('visual')
       renderError.value = error instanceof Error ? error.message : '渲染失败，请确认 FS62 本机工作台已启动。'
       renderStatus.value = ''
     }
@@ -225,6 +249,7 @@ async function loadCanvasTemplates() {
 }
 
 function startCanvasPoll() {
+  if (disposed) return
   if (canvasPollTimer) clearInterval(canvasPollTimer)
   canvasPollTimer = setInterval(() => void refreshCanvasJob(), 2500)
 }
@@ -245,6 +270,8 @@ async function refreshCanvasJob() {
     }
   } catch {
     if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = null }
+    canvasPhase.value = 'failed'
+    canvasError.value = '画面状态加载失败，请刷新后重试。'
   } finally {
     canvasPolling = false
   }
@@ -261,6 +288,8 @@ async function generateCanvasArtwork() {
     if (!offerResult.available) throw Object.assign(new Error(), { reason: 'MODEL_UNAVAILABLE' })
     const requestKey = crypto.randomUUID()
     const { jobId } = await submitCanvasArtworkJob(prompt, requestKey, offerResult.offer.id)
+    session.artworkJobId = jobId
+    void sync().catch(() => {})
     canvasActiveJob.value = await getCanvasArtworkJob(jobId)
     const terminal = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)
     if (terminal && canvasActiveJob.value.status === 'failed') {
@@ -289,21 +318,21 @@ const activeView = computed<ViewTab>(() => {
     : 'visual'
 })
 const activeCtrl = ref<CtrlTab>(activeView.value === 'art' ? 'art' : 'plan')
-const draftKey = 'fs62.workbench.draft.v1'
-const entities = ref<LayoutEntity[]>(templateEntities(layoutConfig))
 const fs62Source = computed(() => ({
   layout: { ...layoutConfig },
   entities: entities.value,
   artwork: { ...artConfig },
   faces: faceArtwork,
+  artworkJobId: artConfig.source === 'ai' ? session.artworkJobId : null,
 }))
-const structureSourceKey = ref('')
-let sourceHashRequest = 0
-watch(fs62Source, async source => {
-  const request = ++sourceHashRequest
-  const hash = await fs62SourceHash(source)
-  if (request === sourceHashRequest) structureSourceKey.value = hash
-}, { deep: true, immediate: true })
+watch(fs62Source, () => {
+  ++renderRequest
+  renderBusy.value = false
+  renderStatus.value = ''
+  modelJob.value = null
+  renderImages.value = {}
+}, { deep: true })
+
 const artworkFaces = computed(() => entities.value.filter(entity => entity.kind === 'wall'))
 const faceSpec = computed(() => {
   const face = artworkFaces.value.find(entity => entity.id === artworkFaceId.value)
@@ -315,7 +344,7 @@ watch(artworkFaces, faces => {
 }, { immediate: true })
 const selectedEntityId = ref<string | null>(null)
 const selectedEntity = computed(() => entities.value.find(entity => entity.id === selectedEntityId.value) ?? null)
-const bomInput = computed(() => toBomLayout(layoutConfig, entities.value))
+const bomInput = computed(layout)
 const structureEntities = computed(() => entities.value.filter(entity =>
   !entity.unconfirmed && entity.kind !== 'fixture',
 ))
@@ -332,14 +361,13 @@ const structureHint = computed(() => {
   const invalidWalls = outOfBoundsArchWalls(structureEntities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
   return invalidWalls.length ? `${invalidWalls.map(wall => wall.name).join('、')}上的顶部造型超出展位边界，请先调整布局。` : ''
 })
-watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, structureHint, structureRetry, structureSourceKey],
+watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, structureHint, structureRetry],
   ([view, ready, owner, , hint], _, onCleanup) => {
-    structureModelUrl.value = ''
+    structureJob.value = null
     structureModelError.value = ''
     structureModelBusy.value = false
-    if (view !== 'framework' || !ready || !owner || !structureSourceKey.value || hint) return
+    if (view !== 'framework' || !ready || !owner || hint) return
 
-    const userId = owner
     const payload = structurePayload.value
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
@@ -355,7 +383,7 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
       if (job.status === 'failed') throw new Error(job.errorMessage || 'FS62 实体框架生成失败。')
       if (job.status === 'succeeded') {
         if (!job.modelUrl) throw new Error('未找到生成的框架模型。')
-        structureModelUrl.value = job.modelUrl
+        structureJob.value = job
         structureModelBusy.value = false
         return
       }
@@ -364,8 +392,10 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
 
     async function generateStructureModel() {
       try {
-        const designId = fs62BomDesignId(draftKey, userId)
-        const sourceHash = await fs62SourceHash(fs62Source.value)
+        const designId = session.id
+        const sourceHash = await fs62SourceHash(payload)
+        if (cancelled) return
+        await sync()
         if (cancelled) return
         const jobId = await submitFs62ModelJob(designId, payload, sourceHash, true)
         if (!cancelled) await poll(jobId)
@@ -386,9 +416,7 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     timer = setTimeout(() => void generateStructureModel(), 250)
   },
 )
-const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(
-  () => bomInput.value, () => artConfig.brand, () => activeView.value === 'bom', () => draftKey,
-)
+const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(() => activeView.value === 'bom')
 const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
 const planCanvasRef = ref<HTMLCanvasElement | null>(null)
 const artCanvasRef = ref<HTMLCanvasElement | null>(null)
@@ -416,13 +444,13 @@ function renderArt() {
   fitCanvas(cv); const ctx = cv.getContext('2d'); if (!ctx) return
   drawArtwork(ctx, cv.width, cv.height)
 }
-function switchView(view: ViewTab) {
+async function switchView(view: ViewTab) {
   if (view === 'plan') {
     openLayout()
     return
   }
-  void router.replace({ query: { view } })
-  if (view === 'visual') void restoreRenderPreview()
+  await router.replace({ query: { designId: session.id, view } })
+  if (view === 'visual' || view === 'orbit') void restoreRenderPreview()
   if (view === 'art') activeCtrl.value = 'art'
   else if (view === 'visual' || view === 'orbit' || view === 'framework' || view === 'bom') activeCtrl.value = 'plan'
   if (view === 'art') nextTick(() => {
@@ -436,8 +464,8 @@ function setActiveControl(value: CtrlTab) {
   else if (activeView.value === 'art') switchView('plan')
 }
 function openLayout() {
-  try { sessionStorage.setItem(FS62_LAYOUT_HANDOFF, JSON.stringify({ config: layoutConfig, entities: entities.value })) } catch { /* layout can open without a handoff */ }
-  void router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'layout' } })
+  persistDraft()
+  void router.push({ path: '/ai-workbench/fs62/workbench', query: { designId: session.id, view: 'layout' } })
 }
 watch(() => route.query.view, value => {
   activeCtrl.value = value === 'art' ? 'art' : 'plan'
@@ -446,7 +474,6 @@ watch(() => layoutConfig.width, width => {
   if (width === 3) layoutConfig.stations = Math.min(layoutConfig.stations, 3)
 })
 watch([() => layoutConfig.width, () => layoutConfig.depth, () => layoutConfig.wings, () => layoutConfig.stations], () => {
-  if (restoringHandoff.value) return
   entities.value = [...entities.value.filter(entity => !/^(rear-wall|left-wall|right-wall|left-column|right-column|display-\d+|hero-table)$/.test(entity.id)), ...templateEntities(layoutConfig)]
 })
 function updateSelectedEntity(patch: Partial<LayoutEntity>) {
@@ -545,87 +572,33 @@ function drawFloorPlan(ctx: CanvasRenderingContext2D, W: number, H: number) {
   ctx.fillText(`500 mm / 格 · 墙体模数 62 mm`, px(0), H - 2 * dpr)
 }
 
+const aiImage = computed(() => {
+  if (artConfig.source !== 'ai' || activeFaceArtwork.value.image) return
+  const wall = artworkFaces.value.find(item => item.id === artworkFaceId.value)
+  if (!wall) return
+  const direction = activeFaceArtwork.value.direction || artworkDirection(wall, layoutConfig.width * 1000, layoutConfig.depth * 1000)
+  return canvasActiveJob.value?.directions.find(item => item.direction === direction)?.previewUrl
+})
+watch(aiImage, () => nextTick(renderArt))
+
 function drawArtwork(ctx: CanvasRenderingContext2D, W: number, H: number) {
-  const dpr = window.devicePixelRatio || 1
   const override = activeFaceArtwork.value
   const style = artworkStyles.value[override.style ?? artConfig.style] ?? currentStyle.value
-  const accent = artConfig.accent || style.accent
-  const brand = artConfig.brand || 'BRAND'
-  const title = override.title || artConfig.title || '耳机新品发布，喜欢深蓝色'
-  ctx.fillStyle = style.paper; ctx.fillRect(0, 0, W, H)
-  if (override.image) {
-    drawArtworkImage(ctx, override.image, 0, 0, W, H, true)
-    return
-  }
-  const faceStyle = override.style ?? artConfig.style
-  if (faceStyle === 'coast') {
-    ctx.strokeStyle = style.marks; ctx.globalAlpha = 0.1; ctx.lineWidth = 0.5 * dpr
-    for (let y = 0; y < H; y += 20 * dpr) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke() }
-    ctx.globalAlpha = 1
-    ctx.fillStyle = accent; ctx.fillRect(0, H - 7 * dpr, W, 7 * dpr)
-    ctx.fillStyle = style.ink; ctx.font = `bold ${Math.round(H * 0.095)}px Arial,sans-serif`
-    ctx.textAlign = 'left'; ctx.textBaseline = 'top'
-    ctx.fillText('EXHIBITION', W * 0.08, H * 0.07)
-    ctx.fillStyle = accent; ctx.fillRect(W * 0.08, H * 0.21, W * 0.07, 2 * dpr)
-    ctx.fillStyle = style.ink; ctx.font = `bold ${Math.round(H * 0.065)}px Arial,sans-serif`
-    ctx.fillText(brand, W * 0.08, H * 0.25)
-    ctx.fillStyle = style.marks; ctx.font = `${Math.round(H * 0.042)}px Arial,sans-serif`
-    ctx.fillText('EDITORIAL', W * 0.08, H * 0.41)
-    ctx.fillStyle = style.marks; ctx.font = `${Math.round(H * 0.034)}px Arial,sans-serif`
-    ctx.fillText(title, W * 0.08, H * 0.5)
-    if (artConfig.subtitle) {
-      ctx.font = `${Math.round(H * 0.03)}px Arial,sans-serif`
-      ctx.fillText(artConfig.subtitle, W * 0.08, H * 0.57)
-    }
-  } else if (faceStyle === 'launch') {
-    ctx.fillStyle = accent; ctx.globalAlpha = 0.9; ctx.fillRect(W * 0.5, 0, W * 0.5, H * 0.72); ctx.globalAlpha = 1
-    ctx.fillStyle = style.ink; ctx.font = `900 ${Math.round(H * 0.13)}px Arial,sans-serif`
-    ctx.textAlign = 'left'; ctx.textBaseline = 'top'
-    ctx.fillText(brand, W * 0.06, H * 0.09); ctx.fillText('STUDIO', W * 0.06, H * 0.24)
-    ctx.fillStyle = style.marks; ctx.font = `${Math.round(H * 0.038)}px Arial,sans-serif`
-    ctx.fillText(title, W * 0.06, H * 0.44)
-  } else if (artConfig.style === 'collage') {
-    ctx.fillStyle = style.marks; ctx.globalAlpha = 0.06
-    for (let i = 0; i < W / (5 * dpr); i++) for (let j = 0; j < H / (5 * dpr); j++) {
-      ctx.beginPath(); ctx.arc(i * 5 * dpr, j * 5 * dpr, 1 * dpr, 0, Math.PI * 2); ctx.fill()
-    }
-    ctx.globalAlpha = 1
-    ctx.fillStyle = accent; ctx.fillRect(0, 0, W * 0.025, H); ctx.fillRect(0, H - 6 * dpr, W, 6 * dpr)
-    ctx.fillStyle = style.ink; ctx.font = `bold ${Math.round(H * 0.085)}px Georgia,serif`
-    ctx.textAlign = 'left'; ctx.textBaseline = 'top'
-    ctx.fillText(brand || 'ARCHIVE', W * 0.08, H * 0.1)
-    ctx.fillStyle = style.marks; ctx.font = `${Math.round(H * 0.038)}px Georgia,serif`
-    ctx.fillText(override.title || artConfig.subtitle || 'THE SUMMER COLLECTION', W * 0.08, H * 0.25)
-  } else {
-    const grad = ctx.createRadialGradient(W * 0.72, H * 0.28, 0, W * 0.72, H * 0.28, W * 0.6)
-    grad.addColorStop(0, accent + '88'); grad.addColorStop(1, style.paper)
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H)
-    ctx.fillStyle = style.ink; ctx.font = `bold ${Math.round(H * 0.085)}px Arial,sans-serif`
-    ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(brand || 'BEYOND', W * 0.08, H * 0.1)
-    ctx.fillStyle = accent; ctx.font = `${Math.round(H * 0.048)}px Arial,sans-serif`
-    ctx.fillText(title, W * 0.08, H * 0.23)
-    ctx.strokeStyle = accent; ctx.lineWidth = 1 * dpr; ctx.globalAlpha = 0.35
-    for (let r = 1; r <= 5; r++) { ctx.beginPath(); ctx.arc(W * 0.72, H * 0.5, r * W * 0.075, 0, Math.PI * 2); ctx.stroke() }
-    ctx.globalAlpha = 1
-  }
-  if (artConfig.logo) drawArtworkImage(ctx, artConfig.logo, W * 0.78, H * 0.08, W * 0.14, H * 0.22)
-  if (artConfig.product) drawArtworkImage(ctx, artConfig.product, W * 0.7, H * 0.42, W * 0.22, H * 0.42)
+  paintArtwork(ctx, W, H, window.devicePixelRatio || 1, artConfig, override, style, aiImage.value, getArtworkImage)
 }
 
 const artworkImageCache = new Map<string, HTMLImageElement>()
-function drawArtworkImage(ctx: CanvasRenderingContext2D, src: string, x: number, y: number, width: number, height: number, cover = false) {
+function getArtworkImage(src: string) {
   let image = artworkImageCache.get(src)
   if (!image) {
     image = new Image()
     artworkImageCache.set(src, image)
     image.onload = () => { if (activeView.value === 'art') renderArt() }
+    image.crossOrigin = 'anonymous'
+    image.onerror = () => { artworkError.value = '画面加载失败，请重新打开方案。' }
     image.src = src
   }
-  if (!image.complete || !image.naturalWidth) return
-  const scale = cover ? Math.max(width / image.naturalWidth, height / image.naturalHeight) : Math.min(width / image.naturalWidth, height / image.naturalHeight)
-  const drawWidth = image.naturalWidth * scale
-  const drawHeight = image.naturalHeight * scale
-  ctx.drawImage(image, x + (width - drawWidth) / 2, y + (height - drawHeight) / 2, drawWidth, drawHeight)
+  return image
 }
 
 async function readArtworkImage(file?: File): Promise<string> {
@@ -677,17 +650,22 @@ function setFaceStyle(val: string) {
   nextTick(renderArt)
 }
 
-function downloadArtworkFace() {
+async function prepareArtwork() {
+  renderArt()
+  await Promise.all([artConfig.logo, artConfig.product, activeFaceArtwork.value.image, aiImage.value]
+    .map(src => src && artworkImageCache.get(src)?.decode()))
+  renderArt()
+}
+
+async function downloadArtworkFace() {
+  try { await prepareArtwork() }
+  catch { artworkError.value = '画面加载失败，请重新打开方案。'; return }
   const canvas = artCanvasRef.value
   if (!canvas) return
   const anchor = document.createElement('a')
   anchor.href = canvas.toDataURL('image/png')
   anchor.download = `${artworkFaces.value.find(face => face.id === artworkFaceId.value)?.name ?? '画面'}-预览稿.png`
   anchor.click()
-}
-
-function persistDraft() {
-  localStorage.setItem(draftKey, JSON.stringify({ layout: { ...layoutConfig }, artwork: { ...artConfig }, faces: faceArtwork, activeFace: artworkFaceId.value }))
 }
 
 onMounted(() => {
@@ -697,41 +675,36 @@ onMounted(() => {
   }).catch(() => {
     fixtureModelsState.value = 'unavailable'
   })
-  try {
-    const saved = localStorage.getItem(draftKey)
-    if (saved) {
-      const d = JSON.parse(saved) as { layout?: Record<string, unknown>; artwork?: Record<string, unknown>; faces?: Record<string, FaceArtwork>; activeFace?: string }
-      if (d.layout) Object.assign(layoutConfig, d.layout)
-      if (d.artwork) Object.assign(artConfig, d.artwork)
-      if (d.faces) Object.assign(faceArtwork, d.faces)
-      if (d.activeFace) artworkFaceId.value = d.activeFace
-    }
-  } catch { /* invalid JSON */ }
-   void loadCanvasTemplates()
-  const handoff = sessionStorage.getItem(FS62_LAYOUT_HANDOFF)
+  void loadCanvasTemplates()
   let renderOnOpen = route.query.generate === '1'
   nextTick(async () => {
-    if (handoff) {
-      restoringHandoff.value = true
+    const selected = route.query.artworkJobId
+    const jobId = typeof selected === 'string' ? selected : session.artworkJobId
+    if (jobId) {
       try {
-        const data = JSON.parse(handoff) as { config?: Partial<TemplateLayout>; entities?: LayoutEntity[]; brief?: LayoutBrief }
-        if (data.config) Object.assign(layoutConfig, data.config)
-        await nextTick()
-        if (data.entities) entities.value = data.entities
-        if (data.brief) {
-          artConfig.title = data.brief.theme
-          artConfig.subtitle = data.brief.decor
+        const job = await getCanvasArtworkJob(jobId)
+        if (disposed) return
+        if (selected) {
+          artConfig.source = 'ai'
+          session.artworkJobId = job.jobId
+          await router.replace({ query: { designId: session.id, view: 'art' } })
         }
-      } catch { /* use the current workbench draft */ }
-      restoringHandoff.value = false
-      sessionStorage.removeItem(FS62_LAYOUT_HANDOFF)
+        canvasActiveJob.value = job
+        if (job.status === 'failed') canvasPhase.value = 'failed'
+        else if (['succeeded', 'partially_succeeded'].includes(job.status)) canvasPhase.value = 'done'
+        else { canvasPhase.value = 'generating'; startCanvasPoll() }
+        if (selected) void sync().catch(() => {})
+      } catch { canvasError.value = '无法载入画面，请刷新后重试。' }
     }
+    if (disposed) return
     draftReady.value = true
-    void restoreRenderPreview()
+    if (!renderOnOpen) void restoreRenderPreview()
     if (activeView.value === 'art') renderArt()
     else { fitCanvas(planCanvasRef.value); renderPlan() }
     if (renderOnOpen) {
       renderOnOpen = false
+      await router.replace({ query: { designId: session.id, view: activeView.value } })
+      if (disposed) return
       void nextTick(generateRender)
     }
   })
@@ -743,6 +716,7 @@ onMounted(() => {
   if (artCanvasRef.value?.parentElement) resizeObs.observe(artCanvasRef.value.parentElement)
 })
 onUnmounted(() => {
+  disposed = true
   resizeObs?.disconnect()
   if (canvasPollTimer) clearInterval(canvasPollTimer)
   if (renderPollTimer) clearTimeout(renderPollTimer)
@@ -762,12 +736,21 @@ onUnmounted(() => {
           <p class="wb-desc">从自己的方案或一个新想法开始。</p>
         </div>
         <div class="wb-page-actions">
-          <Button variant="outline" size="sm" :disabled="saving" @click="save(persistDraft)">
+          <Button v-if="modelJob && modelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(modelJob)">
+            <Download class="size-4" aria-hidden="true" />
+            {{ downloadingId === modelJob.id ? '下载中…' : '下载模型 .glb' }}
+          </Button>
+          <Button v-if="structureJob && structureModelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(structureJob)">
+            <Download class="size-4" aria-hidden="true" />
+            {{ downloadingId === structureJob.id ? '下载中…' : '下载框架 .glb' }}
+          </Button>
+          <Button variant="outline" size="sm" :disabled="saving"  @click="save(persistDraft)">
             <Save class="size-4" aria-hidden="true" />
             {{ saving ? '保存中…' : saved ? `已保存 · v${saved.revision}` : '保存方案' }}
           </Button>
         </div>
       </div>
+      <p v-if="downloadError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ downloadError }}</p>
       <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
 
       <section class="wb-routes" aria-label="方案视图">
@@ -876,6 +859,17 @@ onUnmounted(() => {
                 <p class="wb-art-hint">调整重点色块、线条和光晕，选色后自动刷新画面稿。</p>
               </template>
               <template v-else>
+                <label v-if="canvasActiveJob" class="wb-art-prompt">
+                  <span>当前墙面底图</span>
+                  <Select :model-value="activeFaceArtwork.direction || 'auto'" @update:model-value="value => faceArtwork[artworkFaceId] = { ...activeFaceArtwork, direction: value === 'auto' ? undefined : String(value) }">
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">按墙面方向自动匹配</SelectItem>
+                      <SelectItem v-for="item in canvasActiveJob.directions" :key="item.direction" :value="item.direction" :disabled="!item.previewUrl">{{ { front: '前面', back: '后面', left: '左面', right: '右面' }[item.direction] }}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <span v-if="!aiImage && !activeFaceArtwork.image">当前方向没有底图，使用模板预览。</span>
+                </label>
                 <label class="wb-art-prompt"><span>画面生成提示词</span><Textarea v-model="canvasPrompt" rows="3" maxlength="360" :disabled="canvasSubmitting || canvasPhase === 'generating'" placeholder="例如：医药展，蓝白配色，细胞显微纹理，干净且有留白" /></label>
                 <p class="wb-art-hint">描述颜色、图案和氛围。每次生成都会换一套构图，主墙、侧墙等分别设计。</p>
                 <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateCanvasArtwork">{{ canvasSubmitting || canvasPhase === 'generating' ? '正在生成整套画面…' : '生成整套画面' }}</Button>
@@ -944,7 +938,7 @@ onUnmounted(() => {
 .wb-crumb span { opacity: .5; }
 .wb-title { margin: .3rem 0 0; font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 600; letter-spacing: -.04em; }
 .wb-desc { margin: .4rem 0 0; color: hsl(var(--muted-foreground)); font-size: .88rem; }
-.wb-page-actions { display: flex; gap: .5rem; flex-shrink: 0; }
+.wb-page-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
 /* ── Route cards ── */
 .wb-routes { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: .55rem; margin-bottom: .75rem; }

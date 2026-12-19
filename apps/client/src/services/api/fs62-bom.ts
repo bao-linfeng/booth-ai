@@ -54,15 +54,6 @@ export async function saveFs62BomVersion(designId: string, name: string, layout:
   return response.data
 }
 
-export function fs62BomDesignId(draftKey: string, owner: string) {
-  const key = `${draftKey}.bom-id.${owner}`
-  const existing = localStorage.getItem(key)
-  if (existing) return existing
-  const designId = crypto.randomUUID()
-  localStorage.setItem(key, designId)
-  return designId
-}
-
 export async function saveFs62Rendering(designId: string, images: Record<'front' | 'left' | 'right', Blob>) {
   const form = new FormData()
   form.set('designId', designId)

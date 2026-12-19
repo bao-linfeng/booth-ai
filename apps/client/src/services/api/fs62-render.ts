@@ -8,6 +8,7 @@ function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
   if (value && typeof value === 'object') {
     return `{${Object.entries(value)
+      .filter(([, nested]) => nested !== undefined)
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, nested]) => `${JSON.stringify(key)}:${stableJson(nested)}`)
       .join(',')}}`
@@ -145,6 +146,28 @@ export async function submitFs62ModelJob(
 export async function getFs62ModelJob(jobId: string) {
   const response = await apiFetch<{ code: 0; data: Fs62ModelJob }>(`${base}/${encodeURIComponent(jobId)}`, { retry: 0 })
   return response.data
+}
+
+export async function downloadFs62Glb(jobId: string) {
+  // 长时间编辑后预览地址可能已过期，按原任务重新获取签名。
+  const job = await getFs62ModelJob(jobId)
+  if (!job.modelUrl) throw new Error('模型尚未就绪')
+  const response = await fetch(job.modelUrl, { credentials: 'omit' })
+  if (!response.ok) throw new Error('模型下载失败')
+  const blob = await response.blob()
+  const header = new DataView(await blob.slice(0, 12).arrayBuffer())
+  if (header.byteLength < 12 || header.getUint32(0) !== 0x676c5446 || header.getUint32(8, true) !== blob.size) {
+    throw new Error('无效的 GLB 文件')
+  }
+  const link = document.createElement('a')
+  const url = URL.createObjectURL(blob)
+  try {
+    link.href = url
+    link.download = job.structureOnly ? 'FS62-framework.glb' : 'FS62.glb'
+    link.click()
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 }
 
 export async function getLatestFs62ModelJob(designId: string, sourceHash: string, structureOnly = false) {

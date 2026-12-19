@@ -10,14 +10,53 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true, include: [] },
   resolve: {
     alias: {
-      '@/lib/api-client': fileURLToPath(new URL('./mocks/api-client.mjs', import.meta.url)),
+      '@/lib/api-client': 'virtual:fs62-api',
       '@': fileURLToPath(new URL('../src', import.meta.url)),
     },
   },
+  plugins: [{
+    name: 'fs62-api',
+    resolveId(id) { if (id === 'virtual:fs62-api') return id },
+    load(id) {
+      if (id === 'virtual:fs62-api') return `
+        export async function apiFetch(path) {
+          const id = path.split('/').pop()
+          return { data: { modelUrl: 'https://storage.example/' + id, structureOnly: id === 'framework' } }
+        }
+      `
+    },
+  }],
 })
 after(() => server.close())
 
-const { buildFs62RenderPayload } = await server.ssrLoadModule('/src/services/api/fs62-render.ts')
+const { buildFs62RenderPayload, downloadFs62Glb } = await server.ssrLoadModule('/src/services/api/fs62-render.ts')
+
+test('downloads model and framework as local GLB files and rejects invalid responses', async t => {
+  const files = []
+  globalThis.document = {
+    createElement: () => ({
+      click() {
+        assert.match(this.href, /^blob:/)
+        files.push(this.download)
+      },
+    }),
+  }
+  t.after(() => { delete globalThis.document })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.credentials, 'omit')
+    requests.push(url)
+    if (url.endsWith('/invalid')) return new Response('<html>error</html>')
+    if (url.endsWith('/failed')) return new Response(null, { status: 403 })
+    return new Response(Uint8Array.of(103, 108, 84, 70, 2, 0, 0, 0, 12, 0, 0, 0))
+  })
+  await downloadFs62Glb('model')
+  await downloadFs62Glb('framework')
+  assert.deepEqual(requests, ['https://storage.example/model', 'https://storage.example/framework'])
+  await assert.rejects(downloadFs62Glb('invalid'), /无效的 GLB/)
+  await assert.rejects(downloadFs62Glb('failed'), /模型下载失败/)
+  assert.deepEqual(files, ['FS62.glb', 'FS62-framework.glb'])
+})
 
 test('includes unconfirmed entities in the FS62 render payload', () => {
   const payload = buildFs62RenderPayload({
@@ -81,4 +120,22 @@ test('maps the rendered artwork onto each wall face', () => {
     'w1-back': 'wall:主墙:back',
   })
   assert.deepEqual(payload.artworkFiles, { 'w1-front': 'data:image/jpeg;base64,front' })
+})
+
+test('automatic artwork alignment follows geometry even with generated IDs and mirrored angles', async () => {
+  const { artworkDirection } = await server.ssrLoadModule('/src/features/fs62-layout/arch-geometry.ts')
+  const horizontal = { id: 'generated-wall-7', x: 500, y: 0, width: 2976, depth: 62 }
+  const vertical = { id: 'arbitrary', x: 0, y: 500, width: 62, depth: 992 }
+  assert.equal(artworkDirection(horizontal, 6000, 3000), 'front')
+  assert.equal(artworkDirection({ ...horizontal, y: 2938 }, 6000, 3000), 'back')
+  for (const angle of [90, -90]) {
+    assert.equal(artworkDirection({ ...vertical, angle }, 6000, 3000), 'left')
+    assert.equal(artworkDirection({ ...vertical, angle, x: 5938 }, 6000, 3000), 'right')
+  }
+})
+
+test('model source hash survives draft JSON round-trip', async () => {
+  const { fs62SourceHash } = await server.ssrLoadModule('/src/services/api/fs62-render.ts')
+  const draft = { faces: { a: { style: undefined } }, entities: [{ id: 'wall', bare: undefined }] }
+  assert.equal(await fs62SourceHash(draft), await fs62SourceHash(JSON.parse(JSON.stringify(draft))))
 })

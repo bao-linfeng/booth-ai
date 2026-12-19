@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAuthStore } from '@/stores/auth'
+import { generatedPlanKey } from '@/features/fs62-layout/design'
 import {
   getBoothDesignCapabilities,
   getConceptJob,
@@ -102,6 +103,7 @@ let canvasPollTimer: ReturnType<typeof setInterval> | undefined
 let canvasPolling = false
 
 onMounted(async () => {
+  if (router.currentRoute.value.query.mode === 'art') openCanvasDialog()
   try {
     const capabilities = await getBoothDesignCapabilities()
     liveGenerationAvailable.value = capabilities.liveGenerationAvailable
@@ -528,14 +530,17 @@ async function generatePlan() {
         planStage.value = t(`fs62Studio.planStage.${stage}`)
       },
     })
-    sessionStorage.setItem('fs62.generated-plan.v1', JSON.stringify({
+    const designId = crypto.randomUUID()
+    sessionStorage.setItem(generatedPlanKey(authStore.currentUser?.id, designId), JSON.stringify({
       plan: boothPlan.value,
+      conceptJobId: activeJob.value?.selectedAssetId && refAssetIds.value.includes(activeJob.value.selectedAssetId)
+        ? activeJob.value.jobId : undefined,
       width: Number(referenceWidth.value),
       depth: Number(referenceDepth.value),
       height: Number(referenceHeight.value),
     }))
     referenceOpen.value = false
-    await router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'layout' } })
+    await router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'layout', designId, generated: '1' } })
   } catch (failure) {
     if (planController?.signal.aborted) return
     const reason = (failure as { reason?: string } | null)?.reason
@@ -662,6 +667,10 @@ async function generateCanvasArtwork() {
   } finally {
     canvasSubmitting.value = false
   }
+}
+
+function useCanvas(jobId: string) {
+  void router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'art', artworkJobId: jobId } })
 }
 
 function canvasDirectionLabel(direction: string) {
@@ -953,6 +962,7 @@ async function toggleCanvasJob(jobId: string) {
             </div>
           </form>
           <div v-else-if="canvasPhase === 'results' && canvasActiveJob">
+            <Button v-if="canvasActiveJob.directions.some(item => item.previewUrl)" @click="useCanvas(canvasActiveJob.jobId)">{{ t('aiWorkbench.applyArtwork') }}</Button>
             <div class="fs62-canvas-grid">
               <div v-for="dir in canvasActiveJob.directions" :key="dir.direction" class="fs62-canvas-direction">
                 <div class="fs62-canvas-direction__label">
@@ -992,6 +1002,7 @@ async function toggleCanvasJob(jobId: string) {
             @toggle="toggleCanvasJob(job.jobId)"
           >
             <template v-if="canvasJobDetails[job.jobId]">
+              <Button v-if="canvasJobDetails[job.jobId]?.directions.some(item => item.previewUrl)" @click="useCanvas(job.jobId)">{{ t('aiWorkbench.applyArtwork') }}</Button>
               <div class="fs62-canvas-grid">
                 <div v-for="dir in canvasJobDetails[job.jobId]?.directions" :key="dir.direction" class="fs62-canvas-direction">
                   <div class="fs62-canvas-direction__label">

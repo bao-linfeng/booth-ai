@@ -37,7 +37,7 @@ const server = await createServer({
       if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory } from 'vue-router'"
       if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0test-api') return 'export const apiFetch = (...args) => globalThis.__fs62ConceptFetch(...args); export const API_BASE_URL = ""; export const getVisitorId = () => "visitor-test"; export const handleUnauthorized = async () => {}'
-      if (id === '\0test-auth') return 'export const useAuthStore = () => ({ isLoggedIn: true, token: "test-token" })'
+      if (id === '\0test-auth') return 'export const useAuthStore = () => ({ isLoggedIn: true, currentUser: { id: "test-owner" }, token: "test-token" })'
       if (id === '\0test-locale') return 'export const appLocale = { value: "zh" }'
     },
     async transform(source, id) {
@@ -253,6 +253,30 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     assert.equal(taskTrigger.getAttribute('aria-expanded'), 'true')
     assert.notEqual(taskPanel.style.display, 'none')
     assert.deepEqual(unexpectedCalls, [])
+    assert.equal(router.currentRoute.value.query.generated, '1')
+    const { designId } = router.currentRoute.value.query
+    assert.match(designId, /^[0-9a-f-]{36}$/)
+    const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
+    await server.ssrLoadModule('/src/pages/FS62Layout.vue')
+    const editor = document.body.appendChild(document.createElement('div'))
+    let snapshot
+    globalThis.__fs62ConceptFetch = async (url, options) => {
+      if (url.endsWith('/fs62-designs/' + designId) && options.method === 'PUT') snapshot = options.body
+      return { code: 0, data: [] }
+    }
+    const workbench = createApp({ render: () => h(Design) }).use(router)
+    workbench.mount(editor)
+    try {
+      for (let n = 0; n < 100 && !snapshot; n++) await settle()
+      assert.equal(snapshot?.conceptJobId, jobId)
+      assert.equal(snapshot?.layout.width, 7000)
+      assert.equal(snapshot?.draft.summary, '展台平面初稿')
+      assert.equal(sessionStorage.getItem('fs62.generated-plan.v1.test-owner.' + designId), null)
+      assert.deepEqual(router.currentRoute.value.query, { designId, view: 'layout' })
+    } finally {
+      workbench.unmount()
+      editor.remove()
+    }
   } finally {
     globalThis.fetch = originalFetch
     app.unmount()

@@ -264,12 +264,17 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
   const path = '/ai-workbench/fs62'
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: `${path}/workbench`, component: Design },
+    { path: `${path}/workbench`, name: 'FS62Workbench', component: Design },
   ] })
   const requests = []
   const saves = []
+  const designs = []
   globalThis.__fs62Api = async (url, options) => {
     if (url.includes('/bom/renderings/latest?')) return { code: 0, data: { images: {} } }
+    if (url.includes('/fs62-designs/')) {
+      if (options?.method === 'PUT') designs.push({ designId: url.split('/').at(-1), ...options.body })
+      return { code: 0, data: structuredClone(designs.at(-1)) }
+    }
     if (url.endsWith('/bom/versions')) {
       saves.push(options.body)
       return { code: 0, data: { id: 'saved', revision: 1, bom: { ruleVersion: 1 } } }
@@ -282,7 +287,8 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   await router.push(`${path}/workbench`)
   const root = document.createElement('div')
   document.body.append(root)
-  const app = createApp({ render: () => h(RouterView) })
+  const { pageKey } = await server.ssrLoadModule('/src/router/page-key.ts')
+  const app = createApp({ render: () => h(RouterView, { key: pageKey(router.currentRoute.value) }) })
   app.use(router).mount(root)
   t.after(() => { app.unmount(); root.remove() })
   const until = async predicate => {
@@ -293,6 +299,8 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     assert.fail('FS62 interaction did not settle')
   }
   await until(() => Boolean(root.querySelector('[role="combobox"]')))
+  const { designId } = router.currentRoute.value.query
+  assert.ok(designId)
   const width = root.querySelector('[role="combobox"]')
   assert.ok(Boolean(width))
   width.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
@@ -319,6 +327,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.equal(router.currentRoute.value.path, `${path}/workbench`)
   assert.equal(router.currentRoute.value.query.view, 'layout')
   assert.equal(router.currentRoute.value.query.layoutView, 'bom')
+  assert.equal(router.currentRoute.value.query.designId, designId)
   assert.ok(!root.textContent.includes('待核对项目'))
 
   click('平面布局')
@@ -346,6 +355,9 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   }
   click('保存方案')
   await until(() => root.textContent.includes('已保存 · v1'))
+  assert.equal(designs.at(-1).designId, saves.at(-1).designId)
+  assert.deepEqual(designs.at(-1).draft.brief, brief)
+  assert.ok(designs.at(-1).draft.entities.some(item => item.kind === 'door'))
   assert.deepEqual(saves.at(-1).layout.brief, brief)
   assert.deepEqual(saves.at(-1).layout.walls.find(wall => wall.id === 'right-wall').arches, [{ span: 992, reach: 3472, offset: 0 }])
   assert.equal(saves.at(-1).layout.walls.find(wall => wall.id === 'rear-wall').arches, undefined)
@@ -353,6 +365,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   click('画面设置')
   await until(() => router.currentRoute.value.path === `${path}/workbench` && router.currentRoute.value.query.view === 'art')
   assert.ok(root.querySelector('[aria-label="画面稿预览"]'))
+  assert.equal(router.currentRoute.value.query.designId, designId)
   assert.equal(root.querySelectorAll('.wb-route[aria-pressed="true"]').length, 1)
   assert.equal(root.querySelector('.wb-route[aria-pressed="true"] .wb-route-text strong')?.textContent, '画面稿')
   assert.ok(!root.textContent.includes('识别结果与待核对项'))
@@ -363,4 +376,40 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
   assert.equal(root.querySelector('[aria-label="主题与装饰"] textarea')?.value, brief.decor)
   assert.equal(root.querySelectorAll('.fs62-plan-arch').length, 1)
+
+  assert.equal(router.currentRoute.value.query.designId, designId)
+  const draftKey = 'fs62.draft.v3.fs62-tester.' + designId
+  const local = JSON.parse(localStorage.getItem(draftKey))
+  assert.equal(local.id, saves.at(-1).designId)
+  assert.ok(local.draft.entities.some(item => item.kind === 'door'))
+
+  // Reopen the server snapshot in a new component without local storage.
+  localStorage.clear()
+  router.addRoute({ path: '/away', component: { render: () => null } })
+  await router.push('/away')
+  await nextTick()
+  await router.push({ path: `${path}/workbench`, query: { designId: local.id, view: 'layout' } })
+  await until(() => Boolean(root.querySelector('.fs62-plan-arch')))
+  assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
+  assert.equal(JSON.parse(localStorage.getItem(draftKey)).id, local.id)
+  assert.equal(router.currentRoute.value.query.designId, designId)
+
+  // A clean copy picks up another device's save. A dirty one survives a new design and Back.
+  const currentTheme = () => root.querySelector('[aria-label="主题与装饰"] input')
+  designs.at(-1).draft.brief.theme = '远端更新'
+  await router.push('/away')
+  router.back()
+  await until(() => currentTheme()?.value === '远端更新')
+  currentTheme().value = '尚未同步'
+  currentTheme().dispatchEvent(new window.Event('input', { bubbles: true }))
+  await nextTick()
+  await router.push({ path: `${path}/workbench`, query: { fresh: '1', view: 'layout' } })
+  await until(() => currentTheme()?.value === '' && !!router.currentRoute.value.query.designId)
+  const secondId = router.currentRoute.value.query.designId
+  assert.notEqual(secondId, designId)
+  assert.equal(localStorage.getItem('fs62.active.v3.fs62-tester'), secondId)
+  router.back()
+  await until(() => currentTheme()?.value === '尚未同步')
+  assert.equal(router.currentRoute.value.query.designId, designId)
+  assert.ok(localStorage.getItem('fs62.draft.v3.fs62-tester.' + secondId))
 })

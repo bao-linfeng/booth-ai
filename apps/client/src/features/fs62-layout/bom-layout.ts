@@ -4,9 +4,6 @@ import type { LayoutEntity } from './types'
 export const FRAME_WIDTH_MM = 992
 export const TOTAL_HEIGHT_MM = 2495
 export const REAR_PANELS: Record<number, number> = { 3: 2, 4: 3, 5: 4, 6: 5 }
-export const FS62_LAYOUT_DRAFT = 'fs62.layout.draft.v1'
-export const FS62_LAYOUT_HANDOFF = 'fs62.layout-handoff.v1'
-
 export interface TemplateLayout {
   width: number
   depth: number

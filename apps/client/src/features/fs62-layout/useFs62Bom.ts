@@ -1,9 +1,12 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { downloadFs62Bom, fs62BomDesignId, previewFs62Bom, saveFs62BomVersion, type Fs62Bom, type Fs62BomLayout } from '@/services/api/fs62-bom'
+import { downloadFs62Bom, previewFs62Bom, saveFs62BomVersion, type Fs62Bom, type Fs62BomLayout } from '@/services/api/fs62-bom'
+import { useDesign } from './design'
 import { useAuthStore } from '@/stores/auth'
 
-export function useFs62Bom(source: () => Fs62BomLayout, name: () => string, visible: () => boolean, draftKey: () => string) {
+export function useFs62Bom(visible: () => boolean) {
+  const { session, sync, name, layout: source } = useDesign()
+  const draftKey = () => 'fs62.design.' + session.id
   const route = useRoute()
   const router = useRouter()
   const auth = useAuthStore()
@@ -63,15 +66,20 @@ export function useFs62Bom(source: () => Fs62BomLayout, name: () => string, visi
     }
     const owner = auth.currentUser?.id
     if (!owner) {
-      await router.push({ path: '/auth/sign-in', query: { redirect: route.fullPath } })
+      const redirect = router.resolve({ path: route.path, query: { ...route.query, legacy: 'guest' } }).fullPath
+      await router.push({ path: '/auth/sign-in', query: { redirect } })
       return
     }
     const versionInput = fingerprint.value
     const scope = draftKey()
     saving.value = true
     try {
-      const designId = fs62BomDesignId(scope, owner)
-      const version = await saveFs62BomVersion(designId, title.value, JSON.parse(input.value) as Fs62BomLayout)
+      const id = session.id
+      const savedTitle = title.value
+      const snapshot = JSON.parse(input.value) as Fs62BomLayout
+      await sync()
+      if (auth.currentUser?.id !== owner) return
+      const version = await saveFs62BomVersion(id, savedTitle, snapshot)
       const archive = { id: version.id, revision: version.revision, input: versionInput, owner, ruleVersion: version.bom.ruleVersion }
       if (auth.currentUser?.id === owner && draftKey() === scope) archived.value = archive
       try { localStorage.setItem(`${scope}.bom-version.${owner}`, JSON.stringify(archive)) } catch { /* server version is saved */ }

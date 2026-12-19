@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, toRefs, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Save, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
@@ -8,25 +8,23 @@ import type { BoothPlan } from '@/services/api/booth-design'
 import Fs62BomPanel from '@/features/fs62-layout/Fs62BomPanel.vue'
 import Fs62PlanCanvas from '@/features/fs62-layout/Fs62PlanCanvas.vue'
 import Fs62LayoutControls from '@/features/fs62-layout/Fs62LayoutControls.vue'
-import { FS62_LAYOUT_DRAFT, FS62_LAYOUT_HANDOFF, templateEntities, toBomLayout, type TemplateLayout } from '@/features/fs62-layout/bom-layout'
+import { useAuthStore } from '@/stores/auth'
+import { generatedPlanKey, useDesign } from '@/features/fs62-layout/design'
+import { templateEntities } from '@/features/fs62-layout/bom-layout'
 import { inwardArchSide } from '@/features/fs62-layout/arch-geometry'
 import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
-import type { GeneratedLayoutDraft, LayoutArch, LayoutBrief, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
+import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
 import { listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
 
 const route = useRoute()
 const router = useRouter()
-const GENERATED_KEY = 'fs62.generated-plan.v1'
 
-const config = reactive<TemplateLayout>({ width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray' })
-const entities = ref<LayoutEntity[]>([])
+const { session, cache: persistDraft, sync } = useDesign()
+const GENERATED_KEY = generatedPlanKey(useAuthStore().currentUser?.id, session.id)
+const { config } = session.draft
+const { entities, entrance, checks, summary, brief } = toRefs(session.draft)
 const selectedId = ref<string | null>(null)
 const selectedArch = ref<{ wallId: string; index: number } | null>(null)
-const draftId = ref('default')
-const entrance = ref<GeneratedLayoutDraft['entrance']>('bottom')
-const summary = ref('')
-const checks = ref<string[]>([])
-const brief = ref<LayoutBrief>({ theme: '', decor: '' })
 const activeTab = ref<'layout' | 'art'>('layout')
 
 const fixtureModels = ref<Fs62FixtureModel[]>([])
@@ -43,24 +41,12 @@ function showView(value: 'plan' | 'bom') {
 }
 function showWorkbenchView(value: 'orbit' | 'visual' | 'art' | 'framework') {
   persistDraft()
-  persistLayoutHandoff()
-  void router.push({ path: '/ai-workbench/fs62/workbench', query: { view: value } })
-}
-
-function persistLayoutHandoff() {
-  try {
-    sessionStorage.setItem(FS62_LAYOUT_HANDOFF, JSON.stringify({
-      config: { ...config },
-      entities: entities.value,
-      brief: { ...brief.value },
-    }))
-  } catch { /* workbench can open without a handoff */ }
+  void router.push({ path: '/ai-workbench/fs62/workbench', query: { designId: session.id, view: value } })
 }
 
 function generateRender() {
   persistDraft()
-  persistLayoutHandoff()
-  void router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'visual', generate: '1' } })
+  void router.push({ path: '/ai-workbench/fs62/workbench', query: { designId: session.id, view: 'visual', generate: '1' } })
 }
 function setActiveTab(value: 'layout' | 'art') {
   activeTab.value = value
@@ -69,16 +55,7 @@ function setActiveTab(value: 'layout' | 'art') {
 
 const selected = computed(() => entities.value.find(entity => entity.id === selectedId.value) ?? null)
 const ready = ref(false)
-const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(
-  () => {
-    const layout = toBomLayout(config, entities.value, checks.value)
-    if (brief.value.theme || brief.value.decor) layout.brief = brief.value
-    return layout
-  },
-  () => brief.value.theme.trim() || 'FS62 布局方案',
-  () => ready.value && view.value === 'bom',
-  () => `${FS62_LAYOUT_DRAFT}.${draftId.value}`,
-)
+const { result, previewError, saveError, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(() => ready.value && view.value === 'bom')
 const infoLine = computed(() => {
   const size = `${Math.round(config.width * 1000)} × ${Math.round(config.depth * 1000)} mm`
   if (result.value) return `${size} · 总高 ${result.value.heightMm} mm · ${result.value.walls} 道墙 · ${result.value.fixtures} 件展具 · ${result.value.doors} 樘门 · ${result.value.arches} 处拱形`
@@ -128,40 +105,18 @@ function fromGeneratedPlan(plan: BoothPlan, width: number, depth: number, height
 
 function restoreDraft() {
   try {
+    if (route.query.generated !== '1') return
     const generated = sessionStorage.getItem(GENERATED_KEY)
     if (generated) {
-      const data = JSON.parse(generated) as { plan: BoothPlan; width: number; depth: number; height: number }
+      const data = JSON.parse(generated) as { conceptJobId?: string; plan: BoothPlan; width: number; depth: number; height: number }
       openGeneratedPlan(data.plan, data.width, data.depth, data.height)
+      session.conceptJobId = data.conceptJobId
       sessionStorage.removeItem(GENERATED_KEY)
+      void router.replace({ query: { designId: session.id, view: 'layout' } })
+      void sync().catch(() => {})
       return
     }
-    const saved = localStorage.getItem(FS62_LAYOUT_DRAFT)
-    if (saved) {
-      const data = JSON.parse(saved) as { draftId?: string; config?: Partial<typeof config>; entities?: LayoutEntity[]; entrance?: GeneratedLayoutDraft['entrance']; summary?: string; checks?: string[]; brief?: LayoutBrief }
-      draftId.value = data.draftId ?? 'default'
-      Object.assign(config, data.config)
-      entities.value = data.entities ? data.entities.flatMap(entity => {
-        if (entity.kind !== 'column' || entity.width !== 62 || entity.depth !== 992 || !/^(left|right)-column$/.test(entity.id)) return [entity]
-        const side = entity.id.split('-')[0]
-        return templateEntities(config).filter(item => item.id === `${side}-wall` || item.id === entity.id)
-      }) : templateEntities(config)
-      entrance.value = data.entrance ?? 'bottom'; summary.value = data.summary ?? ''; checks.value = data.checks ?? []
-      if (data.brief) brief.value = data.brief
-      return
-    }
-    const handoff = sessionStorage.getItem(FS62_LAYOUT_HANDOFF)
-    if (handoff) {
-      const data = JSON.parse(handoff) as { config?: TemplateLayout; entities?: LayoutEntity[] } & Partial<TemplateLayout>
-      Object.assign(config, data.config ?? data)
-      entities.value = data.entities ?? templateEntities(config)
-      return
-    }
-  } catch { /* use clean template */ }
-  const width = Number(route.query.width)
-  const depth = Number(route.query.depth)
-  if ([3, 4, 5, 6].includes(width)) config.width = width
-  if ([3, 4].includes(depth)) config.depth = depth
-  entities.value = templateEntities(config)
+  } catch { /* use the existing design */ }
 }
 
 function selectEntity(id: string) {
@@ -228,11 +183,7 @@ function addEntity(kind: LayoutEntityKind, options: { name: string; depth?: numb
   }
   entities.value.push(entity); selectEntity(entity.id)
 }
-function persistDraft() {
-  localStorage.setItem(FS62_LAYOUT_DRAFT, JSON.stringify({ draftId: draftId.value, config: { ...config }, entities: entities.value, entrance: entrance.value, summary: summary.value, checks: checks.value, brief: brief.value }))
-}
 function openGeneratedPlan(plan: BoothPlan, width: number, depth: number, height: number) {
-  draftId.value = crypto.randomUUID()
   checks.value = [...plan.checks]
   entities.value = fromGeneratedPlan(plan, width, depth, height)
   summary.value = plan.summary; entrance.value = plan.entrance
@@ -270,7 +221,6 @@ onMounted(async () => {
     fixtureModelsState.value = 'unavailable'
   })
   restoreDraft()
-  try { sessionStorage.removeItem(FS62_LAYOUT_HANDOFF) } catch { /* browser storage unavailable */ }
   await nextTick()
   ready.value = true
 })
@@ -282,7 +232,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
     <main id="main-content" class="fs62-layout-page">
       <header class="fs62-layout-head">
         <div>
-          <RouterLink class="fs62-layout-back" :to="{ path: '/ai-workbench/fs62/workbench', query: { view: 'visual' } }" @click="persistDraft(); persistLayoutHandoff()"><ArrowLeft class="size-4" /> 返回方案设计</RouterLink>
+          <RouterLink class="fs62-layout-back" :to="{ path: '/ai-workbench/fs62/workbench', query: { designId: session.id, view: 'visual' } }" @click="persistDraft()"><ArrowLeft class="size-4" /> 返回方案设计</RouterLink>
           <div class="fs62-layout-crumb">FS62 Studio <span>/</span> 方案设计 <span>/</span> 平面布局</div>
           <h1>平面布局</h1>
           <p>调整墙体、展具与入口位置，确认展台的真实落地尺寸。</p>
