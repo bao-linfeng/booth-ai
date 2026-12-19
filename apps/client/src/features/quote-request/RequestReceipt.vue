@@ -21,7 +21,7 @@ const { consult } = useProjectCustomerService(() => props.receipt, 'quote_receip
     <p class="text-sm leading-6 text-muted-foreground">{{ t('quoteRequest.successNote') }}</p>
     <p v-if="receipt.materialsStatus?.artworks === 'pending'" class="text-sm">{{ t('quoteRequest.successThemePending') }}</p>
     <p v-if="artworkFixed && receipt.materialsStatus?.artworks === 'available'" class="text-sm">{{ t('quoteRequest.successArtworkFixed') }}</p>
-    <template v-if="loggedIn"><Button as-child><RouterLink :to="`/my-projects/${receipt.projectId}`">{{ t('quoteRequest.viewProjects') }}</RouterLink></Button></template>
+    <template v-if="loggedIn"><Button as-child><RouterLink :to="`/projects/${receipt.projectId}`">{{ t('quoteRequest.viewProjects') }}</RouterLink></Button></template>
     <template v-else><p class="text-sm leading-6">{{ t('quoteRequest.successGuestNote', { email: guestEmail }) }}</p><Button @click="$emit('login')">{{ t('quoteRequest.loginToTrack') }}</Button></template>
     <Button variant="outline" class="ml-3" @click="$emit('new-request')">{{ t('quoteRequest.submitAnother') }}</Button>
     <Button variant="outline" class="ml-3" @click="consult"><MessageCircle class="mr-2 size-4" aria-hidden="true" />{{ t('customerService.consult') }}</Button>

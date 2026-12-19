@@ -2,7 +2,7 @@
 import { computed, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { appLocale } from '@/plugins/i18n'
-import { History, Search, ArrowRight, Image, Loader2, Palette, PanelsTopLeft, ChevronDown } from 'lucide-vue-next'
+import { ArrowLeft, Search, ArrowRight, Image, Loader2, Palette, PanelsTopLeft, ChevronDown } from 'lucide-vue-next'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -64,7 +64,7 @@ function getMatchLabel(matchType: string) {
   return t('searches.matchRandom')
 }
 
-const detailLink = (code: string, searchId: string) => ({ path: `/schemes/${encodeURIComponent(code)}`, query: { searchId } })
+const detailLink = (code: string, searchId: string) => ({ path: `/schemes/${encodeURIComponent(code)}`, query: { searchId, from: 'matches' } })
 
 onMounted(() => load())
 </script>
@@ -74,12 +74,14 @@ onMounted(() => load())
     <main id="main-content" class="studio-page">
       <header class="flex flex-wrap items-center justify-between gap-4">
         <div class="space-y-2">
-          <p class="text-sm text-primary flex items-center gap-2"><History class="w-4 h-4" /> {{ t('searches.pageTitle') }}</p>
-          <h1 class="studio-title">{{ t('searches.pageDesc') }}</h1>
+          <RouterLink class="inline-flex items-center gap-2 text-sm text-primary" to="/">
+            <ArrowLeft class="size-4" />{{ t('fs62Studio.back') }}
+          </RouterLink>
+          <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
           <p class="text-sm text-muted-foreground">{{ t('searches.pageNote') }}</p>
         </div>
         <Button as-child>
-          <RouterLink to="/ai-selection">{{ t('searches.reSearch') }}<ArrowRight class="ml-2 size-4" /></RouterLink>
+          <RouterLink to="/match">{{ t('searches.reSearch') }}<ArrowRight class="ml-2 size-4" /></RouterLink>
         </Button>
       </header>
       <HistoryNav active="searches" />
@@ -104,7 +106,7 @@ onMounted(() => load())
                 <p class="text-sm">{{ t('searches.emptyDesc') }}</p>
               </div>
               <Button as-child class="mt-4">
-                <RouterLink to="/ai-selection">{{ t('searches.startSearch') }}</RouterLink>
+                <RouterLink to="/match">{{ t('searches.startSearch') }}</RouterLink>
               </Button>
             </CardContent>
           </Card>
@@ -182,7 +184,7 @@ onMounted(() => load())
                         </Button>
                         <div class="space-y-1 text-xs text-muted-foreground">
                           <p>{{ formatDate(item.theme.createdAt) }}</p>
-                          <RouterLink :to="`/theme-jobs/${encodeURIComponent(item.theme.jobId)}`" :aria-label="t('searches.viewThemeTask', { code: item.code })" class="inline-flex items-center gap-1 text-primary hover:underline">{{ t('searches.viewTask') }}<ArrowRight class="size-3" aria-hidden="true" /></RouterLink>
+                          <RouterLink :to="`/themes/${encodeURIComponent(item.theme.jobId)}?from=matches`" :aria-label="t('searches.viewThemeTask', { code: item.code })" class="inline-flex items-center gap-1 text-primary hover:underline">{{ t('searches.viewTask') }}<ArrowRight class="size-3" aria-hidden="true" /></RouterLink>
                         </div>
                       </div>
                     </div>
@@ -202,7 +204,7 @@ onMounted(() => load())
                         </div>
                         <div class="space-y-1 text-xs text-muted-foreground">
                           <p>{{ formatDate(item.artwork.createdAt) }}</p>
-                          <RouterLink :to="`/artwork-jobs/${encodeURIComponent(item.artwork.jobId)}`" :aria-label="t('searches.viewArtworkTask', { code: item.code })" class="inline-flex items-center gap-1 text-primary hover:underline">{{ t('searches.viewTask') }}<ArrowRight class="size-3" aria-hidden="true" /></RouterLink>
+                          <RouterLink :to="`/artworks/${encodeURIComponent(item.artwork.jobId)}?from=matches`" :aria-label="t('searches.viewArtworkTask', { code: item.code })" class="inline-flex items-center gap-1 text-primary hover:underline">{{ t('searches.viewTask') }}<ArrowRight class="size-3" aria-hidden="true" /></RouterLink>
                         </div>
                       </div>
                     </div>

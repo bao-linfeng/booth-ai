@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReturnLink } from '@/router/return-link'
 import { computed, ref, onMounted, watch } from "vue";
 import { useI18n } from 'vue-i18n';
 import { useResizeObserver } from "@vueuse/core";
@@ -34,7 +35,8 @@ import {
 import { downloadSchemeArchive, getSchemeDeliverables, getSchemeDownload, type SchemeAssetType, type SchemeDeliverable } from "@/services/api/scheme-assets";
 
 const { t } = useI18n();
-const route = useRoute();
+const route = useRoute()
+const back = useReturnLink('/match');
 const liveData = ref<SchemeDetail | null>(null);
 const errorState = ref(false);
 const bomData = ref<ClientBomResponse | null>(null);
@@ -330,7 +332,7 @@ onMounted(() => {
     <main id="main-content" :style="{ '--scheme-actions-height': `${shortcutHeight}px` }" class="studio-page pb-[calc(var(--scheme-actions-height)+1.5rem)] md:pb-[calc(var(--scheme-actions-height)+1.5rem)] lg:pb-12">
       <header class="studio-header">
         <Button as-child variant="ghost" class="-ml-3">
-          <RouterLink to="/ai-selection"><ArrowLeft class="mr-2 size-4" aria-hidden="true" />{{ t('schemeDetail.backToSelection') }}</RouterLink>
+          <RouterLink :to="back.to"><ArrowLeft class="mr-2 size-4" aria-hidden="true" />{{ back.label || t('schemeDetail.backToSelection') }}</RouterLink>
         </Button>
         <div v-if="item" class="space-y-3">
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
@@ -514,7 +516,7 @@ onMounted(() => {
         <Box class="size-8 text-muted-foreground" aria-hidden="true" />
         <h1 class="text-xl font-medium">{{ errorState ? t('schemeDetail.loadErrorFailed') : t('schemeDetail.loadErrorLoading') }}</h1>
         <p class="text-sm text-muted-foreground">{{ errorState ? t('schemeDetail.loadErrorFailedHint') : t('schemeDetail.loadErrorLoadingHint') }}</p>
-        <Button v-if="errorState" as-child><RouterLink to="/ai-selection">{{ t('schemeDetail.backToSelection2') }}</RouterLink></Button>
+        <Button v-if="errorState" as-child><RouterLink :to="back.to">{{ back.label || t('schemeDetail.backToSelection2') }}</RouterLink></Button>
       </section>
     </main>
   </MainLayout>

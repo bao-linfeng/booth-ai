@@ -89,8 +89,8 @@ async function mount({ loggedIn = true, get = () => ({ items: [record()], total:
       return { code: 0, data: structuredClone(await get(path)) }
     },
   }
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/my-searches', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
-  await router.push('/my-searches')
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/history/matches', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
+  await router.push('/history/matches')
   await router.isReady()
   const container = document.createElement('div')
   document.body.append(container)
@@ -110,15 +110,16 @@ const hrefs = container => [...container.querySelectorAll('a')].map(link => link
 test('collapsed record shows requirement summary, time, thumbnails and generation status without per-scheme blocks', async () => {
   const mounted = await mount()
   const text = mounted.container.textContent
-  for (const expected of ['6 × 3 m', '18 ㎡', '2 面开口', '限高 4.5 m', '科技展台，需要大屏和洽谈区', '5 套直接采用 · 1 套参考', '另有 2 套', '换主题 2 套 · 四面素材 1 套 · 1 项生成中']) assert.ok(text.includes(expected), expected)
+  for (const expected of ['6 × 3 m', '18 ㎡', '2 面开口', '限高 4.5 m', '科技展台，需要大屏和洽谈区', '5 套直接采用 · 1 套参考', '另有 2 套', '品牌定制 2 套 · 四面素材 1 套 · 1 项生成中']) assert.ok(text.includes(expected), expected)
   const record = mounted.container.querySelector('[data-record="search-1"]')
   const recordText = record.textContent
   assert.equal(record.querySelectorAll('img').length, 4)
   assert.equal(record.querySelector('time').getAttribute('datetime'), '2026-10-01T08:00:00.000Z')
-  for (const hidden of ['AI 换主题', '四面视图', '未换主题', '尚未生成', '本次检索尚未换主题']) assert.ok(!recordText.includes(hidden), hidden)
+  assert.equal([...record.querySelectorAll('span')].some(span => span.textContent.trim() === '品牌定制'), false)
+  for (const hidden of ['四面视图', '未定制品牌主题', '尚未生成', '本次检索尚未定制品牌主题']) assert.ok(!recordText.includes(hidden), hidden)
   assertNoNode(record.querySelector('ul'), "record.querySelector('ul')")
   assert.equal(button(record, '查看 6 套方案的成果').getAttribute('aria-expanded'), 'false')
-  assert.ok(hrefs(record).includes('/schemes/SC-1?searchId=search-1'))
+  assert.ok(hrefs(record).includes('/schemes/SC-1?searchId=search-1&from=matches'))
   await mounted.close()
 })
 
@@ -133,18 +134,18 @@ test('expanding reveals task links, compact empty states and only the existing f
   const rows = [...mounted.container.querySelectorAll('ul > li')]
   assert.equal(rows.length, 6)
   const links = hrefs(mounted.container)
-  assert.ok(links.includes(`/theme-jobs/${themeJobId}`))
-  assert.ok(links.includes(`/artwork-jobs/${artworkJobId}`))
-  assert.ok(links.includes('/theme-jobs/theme-running'))
+  assert.ok(links.includes(`/themes/${themeJobId}?from=matches`))
+  assert.ok(links.includes(`/artworks/${artworkJobId}?from=matches`))
+  assert.ok(links.includes('/themes/theme-running?from=matches'))
   const first = rows[0]
   assert.ok(first.textContent.includes('已完成') && first.textContent.includes('部分完成'))
-  assert.deepEqual([...first.querySelectorAll('button[aria-label^="放大 SC-1 "]')].map(item => item.getAttribute('aria-label')), ['放大 SC-1 原始方案', '放大 SC-1 AI 换主题效果', '放大 SC-1 正面视图', '放大 SC-1 左侧视图'])
+  assert.deepEqual([...first.querySelectorAll('button[aria-label^="放大 SC-1 "]')].map(item => item.getAttribute('aria-label')), ['放大 SC-1 原始方案', '放大 SC-1 品牌定制效果', '放大 SC-1 正面视图', '放大 SC-1 左侧视图'])
   assert.ok(first.textContent.includes('正面') && !first.textContent.includes('背面'))
   assert.deepEqual([...first.querySelectorAll('button[aria-label^="放大 SC-1 "] img')].map(img => img.getAttribute('src')), ['/SC-1-thumb.webp', '/theme-thumb.webp', '/front-thumb.webp', '/left-thumb.webp'])
   assert.ok(rows[1].textContent.includes('生成中') && rows[1].textContent.includes('未生成四面素材'))
-  assertNoNode(rows[1].querySelector('button[aria-label*="换主题效果"]'), "rows[1].querySelector('button[aria-label*=\"换主题效果\"]')")
-  assert.ok(rows[2].textContent.includes('未换主题') && rows[2].textContent.includes('未生成四面素材'))
-  assertNoNode(rows[2].querySelector('a[href^="/theme-jobs"], a[href^="/artwork-jobs"]'), "rows[2].querySelector('a[href^=\"/theme-jobs\"], a[href^=\"/artwork-jobs\"]')")
+  assertNoNode(rows[1].querySelector('button[aria-label*="品牌定制效果"]'), "rows[1].querySelector('button[aria-label*=\"品牌定制效果\"]')")
+  assert.ok(rows[2].textContent.includes('未定制品牌主题') && rows[2].textContent.includes('未生成四面素材'))
+  assertNoNode(rows[2].querySelector('a[href^="/themes"], a[href^="/artworks"]'), "rows[2].querySelector('a[href^=\"/themes\"], a[href^=\"/artworks\"]')")
   assert.ok(rows[4].textContent.includes('参考方案'))
   toggle.click()
   await settle()
@@ -185,12 +186,12 @@ test('load failure keeps a retry action and guests load their own browser histor
   fail = false
   button(mounted.container, '重新加载').click()
   await settle()
-  assert.ok(mounted.container.textContent.includes('暂无检索记录'))
+  assert.ok(mounted.container.textContent.includes('暂无匹配记录'))
   await mounted.close()
   const guest = await mount({ loggedIn: false })
   assert.equal(guest.calls.length, 1)
   assert.ok(guest.container.textContent.includes('科技展台，需要大屏和洽谈区'))
   assert.equal([...guest.container.querySelectorAll('button')].some(element => element.textContent.includes('去登录')), false)
-  assert.equal(guest.router.currentRoute.value.path, '/my-searches')
+  assert.equal(guest.router.currentRoute.value.path, '/history/matches')
   await guest.close()
 })

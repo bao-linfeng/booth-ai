@@ -105,7 +105,7 @@ async function mount({ path = '/schemes/SC-6030/theme?searchId=search-42', logge
   }
   const container = document.createElement('div')
   document.body.append(container)
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/schemes/:code/theme', '/ai-selection/preview/schemes/:code/theme', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/schemes/:code/theme', '/match/preview/schemes/:code/theme', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
   await router.push(path)
   await router.isReady()
   const app = createApp({ render: () => h(SchemeTheme) })
@@ -354,7 +354,7 @@ test('controlled offer and creation HTTP 429 show a one-minute retry hint, keep 
     await settle()
     assert.equal(jobs, 2)
     assert.deepEqual(callsTo(mounted, endpoints.job)[1], callsTo(mounted, endpoints.job)[0])
-    assert.equal(mounted.router.currentRoute.value.path, '/theme-jobs/job-after-rate-limit')
+    assert.equal(mounted.router.currentRoute.value.path, '/themes/job-after-rate-limit')
   } finally { await mounted.close() }
 })
 
@@ -423,7 +423,7 @@ test('confirmation count and credits match submission exactly, keeps searchId, p
     assert.ok(document.querySelector('[role="dialog"]'))
     created.resolve({ jobId: 'job-created', status: 'queued', pollAfterMs: 1000 })
     await settle()
-    assert.equal(mounted.router.currentRoute.value.path, '/theme-jobs/job-created')
+    assert.equal(mounted.router.currentRoute.value.path, '/themes/job-created')
     assertNoNode(document.querySelector('[role="dialog"]'), "document.querySelector('[role=\"dialog\"]')")
   } finally { created.resolve({ jobId: 'job-created' }); await mounted.close() }
 })
@@ -454,7 +454,7 @@ test('network failure has feedback and retries the identical payload/requestKey,
     await settle()
     assert.equal(attempts, 3)
     assert.deepEqual(callsTo(mounted, endpoints.job)[2], callsTo(mounted, endpoints.job)[0])
-    assert.equal(mounted.router.currentRoute.value.path, '/theme-jobs/job-retried')
+    assert.equal(mounted.router.currentRoute.value.path, '/themes/job-retried')
   } finally { await mounted.close() }
 })
 
@@ -482,7 +482,7 @@ for (const reason of ['OFFER_EXPIRED', 'OFFER_STALE']) {
       assert.notEqual(second.requestKey, first.requestKey)
       assert.notEqual(second.offerId, first.offerId)
       assert.deepEqual({ ...second, requestKey: first.requestKey, offerId: first.offerId }, first)
-      assert.equal(mounted.router.currentRoute.value.path, '/theme-jobs/job-renewed')
+      assert.equal(mounted.router.currentRoute.value.path, '/themes/job-renewed')
     } finally { await mounted.close() }
   })
 }
@@ -547,7 +547,7 @@ test('an unconfirmed submission survives a reload, restores its parameters and t
     button(dialog, '重试确认生成').click()
     await settle()
     assert.deepEqual(callsTo(mounted, endpoints.job)[0].body, first)
-    assert.equal(mounted.router.currentRoute.value.path, '/theme-jobs/job-recovered')
+    assert.equal(mounted.router.currentRoute.value.path, '/themes/job-recovered')
     assert.equal(sessionStorage.getItem('booth:theme-request:user-1:SC-6030:search-42'), null)
   } finally { await mounted.close() }
 })
@@ -574,7 +574,7 @@ test('unauthenticated login preserves the complete redirect and makes no offer/m
     assertNoNode(mounted.container.querySelector('[role="combobox"]'), "mounted.container.querySelector('[role=\"combobox\"]')")
     button(mounted.container, '登录以继续').click()
     await settle()
-    assert.equal(mounted.router.currentRoute.value.path, '/auth/sign-in')
+    assert.equal(mounted.router.currentRoute.value.path, '/login')
     assert.equal(mounted.router.currentRoute.value.query.redirect, '/schemes/SC-6030/theme?searchId=search-42')
     await debounce()
     assert.deepEqual(mounted.calls.map(call => call.path).sort(), [endpoints.scheme, endpoints.catalog].sort())

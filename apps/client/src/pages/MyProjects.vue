@@ -12,7 +12,6 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import HistoryNav from '@/components/HistoryNav.vue'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { getProjectStatusLabels, getScopeLabel } from '@/features/projects/labels'
 import { closedStatuses, dateRange, getNextSteps, joinParts, regionName, summarizeRequirement } from '@/features/projects/summary'
@@ -114,7 +113,7 @@ async function load(next = page.value) {
   }
 }
 function reset() { detail.value = undefined; list.value = undefined; error.value = '' }
-function login() { void router.push({ path: '/auth/sign-in', query: { redirect: route.fullPath } }) }
+function login() { void router.push({ path: '/login', query: { redirect: route.fullPath } }) }
 onMounted(() => load())
 watch(() => route.params.projectId, () => { reset(); void load(1) })
 // 退出或切换账号：清掉上一账号的数据，按当前身份重新读取；已登录会话只是补齐用户资料（'' → id）时不算换账号
@@ -137,10 +136,9 @@ onBeforeUnmount(() => { loadSeq++ })
           <p class="text-sm text-muted-foreground">{{ t('projects.pageDesc') }}</p>
         </div>
         <Button variant="outline" as-child>
-          <RouterLink :to="route.params.projectId ? '/my-projects' : '/ai-selection'"><ArrowLeft class="mr-2 size-4" />{{ route.params.projectId ? t('projects.backToList') : t('projects.backToSelection') }}</RouterLink>
+          <RouterLink :to="route.params.projectId ? '/projects' : '/'"><ArrowLeft class="mr-2 size-4" />{{ route.params.projectId ? t('projects.backToList') : t('fs62Studio.back') }}</RouterLink>
         </Button>
       </header>
-      <HistoryNav v-if="!route.params.projectId" active="projects" />
 
       <Card v-if="!auth.isLoggedIn">
         <CardContent class="space-y-4 p-8">
@@ -191,10 +189,10 @@ onBeforeUnmount(() => { loadSeq++ })
               <BriefcaseBusiness class="size-8 text-muted-foreground" />
               <h2 class="text-lg font-medium">{{ t('projects.empty') }}</h2>
               <p class="text-sm text-muted-foreground">{{ t('projects.emptyDesc') }}</p>
-              <Button as-child><RouterLink to="/ai-selection">{{ t('projects.startSearch') }}</RouterLink></Button>
+              <Button as-child><RouterLink to="/match">{{ t('projects.startSearch') }}</RouterLink></Button>
             </CardContent>
           </Card>
-          <RouterLink v-for="project in list.items" :key="project.projectId" :to="`/my-projects/${project.projectId}`" class="block space-y-4 rounded-xl border bg-card p-5 transition-colors hover:border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <RouterLink v-for="project in list.items" :key="project.projectId" :to="`/projects/${project.projectId}`" class="block space-y-4 rounded-xl border bg-card p-5 transition-colors hover:border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div class="min-w-0 space-y-1">
                 <h2 class="break-words text-lg font-medium">{{ project.exhibition?.name ?? t('projects.itemManualLabel') }}</h2>
@@ -314,7 +312,7 @@ onBeforeUnmount(() => { loadSeq++ })
                 <div v-for="(value, type) in detail.materialsStatus" :key="type" class="rounded-md bg-muted p-4 text-sm">{{ materialTypeLabels[type] ?? type }}：{{ materialLabels[value] ?? value }}</div>
               </div>
               <Button v-if="detail.artworkJobId" variant="outline" as-child>
-                <RouterLink :to="{ path: `/artwork-jobs/${detail.artworkJobId}`, query: { projectId: detail.projectId } }">{{ t('projects.viewArtwork') }}<ArrowRight class="ml-2 size-4" /></RouterLink>
+                <RouterLink :to="{ path: `/artworks/${detail.artworkJobId}`, query: { projectId: detail.projectId } }">{{ t('projects.viewArtwork') }}<ArrowRight class="ml-2 size-4" /></RouterLink>
               </Button>
               <Button v-else-if="canSupplementArtworks" variant="outline" as-child>
                 <RouterLink :to="{ path: `/schemes/${encodeURIComponent(detail.schemeCode!)}/artwork`, query: { themeJobId: detail.selectedThemeSummary!.themeJobId, projectId: detail.projectId } }">{{ t('projects.addArtwork') }}<ArrowRight class="ml-2 size-4" /></RouterLink>

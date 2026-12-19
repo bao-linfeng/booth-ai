@@ -747,7 +747,7 @@ test('a card sent from the theme result page shows its selected effect through t
   const covers = [...container.querySelectorAll('[data-cs-scheme-cover] img')].map(img => img.getAttribute('src'))
   assert.deepEqual(covers, ['/api/v1/client/schemes/BS-001/cover', '/api/v1/client/customer-service/contexts/ctx-theme/theme-cover'])
   const labels = [...container.querySelectorAll('[data-cs-themed]')].map(node => node.textContent.trim())
-  assert.deepEqual(labels, ['AI 换主题效果'], 'only the themed card is labelled')
+  assert.deepEqual(labels, ['品牌定制效果'], 'only the themed card is labelled')
   unmount()
 })
 

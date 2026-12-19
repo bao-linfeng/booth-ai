@@ -2,6 +2,7 @@
 import { computed, nextTick, toRefs, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ZoomIn, ZoomOut } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
+import { editorQuery } from '@/router/editor'
 import MainLayout from '@/layouts/MainLayout.vue'
 import Fs62EditorHeader, { type ViewTab } from '@/features/fs62-layout/Fs62EditorHeader.vue'
 import type { BoothPlan } from '@/services/api/booth-design'
@@ -37,16 +38,17 @@ function switchView(value: ViewTab) {
 }
 function showView(value: 'plan' | 'bom') {
   activeTab.value = 'layout'
-  void router.replace({ query: { ...route.query, view: 'layout', layoutView: value } })
+  const query = editorQuery(route.query, value === 'plan' ? 'layout' : 'bom')
+  void router.replace({ query: value === 'bom' ? { ...query, layoutView: 'bom' } : query })
 }
 function showWorkbenchView(value: 'orbit' | 'visual' | 'art' | 'framework') {
   persistDraft()
-  void router.push({ path: '/ai-workbench/fs62/workbench', query: { designId: session.id, view: value } })
+  void router.push({ query: editorQuery(route.query, value) })
 }
 
 function generateRender() {
   persistDraft()
-  void router.push({ path: '/ai-workbench/fs62/workbench', query: { designId: session.id, view: 'visual', generate: '1' } })
+  void router.push({ query: { ...editorQuery(route.query, 'visual'), generate: '1' } })
 }
 function setActiveTab(value: 'layout' | 'art') {
   activeTab.value = value
@@ -112,7 +114,7 @@ function restoreDraft() {
       openGeneratedPlan(data.plan, data.width, data.depth, data.height)
       session.conceptJobId = data.conceptJobId
       sessionStorage.removeItem(GENERATED_KEY)
-      void router.replace({ query: { designId: session.id, view: 'layout' } })
+      void router.replace({ query: editorQuery(route.query, 'layout') })
       void sync().catch(() => {})
       return
     }

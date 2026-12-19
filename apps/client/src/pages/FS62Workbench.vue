@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Download, LayoutPanelLeft } from 'lucide-vue-next'
+import { editorQuery } from '@/router/editor'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -462,7 +463,7 @@ async function switchView(view: ViewTab) {
     openLayout()
     return
   }
-  await router.replace({ query: { designId: session.id, view } })
+  await router.replace({ query: editorQuery(route.query, view) })
   if (view === 'visual' || view === 'orbit') void restoreRenderPreview()
   if (view === 'art') activeCtrl.value = 'art'
   else if (view === 'visual' || view === 'orbit' || view === 'framework' || view === 'bom') activeCtrl.value = 'plan'
@@ -478,7 +479,7 @@ function setActiveControl(value: CtrlTab) {
 }
 function openLayout() {
   persistDraft()
-  void router.push({ path: '/ai-workbench/fs62/workbench', query: { designId: session.id, view: 'layout' } })
+  void router.push({ query: editorQuery(route.query, 'layout') })
 }
 watch(() => route.query.view, value => {
   activeCtrl.value = value === 'art' ? 'art' : 'plan'
@@ -701,7 +702,7 @@ onMounted(() => {
           if (job.jobId !== selected || !job.directions.some(item => item.previewUrl)) throw new Error('No usable artwork')
           artConfig.source = 'ai'
           session.artworkJobId = job.jobId
-          await router.replace({ query: { designId: session.id, view: 'art' } })
+          await router.replace({ query: editorQuery(route.query, 'art') })
         }
         canvasActiveJob.value = job
         if (job.status === 'failed') canvasPhase.value = 'failed'
@@ -717,7 +718,7 @@ onMounted(() => {
     else { fitCanvas(planCanvasRef.value); renderPlan() }
     if (renderOnOpen) {
       renderOnOpen = false
-      await router.replace({ query: { designId: session.id, view: activeView.value } })
+      await router.replace({ query: editorQuery(route.query, activeView.value) })
       if (disposed) return
       void nextTick(generateRender)
     }

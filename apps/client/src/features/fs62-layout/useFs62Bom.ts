@@ -70,7 +70,7 @@ export function useFs62Bom(visible: () => boolean) {
     const owner = auth.currentUser?.id
     if (!owner) {
       const redirect = router.resolve({ path: route.path, query: { ...route.query, legacy: 'guest' } }).fullPath
-      await router.push({ path: '/auth/sign-in', query: { redirect } })
+      await router.push({ path: '/login', query: { redirect } })
       return
     }
     const versionInput = fingerprint.value

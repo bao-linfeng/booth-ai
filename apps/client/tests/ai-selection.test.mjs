@@ -109,7 +109,7 @@ async function mount({ restore = false, status = 'matched', schemeImages, parsed
     },
   }
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
-  await router.push('/ai-selection')
+  await router.push('/match')
   await router.isReady()
   const container = document.createElement('div')
   document.body.append(container)

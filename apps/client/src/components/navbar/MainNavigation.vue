@@ -24,27 +24,23 @@ const navigationItems = computed(() => [
     to: '/',
     icon: LayoutDashboard,
     description: t('nav.aiWorkbenchDesc'),
-    paths: ['/ai-workbench', '/', '/ai-selection', '/schemes', '/theme-jobs', '/artwork-jobs'],
+    section: 'design',
   },
   {
-    label: t('nav.mySearches'),
-    to: '/my-searches',
+    label: t('titles.workbenchHistory'),
+    to: '/history',
     icon: History,
-    description: t('nav.mySearchesDesc'),
-    paths: ['/my-searches'],
+    description: t('nav.historyDesc'),
+    section: 'history',
   },
   {
     label: t('nav.myProjects'),
-    to: '/my-projects',
+    to: '/projects',
     icon: FolderOpen,
     description: t('nav.myProjectsDesc'),
-    paths: ['/my-projects'],
+    section: 'projects',
   },
 ])
-
-function isActive(paths: string[]) {
-  return paths.some(path => route.path === path || route.path.startsWith(`${path}/`))
-}
 
 watch(() => route.fullPath, () => { mobileMenuOpen.value = false })
 watch(isDesktop, (value) => { if (value) mobileMenuOpen.value = false })
@@ -64,10 +60,10 @@ watch(isDesktop, (value) => { if (value) mobileMenuOpen.value = false })
             v-for="item in navigationItems"
             :key="item.to"
             :to="item.to"
-            :aria-current="isActive(item.paths) ? 'page' : undefined"
+            :aria-current="route.meta.section === item.section ? 'page' : undefined"
             :class="cn(
               'inline-flex h-full items-center whitespace-nowrap border-b-2 px-1 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-              isActive(item.paths) ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground',
+              route.meta.section === item.section ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground',
             )"
           >
             {{ item.label }}
@@ -96,10 +92,10 @@ watch(isDesktop, (value) => { if (value) mobileMenuOpen.value = false })
                 v-for="item in navigationItems"
                 :key="item.to"
                 :to="item.to"
-                :aria-current="isActive(item.paths) ? 'page' : undefined"
+                :aria-current="route.meta.section === item.section ? 'page' : undefined"
                 :class="cn(
                   'flex items-center gap-3 rounded-lg p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  isActive(item.paths) ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-accent',
+                  route.meta.section === item.section ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-accent',
                 )"
                 @click="mobileMenuOpen = false"
               >

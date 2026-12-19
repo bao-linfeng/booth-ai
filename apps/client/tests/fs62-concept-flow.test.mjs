@@ -156,15 +156,15 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
 
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+    routes: [{ path: '/editor/:designId', component: { render: () => null } }, { path: '/:pathMatch(.*)*', component: { render: () => null } }],
   })
-  await router.push('/ai-workbench/fs62')
+  await router.push('/design')
   const container = document.body.appendChild(document.createElement('div'))
   const app = createApp({ render: () => h(FS62Studio) }).use(router)
   app.mount(container)
   try {
     await settle()
-    assert.equal(find(container, '.fs62-option--blank a').getAttribute('href'), '/ai-workbench/fs62/workbench?view=layout&fresh=1&blank=1')
+    assert.equal(find(container, '.fs62-option--blank a').getAttribute('href'), '/editor/new?view=layout&fresh=1&blank=1')
     find(container, '.fs62-option--concept button').click()
     await settle()
     const conceptDialog = find(document.body, dialogSelector)
@@ -255,7 +255,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     assert.notEqual(taskPanel.style.display, 'none')
     assert.deepEqual(unexpectedCalls, [])
     assert.equal(router.currentRoute.value.query.generated, '1')
-    const { designId } = router.currentRoute.value.query
+    const { designId } = router.currentRoute.value.params
     assert.match(designId, /^[0-9a-f-]{36}$/)
     const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
     await server.ssrLoadModule('/src/pages/FS62Layout.vue')
@@ -273,7 +273,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
       assert.equal(snapshot?.layout.width, 7000)
       assert.equal(snapshot?.draft.summary, '展台平面初稿')
       assert.equal(sessionStorage.getItem('fs62.generated-plan.v1.test-owner.' + designId), null)
-      assert.deepEqual(router.currentRoute.value.query, { designId, view: 'layout' })
+      assert.deepEqual(router.currentRoute.value.query, { view: 'layout' })
     } finally {
       workbench.unmount()
       editor.remove()
@@ -339,9 +339,9 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
 
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+    routes: [{ path: '/editor/:designId', component: { render: () => null } }, { path: '/:pathMatch(.*)*', component: { render: () => null } }],
   })
-  await router.push('/ai-workbench/fs62')
+  await router.push('/design')
   const container = document.body.appendChild(document.createElement('div'))
   const app = createApp({ render: () => h(FS62Studio) }).use(router)
   app.mount(container)
@@ -406,9 +406,9 @@ test('background history lets users explicitly target a new, local or saved desi
   }
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+    routes: [{ path: '/editor/:designId', component: { render: () => null } }, { path: '/:pathMatch(.*)*', component: { render: () => null } }],
   })
-  await router.push('/ai-workbench/history')
+  await router.push('/history/backgrounds')
   localStorage.setItem('fs62.active.v3.test-owner', 'local')
   const container = document.body.appendChild(document.createElement('div'))
   const app = createApp({ render: () => h(FS62Studio, { historyTab: 'art' }) }).use(router)
@@ -428,10 +428,12 @@ test('background history lets users explicitly target a new, local or saved desi
     apply.click()
     await settle()
     const dialog = find(document.body, dialogSelector)
-    assert.deepEqual([...dialog.querySelectorAll('a')].map(link => router.resolve(link.getAttribute('href')).query), [
-      { fresh: '1', view: 'art', artworkJobId: 'background' },
-      { designId: 'local', view: 'art', artworkJobId: 'background' },
-      { designId: 'saved', view: 'art', artworkJobId: 'background' },
+    const targets = [...dialog.querySelectorAll('a')].map(link => router.resolve(link.getAttribute('href')))
+    assert.deepEqual(targets.map(target => target.path), ['/editor/new', '/editor/local', '/editor/saved'])
+    assert.deepEqual(targets.map(target => target.query), [
+      { fresh: '1', view: 'art', artworkJobId: 'background', from: 'backgrounds' },
+      { view: 'art', artworkJobId: 'background', from: 'backgrounds' },
+      { view: 'art', artworkJobId: 'background', from: 'backgrounds' },
     ])
   } finally {
     app.unmount()
@@ -448,7 +450,7 @@ test('workbench prioritizes tasks and opens the paginated design history with th
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: Home },
-      { path: '/ai-workbench/history', component: History },
+      { path: '/history/designs', component: History },
       { path: '/:pathMatch(.*)*', component: { render: () => null } },
     ],
   })
@@ -471,22 +473,25 @@ test('workbench prioritizes tasks and opens the paginated design history with th
   try {
     await settle()
     assert.deepEqual(Array.from(container.querySelectorAll('article a'), a => a.getAttribute('href')), [
-      '/ai-selection', '/ai-workbench/fs62', '/ai-workbench/fs62?mode=art',
+      '/match', '/design', '/background',
     ])
     assert.equal(container.querySelectorAll('time').length, 3)
     assert.equal(container.querySelectorAll('svg g rect').length, 3)
     assert.match(container.textContent, /6 × 3 m/)
-    find(container, 'a[href="/ai-workbench/history"]').click()
+    find(container, 'a[href="/history/designs"]').click()
     await settle()
-    assert.equal(container.querySelectorAll('nav a').length, 5)
+    assert.equal(container.querySelectorAll('nav a').length, 4)
     assert.equal(container.querySelectorAll('time').length, 10)
     Array.from(container.querySelectorAll('button')).find(button => button.textContent.includes('下一页')).click()
     await settle()
     assert.equal(container.querySelectorAll('time').length, 1)
     assert.equal(requests.at(-1), '/api/v1/client/fs62-designs?page=2&pageSize=10')
-    find(container, 'a[href*="designId=design-10"]').click()
+    const link = find(container, 'a[href^="/editor/design-10"]')
+    const target = router.resolve(link.getAttribute('href'))
+    assert.deepEqual(target.query, { view: 'layout', from: 'designs' })
+    link.click()
     await settle()
-    assert.equal(router.currentRoute.value.query.designId, 'design-10')
+    assert.equal(router.currentRoute.value.path, '/editor/design-10')
   } finally {
     app.unmount()
     container.remove()

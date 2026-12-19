@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { editorPath } from '@/router/editor'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
@@ -7,7 +8,7 @@ import { listDesigns } from '@/services/api/fs62-designs'
 import { activeDesignId } from './design'
 import { useAuthStore } from '@/stores/auth'
 
-defineProps<{ jobId: string }>()
+defineProps<{ jobId: string; from?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -38,12 +39,12 @@ watch([page, retry], async ([current], _, cleanup) => {
         <DialogDescription>{{ t('fs62Studio.targetDescription') }}</DialogDescription>
       </DialogHeader>
       <Button as-child>
-        <RouterLink :to="{ path: '/ai-workbench/fs62/workbench', query: { fresh: '1', view: 'art', artworkJobId: jobId } }">
+        <RouterLink :to="{ path: '/editor/new', query: { fresh: '1', view: 'art', artworkJobId: jobId, from } }">
           {{ t('fs62Studio.targetNew') }}
         </RouterLink>
       </Button>
       <Button v-if="localId" as-child variant="outline">
-        <RouterLink :to="{ path: '/ai-workbench/fs62/workbench', query: { designId: localId, view: 'art', artworkJobId: jobId } }">
+        <RouterLink :to="{ path: editorPath(localId), query: { view: 'art', artworkJobId: jobId, from } }">
           {{ t('fs62Studio.targetLocal') }}
         </RouterLink>
       </Button>
@@ -53,7 +54,7 @@ watch([page, retry], async ([current], _, cleanup) => {
         <p v-if="!designs.items.length">{{ t('aiWorkbench.empty') }}</p>
         <RouterLink v-for="design in designs.items" :key="design.designId"
           class="flex flex-col gap-1 rounded-lg border p-3 hover:bg-accent"
-          :to="{ path: '/ai-workbench/fs62/workbench', query: { designId: design.designId, view: 'art', artworkJobId: jobId } }">
+          :to="{ path: editorPath(design.designId), query: { view: 'art', artworkJobId: jobId, from } }">
           <span class="break-all">{{ design.name }}</span>
           <small class="text-muted-foreground">{{ new Date(design.updatedAt).toLocaleString() }}</small>
         </RouterLink>

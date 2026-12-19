@@ -98,8 +98,8 @@ async function mount({ get = () => job(), save = body => ({ resultId: body.resul
       return { code: 0, data: structuredClone(data) }
     },
   }
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/theme-jobs/:jobId', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
-  await router.push(`/theme-jobs/${jobId}`)
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/themes/:jobId', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
+  await router.push(`/themes/${jobId}`)
   await router.isReady()
   const container = document.createElement('div')
   document.body.append(container)
@@ -127,7 +127,7 @@ function saves(mounted) { return mounted.calls.filter(call => call.method === 'P
 test('thumbnail browsing only changes preview; unselected state emphasizes selection and hides long task ID in details', async () => {
   const mounted = await mount()
   try {
-    assert.match(mounted.container.querySelector('header').textContent, /方案 SC-6030.*AI 换主题结果.*生成完成/s)
+    assert.match(mounted.container.querySelector('header').textContent, /方案 SC-6030.*品牌定制结果.*生成完成/s)
     const details = mounted.container.querySelector('header details')
     assert.equal(details.open, false)
     assert.match(details.textContent, new RegExp(jobId))

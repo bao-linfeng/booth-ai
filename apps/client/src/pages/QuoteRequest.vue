@@ -19,7 +19,7 @@ import { useRequestSubmission } from '@/features/quote-request/useRequestSubmiss
 import RequestFormFields from '@/features/quote-request/RequestFormFields.vue'
 import RequestReceipt from '@/features/quote-request/RequestReceipt.vue'
 
-// 报价申请（/schemes/:code/quote）与人工需求（/manual-request）共用此页，按路由名区分
+// 报价申请（/schemes/:code/quote）与人工需求（/custom-request）共用此页，按路由名区分
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
@@ -62,16 +62,16 @@ const frozen = computed(() => busy.value || pending.value !== null || pendingMan
 // 匿名提交结果未确认时不引导登录：登录后服务端按账号去重，无法再确认这次匿名提交，重新提交会重复建项目
 const unconfirmed = computed(() => pending.value !== null || pendingManual.value !== null)
 
-function login() { draft.persist(); void router.push({ path: '/auth/sign-in', query: { redirect: receipt.value ? '/my-projects' : route.fullPath } }) }
+function login() { draft.persist(); void router.push({ path: '/login', query: { redirect: receipt.value ? '/projects' : route.fullPath } }) }
 async function newRequest() { receipt.value = null; pending.value = null; pendingManual.value = null; draft.persist(); await refreshContext() }
 </script>
 
 <template>
   <MainLayout><main id="main-content" class="studio-page">
-    <Button variant="ghost" as-child><RouterLink :to="manual ? '/ai-selection' : `/schemes/${encodeURIComponent(code)}`"><ArrowLeft class="mr-2 size-4" />{{ manual ? t('quoteRequest.backToSelection') : t('quoteRequest.backToScheme') }}</RouterLink></Button>
+    <Button variant="ghost" as-child><RouterLink :to="manual ? '/match' : `/schemes/${encodeURIComponent(code)}`"><ArrowLeft class="mr-2 size-4" />{{ manual ? t('quoteRequest.backToSelection') : t('quoteRequest.backToScheme') }}</RouterLink></Button>
     <RequestReceipt v-if="receipt" :receipt="receipt" :logged-in="auth.isLoggedIn" :guest-email="form.email.trim()" :artwork-fixed="!!artworkJobId" @login="login" @new-request="newRequest" />
     <template v-else>
-      <p v-if="unconfirmedGuestSubmission" role="status" class="rounded-md border border-warning/40 p-4 text-sm">{{ t('quoteRequest.guestSubmissionUnconfirmed') }}<RouterLink to="/my-projects" class="ml-1 font-medium text-primary underline">{{ t('quoteRequest.viewProjects') }}</RouterLink></p>
+      <p v-if="unconfirmedGuestSubmission" role="status" class="rounded-md border border-warning/40 p-4 text-sm">{{ t('quoteRequest.guestSubmissionUnconfirmed') }}<RouterLink to="/projects" class="ml-1 font-medium text-primary underline">{{ t('quoteRequest.viewProjects') }}</RouterLink></p>
       <header class="studio-header"><p class="studio-eyebrow">{{ t('quoteRequest.pageTitle') }}{{ manual ? t('quoteRequest.typeManual') : t('quoteRequest.typeQuote') }}</p><h1 class="studio-title">{{ manual ? t('quoteRequest.headingManual') : t('quoteRequest.headingQuote') }}</h1><p class="text-base text-muted-foreground">{{ t('quoteRequest.formDesc') }}</p></header>
       <div class="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-12">
         <form class="space-y-5" novalidate @submit.prevent="submit">

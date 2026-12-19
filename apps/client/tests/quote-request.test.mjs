@@ -99,11 +99,11 @@ async function mount({ manual = false, form = {}, description = '需要科技感
   }
   const container = document.createElement('div'); document.body.append(container)
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/manual-request', name: 'ManualRequest', component: { render: () => null } },
+    { path: '/custom-request', name: 'ManualRequest', component: { render: () => null } },
     { path: '/schemes/:code/quote', name: 'QuoteRequest', component: { render: () => null } },
     { path: '/:pathMatch(.*)*', component: { render: () => null } },
   ] })
-  await router.push(manual ? '/manual-request' : `/schemes/SC-6030/quote${query}`); await router.isReady()
+  await router.push(manual ? '/custom-request' : `/schemes/SC-6030/quote${query}`); await router.isReady()
   const app = createApp({ render: () => customerService ? h('div', [h(QuoteRequest), h(SendContextButton)]) : h(QuoteRequest) }); app.use(router); app.mount(container); await settle()
   return { container, calls, close: async () => { app.unmount(); container.remove(); await settle() } }
 }
@@ -513,7 +513,7 @@ test('quote: after logging in, an unconfirmed anonymous submission is neither re
   const mounted = await mount({ draft: { owner: null, pending: { requestKey: 'guest-key', schemeCode: 'SC-6030' } } })
   try {
     assert.match(mounted.container.textContent, /您登录前提交的申请尚未确认受理结果/)
-    assert.ok([...mounted.container.querySelectorAll('a')].some(link => link.getAttribute('href') === '/my-projects'))
+    assert.ok([...mounted.container.querySelectorAll('a')].some(link => link.getAttribute('href') === '/projects'))
     assert.equal(mounted.container.querySelector('#exhibition').value, '')
     assert.equal(mounted.container.querySelector('fieldset').disabled, false)
     assert.equal(posts(mounted).length, 0)

@@ -25,5 +25,5 @@ export const externalLoginGuard: NavigationGuard = async (to) => {
       return { path: to.path, query, hash: to.hash, replace: true }
     } catch {}
   }
-  return { path: '/auth/sign-in', query: { redirect: cleanedUrl }, replace: true }
+  return { path: '/login', query: { redirect: cleanedUrl }, replace: true }
 }

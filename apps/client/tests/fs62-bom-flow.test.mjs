@@ -16,7 +16,10 @@ const server = await createServer({
   root: fileURLToPath(new URL('../', import.meta.url)), configFile: false,
   server: { middlewareMode: true, hmr: false },
   optimizeDeps: { noDiscovery: true, include: [] },
-  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
+  resolve: { alias: {
+    '@': fileURLToPath(new URL('../src', import.meta.url)),
+    'vue-i18n': fileURLToPath(new URL('./mock-i18n.ts', import.meta.url)),
+  } },
   plugins: [{
     name: 'fs62-bom-flow', enforce: 'pre',
     resolveId(id) {
@@ -283,10 +286,9 @@ test('a separately loaded layout module injects the parent design session', asyn
 test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
   const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
-  const path = '/ai-workbench/fs62'
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/', component: { render: () => null } },
-    { path: `${path}/workbench`, name: 'FS62Workbench', component: Design },
+    { path: '/editor/:designId', name: 'FS62Workbench', component: Design },
   ] })
   const requests = []
   const saves = []
@@ -308,7 +310,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     requests.push(layout)
     return { code: 0, data: { frames: 7, columns: 2, fixtures: 3, area: layout.width * layout.depth / 1e6, heightMm: 2495, walls: 3, doors: layout.doors.length, arches: 0, ruleVersion: 1, notes: ['核对实际孔位'], rows: layout.doors.map(door => ({ group: '门模块', sku: `FS62-992x${door.height}M`, name: door.name, spec: `992 × ${door.height} mm`, qty: 1, unit: '樘' })) } }
   }
-  await router.push(`${path}/workbench`)
+  await router.push('/editor/new?fresh=1&from=designs')
   const root = document.createElement('div')
   document.body.append(root)
   const { pageKey } = await server.ssrLoadModule('/src/router/page-key.ts')
@@ -323,8 +325,9 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     assert.fail('FS62 interaction did not settle')
   }
   await until(() => Boolean(root.querySelector('[role="combobox"]')))
-  const { designId } = router.currentRoute.value.query
-  assert.ok(designId)
+  const { designId } = router.currentRoute.value.params
+  assert.notEqual(designId, 'new')
+  assert.equal(router.currentRoute.value.query.designId, undefined)
   const width = root.querySelector('[role="combobox"]')
   assert.ok(Boolean(width))
   width.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
@@ -348,10 +351,12 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   click('添加成品门')
   await until(() => root.textContent.includes('FS62-992x2480M'))
   assert.equal(requests.at(-1).doors.length, 1)
-  assert.equal(router.currentRoute.value.path, `${path}/workbench`)
-  assert.equal(router.currentRoute.value.query.view, 'layout')
+  assert.equal(router.currentRoute.value.path, `/editor/${designId}`)
+  assert.equal(router.currentRoute.value.query.view, 'bom')
+  assert.equal(router.currentRoute.value.query.from, 'designs')
+  assert.equal(root.querySelector('.fs62-layout-page header a')?.getAttribute('href'), '/history/designs')
   assert.equal(router.currentRoute.value.query.layoutView, 'bom')
-  assert.equal(router.currentRoute.value.query.designId, designId)
+  assert.equal(router.currentRoute.value.params.designId, designId)
   assert.ok(!root.textContent.includes('待核对项目'))
 
   click('平面布局')
@@ -391,9 +396,9 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.equal(saves.at(-1).layout.walls.find(wall => wall.id === 'rear-wall').arches, undefined)
 
   click('画面设置')
-  await until(() => router.currentRoute.value.path === `${path}/workbench` && router.currentRoute.value.query.view === 'art')
+  await until(() => router.currentRoute.value.path === `/editor/${designId}` && router.currentRoute.value.query.view === 'art')
   assert.ok(root.querySelector('[aria-label="展台画面预览"]'))
-  assert.equal(router.currentRoute.value.query.designId, designId)
+  assert.equal(router.currentRoute.value.params.designId, designId)
   assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
   assert.equal(root.querySelector('nav[aria-label="展台设计视图"] [aria-pressed="true"] span')?.textContent, '展台画面')
   assert.ok(!root.textContent.includes('识别结果与待核对项'))
@@ -406,14 +411,14 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.ok(!root.textContent.includes('保存成功'))
   failVersionSave = false
   click('布局设置')
-  await until(() => router.currentRoute.value.path === `${path}/workbench` && router.currentRoute.value.query.view === 'layout')
+  await until(() => router.currentRoute.value.path === `/editor/${designId}` && router.currentRoute.value.query.view === 'layout')
   assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
   assert.equal(root.querySelector('nav[aria-label="展台设计视图"] [aria-pressed="true"] span')?.textContent, '平面布局')
   assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
   assert.equal(root.querySelector('[aria-label="主题与装饰"] textarea')?.value, brief.decor)
   assert.equal(root.querySelectorAll('.fs62-plan-arch').length, 1)
 
-  assert.equal(router.currentRoute.value.query.designId, designId)
+  assert.equal(router.currentRoute.value.params.designId, designId)
   const draftKey = 'fs62.draft.v3.fs62-tester.' + designId
   const local = JSON.parse(localStorage.getItem(draftKey))
   assert.equal(local.id, saves.at(-1).designId)
@@ -424,11 +429,11 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   router.addRoute({ path: '/away', component: { render: () => null } })
   await router.push('/away')
   await nextTick()
-  await router.push({ path: `${path}/workbench`, query: { designId: local.id, view: 'layout' } })
+  await router.push({ path: `/editor/${local.id}`, query: { view: 'layout' } })
   await until(() => Boolean(root.querySelector('.fs62-plan-arch')))
   assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
   assert.equal(JSON.parse(localStorage.getItem(draftKey)).id, local.id)
-  assert.equal(router.currentRoute.value.query.designId, designId)
+  assert.equal(router.currentRoute.value.params.designId, designId)
 
   // A clean copy picks up another device's save. A dirty one survives a new design and Back.
   const currentTheme = () => root.querySelector('[aria-label="主题与装饰"] input')
@@ -439,20 +444,20 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   currentTheme().value = '尚未同步'
   currentTheme().dispatchEvent(new window.Event('input', { bubbles: true }))
   await nextTick()
-  await router.push({ path: `${path}/workbench`, query: { fresh: '1', blank: '1', view: 'layout' } })
-  await until(() => currentTheme()?.value === '' && !!router.currentRoute.value.query.designId)
-  const secondId = router.currentRoute.value.query.designId
+  await router.push({ path: '/editor/new', query: { fresh: '1', blank: '1', view: 'layout' } })
+  await until(() => currentTheme()?.value === '' && router.currentRoute.value.params.designId !== 'new')
+  const secondId = router.currentRoute.value.params.designId
   assert.notEqual(secondId, designId)
   assert.deepEqual(JSON.parse(localStorage.getItem('fs62.draft.v3.fs62-tester.' + secondId)).draft.entities, [])
   assert.equal(router.currentRoute.value.query.blank, undefined)
   assert.equal(localStorage.getItem('fs62.active.v3.fs62-tester'), secondId)
   router.back()
   await until(() => currentTheme()?.value === '尚未同步')
-  assert.equal(router.currentRoute.value.query.designId, designId)
+  assert.equal(router.currentRoute.value.params.designId, designId)
   assert.ok(localStorage.getItem('fs62.draft.v3.fs62-tester.' + secondId))
 
   // A stale link without a target must not apply a background to the active design.
-  await router.push({ path: `${path}/workbench`, query: { view: 'art', artworkJobId: 'unscoped' } })
+  await router.push({ path: '/editor/new', query: { view: 'art', artworkJobId: 'unscoped' } })
   await until(() => root.textContent.includes('选择要应用背景图的展台方案'))
   assert.equal(JSON.parse(localStorage.getItem(draftKey)).draft.brief.theme, '尚未同步')
 })

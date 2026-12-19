@@ -14,7 +14,7 @@ const route = useRoute()
 const auth = useAuthStore()
 const { t } = useI18n()
 const tab = computed(() => {
-  const value = route.query.tab
+  const value = route.meta.historyTab
   return value === 'art' || value === 'concept' ? value : 'designs'
 })
 </script>
@@ -30,15 +30,15 @@ const tab = computed(() => {
           <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
         </div>
         <Button as-child>
-          <RouterLink :to="tab === 'art' ? '/ai-workbench/fs62?mode=art' : '/ai-workbench/fs62'">
+          <RouterLink :to="tab === 'art' ? '/background' : '/design'">
             {{ t(tab === 'art' ? 'aiWorkbench.visualAction' : 'aiWorkbench.newDesign') }}
           </RouterLink>
         </Button>
       </header>
       <HistoryNav :active="tab" />
-      <DesignCollection v-if="tab === 'designs'" />
+      <DesignCollection v-if="tab === 'designs'" from="designs" />
       <Studio v-else-if="auth.currentUser" :key="tab + auth.currentUser.id" :history-tab="tab" />
-      <RouterLink v-else :to="{ path: '/auth/sign-in', query: { redirect: route.fullPath } }">{{ t('aiWorkbench.loginHistory') }}</RouterLink>
+      <RouterLink v-else :to="{ path: '/login', query: { redirect: route.fullPath } }">{{ t('aiWorkbench.loginHistory') }}</RouterLink>
     </main>
   </MainLayout>
 </template>

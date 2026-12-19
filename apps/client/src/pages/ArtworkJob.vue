@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReturnLink } from '@/router/return-link'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -19,6 +20,7 @@ import { randomUuid } from '@/lib/random-uuid'
 import { cn } from '@/lib/utils'
 
 const route = useRoute()
+const back = useReturnLink('/match')
 const router = useRouter()
 const { t } = useI18n()
 const directionLabels = computed(() => getDirectionLabels(t))
@@ -79,7 +81,7 @@ async function renewImages() {
   const selected = theme.results.find(r => r.resultId === current.resultId)
   if (selected) { reference.value = selected.previewUrl; imageLinks.markFresh() }
 }
-function login() { void router.push({ path: '/auth/sign-in', query: { redirect: route.fullPath } }) }
+function login() { void router.push({ path: '/login', query: { redirect: route.fullPath } }) }
 function alive(version: number) { return !destroyed && version === epoch }
 const asyncJob = useAsyncJob<ArtworkJob>({
   fetch: getArtworkJob,
@@ -163,7 +165,7 @@ async function generate() {
     const receipt = await createArtworkJob(pending.value)
     if (!alive(version)) return
     removeDraft(key); pending.value = undefined
-    await router.push({ path: `/artwork-jobs/${receipt.jobId}`, query: projectId.value ? { projectId: projectId.value } : {} })
+    await router.push({ path: `/artworks/${receipt.jobId}`, query: projectId.value ? { projectId: projectId.value } : {} })
   } catch (failure: unknown) {
     if (!alive(version)) return
     const status = statusOf(failure)
@@ -228,7 +230,8 @@ onUnmounted(() => { destroyed = true; epoch++; asyncJob.stop() })
   <MainLayout><main id="main-content" class="studio-page">
     <header class="flex flex-wrap items-center justify-between gap-4 border-b pb-6">
       <div><p class="studio-eyebrow mb-3">{{ t('artworkJob.pageTitle') }}</p><h1 class="studio-title">{{ t('artworkJob.pageHeading') }}</h1><p class="mt-3 text-sm text-muted-foreground">{{ t('artworkJob.pageDesc') }}</p></div>
-      <Button v-if="context" variant="outline" as-child><RouterLink :to="`/theme-jobs/${context.themeJobId}`"><ArrowLeft class="mr-2 size-4" />{{ t('artworkJob.backToTheme') }}</RouterLink></Button>
+      <Button v-if="back.label" variant="outline" as-child><RouterLink :to="back.to"><ArrowLeft class="mr-2 size-4" />{{ back.label }}</RouterLink></Button>
+      <Button v-else-if="context" variant="outline" as-child><RouterLink :to="`/themes/${context.themeJobId}`"><ArrowLeft class="mr-2 size-4" />{{ t('artworkJob.backToTheme') }}</RouterLink></Button>
     </header>
     <Card v-if="!auth.isLoggedIn"><CardContent class="space-y-4 p-8"><p>{{ t('artworkJob.loginPrompt') }}</p><Button @click="login">{{ t('artworkJob.loginAndReturn') }}</Button></CardContent></Card>
     <div v-else-if="loading" role="status" class="flex items-center gap-3 py-16"><Loader2 class="size-6 animate-spin text-primary" />{{ t('artworkJob.workspaceLoading') }}</div>
@@ -238,7 +241,7 @@ onUnmounted(() => { destroyed = true; epoch++; asyncJob.stop() })
         <aside class="space-y-6 lg:sticky lg:top-24">
           <section class="space-y-4"><div class="flex items-center justify-between"><h2 class="text-lg font-medium">{{ t('artworkJob.themeRefTitle') }}</h2><span class="text-xs text-muted-foreground">{{ t('artworkJob.themeFixed') }}</span></div><button v-if="reference" type="button" class="block w-full cursor-zoom-in rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" :aria-label="t('artworkJob.enlargeImage', { name: t('artworkJob.themeRefDesc') })" @click="previewTarget = 'reference'"><img :src="reference" :alt="t('artworkJob.themeRefDesc')" class="aspect-video w-full rounded-md bg-image-surface object-contain" @error="imageLinks.onImageError" /></button><dl class="space-y-2 text-sm"><div class="flex justify-between gap-3"><dt class="shrink-0 text-muted-foreground">{{ t('artworkJob.schemeLabel') }}</dt><dd class="break-all font-mono">{{ context.schemeCode }}</dd></div><div class="flex justify-between"><dt class="text-muted-foreground">{{ t('artworkJob.themeRevision') }}</dt><dd>{{ context.selectionRevision }}</dd></div></dl><p class="break-all font-mono text-xs text-muted-foreground">{{ context.resultId }}</p></section>
           <section class="space-y-3 border-t pt-5"><h2 class="text-lg font-medium">{{ t('artworkJob.deliveryStandard') }}</h2><p class="text-sm leading-6 text-muted-foreground">{{ t('artworkJob.deliveryDesc') }}</p><p class="text-sm leading-6 text-muted-foreground">{{ t('artworkJob.deliveryNote') }}</p></section>
-          <RouterLink v-if="project" :to="`/my-projects/${project.projectId}`" class="flex items-center justify-between rounded-lg border p-4 text-sm"><span>{{ t('artworkJob.projectLabel') }} {{ project.projectNo }}</span><ArrowRight class="size-4" /></RouterLink>
+          <RouterLink v-if="project" :to="`/projects/${project.projectId}`" class="flex items-center justify-between rounded-lg border p-4 text-sm"><span>{{ t('artworkJob.projectLabel') }} {{ project.projectNo }}</span><ArrowRight class="size-4" /></RouterLink>
         </aside>
         <section class="space-y-6">
           <Card v-if="!job" class="border-0"><CardContent class="space-y-6 p-6 md:p-8">
@@ -251,7 +254,7 @@ onUnmounted(() => { destroyed = true; epoch++; asyncJob.stop() })
             <p class="text-sm leading-7 text-muted-foreground">{{ t('artworkJob.failureNote') }}</p>
             <Button class="h-auto min-h-9 whitespace-normal" :disabled="busy || (!offer && !pending) || (!!projectId && !project)" @click="generate"><Loader2 v-if="busy" class="mr-2 size-4 animate-spin" />{{ pending ? t('artworkJob.submitRetryBtn') : t('artworkJob.submitBtn') }}</Button>
           </CardContent></Card>
-          <div v-if="!job && history.length" class="space-y-3"><h2 class="text-sm font-medium">{{ t('artworkJob.historyTitle') }}</h2><RouterLink v-for="item in history" :key="item.jobId" :to="{ path: `/artwork-jobs/${item.jobId}`, query: projectId ? { projectId } : {} }" class="flex items-center justify-between rounded-lg border px-4 py-3 text-sm"><span class="font-mono">{{ item.jobId.slice(0, 8) }}</span><span>{{ item.deliveryStatus === 'ready' ? t('artworkJob.historyComplete') : ['pending', 'queued', 'running', 'settling'].includes(item.status) ? t('artworkJob.historyProcessing') : t('artworkJob.historyIncomplete') }}</span><ArrowRight class="size-4" /></RouterLink></div>
+          <div v-if="!job && history.length" class="space-y-3"><h2 class="text-sm font-medium">{{ t('artworkJob.historyTitle') }}</h2><RouterLink v-for="item in history" :key="item.jobId" :to="{ path: `/artworks/${item.jobId}`, query: projectId ? { projectId } : {} }" class="flex items-center justify-between rounded-lg border px-4 py-3 text-sm"><span class="font-mono">{{ item.jobId.slice(0, 8) }}</span><span>{{ item.deliveryStatus === 'ready' ? t('artworkJob.historyComplete') : ['pending', 'queued', 'running', 'settling'].includes(item.status) ? t('artworkJob.historyProcessing') : t('artworkJob.historyIncomplete') }}</span><ArrowRight class="size-4" /></RouterLink></div>
           <template v-if="job">
             <div class="flex flex-wrap items-center justify-between gap-4"><div><p class="text-xs text-muted-foreground">{{ t('artworkJob.resultTitle') }}</p><h2 class="mt-2 flex items-center gap-2 text-xl font-medium"><Loader2 v-if="isRunning" class="size-5 animate-spin text-primary" /><CheckCircle2 v-else-if="ready" class="size-5 text-primary" />{{ isRunning ? t('artworkJob.resultProcessing') : ready ? t('artworkJob.resultComplete') : t('artworkJob.resultIncomplete') }}</h2><p class="mt-2 text-sm text-muted-foreground">{{ t('artworkJob.processingNote') }}{{ job.jobId.slice(0, 8) }}</p></div><Button variant="outline" @click="fetchJob()"><RefreshCw class="mr-2 size-4" />{{ t('artworkJob.refresh') }}</Button></div>
             <div class="grid gap-4 sm:grid-cols-2"><Card v-for="(item, index) in job.directions" :key="item.direction"><CardContent class="space-y-3 p-4"><div class="flex items-center justify-between"><h3 class="text-sm font-medium"><span class="mr-2 font-mono text-xs text-muted-foreground">0{{ index + 1 }}</span>{{ directionLabels[item.direction] }}</h3><StatusBadge domain="artwork" :status="item.belowQuality ? 'below_quality' : item.status" /></div><div class="flex aspect-video items-center justify-center rounded-md bg-muted/40"><button v-if="item.previewUrl" type="button" class="h-full w-full cursor-zoom-in rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" :aria-label="t('artworkJob.enlargeImage', { name: directionImageAlt(item.direction) })" @click="previewTarget = item.direction"><img :src="item.previewUrl" :alt="directionImageAlt(item.direction)" class="h-full w-full object-contain" @error="imageLinks.onImageError" /></button><Loader2 v-else-if="item.status !== 'failed'" class="size-7 animate-spin text-muted-foreground" /><p v-else class="px-5 text-center text-xs leading-6 text-muted-foreground">{{ reasonLabels[item.reason ?? ''] ?? t('artworkJob.directionFailed') }}</p></div><div class="flex items-center justify-between"><p :class="cn('text-xs text-muted-foreground', item.belowQuality && 'text-warning')">{{ item.width ? fileSummary(item) : t('artworkJob.waitingFile') }}</p><Button v-if="item.assetId" variant="ghost" size="sm" :disabled="!!downloading" @click="download(item.assetId, item.filename)"><Download class="mr-1 size-3" />{{ t('artworkJob.downloadSingle') }}</Button></div></CardContent></Card></div>

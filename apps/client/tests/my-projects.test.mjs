@@ -100,7 +100,7 @@ function detail(overrides = {}) {
     ...overrides,
   }
 }
-async function mount({ path = '/my-projects', loggedIn = true, list = () => ({ items: [summary()], total: 1, page: 1, pageSize: 10 }), get = () => detail(), options = () => catalog } = {}) {
+async function mount({ path = '/projects', loggedIn = true, list = () => ({ items: [summary()], total: 1, page: 1, pageSize: 10 }), get = () => detail(), options = () => catalog } = {}) {
   const calls = []
   globalThis.__myProjects = {
     auth: { isLoggedIn: loggedIn },
@@ -114,7 +114,7 @@ async function mount({ path = '/my-projects', loggedIn = true, list = () => ({ i
       return { code: 0, data: structuredClone(data) }
     },
   }
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/my-projects', '/my-projects/:projectId', '/:pathMatch(.*)*'].map(route => ({ path: route, component: { render: () => null } })) })
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/projects', '/projects/:projectId', '/:pathMatch(.*)*'].map(route => ({ path: route, component: { render: () => null } })) })
   await router.push(path)
   await router.isReady()
   const container = document.createElement('div')
@@ -125,7 +125,7 @@ async function mount({ path = '/my-projects', loggedIn = true, list = () => ({ i
   await settle()
   return { container, router, calls, close: async () => { app.unmount(); container.remove(); await settle() } }
 }
-const detailPath = `/my-projects/${projectId}`
+const detailPath = `/projects/${projectId}`
 function button(container, text) {
   const found = [...container.querySelectorAll('button')].find(element => element.textContent.trim() === text)
   assert.ok(found, `Button not found: ${text}`)
@@ -139,7 +139,7 @@ function card(container, title) {
 
 test('list cards lead with exhibition, status, next step and recent update in user language', async () => {
   const mounted = await mount({ list: () => ({ items: [summary(), summary({ projectId: 'p2', projectNo: 'PJ-2', sourceType: 'manual_request', schemeCode: null, status: 'quoted', exhibition: null })], total: 2, page: 1, pageSize: 10 }) })
-  const cards = [...mounted.container.querySelectorAll('a[href^="/my-projects/"]')]
+  const cards = [...mounted.container.querySelectorAll('a[href^="/projects/"]')]
   assert.equal(cards.length, 2)
   const [first, second] = cards
   assert.equal(first.getAttribute('href'), detailPath)
@@ -213,7 +213,7 @@ test('artwork actions keep their conditions and material statuses use user-facin
   assert.ok(![...closed.container.querySelectorAll('a')].some(item => item.textContent.includes('生成并补充')))
   await closed.close()
   const delivered = await mount({ path: detailPath, get: () => detail({ artworkJobId: 'art-1', materialsStatus: { bom: 'available', drawings: 'missing', artworks: 'available' } }) })
-  assert.ok([...delivered.container.querySelectorAll('a')].some(item => item.getAttribute('href') === `/artwork-jobs/art-1?projectId=${projectId}`))
+  assert.ok([...delivered.container.querySelectorAll('a')].some(item => item.getAttribute('href') === `/artworks/art-1?projectId=${projectId}`))
   assert.ok(card(delivered.container, '方案与资料').textContent.includes('三视图：暂无资料'))
   await delivered.close()
 })
@@ -240,7 +240,7 @@ test('refresh progress reloads the project and failures keep a retry action', as
 test('the loaded detail registers its project for "send this project" in the chat panel and clears it on the list, on errors and on leave', async () => {
   const mounted = await mount({ path: detailPath })
   assert.deepEqual(pageContext.value, { context: { kind: 'project', projectId }, entryPoint: 'my_project', label: 'PJ-2026-0001' })
-  await mounted.router.push('/my-projects')
+  await mounted.router.push('/projects')
   await settle()
   assert.equal(pageContext.value, null, 'the list page has no project to send')
   await mounted.router.push(detailPath)
@@ -258,7 +258,7 @@ test('unauthenticated visitors are sent to login with the current route and make
   assert.equal(mounted.calls.length, 0)
   button(mounted.container, '登录并返回').click()
   await settle()
-  assert.equal(mounted.router.currentRoute.value.path, '/auth/sign-in')
+  assert.equal(mounted.router.currentRoute.value.path, '/login')
   assert.equal(mounted.router.currentRoute.value.query.redirect, detailPath)
   await mounted.close()
 })
@@ -270,7 +270,7 @@ for (const late of ['success', 'failure']) {
       ? new Promise((resolve, reject) => { releaseFirst = () => late === 'success' ? resolve(detail()) : reject(Object.assign(new Error('HTTP 500'), { response: { status: 500 } })) })
       : detail({ projectId: otherProjectId, projectNo: 'PJ-2026-0002' }) })
     try {
-      await mounted.router.push(`/my-projects/${otherProjectId}`); await settle()
+      await mounted.router.push(`/projects/${otherProjectId}`); await settle()
       assert.match(mounted.container.textContent, /PJ-2026-0002/)
       releaseFirst(); await settle()
       assert.match(mounted.container.textContent, /PJ-2026-0002/)

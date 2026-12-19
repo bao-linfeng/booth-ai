@@ -245,7 +245,7 @@ function removeColor(index: number) {
 watch(appLocale, () => { void loadCatalog() })
 
 function handleLogin() {
-  void router.push({ path: '/auth/sign-in', query: { redirect: route.fullPath } })
+  void router.push({ path: '/login', query: { redirect: route.fullPath } })
 }
 
 async function prepareConfirmation() {
@@ -278,7 +278,7 @@ async function handleConfirm() {
     const res = await createThemeJob(current.payload)
     if (storageKey) clearPendingThemeRequest(storageKey)
     confirmDialogOpen.value = false
-    await router.push(`/theme-jobs/${res.jobId}`)
+    await router.push(`/themes/${res.jobId}`)
   } catch (error: unknown) {
     const failure = error as { data?: { error?: { reason?: string } }; response?: { status?: number }; statusCode?: number }
     const reason = failure.data?.error?.reason

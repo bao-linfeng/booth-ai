@@ -47,7 +47,7 @@ export function useAuth() {
     loggingOut = (async () => {
       try { await logoutUser() } catch {}
       authStore.clearAuth()
-      await router.push('/auth/sign-in')
+      await router.push('/login')
     })().finally(() => { loggingOut = null })
     return loggingOut
   }

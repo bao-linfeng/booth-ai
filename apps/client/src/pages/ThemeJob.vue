@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useReturnLink } from '@/router/return-link'
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -18,6 +19,7 @@ import { failureReasonText, phaseText as getPhaseText, getThemeJobStatusLabels }
 import { useSchemeCustomerService } from '@/features/customer-service/useCustomerServiceContext'
 
 const route = useRoute()
+const back = useReturnLink('/match')
 const router = useRouter()
 const { t } = useI18n()
 const themeJobStatusLabels = computed(() => getThemeJobStatusLabels(t))
@@ -168,7 +170,10 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
   <MainLayout>
     <main id="main-content" class="studio-page">
       <header class="studio-header">
-        <Button variant="ghost" class="-ml-3" @click="router.back()">
+        <Button v-if="back.label" variant="ghost" class="-ml-3" as-child>
+          <RouterLink :to="back.to"><ArrowLeft class="mr-2 size-4" />{{ back.label }}</RouterLink>
+        </Button>
+        <Button v-else variant="ghost" class="-ml-3" @click="router.back()">
           <ArrowLeft class="mr-2 size-4" />{{ t('themeJob.back') }}
         </Button>
         <div class="flex flex-wrap items-start justify-between gap-4">
@@ -203,7 +208,7 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
         <p class="text-sm">{{ t('themeJob.jobLoadErrorDesc') }}</p>
         <div class="mt-6 flex flex-wrap justify-center gap-3">
           <Button variant="outline" @click="fetchJob(true)">{{ t('themeJob.jobReload') }}</Button>
-          <Button variant="ghost" @click="router.push('/ai-selection')">{{ t('themeJob.backToSelection') }}</Button>
+          <Button variant="ghost" @click="router.push(back.to)">{{ back.label || t('themeJob.backToSelection') }}</Button>
         </div>
       </div>
 

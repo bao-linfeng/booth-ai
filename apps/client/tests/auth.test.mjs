@@ -58,7 +58,7 @@ async function useAuthInApp() {
 test('logout revokes the server session, clears identity and navigates exactly once even when triggered twice', async () => {
   const { logout } = await useAuthInApp()
   await Promise.all([logout(), logout()])
-  assert.deepEqual(state, { logouts: 1, clears: 1, pushes: ['/auth/sign-in'], resets: 0 })
+  assert.deepEqual(state, { logouts: 1, clears: 1, pushes: ['/login'], resets: 0 })
   await logout()
   assert.equal(state.logouts, 2, 'a later logout is allowed once the previous one finished')
 })
@@ -66,7 +66,7 @@ test('logout revokes the server session, clears identity and navigates exactly o
 test('logout still clears the local identity once when the server call fails', async () => {
   globalThis.__auth.logout = async () => { state.logouts++; throw new Error('offline') }
   await (await useAuthInApp()).logout()
-  assert.deepEqual(state, { logouts: 1, clears: 1, pushes: ['/auth/sign-in'], resets: 0 })
+  assert.deepEqual(state, { logouts: 1, clears: 1, pushes: ['/login'], resets: 0 })
 })
 
 test('clearing identity rotates the visitor ID only when a login was active', async () => {

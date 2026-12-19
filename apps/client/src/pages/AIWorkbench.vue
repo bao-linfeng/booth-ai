@@ -13,7 +13,7 @@ const workspaces = [
     description: 'aiWorkbench.selectionDescription',
     detail: 'aiWorkbench.selectionDetail',
     icon: Sparkles,
-    href: '/ai-selection',
+    href: '/match',
     accent: 'workbench-card--sand',
     action: 'aiWorkbench.selectionAction',
   },
@@ -23,7 +23,7 @@ const workspaces = [
     description: 'aiWorkbench.fs62Description',
     detail: 'aiWorkbench.fs62Detail',
     icon: Box,
-    href: '/ai-workbench/fs62',
+    href: '/design',
     accent: 'workbench-card--blue',
     action: 'aiWorkbench.fs62Action',
   },
@@ -33,7 +33,7 @@ const workspaces = [
     description: 'aiWorkbench.visualDescription',
     detail: 'aiWorkbench.visualDetail',
     icon: Image,
-    href: '/ai-workbench/fs62?mode=art',
+    href: '/background',
     accent: 'workbench-card--green',
     action: 'aiWorkbench.visualAction',
   },
@@ -82,7 +82,7 @@ const workspaces = [
         <div class="workbench-section__heading">
           <h2 id="recent-designs">{{ t('aiWorkbench.recent') }}</h2>
           <Button as-child variant="outline" size="sm">
-            <RouterLink to="/ai-workbench/history">{{ t('aiWorkbench.allRecords') }}<ArrowUpRight class="ml-1 size-4" /></RouterLink>
+            <RouterLink to="/history/designs">{{ t('aiWorkbench.allRecords') }}<ArrowUpRight class="ml-1 size-4" /></RouterLink>
           </Button>
         </div>
         <DesignCollection recent />

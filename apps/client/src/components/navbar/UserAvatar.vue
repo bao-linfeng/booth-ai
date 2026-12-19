@@ -54,7 +54,7 @@ const avatarFallback = computed(() => (authStore.displayName || '?').charAt(0))
 <template>
   <Button v-if="!authStore.isLoggedIn" size="sm" as-child>
     <router-link
-      :to="{ path: '/auth/sign-in', query: { redirect: route.fullPath } }"
+      :to="{ path: '/login', query: { redirect: route.fullPath } }"
       :aria-label="t('auth.loginAriaLabel')"
       :title="t('auth.loginTitle')"
     >

@@ -99,7 +99,7 @@ async function mount({ path = '/schemes/SC-6030?searchId=search-42', api = {} } 
   downloads.length = 0
   const container = document.createElement('div')
   document.body.append(container)
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/schemes/:code', '/ai-selection/preview/schemes/:code', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/schemes/:code', '/match/preview/schemes/:code', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
   await router.push(path)
   await router.isReady()
   const app = createApp({ render: () => h(SchemeDetail) })
@@ -142,9 +142,9 @@ test('detail presents facts and quote before optional theme; quote links track l
     for (const fact of ['方案编号 SC-6030', '18 ㎡', '2 面开口', '实际高度 4.5 m']) assert.ok(header.includes(fact))
     const aside = mounted.container.querySelector('aside')
     const actions = [...aside.querySelectorAll('a')]
-    assert.deepEqual(actions.map(el => el.textContent.trim()), ['申请报价', 'AI 换主题'])
+    assert.deepEqual(actions.map(el => el.textContent.trim()), ['申请报价', '品牌定制'])
     assert.deepEqual(quoteQueries(mounted), [{ entryPoint: 'scheme_detail', searchId: 'search-42' }, { entryPoint: 'scheme_detail', searchId: 'search-42' }])
-    for (const link of [...mounted.container.querySelectorAll('a')].filter(el => el.textContent.trim() === 'AI 换主题')) {
+    for (const link of [...mounted.container.querySelectorAll('a')].filter(el => el.textContent.trim() === '品牌定制')) {
       const url = new URL(link.href)
       assert.equal(url.pathname, '/schemes/SC-6030/theme')
       assert.equal(url.searchParams.get('searchId'), 'search-42')
@@ -170,7 +170,7 @@ test('the view passed from the result card is selected by default and carried in
   const images = ['front', 'side'].map((assetId, order) => ({ ...detail.images[0], assetId, order }))
   const mounted = await mount({ path: '/schemes/SC-6030?searchId=search-42&image=side', api: { apiFetch: async () => ({ code: 0, data: { ...detail, images } }) } })
   try {
-    const themeImages = () => [...mounted.container.querySelectorAll('a')].filter(el => el.textContent.trim() === 'AI 换主题').map(el => new URL(el.href).searchParams.get('image'))
+    const themeImages = () => [...mounted.container.querySelectorAll('a')].filter(el => el.textContent.trim() === '品牌定制').map(el => new URL(el.href).searchParams.get('image'))
     assert.equal(button(mounted.container, '查看第 2 张').getAttribute('aria-pressed'), 'true')
     assert.deepEqual(themeImages(), ['side', 'side'])
     button(mounted.container, '查看第 1 张').click()

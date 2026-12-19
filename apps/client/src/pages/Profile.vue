@@ -26,7 +26,7 @@ const avatarFallback = computed(() => authStore.displayName.charAt(0) || '?')
 
 onMounted(() => {
   if (!authStore.isLoggedIn) {
-    router.replace('/auth/sign-in')
+    router.replace('/login')
   }
 })
 

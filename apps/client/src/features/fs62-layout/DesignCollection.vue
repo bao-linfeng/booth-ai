@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { editorPath } from '@/router/editor'
 import { computed, ref, watch } from 'vue'
 import { activeDesignId } from '@/features/fs62-layout/design'
 import { listDesigns } from '@/services/api/fs62-designs'
@@ -7,7 +8,7 @@ import { ArrowRight, Box } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 
-const props = defineProps<{ recent?: boolean }>()
+const props = defineProps<{ recent?: boolean; from?: string }>()
 const { t } = useI18n()
 const auth = useAuthStore()
 const localId = computed(() => activeDesignId(auth.currentUser?.id))
@@ -36,18 +37,18 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
 <template>
   <div class="space-y-4">
     <div class="flex flex-wrap gap-3 text-sm text-primary empty:hidden">
-      <RouterLink v-if="localId" :to="{ path: '/ai-workbench/fs62/workbench', query: { view: 'layout', designId: localId } }">{{ t('aiWorkbench.localDesign') }}</RouterLink>
-      <RouterLink v-if="hasLocalDraft('fs62.layout.draft.v1')" to="/ai-workbench/fs62/workbench?view=layout&legacy=layout">{{ t('aiWorkbench.oldLayout') }}</RouterLink>
-      <RouterLink v-if="hasLocalDraft('fs62.workbench.draft.v1')" to="/ai-workbench/fs62/workbench?view=art&legacy=workbench">{{ t('aiWorkbench.oldArtwork') }}</RouterLink>
+      <RouterLink v-if="localId" :to="{ path: editorPath(localId), query: { view: 'layout', from } }">{{ t('aiWorkbench.localDesign') }}</RouterLink>
+      <RouterLink v-if="hasLocalDraft('fs62.layout.draft.v1')" :to="{ path: '/editor/new', query: { view: 'layout', legacy: 'layout', from } }">{{ t('aiWorkbench.oldLayout') }}</RouterLink>
+      <RouterLink v-if="hasLocalDraft('fs62.workbench.draft.v1')" :to="{ path: '/editor/new', query: { view: 'art', legacy: 'workbench', from } }">{{ t('aiWorkbench.oldArtwork') }}</RouterLink>
     </div>
-    <RouterLink v-if="!auth.currentUser" :to="{ path: '/auth/sign-in', query: { redirect: $route.fullPath } }" >{{ t('aiWorkbench.login') }}</RouterLink>
+    <RouterLink v-if="!auth.currentUser" :to="{ path: '/login', query: { redirect: $route.fullPath } }" >{{ t('aiWorkbench.login') }}</RouterLink>
     <Button v-else-if="failed" variant="outline" @click="retry++">{{ t('aiWorkbench.retry') }}</Button>
     <template v-else-if="designs">
       <p v-if="!designs.items.length" class="text-muted-foreground">{{ t('aiWorkbench.empty') }}</p>
       <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <RouterLink v-for="design in designs.items" :key="design.designId"
           class="group min-w-0 rounded-xl border bg-card p-4 transition-colors hover:border-primary/60"
-          :to="{ path: '/ai-workbench/fs62/workbench', query: { view: 'layout', designId: design.designId } }">
+          :to="{ path: editorPath(design.designId), query: { view: 'layout', from } }">
           <div class="mb-4 flex h-32 justify-center rounded-lg bg-muted/50 p-4 text-primary" aria-hidden="true">
             <svg v-if="design.preview" class="size-full" :viewBox="`0 0 ${design.preview.width} ${design.preview.depth}`">
               <rect width="100%" height="100%" fill="currentColor" fill-opacity=".06" stroke="currentColor" stroke-opacity=".4" vector-effect="non-scaling-stroke" />

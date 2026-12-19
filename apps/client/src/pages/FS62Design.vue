@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from 'vue'
+import { editorPath } from '@/router/editor'
+import { useReturnLink } from '@/router/return-link'
 import { provideDesign } from '@/features/fs62-layout/design'
 import { useAuthStore } from '@/stores/auth'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,19 +11,23 @@ const auth = useAuthStore()
 const owner = auth.currentUser?.id
 const { session, load, ready, error } = provideDesign()
 const router = useRouter()
-const { designId, fresh, blank, legacy, ...query } = route.query
-void load(typeof designId === 'string' ? designId : undefined, fresh === '1', typeof legacy === 'string' ? legacy : undefined).then(() => {
-  if (ready.value && (designId !== session.id || fresh || blank || legacy)) {
-    void router.replace({ query: { ...query, designId: session.id } })
+const back = useReturnLink('/')
+const id = route.params.designId
+const designId = typeof id === 'string' && id !== 'new' ? id : undefined
+const { fresh, blank, legacy, resume, ...query } = route.query
+const create = !designId && (fresh === '1' || (!resume && !legacy && !query.artworkJobId))
+void load(designId, create, typeof legacy === 'string' ? legacy : undefined).then(() => {
+  if (ready.value && (designId !== session.id || fresh || blank || legacy || resume)) {
+    void router.replace({ path: editorPath(session.id), query, hash: route.hash })
   }
 })
 const LayoutView = defineAsyncComponent(() => import('@/pages/FS62Layout.vue'))
 const WorkbenchView = defineAsyncComponent(() => import('@/pages/FS62Workbench.vue'))
-const activeView = computed(() => route.query.view === 'layout' ? LayoutView : WorkbenchView)
+const activeView = computed(() => route.query.view === 'layout' || route.query.layoutView === 'bom' ? LayoutView : WorkbenchView)
 </script>
 
 <template>
-  <p v-if="error" role="alert" class="p-3 text-center text-destructive">{{ error }} <RouterLink to="/">返回展台设计</RouterLink></p>
-  <component v-if="ready && auth.currentUser?.id === owner" :is="activeView" />
-  <RouterLink v-else-if="auth.currentUser?.id !== owner" to="/">账号已切换，请重新进入展台设计</RouterLink>
+  <p v-if="error" role="alert" class="p-3 text-center text-destructive">{{ error }} <RouterLink :to="back.to">{{ back.label || '返回展台设计' }}</RouterLink></p>
+  <component v-if="ready && route.params.designId === session.id && auth.currentUser?.id === owner" :is="activeView" />
+  <RouterLink v-else-if="auth.currentUser?.id !== owner" :to="back.to">账号已切换，{{ back.label || '返回展台设计' }}</RouterLink>
 </template>

@@ -112,7 +112,7 @@ async function mount({ path = createPath, keepStorage = false, offers = [offer()
       return { _data: new Blob(['file'], { type }), headers: new Headers({ 'content-type': type }) }
     },
   }
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/schemes/:code/artwork', '/artwork-jobs/:jobId', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/schemes/:code/artwork', '/artworks/:jobId', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
   await router.push(path)
   await router.isReady()
   const container = document.createElement('div')
@@ -144,7 +144,7 @@ test('create view fixes the selected theme, shows the offer and submits it once 
     const body = creations(mounted)[0].body
     assert.deepEqual({ ...body, requestKey: undefined }, { ...context, offerId: 'offer-1', requestKey: undefined })
     assert.match(body.requestKey, /^[0-9a-f-]{36}$/i)
-    assert.equal(mounted.router.currentRoute.value.path, '/artwork-jobs/job-1')
+    assert.equal(mounted.router.currentRoute.value.path, '/artworks/job-1')
     assert.equal(sessionStorage.getItem(draftKey), null)
     assert.match(mounted.container.textContent, /四面齐全，已通过像素与格式验收/)
   } finally { await mounted.close() }
@@ -164,7 +164,7 @@ test('a lost receipt keeps the request and a reload retries it with the same req
     assert.equal(offerCalls(mounted).length, 0)
     await click(mounted.container, retryLabel)
     assert.deepEqual(creations(mounted)[0].body, first)
-    assert.equal(mounted.router.currentRoute.value.path, '/artwork-jobs/job-1')
+    assert.equal(mounted.router.currentRoute.value.path, '/artworks/job-1')
     assert.equal(sessionStorage.getItem(draftKey), null)
   } finally { await mounted.close() }
 })
@@ -177,7 +177,7 @@ test('storage that rejects writes and deletes neither blocks the first submissio
   try {
     await click(mounted.container, submitLabel)
     assert.equal(creations(mounted).length, 1)
-    assert.equal(mounted.router.currentRoute.value.path, '/artwork-jobs/job-1')
+    assert.equal(mounted.router.currentRoute.value.path, '/artworks/job-1')
     assert.doesNotMatch(alertText(mounted), /暂未确认提交结果/)
   } finally {
     Storage.prototype.setItem = setItem
@@ -237,7 +237,7 @@ for (const [status, reason, message] of [[402, undefined, /可用积分不足/],
 }
 
 test('a partially delivered job lists the missing directions and offers no ZIP or quote', async () => {
-  const mounted = await mount({ path: '/artwork-jobs/job-1', job: () => artworkJob(false) })
+  const mounted = await mount({ path: '/artworks/job-1', job: () => artworkJob(false) })
   try {
     assert.match(mounted.container.textContent, /本次成果尚未成套/)
     assert.match(mounted.container.textContent, /缺少：左侧、右侧/)
@@ -254,7 +254,7 @@ test('a direction below the HD standard is shown and downloadable but asks for r
     job.directions = job.directions.map(item => ({ ...item, belowQuality: item.direction === 'left', ...(item.direction === 'left' ? { width: 1024, height: 576, filename: 'left.png' } : {}) }))
     return job
   }
-  const mounted = await mount({ path: '/artwork-jobs/job-1', job: lowResolution })
+  const mounted = await mount({ path: '/artworks/job-1', job: lowResolution })
   try {
     const text = mounted.container.textContent
     assert.equal(mounted.container.querySelectorAll('img[alt$="方向底图"]').length, 4)
@@ -271,7 +271,7 @@ test('a direction below the HD standard is shown and downloadable but asks for r
 
 test('a complete job downloads single directions and the ZIP and links the quote to the fixed theme', async () => {
   downloads.length = 0
-  const mounted = await mount({ path: '/artwork-jobs/job-1' })
+  const mounted = await mount({ path: '/artworks/job-1' })
   try {
     const single = [...mounted.container.querySelectorAll('button')].filter(element => element.textContent.trim() === '单张')
     assert.equal(single.length, 4)
@@ -289,7 +289,7 @@ test('a complete job downloads single directions and the ZIP and links the quote
 
 test('a historical PNG direction remains downloadable', async () => {
   downloads.length = 0
-  const mounted = await mount({ path: '/artwork-jobs/job-1', singleContentType: 'image/png; charset=binary', job: () => {
+  const mounted = await mount({ path: '/artworks/job-1', singleContentType: 'image/png; charset=binary', job: () => {
     const result = artworkJob()
     result.directions[0].filename = 'front.png'
     return result
@@ -304,7 +304,7 @@ test('a historical PNG direction remains downloadable', async () => {
 
 test('an expired direction link is re-signed by re-reading the job', async () => {
   let version = 0
-  const mounted = await mount({ path: '/artwork-jobs/job-1', job: () => artworkJob(true, version) })
+  const mounted = await mount({ path: '/artworks/job-1', job: () => artworkJob(true, version) })
   const realNow = Date.now
   try {
     const reads = () => mounted.calls.filter(call => call.url === '/api/v1/client/artwork-jobs/job-1').length
@@ -320,7 +320,7 @@ test('an expired direction link is re-signed by re-reading the job', async () =>
 
 test('clicking the theme reference or a direction image enlarges it in a dialog that follows re-signed links', async () => {
   let version = 0
-  const mounted = await mount({ path: '/artwork-jobs/job-1', job: () => artworkJob(true, version) })
+  const mounted = await mount({ path: '/artworks/job-1', job: () => artworkJob(true, version) })
   const realNow = Date.now
   const dialogImage = () => document.body.querySelector('[role="dialog"] img')?.getAttribute('src') ?? null
   try {

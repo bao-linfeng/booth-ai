@@ -52,9 +52,12 @@ beforeEach(() => {
   }
 })
 
+const { routes } = await server.ssrLoadModule('/src/router/routes.ts')
+const { pageKey } = await server.ssrLoadModule('/src/router/page-key.ts')
+
 async function navigate(url) {
   const component = { render: () => null }
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component }, { path: '/auth/sign-in', component }, { path: '/profile', component }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: routes.map(record => record.redirect ? record : { ...record, component }) })
   router.beforeEach(externalLoginGuard)
   window.history.replaceState(null, '', url)
   await router.push(url)
@@ -90,7 +93,7 @@ test('password login explicitly sends client and direct sync defaults to client'
 test('invalid or repeated types and missing credentials return to sign-in without synchronizing', async () => {
   for (const query of ['token=external-token&username=demo&type=admin', 'token=external-token&username=demo&type=su&type=client', 'token=external-token&type=su']) {
     const route = await navigate(`/?${query}&campaign=expo`)
-    assert.equal(route.path, '/auth/sign-in')
+    assert.equal(route.path, '/login')
     assert.equal(route.query.redirect, '/?campaign=expo')
     assert.equal(auth.token, null)
   }
@@ -100,7 +103,7 @@ test('invalid or repeated types and missing credentials return to sign-in withou
 test('failed synchronization cleans the type and credentials before redirecting to sign-in', async () => {
   globalThis.__externalLogin.apiFetch = async () => { throw new Error('Unauthorized') }
   const route = await navigate('/?token=external-token&username=demo&type=su&campaign=expo')
-  assert.equal(route.path, '/auth/sign-in')
+  assert.equal(route.path, '/login')
   assert.equal(route.query.redirect, '/?campaign=expo')
   assert.equal(window.location.href, 'http://localhost/?campaign=expo')
   assert.equal(auth.token, null)
@@ -111,4 +114,37 @@ test('ordinary homepage and other pages do not trigger external login', async ()
   assert.equal((await navigate('/profile?token=external-token&username=demo&type=su')).path, '/profile')
   assert.equal(calls.length, 0)
   assert.equal(auth.token, 'previous-session')
+})
+
+test('old client bookmarks resolve to their new sections without losing context', async () => {
+  for (const [url, expected, section] of [
+    ['/ai-workbench?cs=open#home', '/?cs=open#home', 'design'],
+    ['/ai-selection', '/match', 'design'],
+    ['/ai-workbench/fs62', '/design', 'design'],
+    ['/ai-workbench/fs62?mode=art&cs=open', '/background?cs=open', 'design'],
+    ['/ai-workbench/fs62/workbench?designId=d1&view=art&artworkJobId=a#face', '/editor/d1?view=art&artworkJobId=a#face', 'design'],
+    ['/ai-workbench/fs62/workbench?view=layout&fresh=1&blank=1', '/editor/new?view=layout&fresh=1&blank=1', 'design'],
+    ['/ai-workbench/fs62/workbench', '/editor/new?resume=1', 'design'],
+    ['/manual-request', '/custom-request', 'design'],
+    ['/theme-jobs/t', '/themes/t', 'design'],
+    ['/artwork-jobs/a?projectId=p', '/artworks/a?projectId=p', 'design'],
+    ['/history', '/history/designs', 'history'],
+    ['/ai-workbench/history?tab=concept', '/history/concepts', 'history'],
+    ['/ai-workbench/history?tab=art', '/history/backgrounds', 'history'],
+    ['/my-searches', '/history/matches', 'history'],
+    ['/my-projects', '/projects', 'projects'],
+    ['/my-projects/p', '/projects/p', 'projects'],
+    ['/auth/sign-in?redirect=/my-projects', '/login?redirect=/my-projects', undefined],
+  ]) {
+    const route = await navigate(url)
+    assert.equal(route.fullPath, expected, url)
+    assert.equal(route.meta.section, section, url)
+  }
+})
+
+test('editor identity follows the design, while design and background have distinct pages', async () => {
+  const key = async url => pageKey(await navigate(url))
+  assert.equal(await key('/editor/a?view=layout'), await key('/editor/a?view=art'))
+  assert.notEqual(await key('/editor/a'), await key('/editor/b'))
+  assert.notEqual(await key('/design'), await key('/background'))
 })

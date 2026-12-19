@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 
-defineProps<{ active: 'designs' | 'searches' | 'concept' | 'art' | 'projects' }>()
+defineProps<{ active: 'designs' | 'searches' | 'concept' | 'art' }>()
 const { t } = useI18n()
 const categories = [
-  { id: 'designs', label: 'aiWorkbench.myDesigns', to: '/ai-workbench/history' },
-  { id: 'searches', label: 'nav.mySearches', to: '/my-searches' },
-  { id: 'concept', label: 'aiWorkbench.concepts', to: '/ai-workbench/history?tab=concept' },
-  { id: 'art', label: 'aiWorkbench.backgrounds', to: '/ai-workbench/history?tab=art' },
-  { id: 'projects', label: 'nav.myProjects', to: '/my-projects' },
+  { id: 'designs', label: 'aiWorkbench.myDesigns', to: '/history/designs' },
+  { id: 'searches', label: 'nav.mySearches', to: '/history/matches' },
+  { id: 'concept', label: 'aiWorkbench.concepts', to: '/history/concepts' },
+  { id: 'art', label: 'aiWorkbench.backgrounds', to: '/history/backgrounds' },
 ]
 </script>
 

@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAuthStore } from '@/stores/auth'
+import { editorPath } from '@/router/editor'
 import ArtworkTargetDialog from '@/features/fs62-layout/ArtworkTargetDialog.vue'
 import { generatedPlanKey } from '@/features/fs62-layout/design'
 import {
@@ -96,7 +97,7 @@ const canvasPrompt = ref('')
 const canvasSubmitting = ref(false)
 const canvasError = ref('')
 const canvasUnitCredits = ref<null | number>(null)
-const artMode = computed(() => props.historyTab === 'art' || (!props.historyTab && router.currentRoute.value.query.mode === 'art'))
+const artMode = computed(() => props.historyTab === 'art' || (!props.historyTab && router.currentRoute.value.name === 'Background'))
 const targetJob = ref('')
 const historyError = ref('')
 const estimatedSize = ref(false)
@@ -556,7 +557,7 @@ async function generatePlan() {
       height: Number(referenceHeight.value),
     }))
     referenceOpen.value = false
-    await router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'layout', designId, generated: '1' } })
+    await router.push({ path: editorPath(designId), query: { view: 'layout', generated: '1', from: props.historyTab ? 'concepts' : undefined } })
   } catch (failure) {
     if (planController?.signal.aborted) return
     const reason = (failure as { reason?: string } | null)?.reason
@@ -581,7 +582,7 @@ function selectConceptButtonLabel(index: number) {
 
 function ensureSignedIn() {
   if (authStore.isLoggedIn) return true
-  void router.push({ path: '/auth/sign-in', query: { redirect: router.currentRoute.value.fullPath } })
+  void router.push({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
   return false
 }
 
@@ -781,7 +782,7 @@ async function toggleCanvasJob(jobId: string) {
           <p>{{ t('fs62Studio.blankDescription') }}</p>
           <ul><li>{{ t('fs62Studio.blankFeatureOne') }}</li><li>{{ t('fs62Studio.blankFeatureTwo') }}</li></ul>
           <Button as-child class="fs62-option__button">
-            <RouterLink to="/ai-workbench/fs62/workbench?view=layout&fresh=1&blank=1">
+            <RouterLink to="/editor/new?view=layout&fresh=1&blank=1">
               {{ t('fs62Studio.blankAction') }}<PencilRuler class="size-4" aria-hidden="true" />
             </RouterLink>
           </Button>
@@ -1080,7 +1081,7 @@ async function toggleCanvasJob(jobId: string) {
         @update:open="(open) => { if (!open) selectedImage = null }"
       />
 
-      <ArtworkTargetDialog v-if="targetJob" :job-id="targetJob" @close="targetJob = ''" />
+      <ArtworkTargetDialog v-if="targetJob" :from="historyTab ? 'backgrounds' : undefined" :job-id="targetJob" @close="targetJob = ''" />
     </component>
   </component>
 </template>

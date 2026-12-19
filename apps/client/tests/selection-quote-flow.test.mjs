@@ -118,13 +118,13 @@ async function mount() {
   }
   const container = document.createElement('div'); document.body.append(container)
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/ai-selection', component: AISelection },
+    { path: '/match', component: AISelection },
     { path: '/schemes/:code', component: SchemeDetail },
     { path: '/schemes/:code/quote', name: 'QuoteRequest', component: QuoteRequest },
     { path: '/schemes/:code/theme', component: SchemeTheme },
     { path: '/:pathMatch(.*)*', component: { render: () => null } },
   ] })
-  await router.push('/ai-selection'); await router.isReady()
+  await router.push('/match'); await router.isReady()
   const app = createApp({ render: () => h(RouterView) }); app.use(router); app.use(createI18n()); app.mount(container); await settle()
   return { container, router, calls, close: async () => { app.unmount(); container.remove(); await settle() } }
 }
