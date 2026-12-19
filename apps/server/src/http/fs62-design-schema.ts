@@ -1,0 +1,108 @@
+import { fs62BomSaveBody, fs62BomListQuery } from './fs62-bom-schema.js';
+const { designId, name, layout } = fs62BomSaveBody.properties;
+const { page, pageSize, keyword } = fs62BomListQuery.properties;
+const string = { type: 'string' } as const;
+const nullable = { type: ['string', 'null'] } as const;
+const date = { type: 'string', format: 'date-time' } as const;
+const count = { type: 'integer' } as const;
+const link = { anyOf: [designId, { type: 'null' }] } as const;
+export const designBody = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'layout', 'draft'],
+  properties: { name, layout, draft: { type: 'object', additionalProperties: true }, conceptJobId: link, artworkJobId: link },
+} as const;
+export const designQuery = { type: 'object', additionalProperties: false, properties: { page, pageSize, keyword } } as const;
+export const adminDesignQuery = {
+  ...designQuery,
+  properties: { page, pageSize, keyword, username: keyword, designId, conceptJobId: designId, artworkJobId: designId },
+} as const;
+export const savedDesign = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['designId', 'updatedAt'],
+  properties: { designId, updatedAt: date },
+} as const;
+const summary = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['designId', 'name', 'username', 'conceptJobId', 'artworkJobId', 'versionCount', 'modelCount', 'createdAt', 'updatedAt'],
+  properties: {
+    designId,
+    name: string,
+    username: string,
+    conceptJobId: nullable,
+    artworkJobId: nullable,
+    versionCount: count,
+    modelCount: count,
+    createdAt: date,
+    updatedAt: date,
+  },
+} as const;
+export const designList = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['items', 'total'],
+  properties: { items: { type: 'array', items: summary }, total: count },
+} as const;
+export const clientDesign = { ...summary, properties: { ...summary.properties, layout: {}, draft: {} } } as const;
+export const adminDesign = {
+  ...summary,
+  properties: {
+    ...summary.properties,
+    layout: {},
+    artwork: {
+      anyOf: [
+        { type: 'null' },
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['source', 'style', 'brand', 'accent', 'title', 'subtitle', 'logo', 'product', 'activeFace', 'faces', 'templates'],
+          properties: {
+            source: { type: 'string', enum: ['official', 'ai'] },
+            style: string,
+            brand: string,
+            accent: string,
+            title: string,
+            subtitle: string,
+            logo: string,
+            product: string,
+            activeFace: string,
+            faces: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['id', 'name', 'direction'],
+                properties: {
+                  id: string,
+                  name: string,
+                  direction: { type: 'string', enum: ['front', 'back', 'left', 'right'] },
+                  style: string,
+                  title: string,
+                  image: string,
+                },
+              },
+            },
+            templates: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['key', 'name', 'paper', 'ink', 'accent', 'marks'],
+                properties: { key: string, name: string, paper: string, ink: string, accent: string, marks: string },
+              },
+            },
+          },
+        },
+      ],
+    },
+    renderingUrl: nullable,
+    renderingImages: {
+      anyOf: [
+        { type: 'object', additionalProperties: false, properties: { front: string, left: string, right: string } },
+        { type: 'null' },
+      ],
+    },
+  },
+} as const;

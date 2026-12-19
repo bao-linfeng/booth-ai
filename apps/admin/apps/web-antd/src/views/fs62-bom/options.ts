@@ -48,7 +48,7 @@ export const gridOptions: VxeTableGridOptions<Fs62BomVersion> = {
       fixed: 'right',
       slots: { default: 'action' },
       title: '操作',
-      width: 110,
+      width: 165,
     },
   ],
   height: 'auto',

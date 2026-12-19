@@ -19,6 +19,7 @@ import { registerClientCustomerServiceRoutes } from './customer-service/index.js
 import { registerBoothDesignRoutes } from './booth-design/index.js';
 import { registerClientCanvasTemplateRoutes } from './canvas-templates/index.js';
 import { registerCanvasArtworkJobRoutes } from './canvas-artwork-jobs/index.js';
+import { registerClientFs62DesignRoutes } from './fs62-designs/index.js';
 import { registerClientFs62BomRoutes } from './fs62-bom/index.js';
 export async function registerClientModule(
   app: FastifyInstance,
@@ -45,6 +46,7 @@ export async function registerClientModule(
       await registerBoothDesignRoutes(client, pool, redis, storage, config);
       await registerClientCanvasTemplateRoutes(client, pool);
       await registerCanvasArtworkJobRoutes(client, pool, redis, storage);
+      await registerClientFs62DesignRoutes(client, pool, redis);
       await registerClientFs62BomRoutes(client, pool, redis, storage, config);
     },
     { prefix: '/api/v1/client' },

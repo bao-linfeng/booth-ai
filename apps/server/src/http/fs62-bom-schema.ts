@@ -172,6 +172,7 @@ export const fs62ModelJobListQuery = object(
     page: mm(1, 100000),
     pageSize: mm(1, 100),
     username: { type: 'string', maxLength: 100 },
+    structureOnly: { type: 'boolean' },
     jobId: { type: 'string', maxLength: 100 },
     designId: { type: 'string', maxLength: 100 },
     status: { type: 'string', enum: ['pending', 'queued', 'running', 'succeeded', 'failed'] },
@@ -191,13 +192,14 @@ export const fs62ModelJobListSchema = object(
         {
           id: uuid,
           designId: uuid,
+          structureOnly: { type: 'boolean' },
           status: { type: 'string' },
           errorCode: nullableText,
           createdAt: { type: 'string', format: 'date-time' },
           completedAt: { anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }] },
           username: { anyOf: [{ type: 'string' }, { type: 'null' }] },
         },
-        ['id', 'designId', 'status', 'errorCode', 'createdAt', 'completedAt', 'username'],
+        ['id', 'designId', 'structureOnly', 'status', 'errorCode', 'createdAt', 'completedAt', 'username'],
       ),
     },
     total: int,
@@ -222,7 +224,10 @@ const listRow = object({ ...fields, username: text, frames: int, fixtures: int, 
   'ruleVersion',
 ]);
 export const fs62BomListSchema = object({ items: { type: 'array', items: listRow }, total: int }, ['items', 'total']);
-export const fs62BomListQuery = object({ keyword: { type: 'string', maxLength: 100 }, page: mm(1, 100000), pageSize: mm(1, 100) }, []);
+export const fs62BomListQuery = object(
+  { designId: uuid, keyword: { type: 'string', maxLength: 100 }, page: mm(1, 100000), pageSize: mm(1, 100) },
+  [],
+);
 
 const ruleScope = { type: 'string', enum: ['plan', 'wall', 'arch', 'column', 'door', 'fixture'] } as const;
 const ruleName = { type: 'string', minLength: 1, maxLength: 200, pattern: '\\S' } as const;

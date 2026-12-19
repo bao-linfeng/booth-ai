@@ -28,6 +28,7 @@ export function listFs62ModelJobsApi(params: {
   page: number;
   pageSize: number;
   status?: Fs62ModelJobStatus;
+  structureOnly?: boolean;
   username?: string;
 }) {
   return requestClient.get<{

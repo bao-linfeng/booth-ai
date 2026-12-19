@@ -165,30 +165,46 @@ export async function createFs62ModelJob(
       const fixtureModelIds = layout.fixtures.map(fixture => fixture.modelId).filter((id): id is string => Boolean(id));
       fixtureKinds = await assertFixtureModelsAvailable(client, fixtureModelIds);
     }
-    const existing = await client.query<{ id: string; status: Fs62ModelJobStatus }>(
-      `SELECT id, status FROM fs62_model_jobs
+    // 框架渲染只依赖结构。画面、展具和设计说明均不参与复用判断，也无需交给渲染器。
+    const storedLayout = layout.structureOnly
+      ? {
+          structureOnly: true,
+          width: layout.width,
+          depth: layout.depth,
+          height: layout.height,
+          walls: layout.walls,
+          columns: layout.columns,
+          doors: layout.doors,
+          cornerParts: layout.cornerParts,
+          fixtures: [],
+        }
+      : {
+          ...layout,
+          structureOnly: false,
+          fixtures: layout.fixtures.map(fixture => ({
+            ...fixture,
+            ...(fixture.modelId && fixtureKinds.has(fixture.modelId) ? { kind: fixtureKinds.get(fixture.modelId)! } : {}),
+          })),
+          previewFaces: artwork.previewFaces,
+          artworkFiles: artwork.artworkFiles,
+        };
+    const params = [userId, designId, layout.structureOnly === true, sourceHash, JSON.stringify(storedLayout)];
+    // sourceHash 用于客户端查找，不能替代对实际渲染输入的校验。仅复用 latest 接口会返回的同一条记录。
+    const existing = await client.query<{ id: string; status: Fs62ModelJobStatus; matches: boolean }>(
+      `SELECT id, status, layout = $5::jsonb AS matches FROM fs62_model_jobs
        WHERE user_id = $1 AND design_id = $2 AND structure_only = $3 AND source_hash = $4
-         AND status IN ('pending', 'queued', 'running', 'succeeded')
        ORDER BY created_at DESC, id DESC LIMIT 1`,
-      [userId, designId, layout.structureOnly === true, sourceHash],
+      params,
     );
-    if (existing.rows[0]) {
+    const latest = existing.rows[0];
+    if (latest?.matches && latest.status !== 'failed') {
       await client.query('COMMIT');
-      return { id: existing.rows[0].id, status: existing.rows[0].status };
+      return { id: latest.id, status: latest.status };
     }
-    const storedLayout = {
-      ...layout,
-      fixtures: layout.fixtures.map(fixture => ({
-        ...fixture,
-        ...(fixture.modelId && fixtureKinds.has(fixture.modelId) ? { kind: fixtureKinds.get(fixture.modelId)! } : {}),
-      })),
-      previewFaces: artwork.previewFaces,
-      artworkFiles: artwork.artworkFiles,
-    };
     const { rows } = await client.query<{ id: string }>(
-      `INSERT INTO fs62_model_jobs(user_id, design_id, content_hash, source_hash, layout, structure_only)
-       VALUES($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [userId, designId, sourceHash, sourceHash, JSON.stringify(storedLayout), layout.structureOnly === true],
+      `INSERT INTO fs62_model_jobs(user_id, design_id, structure_only, source_hash, layout, content_hash)
+       VALUES($1, $2, $3, $4, $5::jsonb, encode(sha256(convert_to($5::jsonb::text, 'UTF8')), 'hex')) RETURNING id`,
+      params,
     );
     await client.query('INSERT INTO fs62_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
     await client.query('COMMIT');
@@ -215,7 +231,7 @@ export async function getFs62ModelJob(pool: pg.Pool, storage: Storage, id: strin
     createdAt: Date;
     completedAt: Date | null;
   }>(
-    `SELECT id, design_id AS "designId", content_hash AS "sourceHash", status, error_code AS "errorCode", error_message AS "errorMessage",
+    `SELECT id, design_id AS "designId", source_hash AS "sourceHash", status, error_code AS "errorCode", error_message AS "errorMessage",
         model_key AS "modelKey", preview_keys AS "previewKeys", structure_only AS "structureOnly", created_at AS "createdAt", completed_at AS "completedAt"
      FROM fs62_model_jobs WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2)`,
     [id, userId ?? null],
@@ -266,7 +282,7 @@ export async function getLatestFs62ModelJob(
 
 export async function listAdminFs62ModelJobs(
   pool: pg.Pool,
-  query: { page: number; pageSize: number; username?: string; jobId?: string; designId?: string; status?: string },
+  query: { page: number; pageSize: number; username?: string; jobId?: string; designId?: string; structureOnly?: boolean; status?: string },
 ) {
   const username = query.username?.trim() || null;
   const jobId = query.jobId?.trim() || null;
@@ -275,28 +291,30 @@ export async function listAdminFs62ModelJobs(
   const condition = `WHERE ($1::text IS NULL OR strpos(lower(u.username), lower($1)) > 0)
       AND ($2::text IS NULL OR strpos(lower(j.id::text), lower($2)) > 0)
       AND ($3::text IS NULL OR strpos(lower(j.design_id::text), lower($3)) > 0)
-      AND ($4::text IS NULL OR j.status = $4)`;
+      AND ($4::text IS NULL OR j.status = $4) AND ($5::boolean IS NULL OR j.structure_only = $5)`;
   const [items, count] = await Promise.all([
     pool.query<{
       id: string;
       designId: string;
+      structureOnly: boolean;
       status: Fs62ModelJobStatus;
       errorCode: string | null;
       createdAt: Date;
       completedAt: Date | null;
       username: string | null;
     }>(
-      `SELECT j.id, j.design_id AS "designId", j.status, j.error_code AS "errorCode", j.created_at AS "createdAt",
+      `SELECT j.id, j.design_id AS "designId", j.structure_only AS "structureOnly", j.status, j.error_code AS "errorCode", j.created_at AS "createdAt",
          j.completed_at AS "completedAt", u.username
        FROM fs62_model_jobs j JOIN users u ON u.id = j.user_id ${condition}
-       ORDER BY j.created_at DESC, j.id DESC LIMIT $5 OFFSET $6`,
-      [username, jobId, designId, status, query.pageSize, (query.page - 1) * query.pageSize],
+       ORDER BY j.created_at DESC, j.id DESC LIMIT $6 OFFSET $7`,
+      [username, jobId, designId, status, query.structureOnly ?? null, query.pageSize, (query.page - 1) * query.pageSize],
     ),
     pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM fs62_model_jobs j JOIN users u ON u.id = j.user_id ${condition}`, [
       username,
       jobId,
       designId,
       status,
+      query.structureOnly ?? null,
     ]),
   ]);
   return { items: items.rows, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize };

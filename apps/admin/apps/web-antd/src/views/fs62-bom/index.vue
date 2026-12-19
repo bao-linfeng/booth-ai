@@ -49,6 +49,12 @@ async function download(row: Fs62BomVersion) {
   <Page auto-content-height>
     <Grid>
       <template #action="{ row }">
+        <RouterLink
+          v-access:code="['generation.detail']"
+          :to="`/ai-workbench/designs/${encodeURIComponent(row.designId)}`"
+        >
+          查看方案
+        </RouterLink>
         <Tooltip title="查看清单">
           <Button
             aria-label="查看清单"

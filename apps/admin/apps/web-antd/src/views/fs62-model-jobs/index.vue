@@ -80,7 +80,19 @@ const [Grid] = useVbenVxeGrid({
     toolbarConfig: { refresh: true },
     columns: [
       { field: 'id', title: '任务 ID', minWidth: 280 },
-      { field: 'designId', title: '方案 ID', minWidth: 280 },
+      {
+        field: 'designId',
+        title: '方案 ID',
+        minWidth: 280,
+        slots: { default: 'design' },
+      },
+      {
+        field: 'structureOnly',
+        title: '模型类型',
+        width: 100,
+        formatter: ({ row }: { row: Fs62ModelJob }) =>
+          row.structureOnly ? '框架图' : '完整模型',
+      },
       { field: 'username', title: '用户名', minWidth: 130 },
       {
         field: 'status',
@@ -152,13 +164,29 @@ async function show(id: string) {
 <template>
   <Page auto-content-height>
     <Grid>
+      <template #design="{ row }">
+        <RouterLink
+          v-access:code="['generation.detail']"
+          :to="`/ai-workbench/designs/${encodeURIComponent(row.designId)}`"
+        >
+          查看方案
+        </RouterLink>
+        {{ row.designId }}
+      </template>
       <template #status="{ row }">
         <Tag :color="colors[row.status as Fs62ModelJobStatus]">
           {{ labels[row.status as Fs62ModelJobStatus] }}
         </Tag>
       </template>
       <template #action="{ row }">
-        <Button type="link" size="small" @click="show(row.id)"> 查看 </Button>
+        <Button
+          v-access:code="['generation.detail']"
+          type="link"
+          size="small"
+          @click="show(row.id)"
+        >
+          查看
+        </Button>
       </template>
     </Grid>
     <Drawer
@@ -172,6 +200,9 @@ async function show(id: string) {
           <DescriptionsItem label="任务 ID">{{ detail.id }}</DescriptionsItem>
           <DescriptionsItem label="方案 ID">
             {{ detail.designId }}
+          </DescriptionsItem>
+          <DescriptionsItem label="模型类型">
+            {{ detail.structureOnly ? '框架图' : '完整模型' }}
           </DescriptionsItem>
           <DescriptionsItem label="状态">
             <Tag :color="colors[detail.status]">

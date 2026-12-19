@@ -7,6 +7,22 @@ const routes: RouteRecordRaw[] = [
     meta: { icon: 'lucide:sparkles', order: 25, title: 'AI 工作台' },
     children: [
       {
+        name: 'Fs62Designs',
+        path: 'designs',
+        component: () => import('#/views/fs62-designs/index.vue'),
+        meta: { icon: 'lucide:panels-top-left', title: '方案列表' },
+      },
+      {
+        name: 'Fs62DesignDetail',
+        path: 'designs/:designId',
+        component: () => import('#/views/fs62-designs/detail.vue'),
+        meta: {
+          activePath: '/ai-workbench/designs',
+          hideInMenu: true,
+          title: 'AI 方案详情',
+        },
+      },
+      {
         name: 'Fs62BomVersions',
         path: 'fs62-bom',
         component: () => import('#/views/fs62-bom/index.vue'),

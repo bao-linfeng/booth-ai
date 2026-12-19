@@ -27,6 +27,7 @@ test('recovery applies the matrix to theme and artwork alike and isolates per-jo
       { id: 'theme-broken', status: 'running', expired: false },
       { id: 'theme-stalled', status: 'running', expired: false },
     ],
+    canvas_artwork: [{ id: 'canvas-lost', status: 'queued', expired: false }],
     artwork: [
       { id: 'artwork-exhausted', status: 'queued', expired: false },
       { id: 'artwork-waiting', status: 'running', expired: false },
@@ -38,7 +39,11 @@ test('recovery applies the matrix to theme and artwork alike and isolates per-jo
   const database = {
     query: async (text: string) => {
       sql.push(text);
-      return { rows: candidates[text.includes('FROM theme_jobs') ? 'theme' : 'artwork'] };
+      return {
+        rows: candidates[
+          text.includes('FROM theme_jobs') ? 'theme' : text.includes('FROM canvas_artwork_jobs') ? 'canvas_artwork' : 'artwork'
+        ],
+      };
     },
     // Settlement opens its own transaction; an empty lookup ends it without touching the job.
     connect: async () => ({
@@ -71,12 +76,16 @@ test('recovery applies the matrix to theme and artwork alike and isolates per-jo
       actions.push(`enqueue:${data.jobId}`);
     },
   };
-  const report = await recoverGenerationJobs(database, { theme: queue, artwork: queue } as unknown as RecoveryQueues);
+  const report = await recoverGenerationJobs(database, {
+    theme: queue,
+    artwork: queue,
+    canvas_artwork: queue,
+  } as unknown as RecoveryQueues);
 
-  assert.deepEqual(actions, ['enqueue:theme-lost', 'retry:theme-stalled:failed']);
+  assert.deepEqual(actions, ['enqueue:theme-lost', 'retry:theme-stalled:failed', 'enqueue:canvas-lost']);
   assert.deepEqual(settled, ['artwork-exhausted', 'artwork-expired']);
-  assert.deepEqual(report, { enqueued: 1, retried: 1, settled: 2, errors: [{ kind: 'theme', id: 'theme-broken', code: 'ECONNREFUSED' }] });
-  assert.equal(sql.length, 2);
+  assert.deepEqual(report, { enqueued: 2, retried: 1, settled: 2, errors: [{ kind: 'theme', id: 'theme-broken', code: 'ECONNREFUSED' }] });
+  assert.equal(sql.length, 3);
   for (const text of sql) {
     assert.match(text, /status IN \('pending', 'queued', 'running', 'settling'\)/);
     assert.match(text, /lease_until IS NULL OR lease_until < now\(\)/);

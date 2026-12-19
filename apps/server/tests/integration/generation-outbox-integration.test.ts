@@ -55,6 +55,7 @@ test(
       'CREATE TABLE artwork_jobs (id uuid PRIMARY KEY, status text, updated_at timestamptz DEFAULT now(), lease_until timestamptz)',
     );
     await database.query(await readFile(new URL('../../migrations/049_generation_recovery.sql', import.meta.url), 'utf8'));
+    await database.query('CREATE TABLE canvas_artwork_jobs (LIKE artwork_jobs INCLUDING DEFAULTS)');
     const userId = randomUUID();
     await database.query("INSERT INTO users(id, external_user_id, username) VALUES ($1, 1, 'outbox-test')", [userId]);
 

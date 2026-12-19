@@ -42,8 +42,8 @@ test('listAdminFs62ModelJobs filters by username, jobId, designId and status sep
   });
 
   assert.equal(queries.length, 2);
-  assert.deepEqual(queries[0]?.args, ['baolf', jobId.slice(0, 8), designId, 'succeeded', 10, 10]);
-  assert.deepEqual(queries[1]?.args, ['baolf', jobId.slice(0, 8), designId, 'succeeded']);
+  assert.deepEqual(queries[0]?.args, ['baolf', jobId.slice(0, 8), designId, 'succeeded', null, 10, 10]);
+  assert.deepEqual(queries[1]?.args, ['baolf', jobId.slice(0, 8), designId, 'succeeded', null]);
   assert.match(queries[0]?.sql ?? '', /strpos\(lower\(u\.username\), lower\(\$1\)\) > 0/);
   assert.match(queries[0]?.sql ?? '', /strpos\(lower\(j\.id::text\), lower\(\$2\)\) > 0/);
   assert.match(queries[0]?.sql ?? '', /strpos\(lower\(j\.design_id::text\), lower\(\$3\)\) > 0/);
@@ -64,9 +64,11 @@ test('GET /fs62-model-jobs accepts split filter parameters and rejects legacy ke
   t.after(() => app.close());
   await registerAdminFs62BomRoutes(app, pool, storage);
 
-  const ok = await app.inject(`/fs62-model-jobs?page=1&pageSize=20&username=baolf&jobId=${jobId}&designId=${designId}&status=succeeded`);
+  const ok = await app.inject(
+    `/fs62-model-jobs?page=1&pageSize=20&username=baolf&jobId=${jobId}&designId=${designId}&status=succeeded&structureOnly=false`,
+  );
   assert.equal(ok.statusCode, 200);
-  assert.deepEqual(queries[0], ['baolf', jobId, designId, 'succeeded', 20, 0]);
+  assert.deepEqual(queries[0], ['baolf', jobId, designId, 'succeeded', false, 20, 0]);
 
   const legacy = await app.inject('/fs62-model-jobs?keyword=baolf');
   assert.equal(legacy.statusCode, 400);

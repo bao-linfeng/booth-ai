@@ -163,7 +163,7 @@ const [Grid] = useVbenVxeGrid({
       {
         field: 'action',
         title: '操作',
-        width: 80,
+        width: 160,
         fixed: 'right',
         slots: { default: 'action' },
       },
@@ -294,8 +294,14 @@ async function openDetail(job: BoothConceptJob) {
         {{ formatDateTime((row as BoothConceptJob).createdAt) }}
       </template>
       <template #action="{ row }">
-        <Button
+        <RouterLink
           v-access:code="['generation.read']"
+          :to="{ name: 'Fs62Designs', query: { conceptJobId: row.jobId } }"
+        >
+          关联方案
+        </RouterLink>
+        <Button
+          v-access:code="['generation.detail']"
           type="link"
           size="small"
           @click="openDetail(row as BoothConceptJob)"
@@ -315,11 +321,7 @@ async function openDetail(job: BoothConceptJob) {
         <!-- 生成图片 -->
         <div style="margin-bottom: 20px">
           <div
-            style="
-              margin-bottom: 8px;
-              font-size: 13px;
-              color: rgb(0 0 0 / 45%);
-            "
+            style="margin-bottom: 8px; font-size: 13px; color: rgb(0 0 0 / 45%)"
           >
             生成图片
           </div>
@@ -341,7 +343,7 @@ async function openDetail(job: BoothConceptJob) {
               <Image
                 :src="result.imageUrl"
                 :alt="`方案 ${result.index + 1}`"
-                style=" display: block;width: 100%; border-radius: 4px"
+                style="display: block; width: 100%; border-radius: 4px"
               />
               <div
                 style="
@@ -400,10 +402,8 @@ async function openDetail(job: BoothConceptJob) {
           </DescriptionsItem>
           <DescriptionsItem label="积分对账">
             <Tag v-if="detail.creditIssue" color="red">
-{{
-              detail.creditIssue
-            }}
-</Tag>
+              {{ detail.creditIssue }}
+            </Tag>
             <Tag v-else color="success">正常</Tag>
           </DescriptionsItem>
           <DescriptionsItem label="展台面积">

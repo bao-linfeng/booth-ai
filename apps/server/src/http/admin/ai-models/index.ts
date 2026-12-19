@@ -21,7 +21,6 @@ import {
 import { getArtworkGenerationSettings, updateArtworkGenerationSettings } from '../../../modules/generation/artwork/settings.js';
 import { getThemeGenerationSettings, updateThemeGenerationSettings } from '../../../modules/generation/theme/settings.js';
 import { nullDataResponse, successResponse } from '../../schemas.js';
-import { listAdminConceptJobs } from '../../../modules/booth-design/service.js';
 
 const tags = ['AI 模型配置'];
 const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } } as const;
@@ -200,69 +199,6 @@ const createdIdResponse = {
 
 export async function registerAdminAiModelRoutes(app: FastifyInstance, pool: pg.Pool, redis: Redis, encryptionKey: string) {
   const routes = app.withTypeProvider<TypeProvider>();
-  routes.get(
-    '/booth-concept-jobs',
-    {
-      config: { permissions: ['ai-models.read'] },
-      schema: {
-        tags,
-        summary: '最近的 FS62 概念方案任务（不返回图片内容或凭证）',
-        querystring: {
-          type: 'object',
-          additionalProperties: false,
-          properties: { limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
-        },
-        response: {
-          200: successResponse({
-            type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              required: [
-                'jobId',
-                'userId',
-                'username',
-                'nickname',
-                'status',
-                'input',
-                'createdAt',
-                'requestedCount',
-                'usableCount',
-                'unitCredits',
-                'selectedAssetId',
-                'creditIssue',
-              ],
-              properties: {
-                jobId: string,
-                userId: string,
-                username: { anyOf: [string, { type: 'null' }] },
-                nickname: { anyOf: [string, { type: 'null' }] },
-                status: string,
-                requestedCount: { type: 'integer' },
-                usableCount: { type: 'integer' },
-                unitCredits: { type: ['integer', 'null'] },
-                selectedAssetId: { anyOf: [{ type: 'string', format: 'uuid' }, { type: 'null' }] },
-                creditIssue: { anyOf: [string, { type: 'null' }] },
-                input: {
-                  type: 'object',
-                  additionalProperties: false,
-                  required: ['area', 'height', 'hasDescription', 'hasReference'],
-                  properties: {
-                    area: { type: 'number' },
-                    height: { type: 'number' },
-                    hasDescription: { type: 'boolean' },
-                    hasReference: { type: 'boolean' },
-                  },
-                },
-                createdAt: { type: 'string', format: 'date-time' },
-              },
-            },
-          }),
-        },
-      },
-    },
-    async request => ({ code: 0, data: await listAdminConceptJobs(pool, request.query.limit ?? 50) }) as const,
-  );
 
   routes.get(
     '/ai-protocols',

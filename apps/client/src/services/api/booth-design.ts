@@ -316,7 +316,7 @@ export function submitCanvasArtworkJob(prompt: string, requestKey: string, offer
 }
 
 export function getCanvasArtworkJob(jobId: string) {
-  return unwrap(apiFetch<{ code: number; data: CanvasArtworkJob }>(`/api/v1/client/canvas-artwork-jobs/${jobId}`))
+  return unwrap(apiFetch<{ code: number; data: CanvasArtworkJob }>(`/api/v1/client/canvas-artwork-jobs/${encodeURIComponent(jobId)}`))
 }
 
 export function listCanvasArtworkJobs() {

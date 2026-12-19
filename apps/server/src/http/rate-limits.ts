@@ -13,6 +13,7 @@ export const rateLimitPolicies = {
   selection: { max: 60, windowSeconds: 60, identity: 'ip' },
   fs62BomPreview: { max: 120, windowSeconds: 60, identity: 'ip' },
   fs62BomExport: { max: 20, windowSeconds: 60, identity: 'ip' },
+  fs62DesignSave: { max: 30, windowSeconds: 60, identity: 'user' },
   fs62BomSave: { max: 30, windowSeconds: 60, identity: 'user' },
   fs62RenderingSave: { max: 20, windowSeconds: 60, identity: 'user' },
   fs62ModelGenerate: { max: 10, windowSeconds: 60, identity: 'user' },

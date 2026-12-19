@@ -38,6 +38,7 @@ export type Fs62BomDetail = Omit<
 const base = '/v1/admin/booth-designs/bom/versions';
 
 export function listFs62BomVersionsApi(params: {
+  designId?: string;
   keyword?: string;
   page: number;
   pageSize: number;

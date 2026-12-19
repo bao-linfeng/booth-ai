@@ -1,0 +1,105 @@
+import type { Fs62Layout } from './bom.js';
+import { designArtwork } from './design-artwork.js';
+import type pg from 'pg';
+import type { createStorage } from '../../infra/storage.js';
+import { getLatestFs62Rendering } from './renderings.js';
+
+type Summary = {
+  designId: string;
+  name: string;
+  username: string;
+  conceptJobId: string | null;
+  artworkJobId: string | null;
+  versionCount: number;
+  modelCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+};
+type Input = { name: string; layout: object; draft: object; conceptJobId?: string | null; artworkJobId?: string | null };
+type Filter = {
+  page?: number;
+  pageSize?: number;
+  keyword?: string;
+  username?: string;
+  conceptJobId?: string;
+  artworkJobId?: string;
+  designId?: string;
+};
+const missing = () => Object.assign(new Error('Design or linked task unavailable'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
+
+export async function saveDesign(pool: pg.Pool, userId: string, id: string, input: Input) {
+  const result = await pool.query<Pick<Summary, 'designId' | 'updatedAt'>>(
+    `INSERT INTO fs62_bom_designs AS d(id,user_id,name,layout,draft,concept_job_id,artwork_job_id)
+ SELECT $1,$2,$3,$4,$5,$6,$7
+ WHERE ($6::uuid IS NULL OR EXISTS(SELECT 1 FROM booth_concept_jobs WHERE id=$6 AND user_id=$2))
+ AND ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM canvas_artwork_jobs WHERE id=$7 AND user_id=$2))
+ ON CONFLICT(id) DO UPDATE SET name=excluded.name, layout=excluded.layout,draft=excluded.draft,
+ concept_job_id=excluded.concept_job_id,artwork_job_id=excluded.artwork_job_id,updated_at=clock_timestamp()
+ WHERE d.user_id=excluded.user_id
+ RETURNING id AS "designId",updated_at AS "updatedAt"`,
+    [
+      id,
+      userId,
+      input.name.trim(),
+      JSON.stringify(input.layout),
+      JSON.stringify(input.draft),
+      input.conceptJobId ?? null,
+      input.artworkJobId ?? null,
+    ],
+  );
+  if (!result.rows[0]) throw missing();
+  return result.rows[0];
+}
+
+const nameSql = "coalesce(d.name,v.name,'FS62 ' || left(d.id::text,8))";
+const fields = `d.id AS "designId",${nameSql} AS name,u.username,d.created_at AS "createdAt",d.updated_at AS "updatedAt",
+ d.concept_job_id AS "conceptJobId",d.artwork_job_id AS "artworkJobId",
+ (SELECT count(*)::int FROM fs62_bom_versions WHERE design_id=d.id) AS "versionCount",
+ (SELECT count(*)::int FROM fs62_model_jobs WHERE design_id=d.id) AS "modelCount"`;
+const source = `FROM fs62_bom_designs d JOIN users u ON u.id=d.user_id
+ LEFT JOIN LATERAL (SELECT name,layout FROM fs62_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1) v ON true`;
+
+export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
+  const { page = 1, pageSize = 20 } = q;
+  const where = `${source} WHERE ($1::uuid IS NULL OR (d.user_id=$1 AND d.draft IS NOT NULL))
+ AND ($2::uuid IS NULL OR d.id=$2) AND ($3::uuid IS NULL OR d.concept_job_id=$3)
+ AND ($4::uuid IS NULL OR d.artwork_job_id=$4)
+ AND ($5::text IS NULL OR strpos(lower(u.username),lower($5))>0)
+ AND ($6::text IS NULL OR strpos(lower(${nameSql}),lower($6))>0 OR d.id::text=$6)`;
+  const params = [userId, q.designId, q.conceptJobId, q.artworkJobId, q.username?.trim() || null, q.keyword?.trim() || null];
+  const [list, count] = await Promise.all([
+    pool.query<Summary>(`SELECT ${fields} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $7 OFFSET $8`, [
+      ...params,
+      pageSize,
+      (page - 1) * pageSize,
+    ]),
+    pool.query<{ total: number }>(`SELECT count(*)::int AS total ${where}`, params),
+  ]);
+  return { items: list.rows, total: count.rows[0]!.total };
+}
+
+export async function loadDesign(pool: pg.Pool, userId: string, id: string) {
+  const result = await pool.query<Summary & { layout: object; draft: Record<string, unknown> }>(
+    `SELECT ${fields},d.layout,d.draft ${source}
+ WHERE d.id=$1 AND d.user_id=$2 AND d.draft IS NOT NULL`,
+    [id, userId],
+  );
+  if (!result.rows[0]) throw missing();
+  return result.rows[0];
+}
+
+export async function inspectDesign(pool: pg.Pool, storage: ReturnType<typeof createStorage>, id: string) {
+  const result = await pool.query<Summary & { owner: string; layout: Fs62Layout | null; draft: Record<string, unknown> | null }>(
+    `SELECT ${fields},d.user_id AS owner, d.draft,
+ coalesce(d.layout,v.layout,(SELECT layout - 'artworkFiles' - 'previewFaces' FROM fs62_model_jobs WHERE design_id=d.id ORDER BY created_at DESC LIMIT 1)) AS layout
+ ${source} WHERE d.id=$1`,
+    [id],
+  );
+  if (!result.rows[0]) throw missing();
+  const { owner, draft, ...design } = result.rows[0];
+  const [rendering, artwork] = await Promise.all([
+    getLatestFs62Rendering(pool, storage, owner, id),
+    designArtwork(pool, draft, design.layout),
+  ]);
+  return { ...design, artwork, renderingUrl: rendering?.images.front ?? null, renderingImages: rendering?.images ?? null };
+}

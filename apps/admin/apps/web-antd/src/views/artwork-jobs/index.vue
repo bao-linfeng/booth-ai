@@ -147,7 +147,7 @@ const [Grid] = useVbenVxeGrid({
       {
         field: 'action',
         title: '操作',
-        width: 80,
+        width: 160,
         fixed: 'right',
         slots: { default: 'action' },
       },
@@ -232,6 +232,12 @@ function directionStatusColor(status: string) {
         </Tag>
       </template>
       <template #action="{ row }">
+        <RouterLink
+          v-access:code="['generation.read']"
+          :to="{ name: 'Fs62Designs', query: { artworkJobId: row.jobId } }"
+        >
+          关联方案
+        </RouterLink>
         <Button
           v-access:code="['generation.detail']"
           type="link"

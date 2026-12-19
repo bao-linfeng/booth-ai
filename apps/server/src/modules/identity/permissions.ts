@@ -172,7 +172,7 @@ export const permissionGroups = [
   {
     key: 'generation',
     label: '生成任务',
-    routes: ['GenerationJobs', 'BoothConceptJobs', 'ArtworkJobs', 'Fs62ModelJobs'],
+    routes: ['GenerationJobs', 'BoothConceptJobs', 'ArtworkJobs', 'Fs62ModelJobs', 'Fs62Designs'],
     actions: [
       ['read', '查看生成任务'],
       ['detail', '查看任务详情'],
@@ -344,6 +344,7 @@ export function accessSummary(permissions: string[]) {
     if (item.kind === 'route' && granted.has(item.code)) item.routes.forEach(route => routeNames.add(route));
   }
   if (granted.has('schemes.read') && granted.has('schemes.create')) routeNames.add('SchemeCreate');
+  if (granted.has('generation.read') && granted.has('generation.detail')) routeNames.add('Fs62DesignDetail');
   const homePath = granted.has('dashboard.read')
     ? '/dashboard/analytics'
     : granted.has('workspace.read')

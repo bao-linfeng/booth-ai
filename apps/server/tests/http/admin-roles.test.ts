@@ -91,6 +91,10 @@ test('permission catalog rejects unknown and orphan actions; route grants follow
   assert.deepEqual(validatePermissionCodes(['roles.write', 'roles.read', 'roles.read']), ['roles.read', 'roles.write']);
   const summary = accessSummary(['schemes.read', 'schemes.create']);
   assert.ok(summary.routeNames.includes('SchemeCreate'));
+  const reader = accessSummary(['generation.read']).routeNames;
+  assert.ok(reader.includes('Fs62Designs'));
+  assert.ok(!reader.includes('Fs62DesignDetail'));
+  assert.ok(accessSummary(['generation.read', 'generation.detail']).routeNames.includes('Fs62DesignDetail'));
   assert.ok(!summary.routeNames.includes('UserRoles'));
   assert.equal(summary.homePath, '/profile');
   assert.equal(adminRoutePermissions('POST', '/api/v1/admin/schemes/:code/publish')?.[0], 'schemes.publish');

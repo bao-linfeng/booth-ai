@@ -73,7 +73,7 @@ test('protocol listing exposes kinds, purposes and parameter forms for the admin
     ['text', 'image'],
   );
   assert.deepEqual(openai.kinds[0]?.purposes, ['selection_parse', 'booth_plan', 'cs_translation']);
-  assert.deepEqual(openai.kinds[1]?.purposes, ['theme', 'artwork', 'booth_concept']);
+  assert.deepEqual(openai.kinds[1]?.purposes, ['theme', 'artwork', 'booth_concept', 'canvas_artwork']);
   assert.deepEqual(protocols.find(protocol => protocol.id === 'gemini')?.kinds[0]?.purposes, ['theme', 'artwork', 'booth_concept']);
   assert.deepEqual(protocols.find(protocol => protocol.id === 'qwen-image')?.kinds[0]?.purposes, ['theme', 'artwork', 'booth_concept']);
   assert.ok(openai.kinds[0]?.params.some(field => field.key === 'temperature'));

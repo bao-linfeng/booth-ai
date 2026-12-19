@@ -5,6 +5,8 @@ import { Readable } from 'node:stream';
 import multipart from '@fastify/multipart';
 import ExcelJS from 'exceljs';
 import type { Redis } from 'ioredis';
+import { registerClientFs62DesignRoutes } from '../../src/http/client/fs62-designs/index.js';
+import { registerAdminFs62DesignRoutes } from '../../src/http/admin/fs62-designs/index.js';
 import { registerAdminAuthorization } from '../../src/http/admin/authorization.js';
 import { registerAdminFs62BomRoutes } from '../../src/http/admin/fs62-bom/index.js';
 import { registerAdminFixtureModelRoutes } from '../../src/http/admin/fixture-models/index.js';
@@ -60,7 +62,14 @@ test(
         localId: actor === 'other' ? other : actor === 'admin' || actor === 'viewer' ? operator : owner,
         permissions:
           actor === 'admin'
-            ? ['fs62-bom.read', 'fs62-bom-rules.read', 'fs62-bom-rules.write', 'fixture-models.read']
+            ? [
+                'generation.read',
+                'generation.detail',
+                'fs62-bom.read',
+                'fs62-bom-rules.read',
+                'fs62-bom-rules.write',
+                'fixture-models.read',
+              ]
             : ['fs62-bom-rules.read'],
       } as Principal;
     });
@@ -94,9 +103,13 @@ test(
         prefix: '/client',
       },
     );
+    await app.register(client => registerClientFs62DesignRoutes(client, pool, { eval: async () => 1 } as unknown as Redis), {
+      prefix: '/client',
+    });
     await app.register(
       async admin => {
         registerAdminAuthorization(admin);
+        await registerAdminFs62DesignRoutes(admin, pool, storage as never);
         await registerAdminFs62BomRoutes(admin, pool, storage as never);
         await registerAdminFixtureModelRoutes(admin, pool, storage as never);
       },
@@ -145,6 +158,65 @@ test(
       columns: [],
       fixtures: [],
     };
+    const path = '/client/fs62-designs/' + designId;
+    const headers = { 'x-test-actor': 'owner' };
+    const stranger = { 'x-test-actor': 'other' };
+    const manager = { 'x-test-actor': 'admin' };
+    const payload = { name: '展台草稿', layout, draft: { entities: layout.walls }, conceptJobId: null, artworkJobId: null };
+    const savedDesign = await app.inject({ method: 'PUT', url: path, headers, payload });
+    assert.equal(savedDesign.statusCode, 200, savedDesign.body);
+    assert.equal((await app.inject({ method: 'PUT', url: path, headers: stranger, payload })).statusCode, 404);
+    assert.equal(
+      (await app.inject({ method: 'PUT', url: path, headers, payload: { ...payload, artworkJobId: randomUUID() } })).statusCode,
+      404,
+    );
+    assert.equal((await app.inject({ url: path, headers: stranger })).statusCode, 404);
+    assert.equal((await app.inject({ url: '/client/fs62-designs', headers: stranger })).json().data.total, 0);
+    const restored = await app.inject({ url: path, headers });
+    assert.equal(restored.statusCode, 200, restored.body);
+    assert.deepEqual(restored.json().data.draft, payload.draft);
+    const adminDesign = '/admin/fs62-designs/' + designId;
+    assert.equal((await app.inject({ url: adminDesign, headers: { 'x-test-actor': 'viewer' } })).statusCode, 403);
+    const inspected = await app.inject({ url: adminDesign, headers: manager });
+    assert.equal(inspected.statusCode, 200, inspected.body);
+    assert.deepEqual(inspected.json().data.layout, layout);
+    assert.equal(inspected.json().data.draft, undefined);
+    assert.equal(inspected.json().data.artwork, null);
+    const draft = {
+      artwork: {
+        source: 'official',
+        style: 'coast',
+        brand: 'Kiri',
+        title: '奶酪',
+        subtitle: '草莓味',
+        logo: 'https://example.org/logo',
+        product: 'data:image/webp;base64,AAAA',
+      },
+      activeFace: 'w1',
+      entities: [
+        { kind: 'wall', id: 'w1', name: '背墙', width: 1984, depth: 62, x: 0, y: 2938 },
+        { kind: 'wall', id: 'w2', name: '侧墙', width: 62, depth: 2480, x: 0, y: 0 },
+        { kind: 'fixture', id: 'f1' },
+      ],
+      faces: { w2: { style: 'launch', title: '限定', direction: 'front', image: 'data:image/svg+xml;base64,AAAA' } },
+    };
+    assert.equal((await app.inject({ method: 'PUT', url: path, headers, payload: { ...payload, draft } })).statusCode, 200);
+    const artworkDetail = await app.inject({ url: adminDesign, headers: manager });
+    assert.equal(artworkDetail.statusCode, 200, artworkDetail.body);
+    const { artwork, artworkJobId } = artworkDetail.json().data;
+    assert.equal(artworkJobId, null);
+    assert.equal(artwork.source, 'official');
+    assert.equal(artwork.brand, 'Kiri');
+    assert.equal(artwork.logo, '');
+    assert.equal(artwork.product, draft.artwork.product);
+    assert.equal(artwork.templates.find((item: { key: string }) => item.key === artwork.style).name, '极简杂志');
+    assert.deepEqual(artwork.faces, [
+      { id: 'w1', name: '背墙', direction: 'back' },
+      { id: 'w2', name: '侧墙', direction: 'front', title: '限定', style: 'launch' },
+    ]);
+    const found = await app.inject({ url: '/admin/fs62-designs?designId=' + designId, headers: manager });
+    assert.equal(found.statusCode, 200, found.body);
+    assert.equal(found.json().data.total, 1);
     const unavailableFixtureJob = await app.inject({
       method: 'POST',
       url: `${client}/model-jobs`,
@@ -191,7 +263,13 @@ test(
       method: 'POST',
       url: `${client}/model-jobs`,
       headers: { 'x-test-actor': 'owner' },
-      payload: { designId, sourceHash, layout, structureOnly: true },
+      payload: {
+        designId,
+        sourceHash,
+        structureOnly: true,
+        layout: { ...layout, fixtures: [{ name: '柜台', x: 0, y: 0, width: 1000, depth: 500 }] },
+        artworkFiles: { 'w1-front': 'aGVsbG8=' },
+      },
     });
     assert.equal(repeatedStructureJob.statusCode, 200, repeatedStructureJob.body);
     assert.equal(repeatedStructureJob.json().data.id, structureJob.json().data.id);
@@ -218,6 +296,7 @@ test(
     });
     assert.equal(latestStructureJob.statusCode, 200, latestStructureJob.body);
     assert.equal(latestStructureJob.json().data.structureOnly, true);
+    assert.equal(latestStructureJob.json().data.sourceHash, sourceHash);
     assert.equal(latestStructureJob.json().data.previews, null);
     const latestVisualJob = await app.inject({
       url: `${client}/model-jobs/latest?designId=${designId}&sourceHash=${sourceHash}&structureOnly=false`,
@@ -247,6 +326,7 @@ test(
       payload: { designId, sourceHash, layout, preview_faces: { 'w1-front': '品牌画面' }, artworkFiles: { 'w1-front': 'aGVsbG8=' } },
     });
     assert.equal(artworkJob.statusCode, 200, artworkJob.body);
+    assert.notEqual(artworkJob.json().data.id, visualJob.json().data.id);
     const repeatedArtworkJob = await app.inject({
       method: 'POST',
       url: `${client}/model-jobs`,
@@ -255,6 +335,24 @@ test(
     });
     assert.equal(repeatedArtworkJob.statusCode, 200, repeatedArtworkJob.body);
     assert.equal(repeatedArtworkJob.json().data.id, artworkJob.json().data.id);
+    const separateDesign = await app.inject({
+      method: 'POST',
+      url: `${client}/model-jobs`,
+      headers: { 'x-test-actor': 'owner' },
+      payload: { designId: randomUUID(), sourceHash, layout, structureOnly: true },
+    });
+    assert.equal(separateDesign.statusCode, 200, separateDesign.body);
+    assert.notEqual(separateDesign.json().data.id, retriedStructureJob.json().data.id);
+    const structureList = await app.inject({
+      url: `/admin/fs62-model-jobs?designId=${designId}&structureOnly=true`,
+      headers: { 'x-test-actor': 'admin' },
+    });
+    assert.equal(structureList.statusCode, 200, structureList.body);
+    assert.equal(structureList.json().data.total, 3);
+    for (const item of structureList.json().data.items) {
+      assert.equal(item.designId, designId);
+      assert.equal(item.structureOnly, true);
+    }
     const changedArtworkJob = await app.inject({
       method: 'POST',
       url: `${client}/model-jobs`,
@@ -328,6 +426,9 @@ test(
     assert.equal((await save('other')).statusCode, 404);
     const ownedFile = `${client}/versions/${version.id}/xlsx`;
     assert.equal((await app.inject({ url: ownedFile, headers: { 'x-test-actor': 'other' } })).statusCode, 404);
+    const emptyList = await app.inject({ url: `${admin}?designId=${randomUUID()}`, headers: { 'x-test-actor': 'admin' } });
+    assert.equal(emptyList.statusCode, 200, emptyList.body);
+    assert.equal(emptyList.json().data.total, 0);
     const list = await app.inject({ url: `${admin}?keyword=fs62-owner`, headers: { 'x-test-actor': 'admin' } });
     assert.equal(list.statusCode, 200, list.body);
     assert.deepEqual(

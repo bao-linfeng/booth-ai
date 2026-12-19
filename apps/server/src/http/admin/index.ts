@@ -25,6 +25,7 @@ import { registerAdminAuthorization } from './authorization.js';
 import { registerAdminRoleRoutes } from './roles/index.js';
 import { registerAdminDashboardRoutes } from './dashboard/index.js';
 import { registerAdminBoothDesignRoutes } from './booth-design/index.js';
+import { registerAdminFs62DesignRoutes } from './fs62-designs/index.js';
 import { registerAdminFs62BomRoutes } from './fs62-bom/index.js';
 import { registerAdminCustomerServiceRoutes } from './customer-service/index.js';
 import { registerAdminCanvasTemplateRoutes } from './canvas-templates/index.js';
@@ -63,6 +64,7 @@ export async function registerAdminModule(
       await registerAdminPromptTemplateRoutes(admin, pool);
       await registerAdminGenerationJobRoutes(admin, pool, storage, redis);
       await registerAdminBoothDesignRoutes(admin, pool, storage);
+      await registerAdminFs62DesignRoutes(admin, pool, storage);
       await registerAdminFs62BomRoutes(admin, pool, storage);
       await registerAdminCustomerServiceRoutes(admin, pool, redis);
       await registerAdminCanvasTemplateRoutes(admin, pool);
