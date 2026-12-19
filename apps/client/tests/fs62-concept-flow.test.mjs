@@ -164,10 +164,11 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
   app.mount(container)
   try {
     await settle()
+    assert.equal(find(container, '.fs62-option--blank a').getAttribute('href'), '/ai-workbench/fs62/workbench?view=layout&fresh=1&blank=1')
     find(container, '.fs62-option--concept button').click()
     await settle()
     const conceptDialog = find(document.body, dialogSelector)
-    assert.match(conceptDialog.textContent, /用 AI 找展台方案/)
+    assert.match(conceptDialog.textContent, /AI 生成展台概念图/)
     fill(conceptDialog, 'input[type="number"][max="576"]', '28')
     fill(conceptDialog, 'input[type="number"][max="6"]', '3.2')
     find(conceptDialog, 'details').open = true
@@ -187,7 +188,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     const imageUrls = () => slots().map(slot => slot.querySelector('img')?.getAttribute('src') ?? null)
     const selectionButton = slot => slot.querySelector('.fs62-result__footer button')
     const initialSlots = slots()
-    assert.deepEqual(initialSlots.map(slot => slot.querySelector('.fs62-result__label')?.textContent.trim()), ['方案 1', '方案 2', '方案 3'])
+    assert.deepEqual(initialSlots.map(slot => slot.querySelector('.fs62-result__label')?.textContent.trim()), ['概念图 1', '概念图 2', '概念图 3'])
     assert.equal(results.querySelectorAll('.fs62-result__placeholder').length, 3)
     assert.match(taskTrigger.textContent, /已生成 0\/3 张/)
     assert.equal(jobReads, 1)
@@ -204,7 +205,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     const secondSlot = slots()[1]
     assert.equal(selectionButton(secondSlot)?.disabled, true)
     find(secondSlot, 'img').dispatchEvent(new Event('load'))
-    find(secondSlot, 'button[aria-label="放大查看方案 2"]').click()
+    find(secondSlot, 'button[aria-label="放大查看概念图 2"]').click()
     await settle()
     const lightbox = find(document.body, dialogSelector)
     assert.equal(find(lightbox, 'img').getAttribute('src'), second.imageUrl)
@@ -239,7 +240,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     assert.equal(jobReads, terminalReads + 1, 'selection reloads the current job and its asset ID')
     assert.equal(selectionButton(finalSlots[1]).textContent.trim(), '已选中')
     const referenceDialog = find(document.body, dialogSelector)
-    assert.match(referenceDialog.textContent, /上传现有展台方案/)
+    assert.match(referenceDialog.textContent, /确认参考图与展位尺寸/)
     assert.equal(find(referenceDialog, 'img').getAttribute('src'), selectedSecond.imageUrl)
     assert.deepEqual([...referenceDialog.querySelectorAll('input[type="number"]')].map(field => field.value), ['7', '4', '3.2'])
     await submitForm(referenceDialog)
@@ -389,6 +390,99 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
     assert.match(taskTrigger.textContent, /三张概念图已生成/)
   } finally {
     globalThis.fetch = originalFetch
+    app.unmount()
+    container.remove()
+  }
+})
+
+test('background history lets users explicitly target a new, local or saved design', async () => {
+  globalThis.__fs62ConceptFetch = async url => {
+    const data = url.endsWith('/canvas-artwork-jobs')
+      ? { items: [{ jobId: 'background', status: 'succeeded', createdAt: '2026-01-01', prompt: 'Ocean' }] }
+      : url.endsWith('/canvas-artwork-jobs/background')
+        ? { jobId: 'background', status: 'succeeded', directions: [{ direction: 'front', previewUrl: '/art.png' }] }
+        : { items: [{ designId: 'saved', name: 'My plan', updatedAt: '2026-01-01' }], total: 1 }
+    return { code: 0, data }
+  }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+  })
+  await router.push('/ai-workbench/history')
+  localStorage.setItem('fs62.active.v3.test-owner', 'local')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(FS62Studio, { historyTab: 'art' }) }).use(router)
+  app.mount(container)
+  try {
+    await settle()
+    assertNoNode(container.querySelector('.fs62-options'))
+    find(container, '.fs62-canvas-history button[aria-expanded]').click()
+    await settle()
+    const apply = [...container.querySelectorAll('button')].find(button => button.textContent.includes('应用到展台方案'))
+    assert.equal(Boolean(apply), true)
+    apply.click()
+    await settle()
+    const dialog = find(document.body, dialogSelector)
+    assert.deepEqual([...dialog.querySelectorAll('a')].map(link => router.resolve(link.getAttribute('href')).query), [
+      { fresh: '1', view: 'art', artworkJobId: 'background' },
+      { designId: 'local', view: 'art', artworkJobId: 'background' },
+      { designId: 'saved', view: 'art', artworkJobId: 'background' },
+    ])
+  } finally {
+    app.unmount()
+    container.remove()
+    localStorage.removeItem('fs62.active.v3.test-owner')
+  }
+})
+
+test('workbench prioritizes tasks and opens the paginated design history with the correct design', async () => {
+  const { default: Home } = await server.ssrLoadModule('/src/pages/AIWorkbench.vue')
+  const { default: History } = await server.ssrLoadModule('/src/pages/WorkbenchHistory.vue')
+  const { RouterView } = await import('vue-router')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/ai-workbench', component: Home },
+      { path: '/ai-workbench/history', component: History },
+      { path: '/:pathMatch(.*)*', component: { render: () => null } },
+    ],
+  })
+  const requests = []
+  globalThis.__fs62ConceptFetch = async url => {
+    requests.push(url)
+    const { searchParams } = new URL(url, 'http://localhost')
+    const size = Number(searchParams.get('pageSize'))
+    const start = (Number(searchParams.get('page')) - 1) * size
+    const items = Array.from({ length: Math.min(size, 11 - start) }, (_, i) => ({
+      designId: 'design-' + (i + start), name: '展台 ' + (i + start), updatedAt: '2026-01-01T00:00:00Z',
+      preview: { width: 6000, depth: 3000, blocks: [{ kind: 'wall', x: 0, y: 0, width: 6000, depth: 62 }] },
+    }))
+    return { code: 0, data: { items, total: 11 } }
+  }
+  await router.push('/ai-workbench')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(RouterView) }).use(router)
+  app.mount(container)
+  try {
+    await settle()
+    assert.deepEqual(Array.from(container.querySelectorAll('article a'), a => a.getAttribute('href')), [
+      '/ai-selection', '/ai-workbench/fs62', '/ai-workbench/fs62?mode=art',
+    ])
+    assert.equal(container.querySelectorAll('time').length, 3)
+    assert.equal(container.querySelectorAll('svg g rect').length, 3)
+    assert.match(container.textContent, /6 × 3 m/)
+    find(container, 'a[href="/ai-workbench/history"]').click()
+    await settle()
+    assert.equal(container.querySelectorAll('nav a').length, 5)
+    assert.equal(container.querySelectorAll('time').length, 10)
+    Array.from(container.querySelectorAll('button')).find(button => button.textContent.includes('下一页')).click()
+    await settle()
+    assert.equal(container.querySelectorAll('time').length, 1)
+    assert.equal(requests.at(-1), '/api/v1/client/fs62-designs?page=2&pageSize=10')
+    find(container, 'a[href*="designId=design-10"]').click()
+    await settle()
+    assert.equal(router.currentRoute.value.query.designId, 'design-10')
+  } finally {
     app.unmount()
     container.remove()
   }

@@ -45,6 +45,33 @@ export const designList = {
   required: ['items', 'total'],
   properties: { items: { type: 'array', items: summary }, total: count },
 } as const;
+const coordinate = { type: 'number' } as const;
+const preview = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['width', 'depth', 'blocks'],
+  properties: {
+    width: coordinate,
+    depth: coordinate,
+    blocks: {
+      type: 'array',
+      maxItems: 128,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['kind', 'x', 'y', 'width', 'depth'],
+        properties: { kind: string, x: coordinate, y: coordinate, width: coordinate, depth: coordinate },
+      },
+    },
+  },
+} as const;
+export const clientDesignList = {
+  ...designList,
+  properties: {
+    ...designList.properties,
+    items: { type: 'array', items: { ...summary, properties: { ...summary.properties, preview: { anyOf: [preview, { type: 'null' }] } } } },
+  },
+} as const;
 export const clientDesign = { ...summary, properties: { ...summary.properties, layout: {}, draft: {} } } as const;
 export const adminDesign = {
   ...summary,

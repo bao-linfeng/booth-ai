@@ -24,6 +24,14 @@ interface DesignSummary {
   artworkJobId?: string | null
 }
 
+interface DesignListItem extends DesignSummary {
+  preview: {
+    width: number
+    depth: number
+    blocks: Array<{ x: number; y: number; width: number; depth: number; kind: string }>
+  } | null
+}
+
 export interface Design extends DesignSummary {
   layout: Fs62BomLayout
   draft: DesignDraft
@@ -31,8 +39,8 @@ export interface Design extends DesignSummary {
 
 const base = '/api/v1/client/fs62-designs'
 
-export async function listDesigns(page: number) {
-  return (await apiFetch<{ data: { items: DesignSummary[]; total: number } }>(`${base}?page=${page}&pageSize=10`)).data
+export async function listDesigns(page: number, pageSize = 10) {
+  return (await apiFetch<{ data: { items: DesignListItem[]; total: number } }>(`${base}?page=${page}&pageSize=${pageSize}`)).data
 }
 
 export async function getDesign(id: string) {

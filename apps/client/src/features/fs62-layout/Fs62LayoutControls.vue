@@ -242,9 +242,9 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
         </section>
 
         <section class="fs62-control-section">
-          <h3>墙体与入口</h3>
+          <h3>预设侧墙</h3>
           <div class="fs62-pill-grid">
-            <Button v-for="option in [{ value: 'both', label: '左右都有' }, { value: 'left', label: '仅左侧' }, { value: 'right', label: '仅右侧' }, { value: 'none', label: '仅后墙' }]" :key="option.value" type="button" variant="outline" :class="['fs62-option-button', wings === option.value && 'active']" @click="emit('update:wings', option.value as typeof wings)">{{ option.label }}</Button>
+            <Button v-for="option in [{ value: 'both', label: '左右都有' }, { value: 'left', label: '仅左侧' }, { value: 'right', label: '仅右侧' }, { value: 'none', label: '无侧墙' }]" :key="option.value" type="button" variant="outline" :class="['fs62-option-button', wings === option.value && 'active']" @click="emit('update:wings', option.value as typeof wings)">{{ option.label }}</Button>
           </div>
         </section>
 

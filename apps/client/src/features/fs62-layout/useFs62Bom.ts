@@ -49,7 +49,7 @@ export function useFs62Bom(visible: () => boolean) {
       } catch (error) {
         if (controller.signal.aborted) return
         const status = (error as { statusCode?: number }).statusCode
-        previewError.value = status === 400 ? '布局包含无效尺寸或模块数量超限，请检查后重试。' : '暂时无法生成方案清单，请重试。'
+        previewError.value = status === 400 ? '布局包含无效尺寸或模块数量超限，请检查后重试。' : '暂时无法生成物料清单，请重试。'
       }
     }, 180)
     onCleanup(() => { window.clearTimeout(timer); controller.abort() })

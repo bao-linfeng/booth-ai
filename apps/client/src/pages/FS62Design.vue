@@ -9,9 +9,9 @@ const auth = useAuthStore()
 const owner = auth.currentUser?.id
 const { session, load, ready, error } = provideDesign()
 const router = useRouter()
-const { designId, fresh, legacy, ...query } = route.query
+const { designId, fresh, blank, legacy, ...query } = route.query
 void load(typeof designId === 'string' ? designId : undefined, fresh === '1', typeof legacy === 'string' ? legacy : undefined).then(() => {
-  if (ready.value && (designId !== session.id || fresh || legacy)) {
+  if (ready.value && (designId !== session.id || fresh || blank || legacy)) {
     void router.replace({ query: { ...query, designId: session.id } })
   }
 })

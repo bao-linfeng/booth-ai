@@ -8,6 +8,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/artwork-jobs/:jobId', name: 'ArtworkJob', component: () => import('@/pages/ArtworkJob.vue'), meta: { titleKey: 'titles.artworkJob' } },
   { path: '/my-projects', name: 'MyProjects', component: () => import('@/pages/MyProjects.vue'), meta: { titleKey: 'titles.myProjects' } },
   { path: '/my-projects/:projectId', name: 'MyProjectDetail', component: () => import('@/pages/MyProjects.vue'), meta: { titleKey: 'titles.projectDetail' } },
+  { path: '/ai-workbench/history', name: 'WorkbenchHistory', component: () => import('@/pages/WorkbenchHistory.vue'), meta: { titleKey: 'titles.workbenchHistory' } },
   { path: '/my-searches', name: 'MySearches', component: () => import('@/pages/MySearches.vue'), meta: { titleKey: 'titles.mySearches' } },
   { path: '/manual-request', name: 'ManualRequest', component: () => import('@/pages/ManualRequest.vue'), meta: { titleKey: 'titles.manualRequest' } },
   {

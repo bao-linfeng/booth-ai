@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, toRefs, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, Save, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { ZoomIn, ZoomOut } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
-import { Button } from '@/components/ui/button'
+import Fs62EditorHeader, { type ViewTab } from '@/features/fs62-layout/Fs62EditorHeader.vue'
 import type { BoothPlan } from '@/services/api/booth-design'
 import Fs62BomPanel from '@/features/fs62-layout/Fs62BomPanel.vue'
 import Fs62PlanCanvas from '@/features/fs62-layout/Fs62PlanCanvas.vue'
@@ -31,10 +31,10 @@ const fixtureModels = ref<Fs62FixtureModel[]>([])
 const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 const zoom = ref(1)
 const view = computed(() => route.query.layoutView === 'bom' ? 'bom' : 'plan')
-const activeModule = computed<string>(() => {
-  const requested = route.query.layoutView
-  return requested === 'bom' ? 'bom' : 'plan'
-})
+function switchView(value: ViewTab) {
+  if (value === 'plan' || value === 'bom') showView(value)
+  else showWorkbenchView(value)
+}
 function showView(value: 'plan' | 'bom') {
   activeTab.value = 'layout'
   void router.replace({ query: { ...route.query, view: 'layout', layoutView: value } })
@@ -230,36 +230,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 <template>
   <MainLayout>
     <main id="main-content" class="fs62-layout-page">
-      <header class="fs62-layout-head">
-        <div>
-          <RouterLink class="fs62-layout-back" :to="{ path: '/ai-workbench/fs62/workbench', query: { designId: session.id, view: 'visual' } }" @click="persistDraft()"><ArrowLeft class="size-4" /> 返回方案设计</RouterLink>
-          <div class="fs62-layout-crumb">FS62 Studio <span>/</span> 方案设计 <span>/</span> 平面布局</div>
-          <h1>平面布局</h1>
-          <p>调整墙体、展具与入口位置，确认展台的真实落地尺寸。</p>
-        </div>
-        <div class="fs62-layout-actions">
-          <Button variant="outline" size="sm" :disabled="saving" @click="save(persistDraft)"><Save class="size-4" /> {{ saving ? '保存中…' : saved ? `已保存 · v${saved.revision}` : '保存方案' }}</Button>
-        </div>
-      </header>
-
+      <Fs62EditorHeader :active="view" :saving="saving" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)" />
       <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
-      <section class="fs62-layout-routes" aria-label="设计步骤">
-        <button type="button" :class="{ active: activeModule === 'orbit' }" :aria-pressed="activeModule === 'orbit'" @click="showWorkbenchView('orbit')"><span>360° 查看</span><small>空间效果</small></button>
-        <button type="button" :class="{ active: activeModule === 'visual' }" :aria-pressed="activeModule === 'visual'" @click="showWorkbenchView('visual')"><span>效果图</span><small>三视角预览</small></button>
-        <button type="button" :class="{ active: view === 'plan' }" :aria-pressed="view === 'plan'" @click="showView('plan')"><span>平面布局</span><small>墙体与展具</small></button>
-        <button type="button" :class="{ active: activeModule === 'art' }" :aria-pressed="activeModule === 'art'" @click="showWorkbenchView('art')"><span>画面稿</span><small>逐面编辑</small></button>
-        <button type="button" :class="{ active: activeModule === 'framework' }" :aria-pressed="activeModule === 'framework'" @click="showWorkbenchView('framework')"><span>框架图</span><small>结构检查</small></button>
-        <button type="button" :class="{ active: view === 'bom' }" :aria-pressed="view === 'bom'" @click="showView('bom')"><span>方案清单</span><small>物料导出</small></button>
-      </section>
-
-        <div class="fs62-layout-workspace">
+      <div class="fs62-layout-workspace">
         <section class="fs62-layout-preview">
-           <header class="fs62-layout-panel-head"><h2>方案预览</h2><span>{{ view === 'bom' ? '方案清单' : '点击构件查看属性 · 可拖动顶部造型' }}</span></header>
+           <header class="fs62-layout-panel-head"><h2>方案预览</h2><span>{{ view === 'bom' ? '物料清单' : '点击构件查看属性 · 可拖动顶部造型' }}</span></header>
           <Fs62BomPanel v-if="view === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
           <div v-else class="fs62-layout-board">
               <Fs62PlanCanvas :width-mm="config.width * 1000" :depth-mm="config.depth * 1000" :entities="entities" :selected-id="selectedId" :selected-arch="selectedArch" :entrance="entrance" :zoom="zoom" @select="selectEntity" @select-arch="selectArch" @update-arch="updateArch" @move="updateEntity" @resize-wall="resizeWall" />
           </div>
-          <div class="fs62-layout-toolbar"><span>{{ infoLine }}</span><span class="fs62-layout-toolbar-actions"><button v-if="view === 'plan'" type="button" class="fs62-bom-link" @click="showView('bom')">查看方案清单</button><span v-if="view === 'plan'" class="fs62-layout-zoom"><button type="button" aria-label="缩小" @click="zoom = Math.max(.8, zoom - .1)"><ZoomOut class="size-4" /></button><b>{{ Math.round(zoom * 100) }}%</b><button type="button" aria-label="放大" @click="zoom = Math.min(1.3, zoom + .1)"><ZoomIn class="size-4" /></button></span></span></div>
+          <div class="fs62-layout-toolbar"><span>{{ infoLine }}</span><span class="fs62-layout-toolbar-actions"><button v-if="view === 'plan'" type="button" class="fs62-bom-link" @click="showView('bom')">查看物料清单</button><span v-if="view === 'plan'" class="fs62-layout-zoom"><button type="button" aria-label="缩小" @click="zoom = Math.max(.8, zoom - .1)"><ZoomOut class="size-4" /></button><b>{{ Math.round(zoom * 100) }}%</b><button type="button" aria-label="放大" @click="zoom = Math.min(1.3, zoom + .1)"><ZoomIn class="size-4" /></button></span></span></div>
           <footer v-if="view === 'plan'" class="fs62-layout-foot"><span>布局编辑器</span><span>拖动展具调整位置 · 点击墙体或立柱查看接头</span><span>撤销</span></footer>
         </section>
 
@@ -279,21 +259,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 
 <style scoped>
 .fs62-layout-page { display: flex; width: min(100% - 2rem, 1320px); min-height: 0; flex: 1; flex-direction: column; margin: 0 auto; padding: 1.3rem 0 1.5rem; }
-.fs62-layout-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin: .4rem 0 1rem; }
-.fs62-layout-back { display: inline-flex; align-items: center; gap: .35rem; color: hsl(var(--muted-foreground)); font-size: .75rem; text-decoration: none; }
-.fs62-layout-back:hover { color: hsl(var(--foreground)); }
-.fs62-layout-crumb { margin-top: .45rem; color: hsl(var(--muted-foreground)); font-size: .7rem; }
-.fs62-layout-crumb span { margin: 0 .4rem; opacity: .55; }
-.fs62-layout-head h1 { margin: .25rem 0 0; font-size: clamp(1.8rem, 3vw, 2.5rem); font-weight: 700; letter-spacing: -.055em; }
-.fs62-layout-head p { margin: .3rem 0 0; color: hsl(var(--muted-foreground)); font-size: .8rem; }
-.fs62-layout-actions { display: flex; gap: .5rem; }
-.fs62-layout-routes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .5rem; margin-bottom: .75rem; }
-.fs62-layout-routes button { display: grid; gap: .2rem; padding: .65rem .7rem; border: 1px solid hsl(var(--border)); border-radius: .55rem; background: hsl(var(--card)); text-align: left; }
-.fs62-layout-routes button:hover { border-color: hsl(var(--muted-foreground) / .55); background: hsl(var(--muted) / .45); }
-.fs62-layout-routes button.active { border-color: hsl(var(--warning)); background: hsl(var(--warning) / .07); }
-.fs62-layout-routes button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
-.fs62-layout-routes span { color: hsl(var(--foreground)); font-size: .78rem; font-weight: 700; }
-.fs62-layout-routes small { color: hsl(var(--muted-foreground)); font-size: .65rem; }
 .fs62-layout-workspace { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1.7fr) minmax(350px, .88fr); gap: .8rem; align-items: stretch; overflow: hidden; }
 .fs62-layout-preview { display: flex; min-width: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .75rem; background: hsl(var(--card)); align-self: start; height: min(640px, calc(100vh - 350px)); }
 .fs62-layout-panel-head { display: flex; align-items: center; justify-content: space-between; gap: .7rem; min-height: 3.2rem; padding: 0 1rem; border-bottom: 1px solid hsl(var(--border)); }
@@ -308,7 +273,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 .fs62-layout-zoom button { display: grid; place-items: center; color: hsl(var(--muted-foreground)); }
 .fs62-layout-zoom b { min-width: 2.6rem; color: hsl(var(--foreground)); text-align: center; }
 .fs62-layout-foot { justify-content: space-between; color: hsl(var(--muted-foreground)); }
-@media (max-width: 1050px) { .fs62-layout-workspace { grid-template-columns: minmax(0, 1.35fr) minmax(320px, .9fr); } .fs62-layout-routes { grid-template-columns: repeat(3, 1fr); } }
-@media (max-width: 800px) { .fs62-layout-head { align-items: flex-start; flex-direction: column; } .fs62-layout-workspace { grid-template-columns: 1fr; } .fs62-layout-board { min-height: 460px; } }
-@media (max-width: 520px) { .fs62-layout-page { width: min(100% - 1rem, 1320px); } .fs62-layout-routes { grid-template-columns: repeat(2, 1fr); } .fs62-layout-panel-head { align-items: flex-start; flex-direction: column; justify-content: center; } .fs62-layout-board { min-height: 360px; } .fs62-layout-toolbar,.fs62-layout-foot { align-items: flex-start; flex-direction: column; justify-content: center; padding-block: .55rem; } }
+@media (max-width: 1050px) { .fs62-layout-workspace { grid-template-columns: minmax(0, 1.35fr) minmax(320px, .9fr); } }
+@media (max-width: 800px) { .fs62-layout-workspace { grid-template-columns: 1fr; } .fs62-layout-board { min-height: 460px; } }
+@media (max-width: 520px) { .fs62-layout-page { width: min(100% - 1rem, 1320px); } .fs62-layout-panel-head { align-items: flex-start; flex-direction: column; justify-content: center; } .fs62-layout-board { min-height: 360px; } .fs62-layout-toolbar,.fs62-layout-foot { align-items: flex-start; flex-direction: column; justify-content: center; padding-block: .55rem; } }
 </style>

@@ -9,6 +9,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import { Pagination, PaginationList, PaginationPrev, PaginationNext } from '@/components/ui/pagination'
+import HistoryNav from '@/components/HistoryNav.vue'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { generationText, getJobStatusLabels, requirementSummary, summarizeGeneration } from '@/features/searches/summary'
 import { getMySearches, type SearchPage, type SearchTheme, type SearchArtwork } from '@/services/api/searches'
@@ -81,6 +82,7 @@ onMounted(() => load())
           <RouterLink to="/ai-selection">{{ t('searches.reSearch') }}<ArrowRight class="ml-2 size-4" /></RouterLink>
         </Button>
       </header>
+      <HistoryNav active="searches" />
 
         <div v-if="loading && !list" role="status" class="flex items-center gap-3 p-6">
           <Loader2 class="size-5 animate-spin" />{{ t('searches.loading') }}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, ChevronDown, ImageOff, ImagePlus, Loader2, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
+import { ArrowLeft, ChevronDown, ImageOff, ImagePlus, Loader2, PencilRuler, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAuthStore } from '@/stores/auth'
+import ArtworkTargetDialog from '@/features/fs62-layout/ArtworkTargetDialog.vue'
 import { generatedPlanKey } from '@/features/fs62-layout/design'
 import {
   getBoothDesignCapabilities,
@@ -33,6 +34,7 @@ import {
   type CanvasArtworkJob,
 } from '@/services/api/booth-design'
 
+const props = defineProps<{ historyTab?: 'concept' | 'art' }>()
 const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -94,7 +96,10 @@ const canvasPrompt = ref('')
 const canvasSubmitting = ref(false)
 const canvasError = ref('')
 const canvasUnitCredits = ref<null | number>(null)
-const canvasAvailable = ref(false)
+const artMode = computed(() => props.historyTab === 'art' || (!props.historyTab && router.currentRoute.value.query.mode === 'art'))
+const targetJob = ref('')
+const historyError = ref('')
+const estimatedSize = ref(false)
 const canvasActiveJob = ref<CanvasArtworkJob | null>(null)
 const canvasJobHistory = ref<{ jobId: string; status: string; deliveryStatus: string; createdAt: string; prompt?: string }[]>([])
 const canvasJobDetails = ref<Record<string, CanvasArtworkJob>>({})
@@ -102,40 +107,49 @@ const expandedCanvasJobId = ref<string | null>(null)
 let canvasPollTimer: ReturnType<typeof setInterval> | undefined
 let canvasPolling = false
 
-onMounted(async () => {
-  if (router.currentRoute.value.query.mode === 'art') openCanvasDialog()
+onMounted(() => {
+  if (!props.historyTab && artMode.value) openCanvasDialog()
+  void loadHistory()
+})
+
+async function loadHistory() {
+  historyError.value = ''
+  capabilitiesLoaded.value = false
   try {
-    const capabilities = await getBoothDesignCapabilities()
-    liveGenerationAvailable.value = capabilities.liveGenerationAvailable
-    planGenerationAvailable.value = capabilities.planGenerationAvailable
-    unitCredits.value = capabilities.unitCredits
-    if (!authStore.isLoggedIn) return
-    recentJobs.value = await listConceptJobs()
-    const runningConcept = recentJobs.value.find(isConceptInProgress)
-    if (runningConcept && !disposed) {
-      expandedConceptJobId.value = runningConcept.jobId
-      showConceptJob(runningConcept)
-    }
-    // Load canvas artwork capabilities & history
-    try {
-      const { items } = await listCanvasArtworkJobs()
-      canvasJobHistory.value = items
-      const running = items.find(j => ['pending', 'queued', 'running', 'settling'].includes(j.status))
-      if (running) {
-        canvasActiveJob.value = await getCanvasArtworkJob(running.jobId)
-        canvasJobDetails.value[running.jobId] = canvasActiveJob.value
-        rememberCanvasJob(canvasActiveJob.value, running.createdAt)
-        expandedCanvasJobId.value = running.jobId
-        canvasPhase.value = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status) ? 'results' : 'generating'
-        if (canvasPhase.value === 'generating') startCanvasPoll()
+    if (!artMode.value) {
+      const capabilities = await getBoothDesignCapabilities()
+      liveGenerationAvailable.value = capabilities.liveGenerationAvailable
+      planGenerationAvailable.value = capabilities.planGenerationAvailable
+      unitCredits.value = capabilities.unitCredits
+      if (!authStore.isLoggedIn) return
+      recentJobs.value = await listConceptJobs()
+      const runningConcept = recentJobs.value.find(isConceptInProgress)
+      if (runningConcept && !disposed) {
+        expandedConceptJobId.value = runningConcept.jobId
+        showConceptJob(runningConcept)
       }
-    } catch { /* canvas capabilities may not be configured */ }
+      return
+    }
+    if (!authStore.isLoggedIn) return
+    const { items } = await listCanvasArtworkJobs()
+    if (disposed) return
+    canvasJobHistory.value = items
+    const running = items.find(j => ['pending', 'queued', 'running', 'settling'].includes(j.status))
+    if (running) {
+      const job = await getCanvasArtworkJob(running.jobId)
+      if (disposed) return
+      canvasActiveJob.value = job
+      canvasJobDetails.value[job.jobId] = job
+      rememberCanvasJob(job, running.createdAt)
+      expandedCanvasJobId.value = job.jobId
+      if (!['succeeded', 'partially_succeeded', 'failed'].includes(job.status)) startCanvasPoll()
+    }
   } catch {
-    error.value = t('fs62Studio.conceptLoadError')
+    historyError.value = t(artMode.value ? 'fs62Studio.canvasLoadError' : 'fs62Studio.conceptLoadError')
   } finally {
     capabilitiesLoaded.value = true
   }
-})
+}
 
 onBeforeUnmount(() => {
   disposed = true
@@ -401,6 +415,7 @@ async function chooseConcept(index: number) {
     refPreviews.value = [selectedResult.imageUrl]
     refFiles.value = []
     const { area: jobArea, width, depth, height } = selectedJob.input
+    estimatedSize.value = width == null || depth == null
     const inferredWidth = width ?? (depth
       ? jobArea / depth
       : Math.min(24, jobArea / 0.992, Math.max(0.992, Math.sqrt(jobArea * 2))))
@@ -417,6 +432,7 @@ async function chooseConcept(index: number) {
 }
 
 function resetReferenceDialog() {
+  estimatedSize.value = false
   referenceUploadBusy.value = false
   for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
   refFiles.value = []
@@ -632,6 +648,7 @@ async function refreshCanvasJob() {
     }
   } catch {
     if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = undefined }
+    historyError.value = t('fs62Studio.canvasLoadError')
   } finally {
     canvasPolling = false
   }
@@ -639,7 +656,7 @@ async function refreshCanvasJob() {
 
 async function generateCanvasArtwork() {
   const prompt = canvasPrompt.value.trim()
-  if (!prompt || canvasSubmitting.value) return
+  if (!prompt || canvasSubmitting.value || !capabilitiesLoaded.value) return
   canvasSubmitting.value = true
   canvasError.value = ''
   try {
@@ -670,7 +687,7 @@ async function generateCanvasArtwork() {
 }
 
 function useCanvas(jobId: string) {
-  void router.push({ path: '/ai-workbench/fs62/workbench', query: { view: 'art', artworkJobId: jobId } })
+  targetJob.value = jobId
 }
 
 function canvasDirectionLabel(direction: string) {
@@ -709,32 +726,34 @@ async function toggleCanvasJob(jobId: string) {
     return
   }
   expandedCanvasJobId.value = jobId
+  canvasError.value = ''
   try {
     canvasJobDetails.value[jobId] = await getCanvasArtworkJob(jobId)
   } catch {
-    canvasError.value = t('fs62Studio.conceptLoadError')
+    canvasError.value = t('fs62Studio.canvasLoadError')
   }
 }
 </script>
 
 <template>
-  <MainLayout>
-    <main id="main-content" class="fs62-page">
-      <RouterLink class="fs62-back" to="/ai-workbench">
+  <component :is="historyTab ? 'div' : MainLayout">
+    <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="{ 'fs62-page': !historyTab }">
+      <RouterLink v-if="!historyTab" class="fs62-back" to="/ai-workbench">
         <ArrowLeft class="size-4" aria-hidden="true" />
         {{ t('fs62Studio.back') }}
       </RouterLink>
 
-      <header class="fs62-header">
+      <header v-if="!historyTab" class="fs62-header">
         <div>
-          <p class="fs62-kicker">FS62 STUDIO · BOOTH DESIGN</p>
-          <h1>{{ t('fs62Studio.heading') }}</h1>
-          <p class="fs62-intro">{{ t('fs62Studio.intro') }}</p>
+          <p class="fs62-kicker">{{ t('fs62Studio.system') }}</p>
+          <h1>{{ t(artMode ? 'fs62Studio.canvasTitle' : 'fs62Studio.heading') }}</h1>
+          <p class="fs62-intro">{{ t(artMode ? 'fs62Studio.canvasDialogDescription' : 'fs62Studio.intro') }}</p>
         </div>
         <div class="fs62-stamp" aria-label="FS62 Studio">FS<span>62</span></div>
       </header>
 
-      <section class="fs62-options" aria-label="选择设计起点">
+      <Button v-if="artMode && !historyTab" @click="openCanvasDialog">{{ t('fs62Studio.canvasAction') }}<Wand2 class="size-4" /></Button>
+      <section v-if="!historyTab && !artMode" class="fs62-options" :aria-label="t('fs62Studio.heading')">
         <article class="fs62-option fs62-option--reference">
           <div class="fs62-option__icon"><ImagePlus class="size-5" aria-hidden="true" /></div>
           <p class="fs62-option__eyebrow">{{ t('fs62Studio.referenceEyebrow') }}</p>
@@ -755,14 +774,16 @@ async function toggleCanvasJob(jobId: string) {
           </Button>
         </article>
 
-        <article class="fs62-option fs62-option--canvas">
-          <div class="fs62-option__icon"><Wand2 class="size-5" aria-hidden="true" /></div>
-          <p class="fs62-option__eyebrow">{{ t('fs62Studio.canvasEyebrow') }}</p>
-          <h2>{{ t('fs62Studio.canvasTitle') }}</h2>
-          <p>{{ t('fs62Studio.canvasDescription') }}</p>
-          <ul><li>{{ t('fs62Studio.canvasFeatureOne') }}</li><li>{{ t('fs62Studio.canvasFeatureTwo') }}</li></ul>
-          <Button class="fs62-option__button" @click="openCanvasDialog">
-            {{ t('fs62Studio.canvasAction') }}<Wand2 class="size-4" aria-hidden="true" />
+        <article class="fs62-option fs62-option--blank">
+          <div class="fs62-option__icon"><PencilRuler class="size-5" aria-hidden="true" /></div>
+          <p class="fs62-option__eyebrow">{{ t('fs62Studio.blankEyebrow') }}</p>
+          <h2>{{ t('fs62Studio.blankTitle') }}</h2>
+          <p>{{ t('fs62Studio.blankDescription') }}</p>
+          <ul><li>{{ t('fs62Studio.blankFeatureOne') }}</li><li>{{ t('fs62Studio.blankFeatureTwo') }}</li></ul>
+          <Button as-child class="fs62-option__button">
+            <RouterLink to="/ai-workbench/fs62/workbench?view=layout&fresh=1&blank=1">
+              {{ t('fs62Studio.blankAction') }}<PencilRuler class="size-4" aria-hidden="true" />
+            </RouterLink>
           </Button>
         </article>
       </section>
@@ -825,7 +846,8 @@ async function toggleCanvasJob(jobId: string) {
               </div>
             </div>
             <details open class="fs62-dimensions">
-              <summary><ChevronDown class="fs62-dimensions__icon" aria-hidden="true" />{{ t('fs62Studio.dimensionsOptional') }}</summary>
+              <summary><ChevronDown class="fs62-dimensions__icon" aria-hidden="true" />{{ t('fs62Studio.confirmDimensions') }}</summary>
+              <p v-if="estimatedSize" class="text-sm text-muted-foreground">{{ t('fs62Studio.areaEstimated') }}</p>
               <div class="fs62-fields fs62-fields--two">
                 <label>{{ t('fs62Studio.widthLabel') }}<Input v-model="referenceWidth" type="number" min="0.992" max="24" step="0.001" required /></label>
                 <label>{{ t('fs62Studio.depthLabel') }}<Input v-model="referenceDepth" type="number" min="0.992" max="24" step="0.001" required /></label>
@@ -885,8 +907,15 @@ async function toggleCanvasJob(jobId: string) {
         </DialogContent>
       </Dialog>
 
-      <section v-if="recentJobs.length" class="fs62-history">
-        <h2>{{ t('fs62Studio.historyTitle') }}</h2>
+      <div v-if="historyError" class="mt-4 flex flex-wrap items-center gap-3">
+        <p role="alert" class="fs62-error">{{ historyError }}</p>
+        <Button variant="outline" @click="loadHistory">{{ t('common.retry') }}</Button>
+      </div>
+      <p v-else-if="!capabilitiesLoaded && (historyTab || artMode)" role="status">{{ t('fs62Studio.historyLoading') }}</p>
+      <p v-else-if="(historyTab || artMode) && !(artMode ? canvasJobHistory.length : recentJobs.length)" class="mt-6 text-muted-foreground">{{ t('fs62Studio.historyEmpty') }}</p>
+
+      <section v-if="recentJobs.length && !artMode" class="fs62-history">
+        <h2 v-if="!historyTab">{{ t('fs62Studio.historyTitle') }}</h2>
         <div class="fs62-history__list">
           <ExpandableTaskItem
             v-for="job in recentJobs"
@@ -955,7 +984,7 @@ async function toggleCanvasJob(jobId: string) {
             <p v-if="canvasError" class="fs62-error" role="alert">{{ canvasError }}</p>
             <div class="fs62-dialog-footer">
               <Button type="button" variant="outline" @click="canvasOpen = false">{{ t('common.close') }}</Button>
-              <Button type="submit" :disabled="!canvasPrompt.trim() || canvasSubmitting">
+              <Button type="submit" :disabled="!canvasPrompt.trim() || canvasSubmitting || !capabilitiesLoaded">
                 {{ canvasSubmitting ? t('fs62Studio.canvasGenerating') : t('fs62Studio.canvasGenerate') }}
                 <Wand2 class="size-4" aria-hidden="true" />
               </Button>
@@ -988,13 +1017,13 @@ async function toggleCanvasJob(jobId: string) {
       </Dialog>
 
       <!-- Canvas Artwork History -->
-      <section v-if="canvasJobHistory.length" class="fs62-history fs62-canvas-history">
-        <h2>{{ t('fs62Studio.canvasHistoryTitle') }}</h2>
+      <section v-if="canvasJobHistory.length && artMode" class="fs62-history fs62-canvas-history">
+        <h2 v-if="!historyTab">{{ t('fs62Studio.canvasHistoryTitle') }}</h2>
         <div class="fs62-history__list">
           <ExpandableTaskItem
             v-for="job in canvasJobHistory"
             :key="job.jobId"
-            :title="t('fs62Studio.canvasHistoryTitle')"
+            :title="job.prompt || t('fs62Studio.canvasTitle')"
             :details="new Date(job.createdAt).toLocaleString()"
             :status="canvasStatusLabel(job.status)"
             :expanded="expandedCanvasJobId === job.jobId"
@@ -1028,6 +1057,7 @@ async function toggleCanvasJob(jobId: string) {
                 <Button variant="outline" @click="refillCanvasJob(job.jobId)">{{ t('fs62Studio.dialogRetry') }}</Button>
               </div>
             </template>
+            <p v-else-if="canvasError" role="alert" class="fs62-error">{{ canvasError }}</p>
             <p v-else class="fs62-task-loading" role="status">{{ t('fs62Studio.canvasGenerating') }}</p>
           </ExpandableTaskItem>
         </div>
@@ -1040,8 +1070,9 @@ async function toggleCanvasJob(jobId: string) {
         @update:open="(open) => { if (!open) selectedImage = null }"
       />
 
-    </main>
-  </MainLayout>
+      <ArtworkTargetDialog v-if="targetJob" :job-id="targetJob" @close="targetJob = ''" />
+    </component>
+  </component>
 </template>
 
 <style scoped>
@@ -1058,7 +1089,7 @@ async function toggleCanvasJob(jobId: string) {
 .fs62-option { display: flex; min-height: 380px; flex-direction: column; padding: clamp(1.4rem, 3vw, 2rem); border: 1px solid hsl(var(--border)); border-radius: 1rem; background: hsl(var(--card)); }
 .fs62-option--reference { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / .06)); }
 .fs62-option--concept { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--accent) / .44)); }
-.fs62-option--canvas { background: linear-gradient(145deg, hsl(var(--card)), hsl(220 70% 55% / .12)); }
+.fs62-option--blank { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--secondary) / .5)); }
 .fs62-option__icon { display: grid; width: 2.6rem; height: 2.6rem; place-items: center; border-radius: .75rem; background: hsl(var(--primary) / .1); color: hsl(var(--primary)); }
 .fs62-option__eyebrow { margin: 1.8rem 0 .55rem; color: hsl(var(--muted-foreground)); font-size: .65rem; font-weight: 700; letter-spacing: .16em; }
 .fs62-option h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.55rem; font-weight: 600; letter-spacing: -.035em; }

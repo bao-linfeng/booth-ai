@@ -201,6 +201,18 @@ test(
       faces: { w2: { style: 'launch', title: '限定', direction: 'front', image: 'data:image/svg+xml;base64,AAAA' } },
     };
     assert.equal((await app.inject({ method: 'PUT', url: path, headers, payload: { ...payload, draft } })).statusCode, 200);
+    const listed = await app.inject({ url: '/client/fs62-designs', headers });
+    assert.equal(listed.statusCode, 200, listed.body);
+    const summary = listed.json().data.items.find((item: { designId: string }) => item.designId === designId);
+    assert.deepEqual(summary.preview, {
+      width: 6000,
+      depth: 3000,
+      blocks: [
+        { kind: 'wall', width: 1984, depth: 62, x: 0, y: 2938 },
+        { kind: 'wall', width: 62, depth: 2480, x: 0, y: 0 },
+      ],
+    });
+    assert.ok(!('draft' in summary) && !('layout' in summary));
     const artworkDetail = await app.inject({ url: adminDesign, headers: manager });
     assert.equal(artworkDetail.statusCode, 200, artworkDetail.body);
     const { artwork, artworkJobId } = artworkDetail.json().data;
@@ -217,6 +229,7 @@ test(
     const found = await app.inject({ url: '/admin/fs62-designs?designId=' + designId, headers: manager });
     assert.equal(found.statusCode, 200, found.body);
     assert.equal(found.json().data.total, 1);
+    assert.ok(!('preview' in found.json().data.items[0]));
     const unavailableFixtureJob = await app.inject({
       method: 'POST',
       url: `${client}/model-jobs`,

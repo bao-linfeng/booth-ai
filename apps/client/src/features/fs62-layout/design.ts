@@ -52,6 +52,7 @@ export function provideDesign() {
   const scope = owner || 'guest'
   let disposed = false
   onScopeDispose(() => { disposed = true })
+  const synced = ref(false)
   let syncedSnapshot = ''
   const session = reactive(emptySession())
   const width = Number(route.query.width)
@@ -64,13 +65,22 @@ export function provideDesign() {
   function cache() {
     if (disposed || auth.currentUser?.id !== owner) return
     try {
-      const synced = !!syncedSnapshot && JSON.stringify(session) === syncedSnapshot
-      localStorage.setItem(draftKey(scope, session.id), JSON.stringify({ ...session, synced }))
+      synced.value = !!syncedSnapshot && JSON.stringify(session) === syncedSnapshot
+      localStorage.setItem(draftKey(scope, session.id), JSON.stringify({ ...session, synced: synced.value }))
       localStorage.setItem(activeKey(scope), session.id)
     } catch { error.value = '本机草稿空间不足，请点击保存方案同步到服务器。' }
   }
   async function load(id?: string, fresh = false, legacy?: string) {
     try {
+      if (route.query.artworkJobId && !id && !fresh) {
+        error.value = '请返回 AI 工作台，选择要应用背景图的展台方案。'
+        return
+      }
+      if (fresh && route.query.blank === '1') {
+        session.draft.entities = []
+        session.draft.config.wings = 'none'
+        session.draft.config.stations = 0
+      }
       const target = id || (!fresh && !legacy ? activeDesignId(scope) : undefined)
       if (legacy === 'guest' && owner) {
         const guestId = id || activeDesignId()
@@ -153,7 +163,7 @@ export function provideDesign() {
     return save
   }
   watch(session, () => { if (ready.value) cache() }, { deep: true })
-  const context = { session, cache, sync, load, layout, name, ready, error }
+  const context = { session, synced, cache, sync, load, layout, name, ready, error }
   provide(designKey, context)
   return context
 }

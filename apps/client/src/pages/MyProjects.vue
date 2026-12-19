@@ -12,6 +12,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import HistoryNav from '@/components/HistoryNav.vue'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { getProjectStatusLabels, getScopeLabel } from '@/features/projects/labels'
 import { closedStatuses, dateRange, getNextSteps, joinParts, regionName, summarizeRequirement } from '@/features/projects/summary'
@@ -139,6 +140,7 @@ onBeforeUnmount(() => { loadSeq++ })
           <RouterLink :to="route.params.projectId ? '/my-projects' : '/ai-selection'"><ArrowLeft class="mr-2 size-4" />{{ route.params.projectId ? t('projects.backToList') : t('projects.backToSelection') }}</RouterLink>
         </Button>
       </header>
+      <HistoryNav v-if="!route.params.projectId" active="projects" />
 
       <Card v-if="!auth.isLoggedIn">
         <CardContent class="space-y-4 p-8">

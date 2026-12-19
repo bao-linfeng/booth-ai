@@ -35,7 +35,7 @@ const groups = computed(() => {
         <span v-if="revision" class="text-xs">已保存 · v{{ revision }}</span>
       </div>
       <p v-else-if="!error" class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-        <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" /> 正在计算方案清单…
+        <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" /> 正在计算物料清单…
       </p>
       <Button variant="outline" size="sm" class="ml-auto" :disabled="!result || downloading" @click="emit('download')">
         <Download class="size-4" aria-hidden="true" /> {{ downloading ? '正在导出…' : '下载 Excel' }}

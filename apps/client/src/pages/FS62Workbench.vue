@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Download, LayoutPanelLeft, Save } from 'lucide-vue-next'
+import { Download, LayoutPanelLeft } from 'lucide-vue-next'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,20 +30,12 @@ import { listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs6
 
 import { DEFAULT_STYLES, paintArtwork, type StyleValue } from '../../../../packages/fs62-artwork'
 
-type ViewTab = 'orbit' | 'visual' | 'plan' | 'art' | 'framework' | 'bom'
+import Fs62EditorHeader, { VIEW_TABS, type ViewTab } from '@/features/fs62-layout/Fs62EditorHeader.vue'
+
 type CtrlTab = 'plan' | 'art'
 type StyleKey = string
 
 const artworkStyles = ref<Record<string, StyleValue>>(DEFAULT_STYLES)
-const VIEW_TABS: { id: ViewTab; label: string; description: string }[] = [
-  { id: 'orbit', label: '360° 查看', description: '空间效果' },
-  { id: 'visual', label: '效果图', description: '三视角预览' },
-  { id: 'plan', label: '平面布局', description: '墙体与展具' },
-  { id: 'art', label: '画面稿', description: '逐面编辑' },
-  { id: 'framework', label: '框架图', description: '结构检查' },
-  { id: 'bom', label: '方案清单', description: '物料导出' },
-]
-
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
@@ -65,7 +57,7 @@ session.draft.faces = faceArtwork
 const artworkFaceId = toRef(session.draft, 'activeFace', 'rear-wall')
 const activeFaceArtwork = computed(() => faceArtwork[artworkFaceId.value] ?? {})
 
-// AI 自定义画面状态
+// AI 生成背景图状态
 const canvasPrompt = toRef(session.draft, 'prompt', '')
 const canvasSubmitting = ref(false)
 const canvasError = ref('')
@@ -685,6 +677,7 @@ onMounted(() => {
         const job = await getCanvasArtworkJob(jobId)
         if (disposed) return
         if (selected) {
+          if (job.jobId !== selected || !job.directions.some(item => item.previewUrl)) throw new Error('No usable artwork')
           artConfig.source = 'ai'
           session.artworkJobId = job.jobId
           await router.replace({ query: { designId: session.id, view: 'art' } })
@@ -728,37 +721,18 @@ onUnmounted(() => {
   <MainLayout>
     <main id="main-content" class="wb-page">
 
-      <!-- Page header -->
-      <div class="wb-top">
-        <div>
-          <div class="wb-crumb">FS62 Studio <span>/</span> 方案设计</div>
-          <h1 class="wb-title">展台设计工作台</h1>
-          <p class="wb-desc">从自己的方案或一个新想法开始。</p>
-        </div>
-        <div class="wb-page-actions">
-          <Button v-if="modelJob && modelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(modelJob)">
-            <Download class="size-4" aria-hidden="true" />
-            {{ downloadingId === modelJob.id ? '下载中…' : '下载模型 .glb' }}
-          </Button>
-          <Button v-if="structureJob && structureModelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(structureJob)">
-            <Download class="size-4" aria-hidden="true" />
-            {{ downloadingId === structureJob.id ? '下载中…' : '下载框架 .glb' }}
-          </Button>
-          <Button variant="outline" size="sm" :disabled="saving"  @click="save(persistDraft)">
-            <Save class="size-4" aria-hidden="true" />
-            {{ saving ? '保存中…' : saved ? `已保存 · v${saved.revision}` : '保存方案' }}
-          </Button>
-        </div>
-      </div>
+      <Fs62EditorHeader :active="activeView" :saving="saving" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)">
+        <Button v-if="modelJob && modelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(modelJob)">
+          <Download class="size-4" aria-hidden="true" />
+          {{ downloadingId === modelJob.id ? '下载中…' : '下载展台模型（GLB）' }}
+        </Button>
+        <Button v-if="structureJob && structureModelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(structureJob)">
+          <Download class="size-4" aria-hidden="true" />
+          {{ downloadingId === structureJob.id ? '下载中…' : '下载框架模型（GLB）' }}
+        </Button>
+      </Fs62EditorHeader>
       <p v-if="downloadError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ downloadError }}</p>
       <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
-
-      <section class="wb-routes" aria-label="方案视图">
-        <button v-for="tab in VIEW_TABS" :key="tab.id" class="wb-route" :class="{ 'wb-route--active': activeView === tab.id }"
-          type="button" :aria-pressed="activeView === tab.id" @click="switchView(tab.id)">
-          <span class="wb-route-text"><strong>{{ tab.label }}</strong><small>{{ tab.description }}</small></span>
-        </button>
-      </section>
 
       <!-- Main workspace -->
       <div class="wb-workspace">
@@ -797,9 +771,9 @@ onUnmounted(() => {
             <canvas ref="planCanvasRef" class="wb-canvas" aria-label="展台平面布局图" />
           </Fs62WorkbenchPlanView>
 
-          <!-- 画面稿 -->
+          <!-- 展台画面 -->
           <Fs62WorkbenchArtView v-if="activeView === 'art'" :spec="faceSpec" :face="artworkFaces.find(face => face.id === artworkFaceId)?.name ?? '连续品牌背墙'" @download="downloadArtworkFace">
-            <canvas ref="artCanvasRef" class="wb-canvas" aria-label="画面稿预览" />
+            <canvas ref="artCanvasRef" class="wb-canvas" aria-label="展台画面预览" />
           </Fs62WorkbenchArtView>
 
           <!-- 框架图 -->
@@ -845,7 +819,7 @@ onUnmounted(() => {
                 <h3>画面设计</h3>
                 <ToggleGroup :model-value="artConfig.source" type="single" class="wb-art-source" @update:model-value="(value) => { if (value) artConfig.source = value as 'official' | 'ai' }">
                   <ToggleGroupItem value="official" variant="outline" class="wb-art-source-option">官方模板</ToggleGroupItem>
-                  <ToggleGroupItem value="ai" variant="outline" class="wb-art-source-option">AI 自定义画面</ToggleGroupItem>
+                  <ToggleGroupItem value="ai" variant="outline" class="wb-art-source-option">AI 生成背景图</ToggleGroupItem>
                 </ToggleGroup>
               </section>
               <template v-if="artConfig.source === 'official'">
@@ -856,7 +830,7 @@ onUnmounted(() => {
                   </Button>
                 </div>
                 <label class="wb-color-row">强调色 <Input type="color" :model-value="artConfig.accent || currentStyle.accent" @update:model-value="artConfig.accent = String($event); nextTick(renderArt)" /><Button variant="link" size="sm" @click="artConfig.accent = ''; nextTick(renderArt)">恢复风格原色</Button></label>
-                <p class="wb-art-hint">调整重点色块、线条和光晕，选色后自动刷新画面稿。</p>
+                <p class="wb-art-hint">调整重点色块、线条和光晕，选色后自动刷新展台画面。</p>
               </template>
               <template v-else>
                 <label v-if="canvasActiveJob" class="wb-art-prompt">
@@ -870,16 +844,16 @@ onUnmounted(() => {
                   </Select>
                   <span v-if="!aiImage && !activeFaceArtwork.image">当前方向没有底图，使用模板预览。</span>
                 </label>
-                <label class="wb-art-prompt"><span>画面生成提示词</span><Textarea v-model="canvasPrompt" rows="3" maxlength="360" :disabled="canvasSubmitting || canvasPhase === 'generating'" placeholder="例如：医药展，蓝白配色，细胞显微纹理，干净且有留白" /></label>
-                <p class="wb-art-hint">描述颜色、图案和氛围。每次生成都会换一套构图，主墙、侧墙等分别设计。</p>
-                <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateCanvasArtwork">{{ canvasSubmitting || canvasPhase === 'generating' ? '正在生成整套画面…' : '生成整套画面' }}</Button>
+                <label class="wb-art-prompt"><span>背景风格描述</span><Textarea v-model="canvasPrompt" rows="3" maxlength="360" :disabled="canvasSubmitting || canvasPhase === 'generating'" placeholder="例如：医药展，蓝白配色，细胞显微纹理，干净且有留白" /></label>
+                <p class="wb-art-hint">描述颜色、图案和氛围，生成前、后、左、右四个方向的背景底图。品牌文字与标识可在下方添加。</p>
+                <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateCanvasArtwork">{{ canvasSubmitting || canvasPhase === 'generating' ? '正在生成四向背景图…' : '生成四向背景图' }}</Button>
                 <p v-if="canvasError" class="wb-art-error" role="alert">{{ canvasError }}</p>
-                <p v-else-if="canvasPhase === 'generating'" class="wb-art-hint" role="status">正在按展台布局设计各面画面，请稍候。</p>
-                <p v-else-if="canvasPhase === 'done'" class="wb-art-success" role="status">✓ 整套画面已生成，可在画面稿视图中逐面查看。</p>
+                <p v-else-if="canvasPhase === 'generating'" class="wb-art-hint" role="status">正在生成各方向的背景图，请稍候。</p>
+                <p v-else-if="canvasPhase === 'done'" class="wb-art-success" role="status">背景图生成完成，可逐面查看已生成的底图。</p>
               </template>
               <section class="wb-art-settings-section">
                 <h3>品牌与商品</h3>
-                <p class="wb-art-hint">更新画面稿后，品牌、标题和商品素材会自动排版到画面上。</p>
+                <p class="wb-art-hint">更新展台画面后，品牌、标题和商品素材会自动排版到画面上。</p>
                 <label class="wb-art-prompt"><span>品牌名称</span><Input v-model="artConfig.brand" placeholder="输入品牌名" @update:model-value="nextTick(renderArt)" /></label>
                 <label class="wb-art-prompt"><span>主标题</span><Input v-model="artConfig.title" placeholder="例如：品牌口号或新品名称" @update:model-value="nextTick(renderArt)" /></label>
                 <label class="wb-art-prompt"><span>副标题</span><Input v-model="artConfig.subtitle" placeholder="例如：新品发布 / 系列介绍" @update:model-value="nextTick(renderArt)" /></label>
@@ -931,24 +905,6 @@ onUnmounted(() => {
 
 <style scoped>
 .wb-page { width: min(100% - 2rem, 1280px); flex: 1; margin: 0 auto; padding: 1.5rem 0 4rem; }
-
-/* ── Header ── */
-.wb-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin: 1.5rem 0 1.25rem; }
-.wb-crumb { display: flex; align-items: center; gap: .4rem; color: hsl(var(--muted-foreground)); font-size: .75rem; }
-.wb-crumb span { opacity: .5; }
-.wb-title { margin: .3rem 0 0; font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 600; letter-spacing: -.04em; }
-.wb-desc { margin: .4rem 0 0; color: hsl(var(--muted-foreground)); font-size: .88rem; }
-.wb-page-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-
-/* ── Route cards ── */
-.wb-routes { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: .55rem; margin-bottom: .75rem; }
-.wb-route { min-width: 0; display: flex; align-items: center; padding: .7rem .8rem; border: 1px solid hsl(var(--border)); border-radius: .65rem; background: hsl(var(--card)); cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
-.wb-route:hover { border-color: hsl(var(--muted-foreground) / .55); background: hsl(var(--muted) / .45); }
-.wb-route--active { border-color: hsl(var(--warning)); background: hsl(var(--warning) / .07); }
-.wb-route:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
-.wb-route-text { display: grid; gap: .2rem; min-width: 0; }
-.wb-route-text strong { overflow: hidden; color: hsl(var(--foreground)); font-size: .8rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.wb-route-text small { overflow: hidden; color: hsl(var(--muted-foreground)); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Workspace ── */
 .wb-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: .8rem; align-items: start; }
@@ -1009,7 +965,4 @@ onUnmounted(() => {
 .wb-art-success { color: hsl(var(--primary)); font-size: .72rem; }
 
 @media (max-width: 1024px) { .wb-workspace { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 1100px) { .wb-routes { grid-template-columns: repeat(3, minmax(0,1fr)); } }
-@media (max-width: 700px) { .wb-routes { grid-template-columns: 1fr 1fr; } .wb-top { flex-direction: column; align-items: flex-start; } }
-@media (max-width: 480px) { .wb-routes { grid-template-columns: 1fr; } }
 </style>

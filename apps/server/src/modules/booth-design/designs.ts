@@ -59,6 +59,24 @@ const fields = `d.id AS "designId",${nameSql} AS name,u.username,d.created_at AS
 const source = `FROM fs62_bom_designs d JOIN users u ON u.id=d.user_id
  LEFT JOIN LATERAL (SELECT name,layout FROM fs62_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1) v ON true`;
 
+// Drafts may contain embedded images and arbitrary legacy data. Project only bounded geometry.
+type Preview = {
+  width: number;
+  depth: number;
+  blocks: Array<{ kind: string; x: number; y: number; width: number; depth: number }>;
+};
+const previewSql = `, CASE WHEN d.layout IS NOT NULL THEN jsonb_build_object(
+ 'width',d.layout->'width','depth',d.layout->'depth',
+ 'blocks',ARRAY(
+   SELECT jsonb_build_object('kind',e->'kind','x',e->'x','y',e->'y','width',e->'width','depth',e->'depth')
+   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.draft->'entities')='array' THEN d.draft->'entities' ELSE '[]'::jsonb END) e
+   WHERE e->>'kind' IN ('wall','column','door','fixture')
+     AND jsonb_typeof(e->'x')='number' AND jsonb_typeof(e->'y')='number'
+     AND jsonb_typeof(e->'width')='number' AND jsonb_typeof(e->'depth')='number'
+     AND e->'width' > '0'::jsonb AND e->'depth' > '0'::jsonb
+   LIMIT 128
+ )) END AS preview`;
+
 export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
   const { page = 1, pageSize = 20 } = q;
   const where = `${source} WHERE ($1::uuid IS NULL OR (d.user_id=$1 AND d.draft IS NOT NULL))
@@ -68,11 +86,10 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
  AND ($6::text IS NULL OR strpos(lower(${nameSql}),lower($6))>0 OR d.id::text=$6)`;
   const params = [userId, q.designId, q.conceptJobId, q.artworkJobId, q.username?.trim() || null, q.keyword?.trim() || null];
   const [list, count] = await Promise.all([
-    pool.query<Summary>(`SELECT ${fields} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $7 OFFSET $8`, [
-      ...params,
-      pageSize,
-      (page - 1) * pageSize,
-    ]),
+    pool.query<Summary & { preview?: Preview | null }>(
+      `SELECT ${fields}${userId ? previewSql : ''} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $7 OFFSET $8`,
+      [...params, pageSize, (page - 1) * pageSize],
+    ),
     pool.query<{ total: number }>(`SELECT count(*)::int AS total ${where}`, params),
   ]);
   return { items: list.rows, total: count.rows[0]!.total };
