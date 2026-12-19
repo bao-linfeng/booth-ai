@@ -35,7 +35,10 @@ const state = reactive({
 export interface PageContext { context: ContextInput; entryPoint: EntryPoint; label: string }
 const pageContext = shallowRef<PageContext | null>(null)
 const readSeqs = new Map<string, number>()
-let idleTimer: ReturnType<typeof setInterval> | undefined
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+let idleEnabled = false
+let idleRequest: symbol | undefined
+let lastIdleCheck = -Infinity
 let readTimer: ReturnType<typeof setTimeout> | undefined
 /**
  * 身份生命周期版本：退出或切换账号时递增。每个异步流程开始时记下版本（epoch），
@@ -163,8 +166,10 @@ export function refreshCurrent() {
   return refresh(generation)
 }
 
-async function refresh(epoch: number) {
+async function refresh(epoch: number, idleId?: symbol) {
   const current = await withSubject(epoch, getCurrentConversation)
+  // 打开面板后，旧的角标查询不能覆盖刚创建的会话。
+  if (idleId && idleId !== idleRequest) return
   state.unreadCount = state.open ? 0 : current.unreadCount
   state.agentsOnline = current.agentsOnline
   if (current.conversation) {
@@ -196,6 +201,7 @@ async function openRound(epoch: number, entryPoint: EntryPoint, context?: Contex
 /** 打开面板：复用未结束会话，带上下文时每次都追加一张卡片；绝不会创建项目 */
 export async function openWith(context: ContextInput | undefined, entryPoint: EntryPoint) {
   const epoch = generation
+  cancelIdleCheck()
   state.open = true
   state.notice = ''
   state.busy = true
@@ -254,6 +260,7 @@ export function closePanel() {
   clearTimeout(readTimer)
   readTimer = undefined
   connection.close()
+  scheduleIdleCheck()
 }
 
 function scheduleMarkRead() {
@@ -331,35 +338,66 @@ export function retry(clientMessageId: string) {
   return item ? deliver(generation, item) : Promise.resolve(false)
 }
 
-function markReadWhenVisible() {
-  if (state.open && document.visibilityState === 'visible') void markRead()
+function cancelIdleCheck() {
+  clearTimeout(idleTimer)
+  idleRequest = undefined
+  lastIdleCheck = -Infinity
 }
 
-/**
- * 面板关闭时每 60 秒刷新一次未读角标；页面不可见时暂停。没有登录也没有访客令牌时不发请求。
- * 同时监听页面可见性：面板开着时切回前台，补标后台期间收到的消息为已读。
- */
+function scheduleIdleCheck(retry = false) {
+  clearTimeout(idleTimer)
+  const active = state.conversation && state.conversation.status !== 'closed'
+  if (idleEnabled && !state.open && (retry || active || state.unreadCount > 0)) {
+    idleTimer = setTimeout(checkIdle, 60_000)
+  }
+}
+
+async function checkIdle() {
+  if (!idleEnabled || state.open || idleRequest || document.visibilityState !== 'visible') return
+  if (!loggedIn() && !hasVisitor()) return
+  clearTimeout(idleTimer)
+  lastIdleCheck = Date.now()
+  const id = idleRequest = Symbol()
+  let retry = false
+  try {
+    await refresh(generation, id)
+  } catch {
+    // 查询失败时会话状态未知，保留下一次重试。
+    retry = true
+  } finally {
+    if (idleRequest === id) {
+      idleRequest = undefined
+      scheduleIdleCheck(retry)
+    }
+  }
+}
+
+function onWake() {
+  if (document.visibilityState !== 'visible') return
+  if (state.open) void markRead()
+  else if (Date.now() - lastIdleCheck >= 30_000) void checkIdle()
+}
+
+/** 首次挂载和回到前台时同步角标，只有活跃会话或仍有未读时才持续轮询。 */
 export function startIdlePolling() {
   stopIdlePolling()
-  document.addEventListener('visibilitychange', markReadWhenVisible)
-  const tick = () => {
-    if (state.open || document.visibilityState !== 'visible') return
-    if (!loggedIn() && !hasVisitor()) return
-    void refreshCurrent().catch(() => undefined)
-  }
-  tick()
-  idleTimer = setInterval(tick, 60_000)
+  idleEnabled = true
+  document.addEventListener('visibilitychange', onWake)
+  window.addEventListener('focus', onWake)
+  void checkIdle()
 }
 
 export function stopIdlePolling() {
-  document.removeEventListener('visibilitychange', markReadWhenVisible)
-  if (idleTimer) clearInterval(idleTimer)
-  idleTimer = undefined
+  idleEnabled = false
+  document.removeEventListener('visibilitychange', onWake)
+  window.removeEventListener('focus', onWake)
+  cancelIdleCheck()
 }
 
 /** 退出登录或切换账号：让进行中的请求与定时回调失效，断开连接并清空本地会话状态 */
 export function resetCustomerService() {
   generation++
+  cancelIdleCheck()
   clearTimeout(readTimer)
   connection.close()
   readSeqs.clear()
@@ -372,7 +410,9 @@ export function resetCustomerService() {
 /** 登录成功后：把访客会话合并到账号并重新加载 */
 export async function handleCustomerServiceLogin() {
   resetCustomerService()
-  await mergePendingVisitor()
+  // 可见时 checkIdle 经 withSubject 合并访客后查询，避免重复合并。
+  if (idleEnabled && document.visibilityState === 'visible') await checkIdle()
+  else await mergePendingVisitor()
 }
 
 export function useCustomerService() {

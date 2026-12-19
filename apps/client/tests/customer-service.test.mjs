@@ -125,6 +125,90 @@ beforeEach(() => {
   appLocale.value = 'zh'
 })
 
+function idleClock(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
+  t.after(() => cs.stopIdlePolling())
+  cs.startIdlePolling()
+  return async (ms = 0) => {
+    t.mock.timers.tick(ms)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+}
+
+test('idle badge stops when empty, coalesces wake events and polls until all unread messages clear', async t => {
+  let current = null
+  let unreadCount = 0
+  const calls = setup({ loggedIn: true, respond: call => {
+    if (call.path.endsWith('/current')) return { conversation: current, contexts: [], unreadCount, agentsOnline: true }
+  } })
+  const advance = idleClock(t)
+  await advance()
+  await advance(180_000)
+  assert.equal(calls.length, 1)
+  current = conversation()
+  document.dispatchEvent(new Event('visibilitychange'))
+  window.dispatchEvent(new Event('focus'))
+  await advance()
+  await advance(29_999)
+  window.dispatchEvent(new Event('focus'))
+  await advance()
+  assert.equal(calls.length, 2)
+  current = null
+  unreadCount = 1
+  await advance(30_001)
+  assert.equal(cs.useCustomerService().state.unreadCount, 1)
+  unreadCount = 0
+  await advance(60_000)
+  assert.equal(cs.useCustomerService().state.unreadCount, 0)
+  await advance(120_000)
+  assert.equal(calls.length, 4)
+})
+
+test('login starts badge sync, failed checks retry, hidden pages and unmounted launchers stay idle', async t => {
+  let hidden = false
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' })
+  t.after(() => { delete document.visibilityState })
+  const calls = setup({ respond: (_, requests) => { if (requests.length === 1) throw failure(503) } })
+  const advance = idleClock(t)
+  await advance()
+  assert.equal(calls.length, 0)
+  globalThis.__cs.auth.isLoggedIn = true
+  await cs.handleCustomerServiceLogin()
+  assert.equal(calls.length, 1)
+  await advance(60_000)
+  assert.equal(calls.length, 2)
+  hidden = true
+  await advance(60_000)
+  assert.equal(calls.length, 2)
+  hidden = false
+  window.dispatchEvent(new Event('focus'))
+  await advance()
+  assert.equal(calls.length, 3)
+  cs.stopIdlePolling()
+  await advance(60_000)
+  window.dispatchEvent(new Event('focus'))
+  await advance()
+  assert.equal(calls.length, 3)
+})
+
+test('opening chat invalidates an older empty badge response and closing resumes polling', async t => {
+  let resolveCurrent
+  const pending = new Promise(resolve => { resolveCurrent = resolve })
+  const calls = setup({ loggedIn: true, respond: call => {
+    if (call.path.endsWith('/current')) return pending
+  } })
+  const advance = idleClock(t)
+  await advance()
+  await cs.openWith(undefined, 'floating')
+  resolveCurrent({ conversation: null, contexts: [], unreadCount: 0, agentsOnline: false })
+  await advance()
+  assert.equal(cs.useCustomerService().state.conversation?.status, 'queued')
+  cs.closePanel()
+  await advance(60_000)
+  assert.equal(calls.filter(call => call.path.endsWith('/current')).length, 2)
+  assert.equal(cs.useCustomerService().state.conversation?.status, 'closed')
+})
+
 for (const scenario of [
   { name: 'scheme', useContext: useSchemeCustomerService, initial: { schemeCode: 'SC-001' },
     update: { schemeCode: 'SC-002', themeJobId: 'theme-2' }, context: { kind: 'scheme', schemeCode: 'SC-002', themeJobId: 'theme-2' },
