@@ -24,8 +24,8 @@ const { config } = session.draft
 <template>
   <header class="mb-4 flex flex-wrap items-end justify-between gap-4">
     <div class="min-w-0">
-      <RouterLink to="/ai-workbench" class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" @click="cache()">
-        <ArrowLeft class="size-4" aria-hidden="true" /> 返回 AI 工作台
+      <RouterLink to="/" class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" @click="cache()">
+        <ArrowLeft class="size-4" aria-hidden="true" /> 返回展台设计
       </RouterLink>
       <h1 class="my-1 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ name() }}</h1>
       <p class="text-sm text-muted-foreground">

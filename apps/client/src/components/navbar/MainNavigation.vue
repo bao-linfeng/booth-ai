@@ -21,7 +21,7 @@ const isDesktop = useMediaQuery('(min-width: 1024px)')
 const navigationItems = computed(() => [
   {
     label: t('nav.aiWorkbench'),
-    to: '/ai-workbench',
+    to: '/',
     icon: LayoutDashboard,
     description: t('nav.aiWorkbenchDesc'),
     paths: ['/ai-workbench', '/', '/ai-selection', '/schemes', '/theme-jobs', '/artwork-jobs'],

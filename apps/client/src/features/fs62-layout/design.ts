@@ -74,7 +74,7 @@ export function provideDesign() {
   async function load(id?: string, fresh = false, legacy?: string) {
     try {
       if (route.query.artworkJobId && !id && !fresh) {
-        error.value = '请返回 AI 工作台，选择要应用背景图的展台方案。'
+        error.value = '请返回展台设计，选择要应用背景图的展台方案。'
         return
       }
       if (fresh && route.query.blank === '1') {
@@ -134,7 +134,7 @@ export function provideDesign() {
       cache()
       ready.value = true
     } catch {
-      error.value = '无法打开方案，请返回工作台重试。'
+      error.value = '无法打开方案，请返回展台设计重试。'
     }
   }
   const layout = () => {

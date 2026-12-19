@@ -447,7 +447,7 @@ test('workbench prioritizes tasks and opens the paginated design history with th
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/ai-workbench', component: Home },
+      { path: '/', component: Home },
       { path: '/ai-workbench/history', component: History },
       { path: '/:pathMatch(.*)*', component: { render: () => null } },
     ],
@@ -464,7 +464,7 @@ test('workbench prioritizes tasks and opens the paginated design history with th
     }))
     return { code: 0, data: { items, total: 11 } }
   }
-  await router.push('/ai-workbench')
+  await router.push('/')
   const container = document.body.appendChild(document.createElement('div'))
   const app = createApp({ render: () => h(RouterView) }).use(router)
   app.mount(container)

@@ -1,6 +1,6 @@
 {
   "titles": {
-    "aiWorkbench": "AI Workbench",
+    "aiWorkbench": "Booth Design",
     "workbenchHistory": "Workbench history",
     "fs62Studio": "Booth design · FS62",
     "fs62Workbench": "Booth Design Workbench",
@@ -22,7 +22,7 @@
     "signIn": "Sign in"
   },
   "nav": {
-    "aiWorkbench": "AI Workbench",
+    "aiWorkbench": "Booth Design",
     "aiWorkbenchDesc": "Booth matching, design and background generation",
     "aiSelection": "AI solution finder",
     "aiSelectionDesc": "Describe your requirements and find the right exhibition booth design",
@@ -39,7 +39,7 @@
     "mobileNav": "Mobile main navigation"
   },
   "aiWorkbench": {
-    "eyebrow": "LINGTONG · AI WORKBENCH",
+    "eyebrow": "LINGTONG · BOOTH DESIGN",
     "heading": "How would you like to design your booth?",
     "intro": "Find an existing booth, create a new design or generate custom backgrounds.",
     "sectionHeading": "Choose a starting point",
@@ -79,7 +79,7 @@
     "loginHistory": "Sign in to see generation history"
   },
   "fs62Studio": {
-    "back": "Back to AI Workbench",
+    "back": "Back to Booth Design",
     "heading": "Choose how to design your booth",
     "intro": "Turn reference images into a draft floor plan, explore ideas with AI, or start with a blank plan.",
     "referenceEyebrow": "Image recognition",

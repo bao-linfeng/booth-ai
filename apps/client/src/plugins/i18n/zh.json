@@ -1,6 +1,6 @@
 {
   "titles": {
-    "aiWorkbench": "AI 工作台",
+    "aiWorkbench": "展台设计",
     "workbenchHistory": "工作台记录",
     "fs62Studio": "展台设计 · FS62",
     "fs62Workbench": "展台设计工作台",
@@ -22,7 +22,7 @@
     "signIn": "登录"
   },
   "nav": {
-    "aiWorkbench": "AI 工作台",
+    "aiWorkbench": "展台设计",
     "aiWorkbenchDesc": "方案匹配、展台设计与背景图生成",
     "aiSelection": "AI 智选",
     "aiSelectionDesc": "描述需求，找到适合您的展台方案",
@@ -39,7 +39,7 @@
     "mobileNav": "移动端主导航"
   },
   "aiWorkbench": {
-    "eyebrow": "灵通 · AI 工作台",
+    "eyebrow": "灵通 · 展台设计",
     "heading": "您想如何设计展台？",
     "intro": "快速匹配现有方案，从创意生成新设计，或为展台定制背景图。",
     "sectionHeading": "选择设计方式",
@@ -79,7 +79,7 @@
     "loginHistory": "登录查看生成记录"
   },
   "fs62Studio": {
-    "back": "返回 AI 工作台",
+    "back": "返回展台设计",
     "heading": "选择展台设计方式",
     "intro": "有参考图，可直接生成平面初稿。只有初步想法，可先用 AI 探索设计方向。也可以从空白平面开始，自行规划布局。",
     "referenceEyebrow": "图片识别",

@@ -738,7 +738,7 @@ async function toggleCanvasJob(jobId: string) {
 <template>
   <component :is="historyTab ? 'div' : MainLayout">
     <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="{ 'fs62-page': !historyTab }">
-      <RouterLink v-if="!historyTab" class="fs62-back" to="/ai-workbench">
+      <RouterLink v-if="!historyTab" class="fs62-back" to="/">
         <ArrowLeft class="size-4" aria-hidden="true" />
         {{ t('fs62Studio.back') }}
       </RouterLink>

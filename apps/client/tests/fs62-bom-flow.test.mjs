@@ -285,7 +285,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   const { default: Design } = await server.ssrLoadModule('/src/pages/FS62Design.vue')
   const path = '/ai-workbench/fs62'
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/ai-workbench', component: { render: () => null } },
+    { path: '/', component: { render: () => null } },
     { path: `${path}/workbench`, name: 'FS62Workbench', component: Design },
   ] })
   const requests = []

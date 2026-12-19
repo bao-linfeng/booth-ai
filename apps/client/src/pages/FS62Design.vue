@@ -21,7 +21,7 @@ const activeView = computed(() => route.query.view === 'layout' ? LayoutView : W
 </script>
 
 <template>
-  <p v-if="error" role="alert" class="p-3 text-center text-destructive">{{ error }} <RouterLink to="/ai-workbench">返回工作台</RouterLink></p>
+  <p v-if="error" role="alert" class="p-3 text-center text-destructive">{{ error }} <RouterLink to="/">返回展台设计</RouterLink></p>
   <component v-if="ready && auth.currentUser?.id === owner" :is="activeView" />
-  <RouterLink v-else-if="auth.currentUser?.id !== owner" to="/ai-workbench">账号已切换，请重新进入工作台</RouterLink>
+  <RouterLink v-else-if="auth.currentUser?.id !== owner" to="/">账号已切换，请重新进入展台设计</RouterLink>
 </template>
