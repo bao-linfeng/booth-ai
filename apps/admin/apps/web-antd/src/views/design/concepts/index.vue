@@ -1,0 +1,475 @@
+<script setup lang="ts">
+import type {
+  BoothConceptJob,
+  BoothConceptJobDetail,
+  BoothConceptJobStatus,
+} from '#/api/core/booth-concept-jobs';
+
+import { ref, watch } from 'vue';
+
+import { Page } from '@vben/common-ui';
+import { formatDateTime } from '@vben/utils';
+
+import {
+  Button,
+  Descriptions,
+  DescriptionsItem,
+  Drawer,
+  Image,
+  Spin,
+  Tag,
+  Tooltip,
+} from 'ant-design-vue';
+
+import { useVbenVxeGrid } from '#/adapter/vxe-table';
+import {
+  getBoothConceptJobDetailApi,
+  listBoothConceptJobsApi,
+} from '#/api/core/booth-concept-jobs';
+
+const statusLabels: Record<BoothConceptJobStatus, string> = {
+  pending: '排队中',
+  queued: '已入队',
+  running: '执行中',
+  settling: '结算中',
+  succeeded: '成功',
+  partially_succeeded: '部分成功',
+  failed: '失败',
+};
+
+const statusColors: Record<BoothConceptJobStatus, string> = {
+  pending: 'default',
+  queued: 'blue',
+  running: 'processing',
+  settling: 'orange',
+  succeeded: 'success',
+  partially_succeeded: 'gold',
+  failed: 'error',
+};
+
+const statuses = Object.entries(statusLabels).map(([value, label]) => ({
+  value,
+  label,
+}));
+
+const yesNoOptions = [
+  { label: '有', value: 'true' },
+  { label: '无', value: 'false' },
+];
+
+type FormValues = {
+  status?: BoothConceptJobStatus;
+  username?: string;
+  hasDescription?: string;
+  hasReference?: string;
+  areaMin?: number;
+  areaMax?: number;
+};
+
+const [Grid] = useVbenVxeGrid({
+  formOptions: {
+    schema: [
+      {
+        component: 'Select',
+        fieldName: 'status',
+        label: '状态',
+        componentProps: { options: statuses, allowClear: true },
+      },
+      {
+        component: 'Input',
+        fieldName: 'username',
+        label: '用户名',
+        componentProps: { allowClear: true, placeholder: '用户名' },
+      },
+      {
+        component: 'Select',
+        fieldName: 'hasDescription',
+        label: '文字需求',
+        componentProps: { options: yesNoOptions, allowClear: true },
+      },
+      {
+        component: 'Select',
+        fieldName: 'hasReference',
+        label: '参考图',
+        componentProps: { options: yesNoOptions, allowClear: true },
+      },
+      {
+        component: 'InputNumber',
+        fieldName: 'areaMin',
+        label: '面积最小',
+        componentProps: { min: 0, placeholder: '最小', addonAfter: 'm²' },
+      },
+      {
+        component: 'InputNumber',
+        fieldName: 'areaMax',
+        label: '面积最大',
+        componentProps: { min: 0, placeholder: '最大', addonAfter: 'm²' },
+      },
+    ],
+  },
+  gridOptions: {
+    height: 'auto',
+    showOverflow: 'tooltip',
+    toolbarConfig: { refresh: true },
+    columns: [
+      {
+        field: 'jobId',
+        title: '任务 ID',
+        minWidth: 120,
+        slots: { default: 'jobId' },
+      },
+      {
+        field: 'username',
+        title: '用户名',
+        minWidth: 130,
+        slots: { default: 'username' },
+      },
+      {
+        field: 'area',
+        title: '面积',
+        minWidth: 90,
+        slots: { default: 'area' },
+      },
+      {
+        field: 'height',
+        title: '限高',
+        minWidth: 80,
+        slots: { default: 'height' },
+      },
+      {
+        field: 'charge',
+        title: '图片/单价',
+        minWidth: 130,
+        slots: { default: 'charge' },
+      },
+      {
+        field: 'creditIssue',
+        title: '积分对账',
+        minWidth: 100,
+        slots: { default: 'creditIssue' },
+      },
+      {
+        field: 'status',
+        title: '状态',
+        minWidth: 110,
+        slots: { default: 'status' },
+      },
+      {
+        field: 'createdAt',
+        title: '创建时间',
+        minWidth: 160,
+        slots: { default: 'createdAt' },
+      },
+      {
+        field: 'action',
+        title: '操作',
+        width: 160,
+        fixed: 'right',
+        slots: { default: 'action' },
+      },
+    ],
+    pagerConfig: { enabled: true, pageSize: 20 },
+    proxyConfig: {
+      enabled: true,
+      autoLoad: true,
+      ajax: {
+        query: async (_params: unknown, formValues: FormValues = {}) => {
+          const all = await listBoothConceptJobsApi({ limit: 100 });
+          const items = all.filter((job) => {
+            if (formValues.status && job.status !== formValues.status)
+              return false;
+            if (
+              formValues.username?.trim() &&
+              !(job.username ?? '')
+                .toLowerCase()
+                .includes(formValues.username.trim().toLowerCase())
+            )
+              return false;
+            if (
+              formValues.hasDescription !== undefined &&
+              String(job.input.hasDescription) !== formValues.hasDescription
+            )
+              return false;
+            if (
+              formValues.hasReference !== undefined &&
+              String(job.input.hasReference) !== formValues.hasReference
+            )
+              return false;
+            if (
+              formValues.areaMin !== undefined &&
+              job.input.area < formValues.areaMin
+            )
+              return false;
+            if (
+              formValues.areaMax !== undefined &&
+              job.input.area > formValues.areaMax
+            )
+              return false;
+            return true;
+          });
+          return { items, total: items.length };
+        },
+      },
+    },
+  },
+});
+
+const detailOpen = ref(false);
+const detail = ref<BoothConceptJob>();
+const fullDetail = ref<BoothConceptJobDetail>();
+const detailLoading = ref(false);
+
+watch(
+  detailOpen,
+  (open) => {
+    if (!open) {
+      detail.value = undefined;
+      fullDetail.value = undefined;
+    }
+  },
+  { flush: 'sync' },
+);
+
+async function openDetail(job: BoothConceptJob) {
+  detail.value = job;
+  detailOpen.value = true;
+  detailLoading.value = true;
+  try {
+    fullDetail.value = await getBoothConceptJobDetailApi(job.jobId);
+  } finally {
+    detailLoading.value = false;
+  }
+}
+</script>
+
+<template>
+  <Page auto-content-height>
+    <Grid>
+      <template #jobId="{ row }">
+        <Tooltip :title="(row as BoothConceptJob).jobId">
+          {{ (row as BoothConceptJob).jobId.substring(0, 8) }}
+        </Tooltip>
+      </template>
+      <template #username="{ row }">
+        <Tooltip :title="(row as BoothConceptJob).userId">
+          {{
+            (row as BoothConceptJob).nickname ??
+            (row as BoothConceptJob).username ??
+            (row as BoothConceptJob).userId.substring(0, 8)
+          }}
+        </Tooltip>
+      </template>
+      <template #area="{ row }">
+        {{ (row as BoothConceptJob).input.area }} m²
+      </template>
+      <template #height="{ row }">
+        {{ (row as BoothConceptJob).input.height }} m
+      </template>
+      <template #charge="{ row }">
+        {{ (row as BoothConceptJob).usableCount }}/{{
+          (row as BoothConceptJob).requestedCount
+        }}
+        · {{ (row as BoothConceptJob).unitCredits ?? '—' }} 积分/张
+      </template>
+      <template #creditIssue="{ row }">
+        <Tag v-if="(row as BoothConceptJob).creditIssue" color="red">异常</Tag>
+        <Tag v-else color="success">正常</Tag>
+      </template>
+      <template #status="{ row }">
+        <Tag
+          :color="
+            statusColors[
+              (row as BoothConceptJob).status as BoothConceptJobStatus
+            ] ?? 'default'
+          "
+        >
+          {{
+            statusLabels[
+              (row as BoothConceptJob).status as BoothConceptJobStatus
+            ] ?? (row as BoothConceptJob).status
+          }}
+        </Tag>
+      </template>
+      <template #createdAt="{ row }">
+        {{ formatDateTime((row as BoothConceptJob).createdAt) }}
+      </template>
+      <template #action="{ row }">
+        <RouterLink
+          v-slot="{ href, navigate }"
+          custom
+          :to="{ name: 'DesignRecords', query: { conceptJobId: row.jobId } }"
+        >
+          <Tooltip title="关联设计">
+            <Button
+              aria-label="关联设计"
+              v-access:code="['generation.read']"
+              type="link"
+              size="small"
+              :href="href"
+              @click="navigate"
+            >
+              <span class="icon-[lucide--link-2]" aria-hidden="true"></span>
+            </Button>
+          </Tooltip>
+        </RouterLink>
+        <Tooltip title="查看">
+          <Button
+            aria-label="查看"
+            v-access:code="['generation.detail']"
+            type="link"
+            size="small"
+            @click="openDetail(row as BoothConceptJob)"
+          >
+            <span class="icon-[lucide--eye]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+      </template>
+    </Grid>
+
+    <Drawer
+      v-model:open="detailOpen"
+      title="概念图任务详情"
+      :width="680"
+      :destroy-on-close="true"
+    >
+      <div v-if="detail">
+        <!-- 生成图片 -->
+        <div style="margin-bottom: 20px">
+          <div
+            style="margin-bottom: 8px; font-size: 13px; color: rgb(0 0 0 / 45%)"
+          >
+            生成图片
+          </div>
+          <div
+            v-if="detailLoading"
+            style="display: flex; justify-content: center; padding: 32px 0"
+          >
+            <Spin />
+          </div>
+          <div
+            v-else-if="fullDetail && fullDetail.results.length > 0"
+            style="
+              display: grid;
+              grid-template-columns: repeat(3, 1fr);
+              gap: 8px;
+            "
+          >
+            <div v-for="result in fullDetail.results" :key="result.index">
+              <Image
+                :src="result.imageUrl"
+                :alt="`概念图 ${result.index + 1}`"
+                style="display: block; width: 100%; border-radius: 4px"
+              />
+              <div
+                style="
+                  margin-top: 4px;
+                  font-size: 12px;
+                  color: rgb(0 0 0 / 45%);
+                  text-align: center;
+                "
+              >
+                概念图 {{ result.index + 1 }}
+              </div>
+            </div>
+          </div>
+          <div
+            v-else
+            style="
+              padding: 24px 0;
+              font-size: 13px;
+              color: rgb(0 0 0 / 25%);
+              text-align: center;
+            "
+          >
+            暂无生成图片
+          </div>
+        </div>
+
+        <!-- 任务元数据 -->
+        <Descriptions
+          :column="2"
+          size="small"
+          :label-style="{
+            paddingBottom: '12px',
+            color: '#6b7280',
+            paddingTop: '0',
+          }"
+          :content-style="{ paddingBottom: '12px', paddingTop: '0' }"
+        >
+          <DescriptionsItem label="任务 ID" :span="2">
+            {{ detail.jobId }}
+          </DescriptionsItem>
+          <DescriptionsItem label="用户名" :span="2">
+            {{ detail.nickname ?? detail.username ?? detail.userId }}
+          </DescriptionsItem>
+          <DescriptionsItem label="状态">
+            <Tag
+              :color="
+                statusColors[detail.status as BoothConceptJobStatus] ??
+                'default'
+              "
+            >
+              {{
+                statusLabels[detail.status as BoothConceptJobStatus] ??
+                detail.status
+              }}
+            </Tag>
+          </DescriptionsItem>
+          <DescriptionsItem label="积分对账">
+            <Tag v-if="detail.creditIssue" color="red">
+              {{ detail.creditIssue }}
+            </Tag>
+            <Tag v-else color="success">正常</Tag>
+          </DescriptionsItem>
+          <DescriptionsItem label="展台面积">
+            {{ detail.input.area }} m²
+          </DescriptionsItem>
+          <DescriptionsItem label="限高">
+            {{ detail.input.height }} m
+          </DescriptionsItem>
+          <DescriptionsItem
+            v-if="fullDetail?.input.width != null"
+            label="正面宽"
+            :span="fullDetail?.input.depth != null ? 1 : 2"
+          >
+            {{ fullDetail?.input.width }} m
+          </DescriptionsItem>
+          <DescriptionsItem
+            v-if="fullDetail?.input.depth != null"
+            label="进深"
+            :span="fullDetail?.input.width != null ? 1 : 2"
+          >
+            {{ fullDetail?.input.depth }} m
+          </DescriptionsItem>
+          <DescriptionsItem label="文字需求" :span="2">
+            {{
+              fullDetail
+                ? fullDetail.input.description || '—'
+                : detail.input.hasDescription
+                  ? '是'
+                  : '否'
+            }}
+          </DescriptionsItem>
+          <DescriptionsItem label="有参考图">
+            {{ detail.input.hasReference ? '是' : '否' }}
+          </DescriptionsItem>
+          <DescriptionsItem label="请求数量">
+            {{ detail.requestedCount }}
+          </DescriptionsItem>
+          <DescriptionsItem label="成功数量">
+            {{ detail.usableCount }}
+          </DescriptionsItem>
+          <DescriptionsItem label="积分单价">
+            {{ detail.unitCredits ?? '—' }}
+          </DescriptionsItem>
+          <DescriptionsItem label="已选概念图">
+            {{ detail.selectedAssetId ? '已选择' : '未选择' }}
+          </DescriptionsItem>
+          <DescriptionsItem label="创建时间" :span="2">
+            {{ formatDateTime(detail.createdAt) }}
+          </DescriptionsItem>
+        </Descriptions>
+      </div>
+    </Drawer>
+  </Page>
+</template>

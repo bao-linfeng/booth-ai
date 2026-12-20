@@ -109,7 +109,12 @@ const entryLabels = {
               class="h-auto p-0"
               size="small"
               type="link"
-              @click="router.push(`/scheme/detail/${context.schemeCode}`)"
+              @click="
+                router.push({
+                  name: 'SchemeDetail',
+                  params: { code: context.schemeCode },
+                })
+              "
             >
               查看方案
             </Button>
@@ -138,7 +143,12 @@ const entryLabels = {
               class="h-auto p-0"
               size="small"
               type="link"
-              @click="router.push(`/projects/${context.projectId}`)"
+              @click="
+                router.push({
+                  name: 'ProjectDetail',
+                  params: { projectId: context.projectId },
+                })
+              "
             >
               查看项目
             </Button>

@@ -46,7 +46,7 @@ const navItems = [
   },
   {
     name: 'SchemeList',
-    label: '方案列表',
+    label: '方案库',
     icon: 'lucide:layout-template',
     permission: 'schemes.read',
   },
@@ -63,14 +63,14 @@ const navItems = [
     permission: 'generation.read',
   },
   {
-    name: 'AiSelectionSearches',
-    label: '检索记录',
+    name: 'MatchRecords',
+    label: '匹配记录',
     icon: 'lucide:search',
     permission: 'searches.read',
   },
   {
-    name: 'AiSelectionAnalytics',
-    label: '智选统计',
+    name: 'MatchAnalytics',
+    label: '匹配统计',
     icon: 'lucide:chart-line',
     permission: 'search-analytics.read',
   },

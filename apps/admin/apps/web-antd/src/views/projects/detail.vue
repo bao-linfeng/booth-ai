@@ -240,7 +240,7 @@ onMounted(load);
 </script>
 <template>
   <Page title="项目工作区" content-class="flex flex-col gap-5">
-    <Button class="self-start" @click="router.push('/projects')">
+    <Button class="self-start" @click="router.push({ name: 'ProjectList' })">
       返回项目列表
     </Button>
     <p v-if="loading">正在加载项目…</p>

@@ -250,13 +250,13 @@ export function saveArtworkGenerationSettingsApi(
 }
 
 export const PURPOSE_LABELS: Record<AiPurpose, string> = {
-  selection_parse: 'AI 智选 · 需求解析',
+  selection_parse: '方案匹配 · 需求解析',
   theme: 'AI 换主题',
   artwork: '四面平面素材',
-  booth_concept: 'FS62 Studio · 概念方案生图',
-  booth_plan: 'FS62 Studio · 参考图平面识图',
+  booth_concept: '展台设计 · 概念图生成',
+  booth_plan: '展台设计 · 参考图平面识图',
   cs_translation: '在线客服 · 消息翻译',
-  canvas_artwork: 'FS62 Studio · 画面背景生成',
+  canvas_artwork: '展台设计 · 背景图生成',
 };
 
 export const KIND_LABELS: Record<ModelKind, string> = {

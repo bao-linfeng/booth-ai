@@ -146,7 +146,7 @@ describe('useRouteSchemeCode', () => {
     expect(initial).toBe('A');
 
     // KeepAlive 缓存期间切到其他页面
-    state.route.path = '/scheme/detail/B';
+    state.route.path = '/schemes/B';
     state.route.query = {};
     await nextTick();
     expect(onChange).not.toHaveBeenCalled();

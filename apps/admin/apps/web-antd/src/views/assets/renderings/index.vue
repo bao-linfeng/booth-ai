@@ -10,7 +10,7 @@ import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { formatDate } from '@vben/utils';
 
-import { Button, InputNumber, message, Modal } from 'ant-design-vue';
+import { Button, InputNumber, message, Modal, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -221,31 +221,40 @@ async function handleDelete(row: any) {
         {{ formatDate(row.createdAt) }}
       </template>
       <template #action="{ row }">
-        <Button
-          v-access:code="['assets-renderings.preview']"
-          type="link"
-          size="small"
-          @click="handlePreview(row)"
-        >
-          预览
-        </Button>
-        <Button
-          v-access:code="['assets-renderings.replace']"
-          type="link"
-          size="small"
-          @click="handleReplace(row)"
-        >
-          替换
-        </Button>
-        <Button
-          v-access:code="['assets-renderings.delete']"
-          type="link"
-          size="small"
-          danger
-          @click="handleDelete(row)"
-        >
-          删除
-        </Button>
+        <Tooltip title="预览">
+          <Button
+            v-access:code="['assets-renderings.preview']"
+            aria-label="预览"
+            type="link"
+            size="small"
+            @click="handlePreview(row)"
+          >
+            <span class="icon-[lucide--eye]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip title="替换">
+          <Button
+            v-access:code="['assets-renderings.replace']"
+            aria-label="替换"
+            type="link"
+            size="small"
+            @click="handleReplace(row)"
+          >
+            <span class="icon-[lucide--replace]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip title="删除">
+          <Button
+            v-access:code="['assets-renderings.delete']"
+            aria-label="删除"
+            type="link"
+            size="small"
+            danger
+            @click="handleDelete(row)"
+          >
+            <span class="icon-[lucide--trash-2]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
       </template>
     </Grid>
     <UploadModal ref="uploadModalRef" @reload="gridApi.reload()" />

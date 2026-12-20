@@ -587,21 +587,24 @@ const columns = [
             :maxlength="20"
             @change="dirty = true"
           />
-          <Button
-            v-else-if="column.key === 'action'"
-            v-access:code="['projects.quotation']"
-            danger
-            size="small"
-            :disabled="!canEdit || locked || viewingHistory || saving"
-            @click="
-              items = items.filter(
-                (item) => item.clientLineId !== record.clientLineId,
-              );
-              dirty = true;
-            "
-          >
-            删除
-          </Button>
+          <Tooltip v-else-if="column.key === 'action'" title="删除">
+            <Button
+              aria-label="删除"
+              v-access:code="['projects.quotation']"
+              danger
+              size="small"
+              :disabled="!canEdit || locked || viewingHistory || saving"
+              @click="
+                items = items.filter(
+                  (item) => item.clientLineId !== record.clientLineId,
+                );
+                dirty = true;
+              "
+              type="link"
+            >
+              <span class="icon-[lucide--trash-2]" aria-hidden="true"></span>
+            </Button>
+          </Tooltip>
           <Input
             v-else-if="column.key !== undefined"
             v-model:value="record[column.key]"

@@ -92,9 +92,18 @@ test('permission catalog rejects unknown and orphan actions; route grants follow
   const summary = accessSummary(['schemes.read', 'schemes.create']);
   assert.ok(summary.routeNames.includes('SchemeCreate'));
   const reader = accessSummary(['generation.read']).routeNames;
-  assert.ok(reader.includes('Fs62Designs'));
-  assert.ok(!reader.includes('Fs62DesignDetail'));
-  assert.ok(accessSummary(['generation.read', 'generation.detail']).routeNames.includes('Fs62DesignDetail'));
+  assert.deepEqual(reader, [
+    'Profile',
+    'GenerationJobs',
+    'DesignConcepts',
+    'DesignLayouts',
+    'DesignBackgrounds',
+    'DesignStructures',
+    'DesignModelJobs',
+    'DesignRecords',
+  ]);
+  assert.ok(!reader.includes('DesignDetail'));
+  assert.ok(accessSummary(['generation.read', 'generation.detail']).routeNames.includes('DesignDetail'));
   assert.ok(!summary.routeNames.includes('UserRoles'));
   assert.equal(summary.homePath, '/profile');
   assert.equal(adminRoutePermissions('POST', '/api/v1/admin/schemes/:code/publish')?.[0], 'schemes.publish');
@@ -105,7 +114,8 @@ test('permission catalog rejects unknown and orphan actions; route grants follow
 
 test('page grants and business actions are independent and enforce their real dependencies', async () => {
   const adminRoutePermissions = await routePermissions();
-  assert.ok(!accessSummary(['searches.read']).routeNames.includes('AiSelectionAnalytics'));
+  assert.deepEqual(accessSummary(['searches.read']).routeNames, ['Profile', 'MatchRecords']);
+  assert.deepEqual(accessSummary(['search-analytics.read']).routeNames, ['Profile', 'MatchAnalytics']);
   assert.deepEqual(accessSummary(['assets-drawings.read']).routeNames, ['Profile', 'AssetsVenueMaterials']);
   assert.ok(!accessSummary(['dashboard.read']).routeNames.includes('Workspace'));
   assert.equal(accessSummary(['workspace.read']).homePath, '/dashboard/workspace');

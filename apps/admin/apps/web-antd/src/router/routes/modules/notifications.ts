@@ -8,7 +8,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       icon: 'lucide:bell',
       title: '消息通知',
-      hideInMenu: true,
+      order: 60,
     },
   },
 ];

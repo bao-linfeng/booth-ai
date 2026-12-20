@@ -37,7 +37,7 @@ export const createGridOptions = (assetType: AssetType) => ({
     {
       field: 'action',
       title: '操作',
-      width: 260,
+      width: 190,
       fixed: 'right' as const,
       slots: { default: 'action' },
     },

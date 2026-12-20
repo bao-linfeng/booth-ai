@@ -70,6 +70,11 @@ test('GET /fs62-model-jobs accepts split filter parameters and rejects legacy ke
   assert.equal(ok.statusCode, 200);
   assert.deepEqual(queries[0], ['baolf', jobId, designId, 'succeeded', false, 20, 0]);
 
+  const structures = await app.inject('/fs62-model-jobs?structureOnly=true');
+  assert.equal(structures.statusCode, 200);
+  assert.deepEqual(queries[2], [null, null, null, null, true, 20, 0]);
+  assert.deepEqual(queries[3], [null, null, null, null, true]);
+
   const legacy = await app.inject('/fs62-model-jobs?keyword=baolf');
   assert.equal(legacy.statusCode, 400);
 });

@@ -8,7 +8,7 @@ import { onMounted, ref } from 'vue';
 import { Page } from '@vben/common-ui';
 import { formatDate } from '@vben/utils';
 
-import { Button, message, Modal } from 'ant-design-vue';
+import { Button, message, Modal, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -142,39 +142,51 @@ function handleDelete(row: any) {
         {{ formatDate(row.createdAt) }}
       </template>
       <template #action="{ row }">
-        <Button
-          v-access:code="['assets-artworks.update']"
-          type="link"
-          size="small"
-          @click="handleEdit(row as SchemeAsset)"
-        >
-          编辑
-        </Button>
-        <Button
-          v-access:code="['assets-artworks.replace']"
-          type="link"
-          size="small"
-          @click="handleReplace(row)"
-        >
-          替换
-        </Button>
-        <Button
-          v-access:code="['assets-artworks.download']"
-          type="link"
-          size="small"
-          @click="handleDownload(row)"
-        >
-          下载
-        </Button>
-        <Button
-          v-access:code="['assets-artworks.delete']"
-          type="link"
-          size="small"
-          danger
-          @click="handleDelete(row)"
-        >
-          删除
-        </Button>
+        <Tooltip title="编辑">
+          <Button
+            v-access:code="['assets-artworks.update']"
+            aria-label="编辑"
+            type="link"
+            size="small"
+            @click="handleEdit(row as SchemeAsset)"
+          >
+            <span class="icon-[lucide--pencil]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip title="替换">
+          <Button
+            v-access:code="['assets-artworks.replace']"
+            aria-label="替换"
+            type="link"
+            size="small"
+            @click="handleReplace(row)"
+          >
+            <span class="icon-[lucide--replace]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip title="下载">
+          <Button
+            v-access:code="['assets-artworks.download']"
+            aria-label="下载"
+            type="link"
+            size="small"
+            @click="handleDownload(row)"
+          >
+            <span class="icon-[lucide--download]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip title="删除">
+          <Button
+            v-access:code="['assets-artworks.delete']"
+            aria-label="删除"
+            type="link"
+            size="small"
+            danger
+            @click="handleDelete(row)"
+          >
+            <span class="icon-[lucide--trash-2]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
       </template>
     </Grid>
     <UploadModal ref="uploadModalRef" @reload="gridApi.reload()" />

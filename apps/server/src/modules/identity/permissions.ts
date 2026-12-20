@@ -41,17 +41,17 @@ export const permissionGroups = [
   },
   {
     key: 'searches',
-    label: '检索记录',
-    routes: ['AiSelectionSearches'],
+    label: '匹配记录',
+    routes: ['MatchRecords'],
     actions: [
-      ['read', '查看检索记录'],
-      ['detail', '查看检索详情'],
+      ['read', '查看匹配记录'],
+      ['detail', '查看匹配详情'],
     ],
   },
-  { key: 'search-analytics', label: '趋势与统计', routes: ['AiSelectionAnalytics'], actions: [['read', '查看趋势与统计']] },
+  { key: 'search-analytics', label: '匹配统计', routes: ['MatchAnalytics'], actions: [['read', '查看匹配统计']] },
   {
     key: 'schemes',
-    label: '方案管理',
+    label: '方案库',
     routes: ['SchemeList', 'SchemeDetail'],
     actions: [
       ['read', '查看方案与详情'],
@@ -172,7 +172,15 @@ export const permissionGroups = [
   {
     key: 'generation',
     label: '生成任务',
-    routes: ['GenerationJobs', 'BoothConceptJobs', 'ArtworkJobs', 'Fs62ModelJobs', 'Fs62Designs'],
+    routes: [
+      'GenerationJobs',
+      'DesignConcepts',
+      'DesignLayouts',
+      'DesignBackgrounds',
+      'DesignStructures',
+      'DesignModelJobs',
+      'DesignRecords',
+    ],
     actions: [
       ['read', '查看生成任务'],
       ['detail', '查看任务详情'],
@@ -245,7 +253,7 @@ export const permissionGroups = [
   {
     key: 'canvas-templates',
     label: '官方画面模板',
-    routes: ['CanvasTemplates'],
+    routes: ['DesignCanvasTemplates'],
     actions: [
       ['read', '查看官方画面模板'],
       ['create', '新建模板'],
@@ -254,11 +262,11 @@ export const permissionGroups = [
       ['disable', '停用模板'],
     ],
   },
-  { key: 'fs62-bom', label: 'FS62 方案清单', routes: ['Fs62BomVersions'], actions: [['read', '查看与下载方案清单']] },
+  { key: 'fs62-bom', label: '设计清单', routes: ['DesignBom'], actions: [['read', '查看与下载设计清单']] },
   {
     key: 'fs62-bom-rules',
-    label: 'FS62 算量规则',
-    routes: ['Fs62BomRules'],
+    label: '算量规则',
+    routes: ['DesignBomRules'],
     actions: [
       ['read', '查看算量规则'],
       ['write', '新增、编辑和删除规则'],
@@ -266,8 +274,8 @@ export const permissionGroups = [
   },
   {
     key: 'fixture-models',
-    label: '展具模型库',
-    routes: ['Fs62FixtureModels'],
+    label: '展具资源',
+    routes: ['DesignFixtures'],
     actions: [
       ['read', '查看展具型号列表'],
       ['create', '新建展具型号'],
@@ -279,12 +287,12 @@ export const permissionGroups = [
   },
   {
     key: 'fs62-renderer-assets',
-    label: 'FS62 渲染资源',
-    routes: ['Fs62RendererAssets'],
+    label: '渲染资源',
+    routes: ['DesignRendererAssets'],
     actions: [
-      ['read', '查看 FS62 渲染资源'],
-      ['upload', '上传或替换 FS62 渲染资源'],
-      ['delete', '删除 FS62 渲染资源'],
+      ['read', '查看渲染资源'],
+      ['upload', '上传或替换渲染资源'],
+      ['delete', '删除渲染资源'],
     ],
   },
   { key: 'audit', label: '审计日志', routes: [], actions: [['read', '查看审计日志']] },
@@ -344,7 +352,7 @@ export function accessSummary(permissions: string[]) {
     if (item.kind === 'route' && granted.has(item.code)) item.routes.forEach(route => routeNames.add(route));
   }
   if (granted.has('schemes.read') && granted.has('schemes.create')) routeNames.add('SchemeCreate');
-  if (granted.has('generation.read') && granted.has('generation.detail')) routeNames.add('Fs62DesignDetail');
+  if (granted.has('generation.read') && granted.has('generation.detail')) routeNames.add('DesignDetail');
   const homePath = granted.has('dashboard.read')
     ? '/dashboard/analytics'
     : granted.has('workspace.read')

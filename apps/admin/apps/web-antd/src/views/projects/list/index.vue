@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router';
 import { Page, useVbenModal } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
-import { Button, message, Tag } from 'ant-design-vue';
+import { Button, message, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -141,7 +141,7 @@ onMounted(async () => {
 });
 
 function handleProcess(row: Project) {
-  router.push(`/projects/${row.projectId}`);
+  router.push({ name: 'ProjectDetail', params: { projectId: row.projectId } });
 }
 
 async function handleClaim(row: Project) {
@@ -231,27 +231,40 @@ async function handleClaim(row: Project) {
 
       <template #action="{ row }">
         <template v-if="!(row as Project).assigneeAdminId">
-          <Button
-            type="link"
-            size="small"
-            :loading="claiming === (row as Project).projectId"
-            v-access:code="['projects.follow-up']"
-            @click="handleClaim(row as Project)"
-          >
-            分配给我
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            v-access:code="['projects.assign']"
-            @click="assign?.open(row as Project)"
-          >
-            分配
-          </Button>
+          <Tooltip title="分配给我">
+            <Button
+              aria-label="分配给我"
+              type="link"
+              size="small"
+              :loading="claiming === (row as Project).projectId"
+              v-access:code="['projects.follow-up']"
+              @click="handleClaim(row as Project)"
+            >
+              <span class="icon-[lucide--user-check]" aria-hidden="true"></span>
+            </Button>
+          </Tooltip>
+          <Tooltip title="分配">
+            <Button
+              aria-label="分配"
+              type="link"
+              size="small"
+              v-access:code="['projects.assign']"
+              @click="assign?.open(row as Project)"
+            >
+              <span class="icon-[lucide--user-plus]" aria-hidden="true"></span>
+            </Button>
+          </Tooltip>
         </template>
-        <Button type="link" size="small" @click="handleProcess(row as Project)">
-          进入项目
-        </Button>
+        <Tooltip title="进入项目">
+          <Button
+            aria-label="进入项目"
+            type="link"
+            size="small"
+            @click="handleProcess(row as Project)"
+          >
+            <span class="icon-[lucide--folder-open]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
       </template>
     </Grid>
 

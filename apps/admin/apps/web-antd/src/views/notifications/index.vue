@@ -6,7 +6,7 @@ import { ref, watch } from 'vue';
 import { Page } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
-import { Button, message, Tag } from 'ant-design-vue';
+import { Button, message, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -89,13 +89,16 @@ const deliveryColors = {
       </template>
 
       <template #action="{ row }">
-        <Button
-          type="link"
-          size="small"
-          @click="detailRef?.open(row as ProjectNotification)"
-        >
-          详情
-        </Button>
+        <Tooltip title="详情">
+          <Button
+            aria-label="详情"
+            type="link"
+            size="small"
+            @click="detailRef?.open(row as ProjectNotification)"
+          >
+            <span class="icon-[lucide--eye]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
       </template>
     </Grid>
 

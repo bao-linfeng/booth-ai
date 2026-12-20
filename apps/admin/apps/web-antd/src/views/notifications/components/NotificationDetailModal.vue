@@ -48,7 +48,10 @@ const [Modal, modalApi] = useVbenModal({
   onConfirm: () => {
     if (!detail.value || !hasAccessByCodes(['projects.read'])) return;
     modalApi.close();
-    router.push(`/projects/${detail.value.projectId}`);
+    router.push({
+      name: 'ProjectDetail',
+      params: { projectId: detail.value.projectId },
+    });
   },
 });
 

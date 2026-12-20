@@ -184,7 +184,7 @@ async function mount() {
       { path: '/projects/list', name: 'ProjectList', component: {} },
       { path: '/projects/:projectId', name: 'ProjectDetail', component: {} },
       { path: '/notifications', name: 'ProjectNotifications', component: {} },
-      { path: '/scheme/list', name: 'SchemeList', component: {} },
+      { path: '/schemes', name: 'SchemeList', component: {} },
     ],
   });
   await router.push('/');
@@ -270,7 +270,7 @@ describe('workspace', () => {
       notifications: null,
     });
     await mount();
-    expect(hrefs()).toEqual(['/scheme/list']);
+    expect(hrefs()).toEqual(['/schemes']);
     expect(container.textContent).not.toContain('我的待办');
     expect(container.textContent).not.toContain('未读消息');
     expect(container.textContent).toContain('从快捷入口开始今天的工作');

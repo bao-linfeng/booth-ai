@@ -52,7 +52,7 @@ vi.mock('#/router/routes', () => ({
       children: [
         {
           name: 'PromptTemplates',
-          path: '/prompt-templates',
+          path: '/system/prompt-templates',
           component: {},
         },
       ],
@@ -106,7 +106,7 @@ describe('admin route access guard', () => {
 
   it('sends a previously opened tab to 404 after its permission is revoked', async () => {
     const router = setupRouter();
-    const tabPath = '/prompt-templates?source=tab#template';
+    const tabPath = '/system/prompt-templates?source=tab#template';
     await router.push(tabPath);
     expect(router.currentRoute.value.name).toBe('PromptTemplates');
     await router.push('/home');
@@ -153,9 +153,9 @@ describe('admin route access guard', () => {
       routeNames: ['Home'],
     };
     const router = setupRouter();
-    await router.push('/prompt-templates');
+    await router.push('/system/prompt-templates');
     expect(router.currentRoute.value.name).toBe('FallbackNotFound');
-    expect(router.currentRoute.value.path).toBe('/prompt-templates');
+    expect(router.currentRoute.value.path).toBe('/system/prompt-templates');
   });
 
   it('blocks a stale route record even when the permission signature is unchanged', async () => {
@@ -168,14 +168,14 @@ describe('admin route access guard', () => {
     await router.push('/home');
     router.addRoute('Root', {
       name: 'PromptTemplates',
-      path: '/prompt-templates',
+      path: '/system/prompt-templates',
       component: {},
     });
 
-    await router.push('/prompt-templates?source=menu#template');
+    await router.push('/system/prompt-templates?source=menu#template');
     expect(router.currentRoute.value.name).toBe('FallbackNotFound');
     expect(router.currentRoute.value.fullPath).toBe(
-      '/prompt-templates?source=menu#template',
+      '/system/prompt-templates?source=menu#template',
     );
   });
 
@@ -184,23 +184,23 @@ describe('admin route access guard', () => {
     await router.push('/home');
     state.access.routeNames = ['Home'];
     state.access.permissions = ['home.read'];
-    await router.push('/prompt-templates');
+    await router.push('/system/prompt-templates');
     expect(router.currentRoute.value.name).toBe('FallbackNotFound');
     await router.push('/home');
 
     state.access.routeNames = ['Home', 'PromptTemplates'];
     state.access.permissions = ['home.read', 'prompts.read'];
-    await router.push('/prompt-templates');
+    await router.push('/system/prompt-templates');
     expect(router.currentRoute.value.name).toBe('PromptTemplates');
   });
 
   it('keeps login and unauthenticated navigation behavior', async () => {
     state.store.accessToken = '';
     const router = setupRouter();
-    await router.push('/prompt-templates');
+    await router.push('/system/prompt-templates');
     expect(router.currentRoute.value.name).toBe('Login');
     expect(router.currentRoute.value.query.redirect).toBe(
-      encodeURIComponent('/prompt-templates'),
+      encodeURIComponent('/system/prompt-templates'),
     );
   });
 });

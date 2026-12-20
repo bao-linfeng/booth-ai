@@ -110,7 +110,7 @@ async function handleMarkAllRead() {
 }
 
 function handleViewAll() {
-  router.push('/notifications');
+  router.push({ name: 'ProjectNotifications' });
 }
 
 function handleClick(item: NotificationItem) {

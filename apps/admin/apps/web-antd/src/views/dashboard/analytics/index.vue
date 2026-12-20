@@ -40,7 +40,7 @@ const metricMeta: Record<
   { icon: AnalysisOverviewItem['icon']; label: string; total: string }
 > = {
   users: { icon: SvgCardIcon, label: '新增用户', total: '累计用户' },
-  searches: { icon: SvgCakeIcon, label: '智选检索', total: '累计检索' },
+  searches: { icon: SvgCakeIcon, label: '方案匹配', total: '累计匹配' },
   generations: {
     icon: SvgDownloadIcon,
     label: 'AI 生成任务',
@@ -49,7 +49,7 @@ const metricMeta: Record<
   projects: { icon: SvgBellIcon, label: '新增项目', total: '累计项目' },
 };
 const funnelLabels: Record<AnalyticsFunnelKey, string> = {
-  visitors: '智选访客',
+  visitors: '匹配访客',
   matchedVisitors: '匹配到方案',
   generationUsers: '发起 AI 生成',
   inquiryCustomers: '提交询价',
@@ -165,7 +165,7 @@ onMounted(load);
     <Spin :spinning="loading">
       <Empty
         v-if="analytics && !hasAnyData"
-        description="当前账号没有可查看的业务模块统计，请联系管理员分配用户、智选统计、生成任务或项目管理的查看权限。"
+        description="当前账号没有可查看的业务模块统计，请联系管理员分配用户、匹配统计、生成任务或项目管理的查看权限。"
       />
       <template v-else-if="analytics">
         <AnalysisOverview

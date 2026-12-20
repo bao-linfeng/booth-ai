@@ -8,7 +8,14 @@ import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { formatDate } from '@vben/utils';
 
-import { Button, InputNumber, message, Modal, Tag } from 'ant-design-vue';
+import {
+  Button,
+  InputNumber,
+  message,
+  Modal,
+  Tag,
+  Tooltip,
+} from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -227,47 +234,61 @@ function handleDelete(row: any) {
         {{ formatDate(row.createdAt) }}
       </template>
       <template #action="{ row }">
-        <Button
-          v-access:code="['assets-masks.preview']"
-          type="link"
-          size="small"
-          @click="handlePreview(row)"
-        >
-          预览
-        </Button>
-        <Button
-          v-if="canPair()"
-          type="link"
-          size="small"
-          @click="handlePair(row)"
-        >
-          {{ row.relatedAssetId ? '改配' : '配对' }}
-        </Button>
-        <Button
-          v-access:code="['assets-masks.replace']"
-          type="link"
-          size="small"
-          @click="handleReplace(row)"
-        >
-          替换
-        </Button>
-        <Button
-          v-access:code="['assets-masks.download']"
-          type="link"
-          size="small"
-          @click="handleDownload(row)"
-        >
-          下载
-        </Button>
-        <Button
-          v-access:code="['assets-masks.delete']"
-          type="link"
-          size="small"
-          danger
-          @click="handleDelete(row)"
-        >
-          删除
-        </Button>
+        <Tooltip title="预览">
+          <Button
+            v-access:code="['assets-masks.preview']"
+            aria-label="预览"
+            type="link"
+            size="small"
+            @click="handlePreview(row)"
+          >
+            <span class="icon-[lucide--eye]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip v-if="canPair()" :title="row.relatedAssetId ? '改配' : '配对'">
+          <Button
+            :aria-label="row.relatedAssetId ? '改配' : '配对'"
+            type="link"
+            size="small"
+            @click="handlePair(row)"
+          >
+            <span class="icon-[lucide--link-2]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip title="替换">
+          <Button
+            v-access:code="['assets-masks.replace']"
+            aria-label="替换"
+            type="link"
+            size="small"
+            @click="handleReplace(row)"
+          >
+            <span class="icon-[lucide--replace]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip title="下载">
+          <Button
+            v-access:code="['assets-masks.download']"
+            aria-label="下载"
+            type="link"
+            size="small"
+            @click="handleDownload(row)"
+          >
+            <span class="icon-[lucide--download]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip title="删除">
+          <Button
+            v-access:code="['assets-masks.delete']"
+            aria-label="删除"
+            type="link"
+            size="small"
+            danger
+            @click="handleDelete(row)"
+          >
+            <span class="icon-[lucide--trash-2]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
       </template>
     </Grid>
     <UploadModal ref="uploadModalRef" @reload="gridApi.reload()" />

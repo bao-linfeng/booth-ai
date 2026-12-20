@@ -21,8 +21,8 @@ const routes: RouteRecordRaw[] = [
       },
       {
         name: 'GenerationJobs',
-        path: '/generation-jobs',
-        component: () => import('#/views/generation-jobs/index.vue'),
+        path: 'generation-jobs',
+        component: () => import('#/views/projects/generation-jobs/index.vue'),
         meta: {
           icon: 'lucide:cpu',
           title: '生成任务',
@@ -30,8 +30,8 @@ const routes: RouteRecordRaw[] = [
       },
       {
         name: 'BillOfMaterialsManagement',
-        path: '/bill-of-materials',
-        component: () => import('#/views/bill-of-materials/list.vue'),
+        path: 'bom',
+        component: () => import('#/views/projects/bom/list.vue'),
         meta: {
           icon: 'lucide:clipboard-list',
           title: '清单管理',
@@ -46,7 +46,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       title: '项目工作区',
       hideInMenu: true,
-      activePath: '/projects',
+      activePath: '/projects/list',
     },
   },
 ];
