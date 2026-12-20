@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { planTone, wallTone } from './plan-colors'
 import { computed, ref, watch } from 'vue'
 import { Plus, Trash2 } from 'lucide-vue-next'
 import type { LayoutArch, LayoutBrief, LayoutEntity, LayoutEntityKind } from './types'
@@ -236,26 +237,26 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
           </div>
           <div class="design-component-list">
             <Button v-for="entity in wallEntities" :key="entity.id" type="button" variant="ghost" :class="['design-component-row', selected?.id === entity.id && 'active']" @click="emit('select', entity.id)">
-              <i :class="entity.kind === 'column' ? 'column' : 'wall'" />
+              <i :data-plan-tone="planTone(entity)" />
               <span><strong>{{ entity.name }}</strong><small>{{ entity.sku || `${PRODUCT_NAME} 模块` }}</small></span><b>＋</b>
             </Button>
           </div>
           <div class="design-module-grid">
-            <Button v-for="module in wallModules" :key="module.name" type="button" variant="outline" class="design-module-button" @click="emit('add', 'wall', { ...module, angle: wallOrientation === 'vertical' ? 90 : 0 })">{{ module.name }} ＋</Button>
-            <Button type="button" variant="outline" class="design-module-button" @click="emit('add', 'column', { name: FRAME_THICKNESS_MM + ' 立柱' })">{{ FRAME_THICKNESS_MM }} 立柱 ＋</Button>
+            <Button v-for="module in wallModules" :key="module.name" type="button" variant="outline" class="design-module-button" @click="emit('add', 'wall', { ...module, angle: wallOrientation === 'vertical' ? 90 : 0 })"><i :data-plan-tone="wallTone(module.depth, module.bare)" />{{ module.name }} ＋</Button>
+            <Button type="button" variant="outline" class="design-module-button" @click="emit('add', 'column', { name: FRAME_THICKNESS_MM + ' 立柱' })"><i data-plan-tone="column" />{{ FRAME_THICKNESS_MM }} 立柱 ＋</Button>
           </div>
         </section>
 
         <section class="design-control-section">
           <h3>门模块</h3>
           <label>成品门尺寸<Select :model-value="String(doorHeight)" @update:model-value="doorHeight = Number($event)"><SelectTrigger class="design-select-trigger"><SelectValue /></SelectTrigger><SelectContent><SelectItem v-for="size in DOOR_HEIGHTS" :key="size" :value="String(size)">{{ FRAME_WIDTH_MM }} × {{ size }} mm</SelectItem></SelectContent></Select></label>
-          <Button type="button" variant="outline" @click="emit('add', 'door', { name: '成品门', height: doorHeight })"><Plus class="size-4" /> 添加成品门</Button>
+          <Button type="button" variant="outline" @click="emit('add', 'door', { name: '成品门', height: doorHeight })"><Plus class="size-4" data-plan-tone="door" style="color: hsl(var(--plan-color))" /> 添加成品门</Button>
         </section>
 
         <section class="design-control-section">
           <h3>功能模块 <span>{{ fixtureEntities.length }}</span></h3>
           <div class="design-module-grid">
-            <Button v-for="module in fixtureModules" :key="module.name" type="button" variant="outline" class="design-module-button" @click="emit('add', 'fixture', module)">{{ module.name }} ＋</Button>
+            <Button v-for="module in fixtureModules" :key="module.name" type="button" variant="outline" class="design-module-button" @click="emit('add', 'fixture', module)"><i :data-plan-tone="module.fixtureKind" />{{ module.name }} ＋</Button>
           </div>
         </section>
 
@@ -459,8 +460,8 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 .design-component-list { display: grid; gap: .3rem; }
 .design-component-row { display: flex; height: auto; align-items: center; gap: .55rem; padding: .4rem; border-radius: .4rem; text-align: left; }
 .design-component-row:hover,.design-component-row.active { background: hsl(var(--muted) / .65); }
-.design-component-row i { width: 1.55rem; height: .8rem; border-radius: .2rem; background: hsl(var(--foreground) / .7); }
-.design-component-row i.column { background: hsl(var(--primary) / .7); }
+i[data-plan-tone] { display: inline-block; flex: none; width: .65rem; height: .65rem; border-radius: .15rem; background: hsl(var(--plan-color)); }
+.design-component-row i { width: 1.55rem; height: .8rem; }
 .design-component-row span { display: grid; flex: 1; gap: .1rem; min-width: 0; }
 .design-component-row strong { overflow: hidden; font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; }
 .design-component-row small { color: hsl(var(--muted-foreground)); font-size: .67rem; }
@@ -472,9 +473,6 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 .design-brief-section :deep(textarea) { padding: .45rem .55rem; font-size: .8rem; resize: vertical; }
 .design-outline-button { height: auto; min-height: 2.1rem; padding: .45rem .65rem; font-size: .76rem; }
 .design-module-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .35rem; }
-.design-module-grid :deep(button:nth-child(1)) { background: hsl(var(--muted)); }
-.design-module-grid :deep(button:nth-child(2)) { background: hsl(var(--muted) / .75); }
-.design-module-grid :deep(button:nth-child(3)) { background: hsl(var(--muted) / .55); }
 .design-selected-heading { display: flex; align-items: center; justify-content: space-between; }
 .design-selected-heading h3 { margin: 0; }
 .design-selected-heading :deep(button) { color: hsl(var(--destructive)); }

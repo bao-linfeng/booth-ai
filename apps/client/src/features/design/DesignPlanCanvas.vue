@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { planTone } from './plan-colors'
 import { computed, ref } from 'vue'
 import type { LayoutArch, LayoutEntity } from './types'
 import { ARCH_MODULE_MM, ARCH_OFFSET_STEP_MM, archFits, archFrame, archReachOptions } from './product-system'
@@ -299,11 +300,12 @@ function moveSelected(event: KeyboardEvent) {
       <g
         v-for="entity in entities"
         :key="entity.id"
+        :data-plan-tone="planTone(entity)"
         :class="['design-plan-entity', `design-plan-entity--${entity.kind}`, selectedId === entity.id && 'is-selected', entity.unconfirmed && 'is-unconfirmed']"
         :transform="`translate(${xToScreen(entity.x)}, ${entityY(entity)})`"
         @pointerdown.stop="startDrag(entity, $event)"
       >
-        <rect class="design-plan-entity__body" :width="entity.width * board.scale" :height="entityHeight(entity)" :fill="entity.color" />
+        <rect class="design-plan-entity__body" :width="entity.width * board.scale" :height="entityHeight(entity)" />
         <rect v-if="entity.unconfirmed" class="design-plan-entity__review" :width="entity.width * board.scale" :height="entityHeight(entity)" />
         <g v-if="entity.unconfirmed" class="design-plan-review-label" :transform="`translate(${entity.width * board.scale / 2}, ${entityHeight(entity) / 2})`">
           <rect x="-34" y="-11" width="68" height="22" rx="11" />
@@ -389,17 +391,19 @@ function moveSelected(event: KeyboardEvent) {
 .design-plan-grid line { stroke: hsl(var(--border) / .68); stroke-width: 1; stroke-dasharray: 4 5; }
 .design-plan-grid--minor line { stroke: hsl(var(--border) / .25); stroke-dasharray: 2 6; }
 .design-plan-entity { cursor: pointer; }
-.design-plan-entity--wall .design-plan-entity__body { fill: hsl(202 24% 30%); }
-.design-plan-entity.is-unconfirmed .design-plan-entity__body { fill: hsl(var(--destructive) / .16); }
+.design-plan-entity__body { fill: hsl(var(--plan-color)); }
 .design-plan-entity__review { fill: none; stroke: hsl(var(--destructive)); stroke-width: 3; stroke-dasharray: 8 5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .design-plan-review-label rect { fill: hsl(var(--destructive)); stroke: hsl(var(--background)); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.design-plan-entity--column .design-plan-entity__body { fill: hsl(163 24% 38%); }
-.design-plan-entity--fixture .design-plan-entity__body { fill: hsl(210 40% 88%); stroke: hsl(205 22% 58%); stroke-width: 1.2; }
-.design-plan-entity--door .design-plan-entity__body { fill: hsl(30 60% 90%); stroke: hsl(26 70% 55%); stroke-width: 1.2; }
-.design-plan-entity text { fill: hsl(200 24% 36%); font-size: 13px; pointer-events: none; }
-.design-plan-entity.is-selected text { fill: hsl(var(--foreground)); font-weight: 700; }
+.design-plan-entity--fixture .design-plan-entity__body,
+.design-plan-entity--door .design-plan-entity__body {
+  fill: color-mix(in srgb, hsl(var(--plan-color)) 36%, hsl(var(--background)));
+  stroke: hsl(var(--plan-color));
+  stroke-width: 1.5;
+}
+.design-plan-entity text { fill: hsl(var(--foreground)); font-size: 13px; pointer-events: none; }
+.design-plan-entity.is-selected text { font-weight: 700; }
 .design-plan-entity .design-plan-review-label text { fill: hsl(var(--destructive-foreground)); font-size: 11px; font-weight: 700; }
-.design-plan-entity__selection { fill: hsl(var(--primary) / .12); stroke: hsl(var(--primary)); stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.design-plan-entity__selection { fill: none; stroke: hsl(var(--primary)); stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .design-plan-wall-resize { fill: hsl(var(--primary)); stroke: hsl(var(--background)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .design-plan-wall-resize.is-horizontal { cursor: ew-resize; }
 .design-plan-wall-resize.is-vertical { cursor: ns-resize; }

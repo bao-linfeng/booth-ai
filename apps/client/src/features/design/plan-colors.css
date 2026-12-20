@@ -1,0 +1,9 @@
+[data-plan-tone="standard"] { --plan-color: 207 24% 35%; }
+[data-plan-tone="thick"] { --plan-color: 255 16% 49%; }
+[data-plan-tone="bare"] { --plan-color: 173 25% 40%; }
+[data-plan-tone="column"] { --plan-color: 12 27% 48%; }
+[data-plan-tone="door"] { --plan-color: 22 36% 53%; }
+[data-plan-tone="display"] { --plan-color: 205 34% 54%; }
+[data-plan-tone="counter"] { --plan-color: 39 42% 55%; }
+[data-plan-tone="meeting"] { --plan-color: 148 24% 46%; }
+[data-plan-tone="other"] { --plan-color: 288 17% 55%; }
