@@ -17,10 +17,10 @@ export type PersistedSelection = {
   parsedRequirement: Requirement | null
   liveMatchData: MatchResponse | null
   attemptId: string
-  /** attemptId/parseId/searchId 所属的访客；与当前访客不一致（退出、令牌失效后访客 ID 已轮换）时整个会话作废 */
+  /** attemptId/parseId/matchId 所属的访客；与当前访客不一致（退出、令牌失效后访客 ID 已轮换）时整个会话作废 */
   visitorId: string
   parseId: string | null
-  searchId: string | null
+  matchId: string | null
   imagesExpiresAt: number
   activeImageByCode: Record<string, number>
   confirmedClarifications?: Record<number, string>
@@ -106,7 +106,7 @@ function isPersistedSelection(value: unknown): value is PersistedSelection {
   if (value.state === 'results' && (value.liveMatchData === null || value.liveMatchData.status !== 'matched')) return false
   if (value.state === 'empty' && (value.liveMatchData === null || value.liveMatchData.status !== 'no_match')) return false
   if (value.parseId !== null && typeof value.parseId !== 'string') return false
-  if (value.searchId !== null && typeof value.searchId !== 'string') return false
+  if (value.matchId !== null && typeof value.matchId !== 'string') return false
   if (typeof value.imagesExpiresAt !== 'number' || !Number.isFinite(value.imagesExpiresAt)) return false
   if (value.confirmedClarifications !== undefined && (!isRecord(value.confirmedClarifications) || !Object.values(value.confirmedClarifications).every(item => typeof item === 'string'))) return false
   return isRecord(value.activeImageByCode) && Object.values(value.activeImageByCode).every(index => typeof index === 'number' && Number.isInteger(index) && index >= 0)
@@ -117,6 +117,14 @@ export function readSelectionSession(): PersistedSelection | null {
     const raw = sessionStorage.getItem(selectionSessionKey)
     if (!raw) return null
     const value: unknown = JSON.parse(raw)
+    if (isRecord(value) && !('matchId' in value)) {
+      value.matchId = value.searchId
+      delete value.searchId
+      if (isRecord(value.liveMatchData)) {
+        value.liveMatchData.matchId = value.matchId
+        delete value.liveMatchData.searchId
+      }
+    }
     if (!isPersistedSelection(value) || value.visitorId !== getVisitorId()) {
       sessionStorage.removeItem(selectionSessionKey)
       return null

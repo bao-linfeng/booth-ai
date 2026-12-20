@@ -86,7 +86,7 @@ function matchResponse(body, status) {
     counts: { direct: random ? 0 : items.length, reference: 0, random: random ? items.length : 0, total: items.length },
     diagnostics: { reviewedPublished: 1, ready: 1, exclusions: { unverifiedChecklist: 0, incompleteAssets: 0, invalidData: 0, productSystem: 0, height: 0, tags: 0, dimensions: 0 } },
     reasons: status === 'no_match' ? ['暂无符合尺寸的方案'] : [], suggestions: [], missingFields: [],
-    attemptId: body.attemptId, searchId: 'search-1',
+    attemptId: body.attemptId, matchId: 'search-1',
   }
 }
 async function mount({ restore = false, status = 'matched', schemeImages, parsed = {} } = {}) {
@@ -98,12 +98,12 @@ async function mount({ restore = false, status = 'matched', schemeImages, parsed
       const call = JSON.parse(JSON.stringify({ path, options }))
       calls.push(call)
       if (path.startsWith('/api/v1/client/catalog/options')) return { code: 0, data: structuredClone(catalog) }
-      if (path === '/api/v1/client/requirements/parse') return { code: 0, data: {
+      if (path === '/api/v1/client/match/requirements/parse') return { code: 0, data: {
         status: 'ready', requirement: { ...call.options.body.form, ...parsed }, parser: 'rules', degraded: false,
         fieldSources: {}, overrides: [], clarifications: [], unhandledText: [], warnings: [],
         attemptId: call.options.body.attemptId, parseId: 'parse-1',
       } }
-      if (path === '/api/v1/client/scheme-matches') return { code: 0, data: matchResponse(call.options.body, status) }
+      if (path === '/api/v1/client/match/records') return { code: 0, data: matchResponse(call.options.body, status) }
       if (path.startsWith('/api/v1/client/schemes/') && schemeImages) return { code: 0, data: { images: structuredClone(schemeImages) } }
       assert.fail(`Unexpected API: ${path}`)
     },
@@ -204,7 +204,7 @@ test('random submit and session reload keep the editor beside inspiration result
   try {
     await click(mounted.container, '先看展台灵感')
     assert.equal(posts(mounted).length, 1)
-    assert.equal(posts(mounted)[0].path, '/api/v1/client/scheme-matches')
+    assert.equal(posts(mounted)[0].path, '/api/v1/client/match/records')
     assert.equal(posts(mounted)[0].options.body.mode, 'random')
     assert.equal(posts(mounted)[0].options.body.inputContext.textProvided, false)
     assertEditor(mounted.container, true)
@@ -267,7 +267,7 @@ test('text submit parses once, matches filtered and displays the submitted descr
   try {
     await input(mounted.container, '#requirement-text', '科技展台，希望有洽谈区')
     await click(mounted.container, '匹配方案')
-    assert.deepEqual(posts(mounted).map(call => call.path), ['/api/v1/client/requirements/parse', '/api/v1/client/scheme-matches'])
+    assert.deepEqual(posts(mounted).map(call => call.path), ['/api/v1/client/match/requirements/parse', '/api/v1/client/match/records'])
     const body = posts(mounted)[1].options.body
     assert.equal(body.mode, 'filtered')
     assert.equal(body.parseId, 'parse-1')
@@ -454,7 +454,7 @@ for (const [name, cleared] of [['backspacing to empty', ''], ['leaving only spac
       await click(mounted.container, '修改需求')
       await input(mounted.container, '#requirement-text', cleared)
       await click(mounted.container, '重新匹配方案')
-      assert.deepEqual(posts(mounted).map(call => call.path), ['/api/v1/client/requirements/parse', '/api/v1/client/scheme-matches', '/api/v1/client/scheme-matches'])
+      assert.deepEqual(posts(mounted).map(call => call.path), ['/api/v1/client/match/requirements/parse', '/api/v1/client/match/records', '/api/v1/client/match/records'])
       const body = posts(mounted)[2].options.body
       assert.equal(body.mode, 'filtered')
       assert.equal('parseId' in body, false)

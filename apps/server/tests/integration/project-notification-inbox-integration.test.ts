@@ -31,7 +31,7 @@ test(
       ]);
     const snapshot = { company: '测试公司', contact: { name: '联系人' }, exhibition: { name: '测试展会' } };
     await pool.query(
-      "INSERT INTO projects(id,request_no,source_type,assignee_admin_id,request_snapshot) VALUES($1,$2,'manual_request',$3,$4)",
+      "INSERT INTO projects(id,request_no,source_type,assignee_admin_id,request_snapshot) VALUES($1,$2,'custom_request',$3,$4)",
       [projectId, `MR-${projectId}`, first, JSON.stringify(snapshot)],
     );
     const notifications: string[] = [];

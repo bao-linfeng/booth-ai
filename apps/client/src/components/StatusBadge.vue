@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { getProjectStatusLabels } from '@/features/projects/labels'
 import { getThemeJobStatusLabels } from '@/features/theme-jobs/labels'
 import type { ProjectStatus } from '@/services/api/projects'
-import type { ThemeJob } from '@/services/api/theme-jobs'
+import type { ThemeJob } from '@/services/api/scheme-theme-jobs'
 import { cn } from '@/lib/utils'
 
 type JobStatus = ThemeJob['status']

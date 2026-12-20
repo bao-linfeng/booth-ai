@@ -84,7 +84,7 @@ async function settle() {
   for (let i = 0; i < 4; i++) { await nextTick(); await new Promise(resolve => setTimeout(resolve, 10)) }
 }
 
-async function mount({ path = '/schemes/SC-6030?searchId=search-42', api = {} } = {}) {
+async function mount({ path = '/schemes/SC-6030?matchId=search-42', api = {} } = {}) {
   const calls = []
   const handlers = {
     apiFetch: async () => ({ code: 0, data: detail }),
@@ -134,7 +134,7 @@ function quoteQueries(mounted) {
   })
 }
 
-test('detail presents facts and quote before optional theme; quote links track lazy BOM; quote and theme keep searchId', async () => {
+test('detail presents facts and quote before optional theme; quote links track lazy BOM; quote and theme keep matchId', async () => {
   const mounted = await mount()
   try {
     assert.equal(mounted.container.querySelector('h1').textContent, '6 × 3 m · 标准模块展台')
@@ -143,11 +143,11 @@ test('detail presents facts and quote before optional theme; quote links track l
     const aside = mounted.container.querySelector('aside')
     const actions = [...aside.querySelectorAll('a')]
     assert.deepEqual(actions.map(el => el.textContent.trim()), ['申请报价', '品牌定制'])
-    assert.deepEqual(quoteQueries(mounted), [{ entryPoint: 'scheme_detail', searchId: 'search-42' }, { entryPoint: 'scheme_detail', searchId: 'search-42' }])
+    assert.deepEqual(quoteQueries(mounted), [{ entryPoint: 'scheme_detail', matchId: 'search-42' }, { entryPoint: 'scheme_detail', matchId: 'search-42' }])
     for (const link of [...mounted.container.querySelectorAll('a')].filter(el => el.textContent.trim() === '品牌定制')) {
       const url = new URL(link.href)
       assert.equal(url.pathname, '/schemes/SC-6030/theme')
-      assert.equal(url.searchParams.get('searchId'), 'search-42')
+      assert.equal(url.searchParams.get('matchId'), 'search-42')
     }
     assert.deepEqual(mounted.calls, [{ name: 'apiFetch', args: ['/api/v1/client/schemes/SC-6030'] }])
     await selectTab(mounted.container, '图纸与素材')
@@ -158,9 +158,9 @@ test('detail presents facts and quote before optional theme; quote links track l
     const region = mounted.container.querySelector('[role="region"][aria-label="物料明细，可横向滚动"]')
     assert.equal(region.getAttribute('tabindex'), '0')
     assert.ok(region.querySelector('table caption'))
-    assert.deepEqual(quoteQueries(mounted), Array(2).fill({ entryPoint: 'bill_of_materials', bomRevision: '7', searchId: 'search-42' }))
+    assert.deepEqual(quoteQueries(mounted), Array(2).fill({ entryPoint: 'bill_of_materials', bomRevision: '7', matchId: 'search-42' }))
     await selectTab(mounted.container, '方案说明')
-    assert.deepEqual(quoteQueries(mounted), Array(2).fill({ entryPoint: 'scheme_detail', bomRevision: '7', searchId: 'search-42' }))
+    assert.deepEqual(quoteQueries(mounted), Array(2).fill({ entryPoint: 'scheme_detail', bomRevision: '7', matchId: 'search-42' }))
     await selectTab(mounted.container, '物料清单')
     assert.equal(mounted.calls.filter(call => call.name === 'getClientBomApi').length, 1)
   } finally { await mounted.close() }
@@ -168,7 +168,7 @@ test('detail presents facts and quote before optional theme; quote links track l
 
 test('the view passed from the result card is selected by default and carried into the theme link', async () => {
   const images = ['front', 'side'].map((assetId, order) => ({ ...detail.images[0], assetId, order }))
-  const mounted = await mount({ path: '/schemes/SC-6030?searchId=search-42&image=side', api: { apiFetch: async () => ({ code: 0, data: { ...detail, images } }) } })
+  const mounted = await mount({ path: '/schemes/SC-6030?matchId=search-42&image=side', api: { apiFetch: async () => ({ code: 0, data: { ...detail, images } }) } })
   try {
     const themeImages = () => [...mounted.container.querySelectorAll('a')].filter(el => el.textContent.trim() === '品牌定制').map(el => new URL(el.href).searchParams.get('image'))
     assert.equal(button(mounted.container, '查看第 2 张').getAttribute('aria-pressed'), 'true')
@@ -310,7 +310,7 @@ test('unavailable BOM (409) shows empty state without a download or revision in 
     await selectTab(mounted.container, '物料清单')
     assert.match(mounted.container.textContent, /当前方案暂无可用清单/)
     assert.equal([...mounted.container.querySelectorAll('button')].some(el => el.textContent.includes('下载 XLSX')), false)
-    assert.deepEqual(quoteQueries(mounted), Array(2).fill({ entryPoint: 'bill_of_materials', searchId: 'search-42' }))
+    assert.deepEqual(quoteQueries(mounted), Array(2).fill({ entryPoint: 'bill_of_materials', matchId: 'search-42' }))
   } finally { await mounted.close() }
 })
 
@@ -337,7 +337,7 @@ test('BOM load errors retry; stale XLSX displays refresh status and quote revisi
     await settle()
     assert.equal(attempts, 3)
     assert.match(mounted.container.textContent, /修订\s*8/)
-    assert.deepEqual(quoteQueries(mounted), Array(2).fill({ entryPoint: 'bill_of_materials', bomRevision: '8', searchId: 'search-42' }))
+    assert.deepEqual(quoteQueries(mounted), Array(2).fill({ entryPoint: 'bill_of_materials', bomRevision: '8', matchId: 'search-42' }))
   } finally { await mounted.close() }
 })
 

@@ -4,23 +4,23 @@ import type pg from 'pg';
 import type { Config } from '../../config.js';
 import { registerClientAuthRoutes } from './auth/index.js';
 import type { createStorage } from '../../infra/storage.js';
-import { registerSelectionRoutes } from './selection/index.js';
-import { registerClientBomRoutes } from './bill-of-materials/index.js';
-import { registerThemeModelRoutes } from './theme-jobs/index.js';
+import { registerMatchRoutes } from './match/index.js';
+import { registerClientBomRoutes } from './schemes/bom/index.js';
+import { registerThemeModelRoutes } from './scheme-theme-jobs/index.js';
 import { registerClientSchemeAssetRoutes } from './schemes/index.js';
-import { registerArtworkJobRoutes } from './artwork-jobs/index.js';
-import { registerClientManualRequestRoutes } from './manual-requests/index.js';
+import { registerArtworkJobRoutes } from './scheme-artwork-jobs/index.js';
+import { registerClientCustomRequestRoutes } from './custom-requests/index.js';
 import { registerClientCreditRoutes } from './credits/index.js';
 import { registerQuoteRequestRoutes } from './quote-requests/index.js';
 import { registerClientProjectRoutes } from './projects/index.js';
-import { registerClientSearchRoutes } from './searches/index.js';
+import { registerClientMatchHistoryRoutes } from './match/records/index.js';
 import { registerAuthentication } from '../authentication.js';
 import { registerClientCustomerServiceRoutes } from './customer-service/index.js';
-import { registerBoothDesignRoutes } from './booth-design/index.js';
-import { registerClientCanvasTemplateRoutes } from './canvas-templates/index.js';
-import { registerCanvasArtworkJobRoutes } from './canvas-artwork-jobs/index.js';
-import { registerClientFs62DesignRoutes } from './fs62-designs/index.js';
-import { registerClientFs62BomRoutes } from './fs62-bom/index.js';
+import { registerBoothDesignRoutes } from './design/concept-jobs/index.js';
+import { registerClientCanvasTemplateRoutes } from './design/canvas-templates/index.js';
+import { registerCanvasArtworkJobRoutes } from './design/background-jobs/index.js';
+import { registerClientDesignRecordRoutes } from './design/records/index.js';
+import { registerClientDesignBomRoutes } from './design/bom/index.js';
 export async function registerClientModule(
   app: FastifyInstance,
   config: Config,
@@ -35,9 +35,9 @@ export async function registerClientModule(
       await registerClientCreditRoutes(client, pool);
       await registerQuoteRequestRoutes(client, pool, redis);
       await registerClientProjectRoutes(client, pool, storage);
-      await registerClientSearchRoutes(client, pool, storage);
-      await registerSelectionRoutes(client, pool, redis, storage, config);
-      await registerClientManualRequestRoutes(client, pool, redis);
+      await registerClientMatchHistoryRoutes(client, pool, storage);
+      await registerMatchRoutes(client, pool, redis, storage, config);
+      await registerClientCustomRequestRoutes(client, pool, redis);
       await registerClientBomRoutes(client, pool);
       await registerClientSchemeAssetRoutes(client, pool, storage);
       await registerThemeModelRoutes(client, pool, redis, storage);
@@ -46,8 +46,8 @@ export async function registerClientModule(
       await registerBoothDesignRoutes(client, pool, redis, storage, config);
       await registerClientCanvasTemplateRoutes(client, pool);
       await registerCanvasArtworkJobRoutes(client, pool, redis, storage);
-      await registerClientFs62DesignRoutes(client, pool, redis);
-      await registerClientFs62BomRoutes(client, pool, redis, storage, config);
+      await registerClientDesignRecordRoutes(client, pool, redis);
+      await registerClientDesignBomRoutes(client, pool, redis, storage, config);
     },
     { prefix: '/api/v1/client' },
   );

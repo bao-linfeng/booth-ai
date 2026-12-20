@@ -1,14 +1,14 @@
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
-import type { Fs62BomVersion } from '#/api/core/fs62-bom';
+import type { DesignBomVersion } from '#/api/core/design/bom';
 
-import { listFs62BomVersionsApi } from '#/api/core/fs62-bom';
+import { listDesignBomVersionsApi } from '#/api/core/design/bom';
 
-export interface Fs62BomFilters {
+export interface DesignBomFilters {
   keyword?: string;
 }
 
-export const formOptions: VbenFormProps<Fs62BomFilters> = {
+export const formOptions: VbenFormProps<DesignBomFilters> = {
   schema: [
     {
       component: 'Input',
@@ -24,7 +24,7 @@ export const formOptions: VbenFormProps<Fs62BomFilters> = {
   showCollapseButton: true,
 };
 
-export const gridOptions: VxeTableGridOptions<Fs62BomVersion> = {
+export const gridOptions: VxeTableGridOptions<DesignBomVersion> = {
   columns: [
     { field: 'name', minWidth: 170, title: '设计名称' },
     { field: 'username', minWidth: 120, title: '用户名' },
@@ -55,8 +55,8 @@ export const gridOptions: VxeTableGridOptions<Fs62BomVersion> = {
   pagerConfig: { enabled: true, pageSize: 20, pageSizes: [10, 20, 50, 100] },
   proxyConfig: {
     ajax: {
-      query: ({ page }, formValues: Fs62BomFilters = {}) =>
-        listFs62BomVersionsApi({
+      query: ({ page }, formValues: DesignBomFilters = {}) =>
+        listDesignBomVersionsApi({
           keyword: formValues.keyword?.trim() || undefined,
           page: page.currentPage,
           pageSize: page.pageSize,

@@ -24,7 +24,7 @@ export async function resolveThemePrompt(database: pg.Pool, job: ThemeJob): Prom
   const industry = labels.rows.find(row => row.id === job.input.industryId)?.label;
   const style = labels.rows.find(row => row.id === job.input.styleId)?.label;
   if (!industry || !style) throw new ImageGenerationError('THEME_DICTIONARY_UNAVAILABLE');
-  const template = await getActivePromptTemplate(database, 'theme', job.input.industryId, job.input.styleId);
+  const template = await getActivePromptTemplate(database, 'scheme_theme', job.input.industryId, job.input.styleId);
   return buildThemePrompt(normalizeThemeInput(job.input), industry, style, template?.body);
 }
 

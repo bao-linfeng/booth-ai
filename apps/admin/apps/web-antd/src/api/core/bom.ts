@@ -107,7 +107,7 @@ export async function listBomsApi(params: {
   pageSize: number;
 }) {
   return requestClient.get<{ data: BomListEntry[]; total: number }>(
-    '/v1/admin/bill-of-materials',
+    '/v1/admin/scheme-boms',
     { params },
   );
 }
@@ -115,7 +115,7 @@ export async function listBomsApi(params: {
 // API-053: 查看清单
 export async function getBomApi(schemeCode: string) {
   return requestClient.get<BomRecord>(
-    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials`,
+    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bom`,
   );
 }
 
@@ -124,7 +124,7 @@ export async function deleteBomApi(
   expectedRevision: number,
 ) {
   return requestClient.delete(
-    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials`,
+    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bom`,
     { params: { expectedRevision } },
   );
 }
@@ -135,7 +135,7 @@ export async function deleteBomItemApi(
   expectedRevision: number,
 ) {
   return requestClient.delete<BomRecord>(
-    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials/items/${encodeURIComponent(itemId)}`,
+    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bom/items/${encodeURIComponent(itemId)}`,
     { params: { expectedRevision } },
   );
 }
@@ -150,7 +150,7 @@ export async function uploadBomImportApi(
   formData.append('file', file);
   formData.append('expectedRevision', String(expectedRevision));
   return requestClient.post<BomImportResult>(
-    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials/imports`,
+    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bom/imports`,
     formData,
     { headers: { 'Content-Type': undefined } },
   );
@@ -171,7 +171,7 @@ export async function commitBomImportApi(
     itemCount: number;
     unpublished: boolean;
   }>(
-    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials/imports/${importId}/commit`,
+    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bom/imports/${importId}/commit`,
     params,
   );
 }
@@ -201,7 +201,7 @@ export async function updateBomItemsApi(
   },
 ) {
   return requestClient.put<BomRecord>(
-    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials/items`,
+    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bom/items`,
     params,
   );
 }
@@ -217,7 +217,7 @@ export async function submitBomVerificationApi(
   },
 ) {
   return requestClient.post<BomVerificationResult>(
-    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials/verifications`,
+    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bom/verifications`,
     params,
   );
 }
@@ -225,7 +225,7 @@ export async function submitBomVerificationApi(
 // API-057: 后台导出
 export async function downloadBomApi(schemeCode: string, revision: number) {
   return requestClient.get<Blob>(
-    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials/download`,
+    `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/bom/download`,
     { params: { revision }, responseType: 'blob', responseReturn: 'body' },
   );
 }

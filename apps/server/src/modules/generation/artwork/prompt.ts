@@ -91,7 +91,7 @@ export function buildArtworkPrompts(
       '{{cameraInstructions}}',
       direction ? DIRECTION_CAMERA_INSTRUCTIONS[direction] : '运行时自动注入当前方向的相机和遮挡约束。',
     );
-    const body = renderPrompt('artwork', templateBody, { ...values, directionLabel });
+    const body = renderPrompt('scheme_artwork', templateBody, { ...values, directionLabel });
     const directionDrawings = direction ? drawings.plan[direction] : undefined;
     return [
       `行业：${values.industryLabel}。风格：${values.styleLabel}。品牌色：${values.brandColors}。品牌关键词：${values.brandKeywords}。`,

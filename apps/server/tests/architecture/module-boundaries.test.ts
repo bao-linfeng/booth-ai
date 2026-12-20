@@ -79,31 +79,43 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   'ai-models': { dependsOn: [], exposes: [] },
   assets: { dependsOn: ['media', 'schemes'], exposes: ['deliverables.ts'] },
   audit: { dependsOn: [], exposes: [] },
-  'canvas-templates': { dependsOn: [], exposes: [] },
-  'booth-design': { dependsOn: ['credits', 'fixture-models', 'fs62-renderer-assets', 'generation', 'prompts'], exposes: ['prompt.ts'] },
-  'client-sign-in': { dependsOn: ['identity', 'projects', 'selection'], exposes: [] },
+  design: { dependsOn: ['credits', 'generation', 'media', 'prompts'], exposes: ['concepts/prompt.ts'] },
+  'client-sign-in': { dependsOn: ['identity', 'projects', 'match'], exposes: [] },
   credits: { dependsOn: [], exposes: ['service.ts', 'management-service.ts'] },
-  'customer-service': { dependsOn: ['selection'], exposes: [] },
+  'customer-service': { dependsOn: ['match'], exposes: [] },
   dashboard: { dependsOn: ['projects'], exposes: [] },
   dictionaries: { dependsOn: [], exposes: ['service.ts', 'language.ts', 'sizes.ts'] },
-  'fixture-models': { dependsOn: [], exposes: ['service.ts'] },
-  'fs62-renderer-assets': { dependsOn: [], exposes: ['service.ts'] },
   generation: {
     dependsOn: ['credits', 'media', 'prompts'],
-    exposes: ['artwork/queries.ts', 'artwork/prompt.ts', 'theme/prompt.ts', 'theme/domain.ts', 'credit-jobs.ts', 'execution.ts'],
+    exposes: [
+      'artwork/queries.ts',
+      'artwork/prompt.ts',
+      'theme/prompt.ts',
+      'theme/domain.ts',
+      'credit-jobs.ts',
+      'execution.ts',
+      'credits-view.ts',
+    ],
   },
   identity: { dependsOn: [], exposes: ['service.ts', 'client-service.ts', 'roles.ts'] },
   media: { dependsOn: [], exposes: ['links.ts', 'renditions.ts'] },
   projects: {
-    dependsOn: ['dictionaries', 'generation', 'identity', 'media', 'schemes', 'selection'],
+    dependsOn: ['dictionaries', 'generation', 'identity', 'media', 'schemes', 'match'],
     exposes: ['claims.ts', 'domain.ts', 'follow-up-schedule.ts', 'notification-inbox.ts'],
   },
-  'prompt-preview': { dependsOn: ['booth-design', 'generation', 'prompts', 'selection'], exposes: [] },
+  'prompt-preview': { dependsOn: ['design', 'generation', 'prompts', 'match'], exposes: [] },
   prompts: { dependsOn: [], exposes: ['service.ts', 'template.ts'] },
-  schemes: { dependsOn: ['dictionaries'], exposes: ['publication.ts', 'image-spec.ts', 'readiness.ts', 'bill-of-materials/repository.ts'] },
-  selection: {
+  schemes: { dependsOn: ['dictionaries'], exposes: ['publication.ts', 'image-spec.ts', 'readiness.ts', 'bom/repository.ts'] },
+  match: {
     dependsOn: ['assets', 'dictionaries', 'media', 'prompts'],
-    exposes: ['domain.ts', 'match.ts', 'prompt.ts', 'repository.ts', 'messages/index.ts', 'analytics/recording.ts'],
+    exposes: [
+      'domain.ts',
+      'records/match.ts',
+      'requirements/prompt.ts',
+      'records/repository.ts',
+      'messages/index.ts',
+      'analytics/recording.ts',
+    ],
   },
 };
 
@@ -154,14 +166,21 @@ test('business modules depend on each other only through declared, acyclic edges
 // 关键表只允许归属模块写入；其他模块可以读（报表、快照），写入必须调用归属模块的能力。
 const tableOwners: { tables: RegExp; writers: string[] }[] = [
   {
-    tables: /^booth_concept_(jobs|assets|job_results|job_outbox|job_provider_attempts|job_directions)$/,
-    writers: ['modules/booth-design/', 'modules/generation/execution.ts', 'modules/generation/credit-reconciliation.ts'],
+    tables: /^design_concept_(jobs|assets|job_results|job_outbox|job_provider_attempts|job_directions)$/,
+    writers: ['modules/design/', 'modules/generation/execution.ts', 'modules/generation/credit-reconciliation.ts'],
   },
-  { tables: /^fs62_model_job(s|_outbox)$/, writers: ['modules/booth-design/model-jobs.ts'] },
+  { tables: /^design_model_job(s|_outbox)$/, writers: ['modules/design/models/model-jobs.ts'] },
   { tables: /^credit_(transactions|reservations)$/, writers: ['modules/credits/'] },
-  { tables: /^(theme|artwork)_job(s|_[a-z_]+)$|^\$\{[a-z.]+\}_job(s|_[a-z_]+)$/, writers: ['modules/generation/', 'workers/generation-'] },
-  { tables: /^fs62_fixture_models$/, writers: ['modules/fixture-models/'] },
-  { tables: /^fs62_renderer_assets$/, writers: ['modules/fs62-renderer-assets/'] },
+  {
+    tables: /^(scheme_theme|scheme_artwork)_job(s|_[a-z_]+)$|^\$\{generationPrefix\[[a-z.]+\]\}_job(s|_[a-z_]+)$/,
+    writers: ['modules/generation/', 'workers/generation-'],
+  },
+  {
+    tables: /^design_background_job(s|_[a-z_]+)$/,
+    writers: ['modules/design/backgrounds/', 'modules/generation/credit-reconciliation.ts'],
+  },
+  { tables: /^design_fixtures$/, writers: ['modules/design/fixtures/'] },
+  { tables: /^design_renderer_assets$/, writers: ['modules/design/renderer-assets/'] },
 ];
 
 test('ledger and generation job tables are only written by their owning module', async () => {
@@ -170,7 +189,7 @@ test('ledger and generation job tables are only written by their owning module',
     const relative = path.relative(sourceRoot, filename).replaceAll('\\', '/');
     if (relative.startsWith('scripts/')) continue;
     const text = await readFile(filename, 'utf8');
-    for (const match of text.matchAll(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+([\w${}.]+)/gi)) {
+    for (const match of text.matchAll(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+([\w${}.[\]]+)/gi)) {
       const table = match[1]!;
       const owner = tableOwners.find(rule => rule.tables.test(table));
       if (owner && !owner.writers.some(prefix => relative.startsWith(prefix))) violations.push(`${relative}: writes ${table}`);

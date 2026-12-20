@@ -5,7 +5,7 @@ import type {
   CreateFixtureModelInput,
   FixtureModel,
   UpdateFixtureModelInput,
-} from '#/api/core/fixture-models';
+} from '#/api/core/design/fixtures';
 
 import { computed, h, markRaw, ref } from 'vue';
 
@@ -22,7 +22,7 @@ import {
   updateFixtureModelApi,
   uploadBlendApi,
   uploadThumbnailApi,
-} from '#/api/core/fixture-models';
+} from '#/api/core/design/fixtures';
 
 const emit = defineEmits<{ reload: [] }>();
 
@@ -90,7 +90,7 @@ const [Form, formApi] = useVbenForm({
       let savedBaseInfo = false;
 
       if (wasEditing) {
-        if (hasAccessByCodes(['fixture-models.update'])) {
+        if (hasAccessByCodes(['design-fixtures.update'])) {
           const input: UpdateFixtureModelInput = {
             name: values.name as string,
             widthMm: values.widthMm as number,
@@ -392,14 +392,14 @@ async function open(record?: FixtureModel) {
     if (seq !== openSequence) return;
 
     const canUploadThumbnail = hasAccessByCodes([
-      'fixture-models.upload-thumbnail',
+      'design-fixtures.upload-thumbnail',
     ]);
-    const canUploadBlend = hasAccessByCodes(['fixture-models.upload-blend']);
+    const canUploadBlend = hasAccessByCodes(['design-fixtures.upload-blend']);
 
     if (record) {
       const detail = await getFixtureModelApi(record.id);
       if (seq !== openSequence) return;
-      const canUpdateBase = hasAccessByCodes(['fixture-models.update']);
+      const canUpdateBase = hasAccessByCodes(['design-fixtures.update']);
       type.value = '编辑';
       editingId.value = detail.id;
       editingRevision.value = detail.revision;

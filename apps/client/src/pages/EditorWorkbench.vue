@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PRODUCT_NAME, FRAME_WIDTH_MM, FRAME_THICKNESS_MM, templateEntities, artworkDirection, outOfBoundsArchWalls, productSystemError, TOTAL_HEIGHT_MM, FRAME_HEIGHT_MM } from '@/features/design/product-system'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Download, LayoutPanelLeft } from 'lucide-vue-next'
@@ -10,28 +11,25 @@ import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { FileUpload } from '@/components/ui/file-upload'
-import Fs62BomPanel from '@/features/fs62-layout/Fs62BomPanel.vue'
-import Fs62LayoutControls from '@/features/fs62-layout/Fs62LayoutControls.vue'
-import Fs62WorkbenchEmptyView from '@/features/fs62-layout/Fs62WorkbenchEmptyView.vue'
-import Fs62WorkbenchPlanView from '@/features/fs62-layout/Fs62WorkbenchPlanView.vue'
-import Fs62WorkbenchArtView from '@/features/fs62-layout/Fs62WorkbenchArtView.vue'
-import Fs62WorkbenchFrameworkView from '@/features/fs62-layout/Fs62WorkbenchFrameworkView.vue'
-import Fs62ModelViewer from '@/features/fs62-layout/Fs62ModelViewer.vue'
-import { useDesign } from '@/features/fs62-layout/design'
-import { artworkDirection } from '@/features/fs62-layout/arch-geometry'
-import { TOTAL_HEIGHT_MM, templateEntities } from '@/features/fs62-layout/bom-layout'
-import { outOfBoundsArchWalls } from '@/features/fs62-layout/arch-geometry'
-import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
-import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
+import DesignBomPanel from '@/features/design/DesignBomPanel.vue'
+import DesignLayoutControls from '@/features/design/DesignLayoutControls.vue'
+import DesignWorkbenchEmptyView from '@/features/design/DesignWorkbenchEmptyView.vue'
+import DesignWorkbenchPlanView from '@/features/design/DesignWorkbenchPlanView.vue'
+import DesignWorkbenchArtView from '@/features/design/DesignWorkbenchArtView.vue'
+import DesignWorkbenchFrameworkView from '@/features/design/DesignWorkbenchFrameworkView.vue'
+import DesignModelViewer from '@/features/design/DesignModelViewer.vue'
+import { useDesign } from '@/features/design/design'
+import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/design/types'
+import { useDesignBom } from '@/features/design/useDesignBom'
 import { useAuthStore } from '@/stores/auth'
-import { listCanvasTemplatesApi } from '@/services/api/canvas-templates'
-import { createCanvasArtworkOffer, getCanvasArtworkJob, submitCanvasArtworkJob, type CanvasArtworkJob } from '@/services/api/booth-design'
-import { buildFs62RenderPayload, downloadFs62Glb, downloadFs62Render, fs62SourceHash, getFs62ModelJob, getLatestFs62ModelJob, submitFs62ModelJob, type Fs62ModelJob, type Fs62RenderView } from '@/services/api/fs62-render'
-import { listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
+import { fetchCanvasTemplates } from '@/services/api/design/canvas-templates'
+import { createDesignBackgroundOffer, getDesignBackgroundJob, submitDesignBackgroundJob, type DesignBackgroundJob } from '@/services/api/design/backgrounds'
+import { buildDesignRenderPayload, downloadDesignGlb, downloadDesignRender, designSourceHash, getDesignModelJob, getLatestDesignModelJob, submitDesignModelJob, type DesignModelJob, type DesignRenderView } from '@/services/api/design/model-jobs'
+import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fixtures'
 
 import { DEFAULT_STYLES, paintArtwork, type StyleValue } from '../../../../packages/fs62-artwork'
 
-import Fs62EditorHeader, { VIEW_TABS, type ViewTab } from '@/features/fs62-layout/Fs62EditorHeader.vue'
+import DesignEditorHeader, { VIEW_TABS, type ViewTab } from '@/features/design/DesignEditorHeader.vue'
 
 type CtrlTab = 'plan' | 'art'
 type StyleKey = string
@@ -64,7 +62,7 @@ const canvasSubmitting = ref(false)
 const canvasError = ref('')
 const artworkError = ref('')
 const artworkUploadBusy = reactive({ logo: false, product: false, face: false })
-const canvasActiveJob = ref<CanvasArtworkJob | null>(null)
+const canvasActiveJob = ref<DesignBackgroundJob | null>(null)
 const canvasPhase = ref<'idle' | 'generating' | 'done' | 'failed'>('idle')
 let canvasPollTimer: ReturnType<typeof setInterval> | null = null
 let canvasPolling = false
@@ -73,10 +71,10 @@ const renderBusy = ref(false)
 const renderError = ref('')
 const renderStatus = ref('')
 // 重新生成期间仍展示上一次的效果图，下载时使用对应的任务。
-const renderJob = ref<Fs62ModelJob | null>(null)
+const renderJob = ref<DesignModelJob | null>(null)
 const renderImages = computed(() => renderJob.value?.previews ?? {})
-const modelJob = ref<Fs62ModelJob | null>(null)
-const structureJob = ref<Fs62ModelJob | null>(null)
+const modelJob = ref<DesignModelJob | null>(null)
+const structureJob = ref<DesignModelJob | null>(null)
 const modelUrl = computed(() => modelJob.value?.modelUrl)
 const structureModelUrl = computed(() => structureJob.value?.modelUrl)
 const downloadingId = ref('')
@@ -84,14 +82,14 @@ const downloadError = ref('')
 
 watch([modelUrl, structureModelUrl], () => { downloadError.value = '' })
 
-async function downloadModel(job: Fs62ModelJob) {
+async function downloadModel(job: DesignModelJob) {
   if (downloadingId.value) return
   downloadingId.value = job.id
   downloadError.value = ''
   try {
-    await downloadFs62Glb(job.id)
+    await downloadDesignGlb(job.id)
   } catch {
-    downloadError.value = job.structureOnly ? '框架下载失败，请重试。' : '模型下载失败，请重试。'
+    downloadError.value = job.modelType === 'structure' ? '框架下载失败，请重试。' : '模型下载失败，请重试。'
   } finally {
     downloadingId.value = ''
   }
@@ -101,7 +99,7 @@ const structureModelBusy = ref(false)
 const structureModelError = ref('')
 const structureRetry = ref(0)
 const draftReady = ref(false)
-const renderCamera = ref<Fs62RenderView>('right')
+const renderCamera = ref<DesignRenderView>('right')
 const downloadingRender = ref(false)
 const renderDownloadError = ref('')
 watch([renderJob, renderCamera], () => { renderDownloadError.value = '' })
@@ -113,7 +111,7 @@ async function downloadCurrentView() {
   downloadingRender.value = true
   renderDownloadError.value = ''
   try {
-    await downloadFs62Render(job.id, view)
+    await downloadDesignRender(job.id, view)
   } catch {
     if (job === renderJob.value && view === renderCamera.value) renderDownloadError.value = '效果图下载失败，请重试。'
   } finally {
@@ -123,10 +121,10 @@ async function downloadCurrentView() {
 
 let renderPollTimer: ReturnType<typeof setTimeout> | null = null
 let renderRequest = 0
-const fixtureModels = ref<Fs62FixtureModel[]>([])
+const fixtureModels = ref<DesignFixture[]>([])
 const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 
-const renderViews: { id: Fs62RenderView; label: string }[] = [
+const renderViews: { id: DesignRenderView; label: string }[] = [
   { id: 'front', label: '正面平视' },
   { id: 'left', label: '左前 45° 低机位' },
   { id: 'right', label: '右侧鸟瞰' },
@@ -138,8 +136,8 @@ async function restoreRenderPreview() {
   const request = ++renderRequest
   const designId = session.id
   try {
-    const sourceHash = await fs62SourceHash(fs62Source.value)
-    const savedModel = await getLatestFs62ModelJob(designId, sourceHash)
+    const sourceHash = await designSourceHash(designSource.value)
+    const savedModel = await getLatestDesignModelJob(designId, sourceHash)
     if (request !== renderRequest) return
     if (savedModel) {
       modelJob.value = savedModel
@@ -182,7 +180,7 @@ async function generateRender() {
   modelJob.value = null
   const request = ++renderRequest
   try {
-    if (artConfig.source === 'ai' && session.artworkJobId && canvasPhase.value !== 'done') {
+    if (artConfig.source === 'ai' && session.backgroundJobId && canvasPhase.value !== 'done') {
       throw new Error('请等待 AI 画面生成完成，或切换为官方模板。')
     }
     const artworkImages: Record<string, string> = {}
@@ -199,7 +197,7 @@ async function generateRender() {
         artworkImages[`${face.id}:back`] = image
       }
     }
-    const payload = buildFs62RenderPayload({
+    const payload = buildDesignRenderPayload({
       width: layoutConfig.width,
       depth: layoutConfig.depth,
       height: layoutConfig.height,
@@ -211,15 +209,15 @@ async function generateRender() {
     renderStatus.value = '正在提交三维模型生成…'
     await sync()
     const designId = session.id
-    const sourceHash = await fs62SourceHash(fs62Source.value)
+    const sourceHash = await designSourceHash(designSource.value)
     if (request !== renderRequest) return
-    const jobId = await submitFs62ModelJob(designId, payload, sourceHash)
+    const jobId = await submitDesignModelJob(designId, payload, sourceHash)
     while (request === renderRequest) {
       await new Promise<void>(resolve => {
         renderPollTimer = setTimeout(resolve, 1200)
       })
       if (request !== renderRequest) return
-      const job = await getFs62ModelJob(jobId)
+      const job = await getDesignModelJob(jobId)
       if (request !== renderRequest) return
       modelJob.value = job
       if (job.status === 'failed') throw new Error(job.errorMessage || '三维模型生成失败，请检查服务配置后重试。')
@@ -233,7 +231,7 @@ async function generateRender() {
   } catch (error) {
     if (request === renderRequest) {
       await switchView('visual')
-      renderError.value = error instanceof Error ? error.message : '渲染失败，请确认 FS62 本机工作台已启动。'
+      renderError.value = productSystemError(error) ?? (error instanceof Error ? error.message : `渲染失败，请确认 ${PRODUCT_NAME} 本机工作台已启动。`)
       renderStatus.value = ''
     }
   } finally {
@@ -246,7 +244,7 @@ async function generateRender() {
 
 async function loadCanvasTemplates() {
   try {
-    const templates = await listCanvasTemplatesApi()
+    const templates = await fetchCanvasTemplates()
     if (!templates.length) return
     const loaded: Record<string, StyleValue> = {}
     for (const t of templates) {
@@ -272,7 +270,7 @@ async function refreshCanvasJob() {
   if (!canvasActiveJob.value || canvasPolling) return
   canvasPolling = true
   try {
-    canvasActiveJob.value = await getCanvasArtworkJob(canvasActiveJob.value.jobId)
+    canvasActiveJob.value = await getDesignBackgroundJob(canvasActiveJob.value.jobId)
     if (['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)) {
       if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = null }
       if (canvasActiveJob.value.status === 'failed') {
@@ -291,20 +289,20 @@ async function refreshCanvasJob() {
   }
 }
 
-async function generateCanvasArtwork() {
+async function generateDesignBackground() {
   const prompt = canvasPrompt.value.trim()
   if (!prompt || canvasSubmitting.value) return
   canvasSubmitting.value = true
   canvasError.value = ''
   canvasPhase.value = 'idle'
   try {
-    const offerResult = await createCanvasArtworkOffer(prompt)
+    const offerResult = await createDesignBackgroundOffer(prompt)
     if (!offerResult.available) throw Object.assign(new Error(), { reason: 'MODEL_UNAVAILABLE' })
     const requestKey = crypto.randomUUID()
-    const { jobId } = await submitCanvasArtworkJob(prompt, requestKey, offerResult.offer.id)
-    session.artworkJobId = jobId
+    const { jobId } = await submitDesignBackgroundJob(prompt, requestKey, offerResult.offer.id)
+    session.backgroundJobId = jobId
     void sync().catch(() => {})
-    canvasActiveJob.value = await getCanvasArtworkJob(jobId)
+    canvasActiveJob.value = await getDesignBackgroundJob(jobId)
     const terminal = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)
     if (terminal && canvasActiveJob.value.status === 'failed') {
       canvasPhase.value = 'failed'
@@ -332,14 +330,14 @@ const activeView = computed<ViewTab>(() => {
     : 'visual'
 })
 const activeCtrl = ref<CtrlTab>(activeView.value === 'art' ? 'art' : 'plan')
-const fs62Source = computed(() => ({
+const designSource = computed(() => ({
   layout: { ...layoutConfig },
   entities: entities.value,
   artwork: { ...artConfig },
   faces: faceArtwork,
-  artworkJobId: artConfig.source === 'ai' ? session.artworkJobId : null,
+  backgroundJobId: artConfig.source === 'ai' ? session.backgroundJobId : null,
 }))
-watch(fs62Source, () => {
+watch(designSource, () => {
   ++renderRequest
   renderBusy.value = false
   renderStatus.value = ''
@@ -351,7 +349,7 @@ const artworkFaces = computed(() => entities.value.filter(entity => entity.kind 
 const faceSpec = computed(() => {
   const face = artworkFaces.value.find(entity => entity.id === artworkFaceId.value)
   if (!face) return '—'
-  return `${Math.abs(face.angle ?? 0) === 90 ? face.depth : face.width} × 2480 mm`
+  return `${Math.abs(face.angle ?? 0) === 90 ? face.depth : face.width} × ${FRAME_HEIGHT_MM} mm`
 })
 watch(artworkFaces, faces => {
   if (!faces.some(face => face.id === artworkFaceId.value)) artworkFaceId.value = faces[0]?.id ?? ''
@@ -362,11 +360,11 @@ const bomInput = computed(layout)
 const structureEntities = computed(() => entities.value.filter(entity =>
   !entity.unconfirmed && entity.kind !== 'fixture',
 ))
-const structurePayload = computed(() => buildFs62RenderPayload({
+const structurePayload = computed(() => buildDesignRenderPayload({
   ...layoutConfig,
   entities: structureEntities.value,
   brief: { theme: '', decor: '' },
-  structureOnly: true,
+  modelType: 'structure',
 }))
 const structureLayoutKey = computed(() => JSON.stringify(structurePayload.value))
 const structureHint = computed(() => {
@@ -392,9 +390,9 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     structureModelBusy.value = true
 
     async function poll(jobId: string) {
-      const job = await getFs62ModelJob(jobId)
+      const job = await getDesignModelJob(jobId)
       if (cancelled) return
-      if (job.status === 'failed') throw new Error(job.errorMessage || 'FS62 实体框架生成失败。')
+      if (job.status === 'failed') throw new Error(job.errorMessage || `${PRODUCT_NAME} 实体框架生成失败。`)
       if (job.status === 'succeeded') {
         if (!job.modelUrl) throw new Error('未找到生成的框架模型。')
         structureJob.value = job
@@ -407,11 +405,11 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     async function generateStructureModel() {
       try {
         const designId = session.id
-        const sourceHash = await fs62SourceHash(payload)
+        const sourceHash = await designSourceHash(payload)
         if (cancelled) return
         await sync()
         if (cancelled) return
-        const jobId = await submitFs62ModelJob(designId, payload, sourceHash, true)
+        const jobId = await submitDesignModelJob(designId, payload, sourceHash, 'structure')
         if (!cancelled) await poll(jobId)
       } catch (error) {
         showError(error)
@@ -421,20 +419,20 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     function showError(error: unknown) {
       if (cancelled) return
       const response = error as { data?: { error?: { reason?: string } } }
-      structureModelError.value = response?.data?.error?.reason === 'FS62_RENDERER_UNAVAILABLE'
+      structureModelError.value = productSystemError(error) ?? (response?.data?.error?.reason === 'FS62_RENDERER_UNAVAILABLE'
         ? '实体框架渲染服务暂不可用。'
-        : response?.data ? '无法生成实体框架，请检查布局后重试。' : error instanceof Error ? error.message : '无法加载实体框架。'
+        : response?.data ? '无法生成实体框架，请检查布局后重试。' : error instanceof Error ? error.message : '无法加载实体框架。')
       structureModelBusy.value = false
     }
 
     timer = setTimeout(() => void generateStructureModel(), 250)
   },
 )
-const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(() => activeView.value === 'bom')
+const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useDesignBom(() => activeView.value === 'bom')
 const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
 const planCanvasRef = ref<HTMLCanvasElement | null>(null)
 const artCanvasRef = ref<HTMLCanvasElement | null>(null)
-const frameworkViewerRef = ref<InstanceType<typeof Fs62ModelViewer> | null>(null)
+const frameworkViewerRef = ref<InstanceType<typeof DesignModelViewer> | null>(null)
 let resizeObs: ResizeObserver | null = null
 
 function fitCanvas(canvas: HTMLCanvasElement | null): boolean {
@@ -506,9 +504,9 @@ function addLayoutEntity(kind: LayoutEntityKind, options: { name: string; depth?
   const depth = layoutConfig.depth * 1000
   const entity: LayoutEntity = {
     ...options, id: crypto.randomUUID(), kind,
-    x: Math.max(0, width / 2 - 496), y: Math.max(0, depth / 2 - 31),
-    width: kind === 'column' ? 62 : kind === 'fixture' ? 1200 : 992,
-    depth: options.depth ?? (kind === 'fixture' ? 560 : 62), movable: true, angle: 0,
+    x: Math.max(0, width / 2 - FRAME_WIDTH_MM / 2), y: Math.max(0, depth / 2 - FRAME_THICKNESS_MM / 2),
+    width: kind === 'column' ? FRAME_THICKNESS_MM : kind === 'fixture' ? 1200 : FRAME_WIDTH_MM,
+    depth: options.depth ?? (kind === 'fixture' ? 560 : FRAME_THICKNESS_MM), movable: true, angle: 0,
   }
   entities.value.push(entity)
   selectedEntityId.value = entity.id
@@ -539,11 +537,11 @@ function drawFloorPlan(ctx: CanvasRenderingContext2D, W: number, H: number) {
   for (let y = 0; y <= depthMm; y += 500) { ctx.beginPath(); ctx.moveTo(px(0), py(y)); ctx.lineTo(px(widthMm), py(y)); ctx.stroke() }
 
   const { wings } = layoutConfig
-  const rearW = bomInput.value.walls[0]?.length ?? 0, rearX = (widthMm - rearW) / 2, WT = 62
+  const rearW = bomInput.value.walls[0]?.length ?? 0, rearX = (widthMm - rearW) / 2, WT = FRAME_THICKNESS_MM
   ctx.fillStyle = '#344D5E'
   ctx.fillRect(px(rearX), py(0), pd(rearW), pd(WT))
-  if (wings === 'both' || wings === 'left') ctx.fillRect(px(rearX), py(0), pd(WT), pd(992))
-  if (wings === 'both' || wings === 'right') ctx.fillRect(px(rearX + rearW - WT), py(0), pd(WT), pd(992))
+  if (wings === 'both' || wings === 'left') ctx.fillRect(px(rearX), py(0), pd(WT), pd(FRAME_WIDTH_MM))
+  if (wings === 'both' || wings === 'right') ctx.fillRect(px(rearX + rearW - WT), py(0), pd(WT), pd(FRAME_WIDTH_MM))
 
   const deskCount = Math.ceil(layoutConfig.stations / 3), deskW = 1556, deskD = 560, deskY = depthMm * 0.52
   for (let i = 0; i < deskCount; i++) {
@@ -567,7 +565,7 @@ function drawFloorPlan(ctx: CanvasRenderingContext2D, W: number, H: number) {
 
   const hr = 4.5 * dpr; ctx.fillStyle = '#FF8C42'
   const handles: [number, number][] = [[rearX, 0], [rearX + rearW, 0]]
-  if (wings !== 'none') handles.push([rearX, 992], [rearX + rearW, 992])
+  if (wings !== 'none') handles.push([rearX, FRAME_WIDTH_MM], [rearX + rearW, FRAME_WIDTH_MM])
   for (const [hx, hy] of handles) { ctx.beginPath(); ctx.arc(px(hx), py(hy), hr, 0, Math.PI * 2); ctx.fill() }
 
   const lfs = Math.max(10, Math.round(13 * dpr))
@@ -583,7 +581,7 @@ function drawFloorPlan(ctx: CanvasRenderingContext2D, W: number, H: number) {
   ctx.fillText('↑ 主入口', px(widthMm / 2), py(depthMm) + 6 * dpr)
   ctx.fillStyle = '#888'; ctx.font = `${Math.max(9, Math.round(11 * dpr))}px system-ui,sans-serif`
   ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'
-  ctx.fillText(`500 mm / 格 · 墙体模数 62 mm`, px(0), H - 2 * dpr)
+  ctx.fillText(`500 mm / 格 · 墙体模数 ${FRAME_THICKNESS_MM} mm`, px(0), H - 2 * dpr)
 }
 
 const aiImage = computed(() => {
@@ -683,7 +681,7 @@ async function downloadArtworkFace() {
 }
 
 onMounted(() => {
-  listFs62FixtureModels().then(models => {
+  listDesignFixtures().then(models => {
     fixtureModels.value = models
     fixtureModelsState.value = 'ready'
   }).catch(() => {
@@ -692,16 +690,16 @@ onMounted(() => {
   void loadCanvasTemplates()
   let renderOnOpen = route.query.generate === '1'
   nextTick(async () => {
-    const selected = route.query.artworkJobId
-    const jobId = typeof selected === 'string' ? selected : session.artworkJobId
+    const selected = route.query.backgroundJobId
+    const jobId = typeof selected === 'string' ? selected : session.backgroundJobId
     if (jobId) {
       try {
-        const job = await getCanvasArtworkJob(jobId)
+        const job = await getDesignBackgroundJob(jobId)
         if (disposed) return
         if (selected) {
           if (job.jobId !== selected || !job.directions.some(item => item.previewUrl)) throw new Error('No usable artwork')
           artConfig.source = 'ai'
-          session.artworkJobId = job.jobId
+          session.backgroundJobId = job.jobId
           await router.replace({ query: editorQuery(route.query, 'art') })
         }
         canvasActiveJob.value = job
@@ -743,7 +741,7 @@ onUnmounted(() => {
   <MainLayout>
     <main id="main-content" class="wb-page">
 
-      <Fs62EditorHeader :active="activeView" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)">
+      <DesignEditorHeader :active="activeView" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)">
         <Button v-if="modelJob && modelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(modelJob)">
           <Download class="size-4" aria-hidden="true" />
           {{ downloadingId === modelJob.id ? '下载中…' : '下载展台模型（GLB）' }}
@@ -752,7 +750,7 @@ onUnmounted(() => {
           <Download class="size-4" aria-hidden="true" />
           {{ downloadingId === structureJob.id ? '下载中…' : '下载框架模型（GLB）' }}
         </Button>
-      </Fs62EditorHeader>
+      </DesignEditorHeader>
       <p v-if="downloadError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ downloadError }}</p>
       <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
 
@@ -771,7 +769,7 @@ onUnmounted(() => {
             <div v-if="renderImages[renderCamera]" class="wb-render-stage">
               <img :src="renderImages[renderCamera]" :alt="renderViews.find(view => view.id === renderCamera)?.label ?? '展台效果图'">
             </div>
-          <Fs62WorkbenchEmptyView v-else view="visual" />
+          <DesignWorkbenchEmptyView v-else view="visual" />
             <div v-if="Object.keys(renderImages).length" class="wb-render-cameras" aria-label="选择效果图视角">
               <button v-for="view in renderViews" :key="view.id" type="button" :aria-pressed="renderCamera === view.id" @click="renderCamera = view.id">
                 <img v-if="renderImages[view.id]" :src="renderImages[view.id]" alt="">
@@ -786,32 +784,32 @@ onUnmounted(() => {
             <p v-if="renderError" class="wb-render-error" role="alert">{{ renderError }}</p>
           </div>
           <div v-if="activeView === 'orbit'" class="wb-orbit-stage">
-            <Fs62ModelViewer v-if="modelUrl" :src="modelUrl" />
-            <Fs62WorkbenchEmptyView v-else view="orbit" />
+            <DesignModelViewer v-if="modelUrl" :src="modelUrl" />
+            <DesignWorkbenchEmptyView v-else view="orbit" />
             <p v-if="modelJob && ['pending', 'queued', 'running'].includes(modelJob.status)" class="wb-render-status" role="status">三维模型生成中…</p>
           </div>
 
           <!-- 平面布局 -->
-          <Fs62WorkbenchPlanView v-if="activeView === 'plan'">
+          <DesignWorkbenchPlanView v-if="activeView === 'plan'">
             <canvas ref="planCanvasRef" class="wb-canvas" aria-label="展台平面布局图" />
-          </Fs62WorkbenchPlanView>
+          </DesignWorkbenchPlanView>
 
           <!-- 展台画面 -->
-          <Fs62WorkbenchArtView v-if="activeView === 'art'" :spec="faceSpec" :face="artworkFaces.find(face => face.id === artworkFaceId)?.name ?? '连续品牌背墙'" @download="downloadArtworkFace">
+          <DesignWorkbenchArtView v-if="activeView === 'art'" :spec="faceSpec" :face="artworkFaces.find(face => face.id === artworkFaceId)?.name ?? '连续品牌背墙'" @download="downloadArtworkFace">
             <canvas ref="artCanvasRef" class="wb-canvas" aria-label="展台画面预览" />
-          </Fs62WorkbenchArtView>
+          </DesignWorkbenchArtView>
 
           <!-- 框架图 -->
-          <Fs62WorkbenchFrameworkView v-if="activeView === 'framework'" :ready="Boolean(structureModelUrl)" @reset="frameworkViewerRef?.resetView()">
-            <Fs62ModelViewer v-if="structureModelUrl" ref="frameworkViewerRef" :src="structureModelUrl" :show-controls="false" />
+          <DesignWorkbenchFrameworkView v-if="activeView === 'framework'" :ready="Boolean(structureModelUrl)" @reset="frameworkViewerRef?.resetView()">
+            <DesignModelViewer v-if="structureModelUrl" ref="frameworkViewerRef" :src="structureModelUrl" :show-controls="false" />
             <div v-else class="wb-framework-status">
               <p v-if="structureModelError" role="alert">{{ structureModelError }}</p>
-              <p v-else role="status">{{ structureHint || (structureModelBusy ? '正在使用 FS62 实体零件组装框架模型…' : '正在准备结构模型…') }}</p>
+              <p v-else role="status">{{ structureHint || (structureModelBusy ? `正在使用 ${PRODUCT_NAME} 实体零件组装框架模型…` : '正在准备结构模型…') }}</p>
               <Button v-if="structureModelError" variant="outline" size="sm" @click="structureRetry++">重试</Button>
             </div>
-          </Fs62WorkbenchFrameworkView>
+          </DesignWorkbenchFrameworkView>
 
-          <Fs62BomPanel v-if="activeView === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
+          <DesignBomPanel v-if="activeView === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
 
           <div class="wb-preview-foot">
             <p class="wb-hint">
@@ -823,7 +821,7 @@ onUnmounted(() => {
         </section>
 
         <!-- ── Right: Controls panel ── -->
-        <Fs62LayoutControls
+        <DesignLayoutControls
           class="card"
           :width="layoutConfig.width" :depth="layoutConfig.depth" :height="layoutConfig.height" :wings="layoutConfig.wings"
           :stations="layoutConfig.stations" :entities="entities" :selected="selectedEntity" :checks="[]" :summary="''"
@@ -871,7 +869,7 @@ onUnmounted(() => {
                 </label>
                 <label class="wb-art-prompt"><span>背景风格描述</span><Textarea v-model="canvasPrompt" rows="3" maxlength="360" :disabled="canvasSubmitting || canvasPhase === 'generating'" placeholder="例如：医药展，蓝白配色，细胞显微纹理，干净且有留白" /></label>
                 <p class="wb-art-hint">描述颜色、图案和氛围，生成前、后、左、右四个方向的背景底图。品牌文字与标识可在下方添加。</p>
-                <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateCanvasArtwork">{{ canvasSubmitting || canvasPhase === 'generating' ? '正在生成四向背景图…' : '生成四向背景图' }}</Button>
+                <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateDesignBackground">{{ canvasSubmitting || canvasPhase === 'generating' ? '正在生成四向背景图…' : '生成四向背景图' }}</Button>
                 <p v-if="canvasError" class="wb-art-error" role="alert">{{ canvasError }}</p>
                 <p v-else-if="canvasPhase === 'generating'" class="wb-art-hint" role="status">正在生成各方向的背景图，请稍候。</p>
                 <p v-else-if="canvasPhase === 'done'" class="wb-art-success" role="status">背景图生成完成，可逐面查看已生成的底图。</p>
@@ -922,7 +920,7 @@ onUnmounted(() => {
               </section>
             </div>
           </template>
-        </Fs62LayoutControls>
+        </DesignLayoutControls>
       </div>
     </main>
   </MainLayout>

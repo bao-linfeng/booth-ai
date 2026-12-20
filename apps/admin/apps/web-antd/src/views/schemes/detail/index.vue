@@ -348,7 +348,7 @@ const checklistColumns = [
 ];
 
 async function fetchChecklistBom() {
-  if (!currentCode.value || !hasAccessByCodes(['bom.read'])) return;
+  if (!currentCode.value || !hasAccessByCodes(['scheme-boms.read'])) return;
   const requestCode = currentCode.value;
   const sequence = ++checklistRequestSequence;
   checklistLoading.value = true;
@@ -611,7 +611,7 @@ const otherResourceActions: Record<string, { access: string; label: string }> =
     drawing: { access: 'assets-drawings.upload', label: '上传报馆图' },
     artwork: { access: 'assets-artworks.upload', label: '上传平面素材' },
     model: { access: 'assets-models.upload', label: '上传模型' },
-    checklist: { access: 'bom.read', label: '去导入 / 核验清单' },
+    checklist: { access: 'scheme-boms.read', label: '去导入 / 核验清单' },
   };
 
 async function fetchReadiness() {
@@ -1447,7 +1447,7 @@ onMounted(() => {
           </ATabPane>
 
           <ATabPane
-            v-if="!isCreate && hasAccessByCodes(['bom.read'])"
+            v-if="!isCreate && hasAccessByCodes(['scheme-boms.read'])"
             key="checklist"
             tab="简化清单"
           >
@@ -1471,7 +1471,7 @@ onMounted(() => {
                     维护 / 核验
                   </AButton>
                   <AButton
-                    v-access:code="['bom.import']"
+                    v-access:code="['scheme-boms.import']"
                     type="primary"
                     :disabled="checklistBom?.status === 'verified'"
                     :title="

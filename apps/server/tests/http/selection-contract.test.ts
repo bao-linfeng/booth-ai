@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { catalogRouteSchema, matchRouteSchema, parseRouteSchema } from '../../src/http/client/selection/schema.js';
-import { emptyRequirement, type Candidate, type Catalog } from '../../src/modules/selection/domain.js';
-import { matchSchemes } from '../../src/modules/selection/match.js';
-import { parseRequirement } from '../../src/modules/selection/parse.js';
+import { catalogRouteSchema, matchRouteSchema, parseRouteSchema } from '../../src/http/client/match/schema.js';
+import { emptyRequirement, type Candidate, type Catalog } from '../../src/modules/match/domain.js';
+import { matchSchemes } from '../../src/modules/match/records/match.js';
+import { parseRequirement } from '../../src/modules/match/requirements/parse.js';
 import { contractApp } from '../helpers/http-app.js';
 
 // 智选结果结构复杂，直接把纯函数的真实输出经过路由响应 schema 序列化，response-guard 会在字段被丢弃或改类型时失败
@@ -99,7 +99,7 @@ test('catalog, parse and match responses keep every field the selection module p
         originalUrl: `https://s3.example/${objectKey}`,
       })),
     }));
-    const data = { ...result, items, ...identity, searchId: 'search-1' };
+    const data = { ...result, items, ...identity, matchId: 'search-1' };
     assert.deepEqual(await serialize(matchRouteSchema.response, data), JSON.parse(JSON.stringify(data)), result.status);
   }
 });

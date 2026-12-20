@@ -159,7 +159,7 @@
     "dateRange": "{start} से {end}",
     "downloadArtworkZip": "चारों-तरफ-की-सामग्री",
     "downloadBom": "सरल-सूची",
-    "productSystemFs62": "FS62",
+    "productSystemDesign": "FS62",
     "productSystemFs80": "FS80",
     "productSystemTruss": "ट्रस प्रणाली",
     "footerSlogan": "प्रदर्शनी स्थल · 1986 से"
@@ -282,7 +282,7 @@
     "dimWidth": "चौड़ा {value} m",
     "dimMaxHeight": "ऊँचाई सीमा {value} m",
     "dimOpening": "{count} फेस ओपनिंग",
-    "previewSystemFs62": "FS62 fabric frame",
+    "previewSystemDesign": "FS62 fabric frame",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "प्रारंभिक दृश्य",

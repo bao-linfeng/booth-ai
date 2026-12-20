@@ -31,7 +31,7 @@ export interface SchemeSnapshot {
   schemeCode: string; name: string; lengthMm: number | null; widthMm: number | null; openingCount: number | null; themeResultId?: string
 }
 export interface ProjectSnapshot {
-  projectNo: string; schemeCode: string | null; sourceType: 'quote_request' | 'manual_request'; status: ProjectStatus
+  projectNo: string; schemeCode: string | null; sourceType: 'quote_request' | 'custom_request'; status: ProjectStatus
   customerType: 'individual' | 'company'; countryCode: string; city: string; exhibitionName: string; submittedAt: string
 }
 export type ContextDto = { id: string; entryPoint: EntryPoint; createdAt: string } &

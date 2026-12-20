@@ -178,7 +178,7 @@ function project(events: ProjectEvent[]): ProjectDetail {
     revision: 1,
     schemeCode: null,
     schemeSnapshot: null,
-    sourceType: 'manual_request',
+    sourceType: 'custom_request',
     status: 'following',
     statusTransitions: [],
     updatedAt: '2026-10-01T00:00:00Z',
@@ -298,7 +298,7 @@ it('labels request codes in Chinese and previews image assets while other files 
   await openTab('概览');
 
   const text = (container.textContent ?? '').replaceAll(/\s+/g, ' ');
-  expect(text).toContain('人工需求 / AI 换主题结果');
+  expect(text).toContain('定制需求 / AI 换主题结果');
   expect(text).toContain('品牌画面、搭建');
   expect(text).toContain('范围说明：全权负责');
   expect(text).toContain('清单缺失 / 图纸已就绪 / 素材待生成');

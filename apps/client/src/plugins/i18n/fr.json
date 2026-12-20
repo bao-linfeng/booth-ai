@@ -159,7 +159,7 @@
     "dateRange": "{start} au {end}",
     "downloadArtworkZip": "visuels-quatre-faces",
     "downloadBom": "liste-simplifiée",
-    "productSystemFs62": "FS62",
+    "productSystemDesign": "FS62",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Structure en treillis",
     "footerSlogan": "L’espace d’exposition depuis 1986"
@@ -282,7 +282,7 @@
     "dimWidth": "Larg. {value} m",
     "dimMaxHeight": "Haut. max {value} m",
     "dimOpening": "{count} ouverture(s)",
-    "previewSystemFs62": "FS62 fabric frame",
+    "previewSystemDesign": "FS62 fabric frame",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Vue initiale",

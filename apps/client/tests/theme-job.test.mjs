@@ -63,12 +63,12 @@ const { createApp, h, nextTick, createRouter, createMemoryHistory } = await serv
 const { default: Theme } = await server.ssrLoadModule('/src/pages/Theme.vue')
 const { pageContext } = (await server.ssrLoadModule('/src/features/customer-service/useCustomerService.ts')).useCustomerService()
 const jobId = '12345678-1234-1234-1234-123456789012'
-const endpoint = `/api/v1/client/theme-jobs/${jobId}`
+const endpoint = `/api/v1/client/scheme-theme-jobs/${jobId}`
 const quoteLabel = '使用已选定效果申请报价'
 const artworkLabel = '使用已选定效果生成四面素材'
 function job(overrides = {}) {
   return {
-    jobId, schemeCode: 'SC-6030', searchId: 'search-42', status: 'succeeded', phase: null,
+    jobId, schemeCode: 'SC-6030', matchId: 'search-42', status: 'succeeded', phase: null,
     requestedCount: 3, usableCount: 3, original: { assetId: 'original', previewUrl: '/original.jpg' },
     results: [1, 2, 3].map(number => ({ resultId: `result-${number}`, thumbnailUrl: `/result-${number}-thumb.webp`, previewUrl: `/result-${number}.jpg`, width: 1600, height: 900 })),
     selection: { resultId: null, revision: 0 },
@@ -142,7 +142,7 @@ test('thumbnail browsing only changes preview; unselected state emphasizes selec
     assert.equal(button(mounted.container, quoteLabel).disabled, true)
     assert.equal(button(mounted.container, artworkLabel).disabled, true)
     assert.equal(button(mounted.container, '选用此效果').disabled, false)
-    assert.equal(mounted.container.querySelector('a[href="/schemes/SC-6030?searchId=search-42"]').textContent.trim(), '继续使用原方案')
+    assert.equal(mounted.container.querySelector('a[href="/schemes/SC-6030?matchId=search-42"]').textContent.trim(), '继续使用原方案')
   } finally { await mounted.close() }
 })
 
@@ -155,11 +155,11 @@ test('restored selection stays distinct from preview and both downstream routes 
     button(mounted.container, quoteLabel).click()
     await settle()
     assert.equal(mounted.router.currentRoute.value.path, '/schemes/SC-6030/quote')
-    assert.deepEqual(mounted.router.currentRoute.value.query, { themeJobId: jobId, searchId: 'search-42' })
+    assert.deepEqual(mounted.router.currentRoute.value.query, { themeJobId: jobId, matchId: 'search-42' })
     button(mounted.container, artworkLabel).click()
     await settle()
     assert.equal(mounted.router.currentRoute.value.path, '/schemes/SC-6030/artwork')
-    assert.deepEqual(mounted.router.currentRoute.value.query, { themeJobId: jobId, searchId: 'search-42' })
+    assert.deepEqual(mounted.router.currentRoute.value.query, { themeJobId: jobId, matchId: 'search-42' })
     button(mounted.container, '预览已选定效果').click()
     await settle()
     assert.match(mounted.container.querySelector('#preview-heading').textContent, /正在预览第 2 张/)

@@ -73,7 +73,7 @@ export const openAiImageParams: ParamField[] = [
 ];
 
 // 两条边均为 16 的倍数且严格 16:9；需模型支持自定义尺寸（如 gpt-image-2），仅支持固定尺寸的旧模型无法满足 16:9。
-const IMAGE_SIZE = { theme: '1792x1008', artwork: '2048x1152', booth_concept: '1792x1008' } as const;
+const IMAGE_SIZE = { scheme_theme: '1792x1008', scheme_artwork: '2048x1152', design_concept: '1792x1008' } as const;
 // 四面素材以 JPEG 95 返回：同尺寸 PNG 的 base64 约 4 MB，服务器经跨境链路下载很慢；入库时统一转为 PNG。
 const ARTWORK_OUTPUT = { format: 'jpeg', compression: '95' } as const;
 
@@ -85,7 +85,7 @@ export const openAiImage: ImageModelAdapter = {
   downloadHosts: ['openai.com', 'blob.core.windows.net'],
   async edit(model, { reference, references = [], prompt, count, deadline, mask, onProviderRequest }) {
     const url = await providerEndpoint(model.baseUrl, reference ? '/images/edits' : '/images/generations');
-    const artwork = model.purpose === 'artwork';
+    const artwork = model.purpose === 'scheme_artwork';
     const quality = artwork ? 'high' : String(model.params.quality ?? 'auto');
     const form = new FormData();
     form.set('model', model.model);
@@ -104,7 +104,12 @@ export const openAiImage: ImageModelAdapter = {
     }
     form.set('prompt', prompt);
     form.set('n', String(count));
-    form.set('size', IMAGE_SIZE[model.purpose === 'artwork' ? 'artwork' : model.purpose === 'booth_concept' ? 'booth_concept' : 'theme']);
+    form.set(
+      'size',
+      IMAGE_SIZE[
+        model.purpose === 'scheme_artwork' ? 'scheme_artwork' : model.purpose === 'design_concept' ? 'design_concept' : 'scheme_theme'
+      ],
+    );
     if (quality !== 'auto') form.set('quality', quality);
     if (artwork) {
       form.set('output_format', ARTWORK_OUTPUT.format);
@@ -119,7 +124,9 @@ export const openAiImage: ImageModelAdapter = {
         model: model.model,
         prompt,
         n: count,
-        size: IMAGE_SIZE[model.purpose === 'artwork' ? 'artwork' : model.purpose === 'booth_concept' ? 'booth_concept' : 'theme'],
+        size: IMAGE_SIZE[
+          model.purpose === 'scheme_artwork' ? 'scheme_artwork' : model.purpose === 'design_concept' ? 'design_concept' : 'scheme_theme'
+        ],
         ...(quality !== 'auto' ? { quality } : {}),
         ...(artwork ? { output_format: ARTWORK_OUTPUT.format, output_compression: Number(ARTWORK_OUTPUT.compression) } : {}),
       });

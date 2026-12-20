@@ -25,7 +25,7 @@ export async function replayArtworkRequest(database: Database, userId: string, r
   const job = (
     await database.query<JobSummary>(
       `SELECT id,status,delivery_status AS "deliveryStatus",unit_credits AS "unitCredits",
-    usable_count AS "usableCount",request_hash AS "requestHash" FROM artwork_jobs WHERE user_id=$1 AND request_key=$2`,
+    usable_count AS "usableCount",request_hash AS "requestHash" FROM scheme_artwork_jobs WHERE user_id=$1 AND request_key=$2`,
       [userId, requestKey],
     )
   ).rows[0];
@@ -36,7 +36,7 @@ export async function replayArtworkRequest(database: Database, userId: string, r
 export async function loadArtworkSnapshot(pool: pg.Pool, userId: string, context: ArtworkContext): Promise<ArtworkSnapshot> {
   const selected = await assertThemeSelection(pool, userId, context);
   // Artwork pins the primary assigned model; there is no cross-model fallback once the offer is made.
-  const model = (await assignedAiModels(pool, 'artwork'))[0];
+  const model = (await assignedAiModels(pool, 'scheme_artwork'))[0];
   if (!model) throw projectError('MODEL_UNAVAILABLE');
   const labels = (
     await pool.query<{ id: string; label: string }>(
@@ -46,7 +46,7 @@ export async function loadArtworkSnapshot(pool: pg.Pool, userId: string, context
   ).rows;
   const industryLabel = labels.find(r => r.id === selected.input.industryId)?.label ?? '';
   const styleLabel = labels.find(r => r.id === selected.input.styleId)?.label ?? '';
-  const template = await getActivePromptTemplate(pool, 'artwork', selected.input.industryId, selected.input.styleId);
+  const template = await getActivePromptTemplate(pool, 'scheme_artwork', selected.input.industryId, selected.input.styleId);
   const options = await artworkPipelineOptions(pool);
   const drawings = options.drawingDirections.length
     ? planDirectionDrawings(
@@ -91,7 +91,7 @@ export async function createArtworkJob(
     await assertThemeSelection(client, userId, context, true);
     const currentModel = await client.query(
       `SELECT 1 FROM ai_model_assignments a JOIN ai_models m ON m.id=a.model_id JOIN ai_providers p ON p.id=m.provider_id
-      WHERE a.purpose='artwork' AND a.model_id=$1 AND m.revision=$2 AND a.unit_credits=$3
+      WHERE a.purpose='scheme_artwork' AND a.model_id=$1 AND m.revision=$2 AND a.unit_credits=$3
         AND m.enabled AND p.enabled AND p.credential_ciphertext IS NOT NULL FOR SHARE OF a, m`,
       [snapshot.model.id, snapshot.model.revision, offer.unitCredits],
     );
@@ -105,7 +105,7 @@ export async function createArtworkJob(
     }
     const job = (
       await client.query<JobSummary>(
-        `INSERT INTO artwork_jobs(user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,
+        `INSERT INTO scheme_artwork_jobs(user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,
       unit_credits,theme_job_id,theme_result_id,theme_selection_revision,request_hash,generation_snapshot,delivery_status,request_id)
       VALUES($1,$2,$3,$4,$5,$6,4,$7,$8,$9,$10,$11,$12,'pending',$13)
       RETURNING id,status,delivery_status AS "deliveryStatus",unit_credits AS "unitCredits",usable_count AS "usableCount",request_hash AS "requestHash"`,
@@ -128,9 +128,9 @@ export async function createArtworkJob(
     ).rows[0];
     if (!job) throw new Error('Artwork task creation failed');
     for (const direction of DIRECTIONS)
-      await client.query('INSERT INTO artwork_job_directions(job_id,direction) VALUES($1,$2)', [job.id, direction]);
+      await client.query('INSERT INTO scheme_artwork_job_directions(job_id,direction) VALUES($1,$2)', [job.id, direction]);
     await jobLedger.reserve(client, { kind: 'artwork', id: job.id }, userId, offer.unitCredits * 4);
-    await client.query('INSERT INTO artwork_job_outbox(job_id) VALUES($1)', [job.id]);
+    await client.query('INSERT INTO scheme_artwork_job_outbox(job_id) VALUES($1)', [job.id]);
     return receipt(job, false);
   });
 }

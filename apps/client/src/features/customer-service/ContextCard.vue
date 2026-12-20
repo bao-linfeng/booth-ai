@@ -5,7 +5,7 @@ import { Box, BriefcaseBusiness } from 'lucide-vue-next'
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import { getProjectStatusLabels } from '@/features/projects/labels'
 import { contextThemeCoverUrl, type ContextDto } from '@/services/api/customer-service'
-import { schemeCoverUrl } from '@/services/api/selection'
+import { schemeCoverUrl } from '@/services/api/match/requirements'
 
 // 会话上下文卡片：只展示服务端白名单快照；方案卡片带封面小图，点击放大（方案下架或无图时退回图标）
 // 从换主题结果页发出的方案卡片展示发送时选定的效果图

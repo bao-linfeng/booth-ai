@@ -1,6 +1,13 @@
-export type AiPurpose = 'selection_parse' | 'theme' | 'artwork' | 'booth_concept' | 'booth_plan' | 'cs_translation' | 'canvas_artwork';
+export type AiPurpose =
+  | 'match_parse'
+  | 'scheme_theme'
+  | 'scheme_artwork'
+  | 'design_concept'
+  | 'design_layout'
+  | 'cs_translation'
+  | 'design_background';
 /** Text purposes call text models and never charge credits (`unitCredits` is null). */
-export const TEXT_PURPOSES = ['selection_parse', 'booth_plan', 'cs_translation'] as const;
+export const TEXT_PURPOSES = ['match_parse', 'design_layout', 'cs_translation'] as const;
 export type TextPurpose = (typeof TEXT_PURPOSES)[number];
 export type ImagePurpose = Exclude<AiPurpose, TextPurpose>;
 export function isTextPurpose(purpose: AiPurpose): purpose is TextPurpose {

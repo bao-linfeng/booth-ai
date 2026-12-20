@@ -20,7 +20,7 @@ export type ThemeParameters = {
   input: ThemeInput;
   requestedCount: number;
   cacheMode: 'reuse' | 'refresh';
-  searchId?: string;
+  matchId?: string;
 };
 export type AssetSnapshot = { assetId: string; versionId: string; objectKey: string; checksum: string };
 export type GenerationSnapshot = {
@@ -64,7 +64,7 @@ export function themeRequestHash(parameters: ThemeParameters): string {
     normalizeThemeInput(parameters.input),
     parameters.requestedCount,
     parameters.cacheMode,
-    parameters.searchId ?? null,
+    parameters.matchId ?? null,
   ]);
 }
 
@@ -112,7 +112,7 @@ export async function loadGenerationSnapshot(pool: pg.Pool, parameters: ThemePar
   const industryLabel = labels.find(row => row.id === parameters.input.industryId)?.label;
   const styleLabel = labels.find(row => row.id === parameters.input.styleId)?.label;
   if (!industryLabel || !styleLabel) throw Object.assign(new Error('Theme dictionary options unavailable'), { statusCode: 409 });
-  const models = (await assignedAiModels(pool, 'theme')).map(({ id, model, revision, position, unitCredits }) => ({
+  const models = (await assignedAiModels(pool, 'scheme_theme')).map(({ id, model, revision, position, unitCredits }) => ({
     id,
     model,
     revision,
@@ -120,7 +120,7 @@ export async function loadGenerationSnapshot(pool: pg.Pool, parameters: ThemePar
     unitCredits,
   }));
   if (!models.length) throw Object.assign(new Error('Theme models unavailable'), { statusCode: 409, reason: 'MODEL_UNAVAILABLE' });
-  const template = await getActivePromptTemplate(pool, 'theme', parameters.input.industryId, parameters.input.styleId);
+  const template = await getActivePromptTemplate(pool, 'scheme_theme', parameters.input.industryId, parameters.input.styleId);
   const input = normalizeThemeInput(parameters.input);
   const prompt = buildThemePrompt(input, industryLabel, styleLabel, template?.body);
   return {
@@ -141,10 +141,10 @@ export async function findCachedThemeJob(
   requestedCount: number,
 ): Promise<string | null> {
   const result = await database.query<{ id: string }>(
-    `SELECT j.id FROM theme_jobs j
+    `SELECT j.id FROM scheme_theme_jobs j
      WHERE j.user_id = $1 AND j.cache_key = $2 AND j.status = 'succeeded' AND NOT j.cache_hit
        AND j.requested_count = $3 AND j.usable_count = $3
-       AND (SELECT count(*) FROM theme_job_results r
+       AND (SELECT count(*) FROM scheme_theme_job_results r
              JOIN scheme_assets a ON a.id = r.asset_id AND a.is_active
                AND a.source = 'theme_generation' AND a.visibility = 'private' AND a.owner_user_id = j.user_id
             JOIN asset_versions v ON v.id = r.asset_version_id AND v.asset_id = a.id
@@ -185,8 +185,8 @@ export async function replayThemeRequest(database: Database, userId: string, req
   const job = (
     await database.query<JobSummary & ThemeParameters>(
       `SELECT id, status, cache_hit AS "cacheHit", requested_count AS "requestedCount", usable_count AS "usableCount",
-             unit_credits AS "unitCredits", scheme_code AS "schemeCode", source_asset_id AS "sourceAssetId", input, cache_mode AS "cacheMode", search_id AS "searchId"
-     FROM theme_jobs WHERE user_id = $1 AND request_key = $2`,
+             unit_credits AS "unitCredits", scheme_code AS "schemeCode", source_asset_id AS "sourceAssetId", input, cache_mode AS "cacheMode", match_id AS "matchId"
+     FROM scheme_theme_jobs WHERE user_id = $1 AND request_key = $2`,
       [userId, requestKey],
     )
   ).rows[0];
@@ -198,11 +198,11 @@ export async function replayThemeRequest(database: Database, userId: string, req
 }
 
 export async function assertThemeSearch(database: Database, userId: string, parameters: ThemeParameters): Promise<void> {
-  if (!parameters.searchId) return;
+  if (!parameters.matchId) return;
   const result = await database.query(
-    `SELECT 1 FROM selection_searches s WHERE s.id = $1 AND s.user_id = $2 AND s.status = 'matched'
+    `SELECT 1 FROM match_records s WHERE s.id = $1 AND s.user_id = $2 AND s.status = 'matched'
      AND EXISTS (SELECT 1 FROM jsonb_array_elements(s.result_snapshot) item WHERE item->>'code' = $3)`,
-    [parameters.searchId, userId, parameters.schemeCode],
+    [parameters.matchId, userId, parameters.schemeCode],
   );
   if (!result.rows[0])
     throw Object.assign(new Error('Search does not contain this scheme'), { statusCode: 409, reason: 'SEARCH_UNAVAILABLE' });
@@ -237,9 +237,9 @@ export async function createThemeJob(
     const requiredCredits = cachedJobId ? 0 : offer.unitCredits * parameters.requestedCount;
     const job = (
       await client.query<JobSummary>(
-        `INSERT INTO theme_jobs
+        `INSERT INTO scheme_theme_jobs
        (user_id, scheme_code, source_asset_id, offer_id, request_key, input, requested_count, cache_mode, status,
-         unit_credits, cache_key, generation_snapshot, cache_hit, cached_from_job_id, usable_count, search_id, request_id)
+         unit_credits, cache_key, generation_snapshot, cache_hit, cached_from_job_id, usable_count, match_id, request_id)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
        RETURNING id, status, cache_hit AS "cacheHit", requested_count AS "requestedCount", usable_count AS "usableCount",
                  unit_credits AS "unitCredits"`,
@@ -259,7 +259,7 @@ export async function createThemeJob(
           Boolean(cachedJobId),
           cachedJobId,
           cachedJobId ? parameters.requestedCount : 0,
-          parameters.searchId ?? null,
+          parameters.matchId ?? null,
           requestId,
         ],
       )
@@ -267,9 +267,9 @@ export async function createThemeJob(
     if (!job) throw new Error('Failed to create theme job');
     if (cachedJobId) {
       const copied = await client.query(
-        `INSERT INTO theme_job_results (job_id, ordinal, asset_id, asset_version_id, width, height)
+        `INSERT INTO scheme_theme_job_results (job_id, ordinal, asset_id, asset_version_id, width, height)
          SELECT $1, r.ordinal, r.asset_id, r.asset_version_id, r.width, r.height
-         FROM theme_job_results r JOIN scheme_assets a ON a.id = r.asset_id AND a.is_active
+         FROM scheme_theme_job_results r JOIN scheme_assets a ON a.id = r.asset_id AND a.is_active
          JOIN asset_versions v ON v.id = r.asset_version_id AND v.asset_id = a.id
           WHERE r.job_id = $2 AND a.source = 'theme_generation' AND a.visibility = 'private' AND a.owner_user_id = $3
           RETURNING id`,
@@ -278,7 +278,7 @@ export async function createThemeJob(
       if (copied.rowCount !== parameters.requestedCount)
         throw Object.assign(new Error('Cached result unavailable'), { statusCode: 409, reason: 'OFFER_STALE' });
     } else {
-      await client.query('INSERT INTO theme_job_outbox (job_id) VALUES ($1) ON CONFLICT DO NOTHING', [job.id]);
+      await client.query('INSERT INTO scheme_theme_job_outbox (job_id) VALUES ($1) ON CONFLICT DO NOTHING', [job.id]);
       await jobLedger.reserve(client, { kind: 'theme', id: job.id }, userId, requiredCredits);
     }
     return submission(job, false);

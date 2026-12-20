@@ -1,6 +1,6 @@
 import { reactive, ref, watch } from 'vue'
 import type { ProjectReceipt, QuoteRequest } from '@/services/api/quote-requests'
-import type { ManualRequest } from '@/services/api/manual-requests'
+import type { CustomRequest } from '@/services/api/custom-requests'
 import type { CurrentUser } from '@/services/types/user.type'
 import type { ManualHandoff } from '@/features/selection/handoff'
 import { isRecord, isRequirement, isStringArray } from '@/features/selection/session'
@@ -8,7 +8,7 @@ import { emptyRequirement, type Requirement } from '@/features/selection/types'
 import { createRequestForm, type RequestForm } from './form'
 
 interface StoredDraft {
-  form: Record<string, unknown>; pending: QuoteRequest | null; pendingManual?: ManualRequest | null
+  form: Record<string, unknown>; pending: QuoteRequest | null; pendingManual?: CustomRequest | null
   originalDescription?: string; confirmedRequirements?: Requirement; unresolvedQuestions?: string[]
   receipt?: ProjectReceipt | null; owner: string | null
 }
@@ -66,7 +66,7 @@ function restoreForm(form: RequestForm, saved: Record<string, unknown>) {
 export function useRequestDraft(key: string, user: CurrentUser | null, manualHandoff: ManualHandoff | null) {
   const form = reactive(createRequestForm(user))
   const pending = ref<QuoteRequest | null>(null)
-  const pendingManual = ref<ManualRequest | null>(null)
+  const pendingManual = ref<CustomRequest | null>(null)
   const receipt = ref<ProjectReceipt | null>(null)
   const owner = ref(user?.id ?? null)
   const originalDescription = ref(manualHandoff?.originalDescription ?? '')

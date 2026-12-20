@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { useAuthStore } from '@/stores/auth'
 import { submitQuote, type QuoteRequest } from '@/services/api/quote-requests'
-import { submitManualRequest, type ManualRequest } from '@/services/api/manual-requests'
+import { submitCustomRequest, type CustomRequest } from '@/services/api/custom-requests'
 import { manualDraftKey, readManualHandoff, readSelectionQuoteHandoff } from '@/features/selection/handoff'
 import { toRequestPayload } from '@/features/quote-request/form'
 import { quoteDraftKey, useRequestDraft } from '@/features/quote-request/useRequestDraft'
@@ -30,13 +30,13 @@ const draft = useRequestDraft(manual ? manualDraftKey : quoteDraftKey(code, rout
 const { form, pending, pendingManual, receipt, originalDescription, confirmedRequirements, unresolvedQuestions, unconfirmedGuestSubmission } = draft
 const error = ref('')
 const conflict = ref(false)
-const { context, theme, themeSearchId, themePreview, standardPreview, artworkJobId, loading, retryable, reload: reloadContext, refresh: refreshContext } = useQuoteContext(code, !manual, { error, conflict })
+const { context, theme, themeMatchId, themePreview, standardPreview, artworkJobId, loading, retryable, reload: reloadContext, refresh: refreshContext } = useQuoteContext(code, !manual, { error, conflict })
 // 智选需求交接：带主题任务时只认任务自身记录的来源检索（未来自检索或尚未读到任务时不附带需求），
-// 避免同一方案在其他检索中的条件被串入；标准报价沿用详情页链路带来的 searchId
+// 避免同一方案在其他检索中的条件被串入；标准报价沿用详情页链路带来的 matchId
 const selectionHandoff = computed(() => {
   if (manual) return null
-  if (typeof route.query.themeJobId === 'string') return themeSearchId.value ? readSelectionQuoteHandoff(code, themeSearchId.value) : null
-  return readSelectionQuoteHandoff(code, typeof route.query.searchId === 'string' ? route.query.searchId : undefined)
+  if (typeof route.query.themeJobId === 'string') return themeMatchId.value ? readSelectionQuoteHandoff(code, themeMatchId.value) : null
+  return readSelectionQuoteHandoff(code, typeof route.query.matchId === 'string' ? route.query.matchId : undefined)
 })
 const matchingSummary = computed(() => selectionHandoff.value?.matchingSummary ?? null)
 const { descriptionError, fieldErrors, validate } = useRequestValidation(form, { description: manual ? originalDescription : undefined, isLoggedIn: () => auth.isLoggedIn })
@@ -52,9 +52,9 @@ function buildQuote(requestKey: string): QuoteRequest {
     ...toRequestPayload(form), ...(selectionHandoff.value ? { requirementContext: selectionHandoff.value.requirementContext } : {}) }
 }
 const { busy, submit } = manual
-  ? useRequestSubmission({ draft, pending: pendingManual, error, currentUserId, validate, ready: () => true, send: submitManualRequest,
+  ? useRequestSubmission({ draft, pending: pendingManual, error, currentUserId, validate, ready: () => true, send: submitCustomRequest,
       messages: { accountChanged: 'quoteRequest.errorAccountChanged2', rejected: 'quoteRequest.errorFormInvalid2', network: 'quoteRequest.errorNetworkRetry' },
-      build: (requestKey): ManualRequest => ({ requestKey, originalDescription: originalDescription.value, confirmedRequirements: confirmedRequirements.value,
+      build: (requestKey): CustomRequest => ({ requestKey, originalDescription: originalDescription.value, confirmedRequirements: confirmedRequirements.value,
         unresolvedQuestions: unresolvedQuestions.value, entryPoint: 'matching_results', ...toRequestPayload(form) }) })
   : useRequestSubmission({ draft, pending, error, conflict, currentUserId, validate, ready: () => !!context.value, send: submitQuote, build: buildQuote,
       messages: { accountChanged: 'quoteRequest.errorAccountChanged', rejected: 'quoteRequest.errorFormInvalid', network: 'quoteRequest.errorNetworkSubmit' } })

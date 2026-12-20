@@ -1,8 +1,9 @@
+import { generationPrefix } from '../modules/generation/tables.js';
 import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import { errorCode } from '../infra/logger.js';
 import { settleArtworkJob } from '../modules/generation/artwork/execution.js';
-import { settleCanvasArtworkJob } from '../modules/generation/canvas-artwork/execution.js';
+import { settleCanvasArtworkJob } from '../modules/design/backgrounds/execution.js';
 import { settleThemeJob } from '../modules/generation/theme/execution.js';
 import { enqueueGenerationJob, type GenerationKind, type PublishGenerationEvent } from './generation-outbox.js';
 
@@ -55,7 +56,7 @@ export async function recoverGenerationJobs(
   for (const kind of ['theme', 'artwork', 'canvas_artwork'] as const) {
     const candidates = await database.query<{ id: string } & RecoveryCandidate>(`SELECT id, status::text AS status,
       status IN ('running', 'settling') AND COALESCE(execution_deadline, updated_at + interval '30 minutes') <= now() AS expired
-      FROM ${kind}_jobs
+      FROM ${generationPrefix[kind]}_jobs
       WHERE status IN ('pending', 'queued', 'running', 'settling') AND (lease_until IS NULL OR lease_until < now())
       AND (updated_at < now() - interval '15 minutes' OR (status IN ('running', 'settling') AND execution_deadline <= now()))
       ORDER BY updated_at, id LIMIT 100`);

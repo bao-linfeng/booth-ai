@@ -243,7 +243,7 @@ describe('workspace', () => {
           {
             projectId: 'pool-id',
             projectNo: 'PJ-9',
-            sourceType: 'manual_request',
+            sourceType: 'custom_request',
             company: null,
             contactName: '赵六',
             exhibitionName: '广交会',
@@ -263,7 +263,7 @@ describe('workspace', () => {
   });
 
   it('only links authorized registered pages and hides unauthorized personal sections', async () => {
-    mocks.permissions = ['schemes.read', 'bom.read'];
+    mocks.permissions = ['schemes.read', 'scheme-boms.read'];
     mocks.workspace.mockResolvedValue({
       ...workspaceData,
       projects: null,

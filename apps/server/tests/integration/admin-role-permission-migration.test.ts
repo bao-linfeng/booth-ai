@@ -135,3 +135,52 @@ test(
     }
   },
 );
+
+test(
+  'business permissions migrate only granted operations and preserve reduced, inactive and empty roles',
+  { skip: !process.env.ADMIN_ROLE_TEST_DATABASE_URL },
+  async () => {
+    const client = new pg.Client({ connectionString: process.env.ADMIN_ROLE_TEST_DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`CREATE TEMP TABLE admin_roles (
+        id bigint PRIMARY KEY, name text NOT NULL, active boolean NOT NULL,
+        permission_codes text[] NOT NULL, revision integer NOT NULL,
+        updated_at timestamptz NOT NULL DEFAULT '2026-01-01'
+      ) ON COMMIT DROP`);
+      await client.query(`INSERT INTO admin_roles(id,name,active,permission_codes,revision) VALUES
+        (1,'ROLE_ADMIN',true,ARRAY['generation.read','generation.detail','bom.read'],2),
+        (2,'READER',false,ARRAY['generation.read','design-backgrounds.read','users.read'],4),
+        (3,'REDUCED',true,ARRAY['fixture-models.read','fs62-bom.read','searches.read','unknown.read'],5),
+        (4,'EMPTY',true,'{}',6),
+        (5,'UNCHANGED',true,ARRAY['users.read','schemes.read'],7)`);
+      const before = (await client.query('SELECT * FROM admin_roles ORDER BY id')).rows;
+      const sql = await readFile(new URL('../../migrations/132_migrate_business_permissions.sql', import.meta.url), 'utf8');
+      await client.query(sql);
+      const after = (await client.query('SELECT * FROM admin_roles ORDER BY id')).rows;
+      const resources = ['scheme-generation-jobs', 'design-records', 'design-concepts', 'design-backgrounds', 'design-model-jobs'];
+      assert.deepEqual(
+        [...after[0].permission_codes].sort(),
+        [...resources.flatMap(r => [r + '.read', r + '.detail']), 'scheme-boms.read'].sort(),
+      );
+      assert.deepEqual([...after[1].permission_codes].sort(), [...resources.map(r => r + '.read'), 'users.read'].sort());
+      assert.deepEqual([...after[2].permission_codes].sort(), [
+        'design-bom.read',
+        'design-fixtures.read',
+        'match-records.read',
+        'unknown.read',
+      ]);
+      for (const index of [0, 1, 2]) {
+        assert.equal(after[index].revision, before[index].revision + 1);
+        assert.equal(after[index].active, before[index].active);
+      }
+      assert.deepEqual(after.slice(3), before.slice(3));
+      await client.query(sql);
+      assert.deepEqual((await client.query('SELECT * FROM admin_roles ORDER BY id')).rows, after);
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
+  },
+);

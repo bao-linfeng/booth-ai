@@ -221,7 +221,7 @@ test("scheme cards carry the selected theme rendering of the customer's own fini
   await assert.rejects(themeContextObjectKey(pool, randomUUID()), { reason: 'CONTEXT_NOT_FOUND' });
 
   // 改选后再发送：新卡片用此刻选定的那张，早先卡片的图不变
-  await pool.query('UPDATE theme_jobs SET selected_result_id=$1 WHERE id=$2', [theme.results[1]!.resultId, theme.jobId]);
+  await pool.query('UPDATE scheme_theme_jobs SET selected_result_id=$1 WHERE id=$2', [theme.results[1]!.resultId, theme.jobId]);
   const second = (await sendContext(pool, redis, subject, conversationId, scheme(theme.jobId), 'en')).message.context!;
   assert.equal(second.kind === 'scheme' && second.snapshot.themeResultId, theme.results[1]!.resultId);
   assert.equal(await themeContextObjectKey(pool, second.id), theme.results[1]!.objectKey);

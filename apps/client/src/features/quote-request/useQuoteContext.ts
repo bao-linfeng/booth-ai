@@ -3,9 +3,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { getQuoteContext, type QuoteContext, type QuoteRequest } from '@/services/api/quote-requests'
-import { getThemeJob } from '@/services/api/theme-jobs'
-import { getArtworkJob } from '@/services/api/artwork-jobs'
-import { getSchemeImages } from '@/services/api/selection'
+import { getThemeJob } from '@/services/api/scheme-theme-jobs'
+import { getArtworkJob } from '@/services/api/scheme-artwork-jobs'
+import { getSchemeImages } from '@/services/api/match/requirements'
 
 /** 资料与路由带入的主题/素材不匹配：重试无意义，需返回确认 */
 class ContextMismatch extends Error {}
@@ -26,7 +26,7 @@ export function useQuoteContext(code: string, enabled: boolean, status: { error:
   const standardPreview = ref('')
   const artworkJobId = ref<string>()
   /** 主题任务的来源检索：undefined 表示尚未读到主题任务，null 表示任务不来自智选检索 */
-  const themeSearchId = ref<string | null>()
+  const themeMatchId = ref<string | null>()
   const loading = ref(true)
   const retryable = ref(false)
   // 每次加载递增；旧加载的响应（重试连点、页面已卸载）不再写入
@@ -50,7 +50,7 @@ export function useQuoteContext(code: string, enabled: boolean, status: { error:
     context.value = null
     theme.value = undefined
     artworkJobId.value = undefined
-    themeSearchId.value = undefined
+    themeMatchId.value = undefined
     themePreview.value = ''
     standardPreview.value = ''
     try {
@@ -72,7 +72,7 @@ export function useQuoteContext(code: string, enabled: boolean, status: { error:
         const result = job.results.find(result => result.resultId === job.selection.resultId)
         if (job.schemeCode !== code || !result) throw new ContextMismatch(t('quoteRequest.errorThemeUnavailable'))
         theme.value = { themeJobId: jobId, resultId: result.resultId, selectionRevision: job.selection.revision }
-        themeSearchId.value = job.searchId ?? null
+        themeMatchId.value = job.matchId ?? null
         themePreview.value = result.previewUrl
         if (typeof route.query.artworkJobId === 'string') {
           const artwork = await getArtworkJob(route.query.artworkJobId).catch((failure: unknown) => {
@@ -104,5 +104,5 @@ export function useQuoteContext(code: string, enabled: boolean, status: { error:
 
   onMounted(load)
   onUnmounted(() => { seq++ })
-  return { context, theme, themeSearchId, themePreview, standardPreview, artworkJobId, loading, retryable, reload: load, refresh }
+  return { context, theme, themeMatchId, themePreview, standardPreview, artworkJobId, loading, retryable, reload: load, refresh }
 }

@@ -49,7 +49,7 @@ test('uploads at the limit reach the route while one extra byte is rejected with
         return {
           rows: [
             'schemes.import',
-            'bom.import',
+            'scheme-boms.import',
             'assets-models.read',
             'assets-models.upload',
             'assets-drawings.read',
@@ -121,7 +121,7 @@ test('uploads at the limit reach the route while one extra byte is rejected with
     },
     {
       name: 'BOM import',
-      url: '/api/v1/admin/schemes/TEST/bill-of-materials/imports',
+      url: '/api/v1/admin/schemes/TEST/bom/imports',
       limit: workbookUploadMaxBytes,
       fields: { expectedRevision: '0' },
       filename: 'bom.xlsx',

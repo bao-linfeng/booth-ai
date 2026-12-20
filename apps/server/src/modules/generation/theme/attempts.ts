@@ -23,7 +23,7 @@ async function loadAttempts(database: pg.Pool, jobId: string) {
   return (
     await database.query<ProviderAttempt>(
       `SELECT id, model_id AS "modelId", revision, status
-    FROM theme_job_provider_attempts WHERE job_id = $1 ORDER BY created_at, id`,
+    FROM scheme_theme_job_provider_attempts WHERE job_id = $1 ORDER BY created_at, id`,
       [jobId],
     )
   ).rows;
@@ -35,18 +35,18 @@ async function persistGeneratedUrls(run: ThemeRun, attemptId: string, urls: stri
   await transaction(database, async client => {
     await lockRunningLease(client, { kind: 'theme', id: run.jobId }, lease);
     const saved = await client.query<{ ordinal: number }>(
-      'SELECT ordinal FROM theme_job_generated_urls WHERE job_id = $1 ORDER BY ordinal',
+      'SELECT ordinal FROM scheme_theme_job_generated_urls WHERE job_id = $1 ORDER BY ordinal',
       [jobId],
     );
     const occupied = new Set(saved.rows.map(row => row.ordinal));
     let ordinal = 1;
     for (const url of urls.slice(0, Math.max(0, run.job.requestedCount - occupied.size))) {
       while (occupied.has(ordinal)) ordinal++;
-      await client.query('INSERT INTO theme_job_generated_urls (job_id, ordinal, url) VALUES ($1, $2, $3)', [jobId, ordinal, url]);
+      await client.query('INSERT INTO scheme_theme_job_generated_urls (job_id, ordinal, url) VALUES ($1, $2, $3)', [jobId, ordinal, url]);
       occupied.add(ordinal++);
     }
-    await client.query("UPDATE theme_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [attemptId]);
-    await client.query("UPDATE theme_jobs SET phase = 'result_persisted', updated_at = now() WHERE id = $1", [jobId]);
+    await client.query("UPDATE scheme_theme_job_provider_attempts SET status = 'succeeded', updated_at = now() WHERE id = $1", [attemptId]);
+    await client.query("UPDATE scheme_theme_jobs SET phase = 'result_persisted', updated_at = now() WHERE id = $1", [jobId]);
   });
 }
 
@@ -63,7 +63,7 @@ async function runAttempt(
   await transaction(database, async client => {
     await lockRunningLease(client, { kind: 'theme', id: run.jobId }, lease);
     await client.query(
-      `INSERT INTO theme_job_provider_attempts(id, job_id, provider, model, revision, status, model_id)
+      `INSERT INTO scheme_theme_job_provider_attempts(id, job_id, provider, model, revision, status, model_id)
       VALUES($1, $2, $3, $4, $5, 'submitting', $6)`,
       [attemptId, jobId, model.protocol, model.model, model.revision, model.id],
     );
@@ -74,13 +74,13 @@ async function runAttempt(
       ...request,
       onProviderRequest: async id => {
         providerRequestId = id;
-        await database.query('UPDATE theme_job_provider_attempts SET provider_request_id = $2 WHERE id = $1', [attemptId, id]);
+        await database.query('UPDATE scheme_theme_job_provider_attempts SET provider_request_id = $2 WHERE id = $1', [attemptId, id]);
       },
     });
     return { kind: 'generated', attemptId, providerRequestId, urls };
   } catch (error) {
     const classified = error instanceof ImageGenerationError ? error : new ImageGenerationError('PROVIDER_OUTCOME_UNKNOWN', false, true);
-    await database.query('UPDATE theme_job_provider_attempts SET status = $2, reason = $3, updated_at = now() WHERE id = $1', [
+    await database.query('UPDATE scheme_theme_job_provider_attempts SET status = $2, reason = $3, updated_at = now() WHERE id = $1', [
       attemptId,
       classified.outcomeUnknown ? 'unknown' : 'failed',
       classified.code,
@@ -143,12 +143,12 @@ async function submitWithFallback(run: ThemeRun, attempts: ProviderAttempt[], ac
 
 /**
  * 主题生图阶段：先处理上一次执行遗留的供应商尝试（结果不明 / 已有产出），
- * 无遗留时才按模型回退策略发起新调用。产出的 URL 落到 `theme_job_generated_urls`，由结果阶段消费。
+ * 无遗留时才按模型回退策略发起新调用。产出的 URL 落到 `scheme_theme_job_generated_urls`，由结果阶段消费。
  */
 export async function generateTheme(run: ThemeRun) {
   const { database, jobId, config } = run;
   const saved = await database.query<{ ordinal: number; url: string }>(
-    'SELECT ordinal, url FROM theme_job_generated_urls WHERE job_id = $1 ORDER BY ordinal',
+    'SELECT ordinal, url FROM scheme_theme_job_generated_urls WHERE job_id = $1 ORDER BY ordinal',
     [jobId],
   );
   const attempts = await loadAttempts(database, jobId);
@@ -156,13 +156,13 @@ export async function generateTheme(run: ThemeRun) {
   if (unresolved?.status === 'submitting') {
     // 上次执行在提交途中中断，无法确认供应商是否已受理；标记为结果不明且不再重复提交。
     await database.query(
-      "UPDATE theme_job_provider_attempts SET status = 'unknown', reason = 'PROVIDER_OUTCOME_UNKNOWN', updated_at = now() WHERE id = $1",
+      "UPDATE scheme_theme_job_provider_attempts SET status = 'unknown', reason = 'PROVIDER_OUTCOME_UNKNOWN', updated_at = now() WHERE id = $1",
       [unresolved.id],
     );
     return;
   }
   if (unresolved?.status === 'unknown') return;
   if (!unresolved && (saved.rows.length || attempts.some(attempt => attempt.status === 'succeeded'))) return;
-  const activeModels = await activeAiModels(database, 'theme', config.aiModelEncryptionKey);
+  const activeModels = await activeAiModels(database, 'scheme_theme', config.aiModelEncryptionKey);
   await submitWithFallback(run, attempts, activeModels);
 }

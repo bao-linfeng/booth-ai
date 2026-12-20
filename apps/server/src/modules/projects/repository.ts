@@ -29,7 +29,7 @@ export interface ProjectRecord {
   projectId: string;
   projectNo: string;
   requestNo: string;
-  sourceType: 'quote_request' | 'manual_request';
+  sourceType: 'quote_request' | 'custom_request';
   customerUserId: string | null;
   /** 待分配项目为空 */
   assigneeAdminId: string | null;

@@ -4,7 +4,7 @@ import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import type { Config } from '../../../config.js';
 import { destroySession } from '../../../infra/session.js';
-import { getProvidedVisitorId } from '../selection/identity.js';
+import { getProvidedVisitorId } from '../match/identity.js';
 import { signInClient, signInClientWithToken } from '../../../modules/client-sign-in/service.js';
 import { authorizationToken } from '../../authentication.js';
 import { rateLimit } from '../../rate-limits.js';

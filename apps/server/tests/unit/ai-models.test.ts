@@ -38,23 +38,23 @@ test('credentials are bound to their provider scope', () => {
 
 test('only assignments whose protocol can serve the purpose are usable, and listings never carry secrets', async () => {
   const rows = [
-    assignedRow('openai', 'theme', { model: 'gpt-image-test' }),
-    assignedRow('openai', 'theme', { protocol: 'retired' as ProviderProtocol }),
-    assignedRow('gemini', 'theme', { unitCredits: null }),
-    assignedRow('openai', 'selection_parse', { kind: 'image' }),
+    assignedRow('openai', 'scheme_theme', { model: 'gpt-image-test' }),
+    assignedRow('openai', 'scheme_theme', { protocol: 'retired' as ProviderProtocol }),
+    assignedRow('gemini', 'scheme_theme', { unitCredits: null }),
+    assignedRow('openai', 'match_parse', { kind: 'image' }),
     assignedRow('openai', 'cs_translation', { model: 'gpt-text-test' }),
     assignedRow('openai', 'cs_translation', { kind: 'image' }),
   ];
   const pool = {
     query: async (_sql: string, [purpose]: [string]) => ({ rows: rows.filter(row => row.purpose === purpose) }),
   } as unknown as pg.Pool;
-  const active = await activeAiModels(pool, 'theme', encryptionKey);
+  const active = await activeAiModels(pool, 'scheme_theme', encryptionKey);
   assert.deepEqual(
     active.map(model => model.model),
     ['gpt-image-test'],
   );
   assert.equal(active[0]?.apiKey, 'secret');
-  const assigned = await assignedAiModels(pool, 'theme');
+  const assigned = await assignedAiModels(pool, 'scheme_theme');
   assert.deepEqual(
     Object.keys(assigned[0]!).filter(key => /key|credential|baseUrl/i.test(key)),
     [],
@@ -72,10 +72,18 @@ test('protocol listing exposes kinds, purposes and parameter forms for the admin
     openai.kinds.map(kind => kind.kind),
     ['text', 'image'],
   );
-  assert.deepEqual(openai.kinds[0]?.purposes, ['selection_parse', 'booth_plan', 'cs_translation']);
-  assert.deepEqual(openai.kinds[1]?.purposes, ['theme', 'artwork', 'booth_concept', 'canvas_artwork']);
-  assert.deepEqual(protocols.find(protocol => protocol.id === 'gemini')?.kinds[0]?.purposes, ['theme', 'artwork', 'booth_concept']);
-  assert.deepEqual(protocols.find(protocol => protocol.id === 'qwen-image')?.kinds[0]?.purposes, ['theme', 'artwork', 'booth_concept']);
+  assert.deepEqual(openai.kinds[0]?.purposes, ['match_parse', 'design_layout', 'cs_translation']);
+  assert.deepEqual(openai.kinds[1]?.purposes, ['scheme_theme', 'scheme_artwork', 'design_concept', 'design_background']);
+  assert.deepEqual(protocols.find(protocol => protocol.id === 'gemini')?.kinds[0]?.purposes, [
+    'scheme_theme',
+    'scheme_artwork',
+    'design_concept',
+  ]);
+  assert.deepEqual(protocols.find(protocol => protocol.id === 'qwen-image')?.kinds[0]?.purposes, [
+    'scheme_theme',
+    'scheme_artwork',
+    'design_concept',
+  ]);
   assert.ok(openai.kinds[0]?.params.some(field => field.key === 'temperature'));
   const qwenImage = protocols.find(protocol => protocol.id === 'qwen-image')!;
   assert.equal(qwenImage.discoverable, false);
@@ -162,7 +170,7 @@ test('assignments enforce purpose capability, credit rules and optimistic versio
   const [gemini, qwenImage, chat] = models.map(model => model.id);
   const saved = await replaceAssignments(
     pool,
-    'theme',
+    'scheme_theme',
     {
       expectedVersion: theme!.version,
       items: [
@@ -176,31 +184,36 @@ test('assignments enforce purpose capability, credit rules and optimistic versio
   assert.deepEqual(
     inserts.map(query => query.values),
     [
-      ['theme', gemini, 1, 7],
-      ['theme', qwenImage, 2, 3],
+      ['scheme_theme', gemini, 1, 7],
+      ['scheme_theme', qwenImage, 2, 3],
     ],
   );
   assert.notEqual(saved.version, theme!.version);
   // One model may serve theme and artwork with independent prices.
-  await replaceAssignments(pool, 'artwork', { expectedVersion: artwork!.version, items: [{ modelId: gemini!, unitCredits: 12 }] }, 'admin');
+  await replaceAssignments(
+    pool,
+    'scheme_artwork',
+    { expectedVersion: artwork!.version, items: [{ modelId: gemini!, unitCredits: 12 }] },
+    'admin',
+  );
   for (const [purpose, items, reason] of [
-    ['artwork', [{ modelId: chat!, unitCredits: 3 }], 'PURPOSE_UNSUPPORTED'],
-    ['theme', [{ modelId: chat!, unitCredits: 3 }], 'PURPOSE_UNSUPPORTED'],
-    ['selection_parse', [{ modelId: chat!, unitCredits: 3 }], 'CREDITS_INVALID'],
+    ['scheme_artwork', [{ modelId: chat!, unitCredits: 3 }], 'PURPOSE_UNSUPPORTED'],
+    ['scheme_theme', [{ modelId: chat!, unitCredits: 3 }], 'PURPOSE_UNSUPPORTED'],
+    ['match_parse', [{ modelId: chat!, unitCredits: 3 }], 'CREDITS_INVALID'],
     ['cs_translation', [{ modelId: chat!, unitCredits: 3 }], 'CREDITS_INVALID'],
     ['cs_translation', [{ modelId: gemini!, unitCredits: null }], 'PURPOSE_UNSUPPORTED'],
-    ['theme', [{ modelId: gemini!, unitCredits: null }], 'CREDITS_INVALID'],
+    ['scheme_theme', [{ modelId: gemini!, unitCredits: null }], 'CREDITS_INVALID'],
   ] as const) {
     await assert.rejects(replaceAssignments(pool, purpose, { expectedVersion: artwork!.version, items: [...items] }, 'admin'), {
       statusCode: 400,
       reason,
     });
   }
-  await assert.rejects(replaceAssignments(pool, 'theme', { expectedVersion: 'stale', items: [] }, 'admin'), { statusCode: 409 });
+  await assert.rejects(replaceAssignments(pool, 'scheme_theme', { expectedVersion: 'stale', items: [] }, 'admin'), { statusCode: 409 });
   await assert.rejects(
     replaceAssignments(
       pool,
-      'theme',
+      'scheme_theme',
       {
         expectedVersion: theme!.version,
         items: [

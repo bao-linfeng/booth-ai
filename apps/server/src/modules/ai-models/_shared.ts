@@ -1,13 +1,13 @@
 import type { AiPurpose } from '../../infra/ai/types.js';
 
 export const AI_PURPOSES: readonly AiPurpose[] = [
-  'selection_parse',
-  'theme',
-  'artwork',
-  'booth_concept',
-  'booth_plan',
+  'match_parse',
+  'scheme_theme',
+  'scheme_artwork',
+  'design_concept',
+  'design_layout',
   'cs_translation',
-  'canvas_artwork',
+  'design_background',
 ];
 export const MAX_ASSIGNMENTS = 10;
 

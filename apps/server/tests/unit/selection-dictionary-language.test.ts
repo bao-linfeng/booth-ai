@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { localizedLabel, resolveDictionaryTerms } from '../../src/modules/dictionaries/language.js';
-import { emptyRequirement, validateRequirement, type Catalog } from '../../src/modules/selection/domain.js';
-import { parseRequirement } from '../../src/modules/selection/parse.js';
-import { mergeExtraction } from '../../src/modules/selection/llm.js';
+import { emptyRequirement, validateRequirement, type Catalog } from '../../src/modules/match/domain.js';
+import { parseRequirement } from '../../src/modules/match/requirements/parse.js';
+import { mergeExtraction } from '../../src/modules/match/requirements/llm.js';
 
 const modern = {
   id: 'modern',

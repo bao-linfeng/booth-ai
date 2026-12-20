@@ -1,21 +1,20 @@
 <script setup lang="ts">
+import { FRAME_WIDTH_MM, FRAME_THICKNESS_MM, templateEntities, inwardArchSide } from '@/features/design/product-system'
 import { computed, nextTick, toRefs, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ZoomIn, ZoomOut } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { editorQuery } from '@/router/editor'
 import MainLayout from '@/layouts/MainLayout.vue'
-import Fs62EditorHeader, { type ViewTab } from '@/features/fs62-layout/Fs62EditorHeader.vue'
-import type { BoothPlan } from '@/services/api/booth-design'
-import Fs62BomPanel from '@/features/fs62-layout/Fs62BomPanel.vue'
-import Fs62PlanCanvas from '@/features/fs62-layout/Fs62PlanCanvas.vue'
-import Fs62LayoutControls from '@/features/fs62-layout/Fs62LayoutControls.vue'
+import DesignEditorHeader, { type ViewTab } from '@/features/design/DesignEditorHeader.vue'
+import type { BoothPlan } from '@/services/api/design/layouts'
+import DesignBomPanel from '@/features/design/DesignBomPanel.vue'
+import DesignPlanCanvas from '@/features/design/DesignPlanCanvas.vue'
+import DesignLayoutControls from '@/features/design/DesignLayoutControls.vue'
 import { useAuthStore } from '@/stores/auth'
-import { generatedPlanKey, useDesign } from '@/features/fs62-layout/design'
-import { templateEntities } from '@/features/fs62-layout/bom-layout'
-import { inwardArchSide } from '@/features/fs62-layout/arch-geometry'
-import { useFs62Bom } from '@/features/fs62-layout/useFs62Bom'
-import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/fs62-layout/types'
-import { listFs62FixtureModels, type Fs62FixtureModel } from '@/services/api/fs62-bom'
+import { generatedPlanKey, useDesign } from '@/features/design/design'
+import { useDesignBom } from '@/features/design/useDesignBom'
+import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/design/types'
+import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fixtures'
 
 const route = useRoute()
 const router = useRouter()
@@ -28,7 +27,7 @@ const selectedId = ref<string | null>(null)
 const selectedArch = ref<{ wallId: string; index: number } | null>(null)
 const activeTab = ref<'layout' | 'art'>('layout')
 
-const fixtureModels = ref<Fs62FixtureModel[]>([])
+const fixtureModels = ref<DesignFixture[]>([])
 const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 const zoom = ref(1)
 const view = computed(() => route.query.layoutView === 'bom' ? 'bom' : 'plan')
@@ -57,7 +56,7 @@ function setActiveTab(value: 'layout' | 'art') {
 
 const selected = computed(() => entities.value.find(entity => entity.id === selectedId.value) ?? null)
 const ready = ref(false)
-const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useFs62Bom(() => ready.value && view.value === 'bom')
+const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useDesignBom(() => ready.value && view.value === 'bom')
 const infoLine = computed(() => {
   const size = `${Math.round(config.width * 1000)} × ${Math.round(config.depth * 1000)} mm`
   if (result.value) return `${size} · 总高 ${result.value.heightMm} mm · ${result.value.walls} 道墙 · ${result.value.fixtures} 件展具 · ${result.value.doors} 樘门 · ${result.value.arches} 处拱形`
@@ -175,12 +174,12 @@ function deleteSelectedByKeyboard(event: KeyboardEvent) {
 function addEntity(kind: LayoutEntityKind, options: { name: string; depth?: number; height?: number; bare?: boolean; angle?: number; fixtureKind?: LayoutEntity['fixtureKind'] }) {
   const width = config.width * 1000
   const depth = config.depth * 1000
-  const wallThickness = options.depth ?? 62
+  const wallThickness = options.depth ?? FRAME_THICKNESS_MM
   const entity: LayoutEntity = {
     ...options, id: crypto.randomUUID(), kind,
-    x: Math.max(0, width / 2 - (options.angle === 90 ? wallThickness / 2 : 496)), y: Math.max(0, depth / 2 - (options.angle === 90 ? 496 : wallThickness / 2)),
-    width: kind === 'column' ? 62 : kind === 'fixture' ? 1200 : options.angle === 90 ? wallThickness : 992,
-    depth: kind === 'wall' && options.angle === 90 ? 992 : options.depth ?? (kind === 'fixture' ? 560 : 62),
+    x: Math.max(0, width / 2 - (options.angle === 90 ? wallThickness / 2 : FRAME_WIDTH_MM / 2)), y: Math.max(0, depth / 2 - (options.angle === 90 ? FRAME_WIDTH_MM / 2 : wallThickness / 2)),
+    width: kind === 'column' ? FRAME_THICKNESS_MM : kind === 'fixture' ? 1200 : options.angle === 90 ? wallThickness : FRAME_WIDTH_MM,
+    depth: kind === 'wall' && options.angle === 90 ? FRAME_WIDTH_MM : options.depth ?? (kind === 'fixture' ? 560 : FRAME_THICKNESS_MM),
     movable: true, angle: options.angle ?? 0,
   }
   entities.value.push(entity); selectEntity(entity.id)
@@ -216,7 +215,7 @@ watch(() => config.wings, () => {
 })
 onMounted(async () => {
   window.addEventListener('keydown', deleteSelectedByKeyboard)
-  listFs62FixtureModels().then(models => {
+  listDesignFixtures().then(models => {
     fixtureModels.value = models
     fixtureModelsState.value = 'ready'
   }).catch(() => {
@@ -231,21 +230,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 
 <template>
   <MainLayout>
-    <main id="main-content" class="fs62-layout-page">
-      <Fs62EditorHeader :active="view" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)" />
+    <main id="main-content" class="design-layout-page">
+      <DesignEditorHeader :active="view" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)" />
       <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
-      <div class="fs62-layout-workspace">
-        <section class="fs62-layout-preview">
-           <header class="fs62-layout-panel-head"><h2>方案预览</h2><span>{{ view === 'bom' ? '物料清单' : '点击构件查看属性 · 可拖动顶部造型' }}</span></header>
-          <Fs62BomPanel v-if="view === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
-          <div v-else class="fs62-layout-board">
-              <Fs62PlanCanvas :width-mm="config.width * 1000" :depth-mm="config.depth * 1000" :entities="entities" :selected-id="selectedId" :selected-arch="selectedArch" :entrance="entrance" :zoom="zoom" @select="selectEntity" @select-arch="selectArch" @update-arch="updateArch" @move="updateEntity" @resize-wall="resizeWall" />
+      <div class="design-layout-workspace">
+        <section class="design-layout-preview">
+           <header class="design-layout-panel-head"><h2>方案预览</h2><span>{{ view === 'bom' ? '物料清单' : '点击构件查看属性 · 可拖动顶部造型' }}</span></header>
+          <DesignBomPanel v-if="view === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
+          <div v-else class="design-layout-board">
+              <DesignPlanCanvas :width-mm="config.width * 1000" :depth-mm="config.depth * 1000" :entities="entities" :selected-id="selectedId" :selected-arch="selectedArch" :entrance="entrance" :zoom="zoom" @select="selectEntity" @select-arch="selectArch" @update-arch="updateArch" @move="updateEntity" @resize-wall="resizeWall" />
           </div>
-          <div class="fs62-layout-toolbar"><span>{{ infoLine }}</span><span class="fs62-layout-toolbar-actions"><button v-if="view === 'plan'" type="button" class="fs62-bom-link" @click="showView('bom')">查看物料清单</button><span v-if="view === 'plan'" class="fs62-layout-zoom"><button type="button" aria-label="缩小" @click="zoom = Math.max(.8, zoom - .1)"><ZoomOut class="size-4" /></button><b>{{ Math.round(zoom * 100) }}%</b><button type="button" aria-label="放大" @click="zoom = Math.min(1.3, zoom + .1)"><ZoomIn class="size-4" /></button></span></span></div>
-          <footer v-if="view === 'plan'" class="fs62-layout-foot"><span>布局编辑器</span><span>拖动展具调整位置 · 点击墙体或立柱查看接头</span><span>撤销</span></footer>
+          <div class="design-layout-toolbar"><span>{{ infoLine }}</span><span class="design-layout-toolbar-actions"><button v-if="view === 'plan'" type="button" class="design-bom-link" @click="showView('bom')">查看物料清单</button><span v-if="view === 'plan'" class="design-layout-zoom"><button type="button" aria-label="缩小" @click="zoom = Math.max(.8, zoom - .1)"><ZoomOut class="size-4" /></button><b>{{ Math.round(zoom * 100) }}%</b><button type="button" aria-label="放大" @click="zoom = Math.min(1.3, zoom + .1)"><ZoomIn class="size-4" /></button></span></span></div>
+          <footer v-if="view === 'plan'" class="design-layout-foot"><span>布局编辑器</span><span>拖动展具调整位置 · 点击墙体或立柱查看接头</span><span>撤销</span></footer>
         </section>
 
-        <Fs62LayoutControls
+        <DesignLayoutControls
           :width="config.width" :depth="config.depth" :height="config.height" :wings="config.wings" :stations="config.stations"
            :entities="entities" :selected="selected" :selected-arch-index="selectedArch?.index" :checks="checks" :summary="summary" :active-tab="activeTab" :height-mm="result?.heightMm" v-model:brief="brief"
           :fixture-models="fixtureModels" :fixture-models-state="fixtureModelsState"
@@ -260,22 +259,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
 </template>
 
 <style scoped>
-.fs62-layout-page { display: flex; width: min(100% - 2rem, 1320px); min-height: 0; flex: 1; flex-direction: column; margin: 0 auto; padding: 1.3rem 0 1.5rem; }
-.fs62-layout-workspace { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1.7fr) minmax(350px, .88fr); gap: .8rem; align-items: stretch; overflow: hidden; }
-.fs62-layout-preview { display: flex; min-width: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .75rem; background: hsl(var(--card)); align-self: start; height: min(640px, calc(100vh - 350px)); }
-.fs62-layout-panel-head { display: flex; align-items: center; justify-content: space-between; gap: .7rem; min-height: 3.2rem; padding: 0 1rem; border-bottom: 1px solid hsl(var(--border)); }
-.fs62-layout-panel-head h2 { margin: 0; font-size: 1rem; }
-.fs62-layout-panel-head span { color: hsl(var(--muted-foreground)); font-size: .7rem; }
-.fs62-layout-board { min-height: 360px; flex: 1; background: hsl(var(--muted) / .18); }
-.fs62-layout-toolbar,.fs62-layout-foot { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 2.5rem; padding: 0 .8rem; border-top: 1px solid hsl(var(--border)); background: hsl(var(--toolbar, var(--card))); color: hsl(var(--muted-foreground)); font-size: .7rem; }
-.fs62-layout-toolbar-actions { display: inline-flex; align-items: center; gap: .8rem; }
-.fs62-bom-link { color: hsl(var(--muted-foreground)); font-size: .7rem; }
-.fs62-bom-link:hover { color: hsl(var(--foreground)); }
-.fs62-layout-zoom { display: inline-flex; align-items: center; gap: .45rem; }
-.fs62-layout-zoom button { display: grid; place-items: center; color: hsl(var(--muted-foreground)); }
-.fs62-layout-zoom b { min-width: 2.6rem; color: hsl(var(--foreground)); text-align: center; }
-.fs62-layout-foot { justify-content: space-between; color: hsl(var(--muted-foreground)); }
-@media (max-width: 1050px) { .fs62-layout-workspace { grid-template-columns: minmax(0, 1.35fr) minmax(320px, .9fr); } }
-@media (max-width: 800px) { .fs62-layout-workspace { grid-template-columns: 1fr; } .fs62-layout-board { min-height: 460px; } }
-@media (max-width: 520px) { .fs62-layout-page { width: min(100% - 1rem, 1320px); } .fs62-layout-panel-head { align-items: flex-start; flex-direction: column; justify-content: center; } .fs62-layout-board { min-height: 360px; } .fs62-layout-toolbar,.fs62-layout-foot { align-items: flex-start; flex-direction: column; justify-content: center; padding-block: .55rem; } }
+.design-layout-page { display: flex; width: min(100% - 2rem, 1320px); min-height: 0; flex: 1; flex-direction: column; margin: 0 auto; padding: 1.3rem 0 1.5rem; }
+.design-layout-workspace { display: grid; min-height: 0; flex: 1; grid-template-columns: minmax(0, 1.7fr) minmax(350px, .88fr); gap: .8rem; align-items: stretch; overflow: hidden; }
+.design-layout-preview { display: flex; min-width: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .75rem; background: hsl(var(--card)); align-self: start; height: min(640px, calc(100vh - 350px)); }
+.design-layout-panel-head { display: flex; align-items: center; justify-content: space-between; gap: .7rem; min-height: 3.2rem; padding: 0 1rem; border-bottom: 1px solid hsl(var(--border)); }
+.design-layout-panel-head h2 { margin: 0; font-size: 1rem; }
+.design-layout-panel-head span { color: hsl(var(--muted-foreground)); font-size: .7rem; }
+.design-layout-board { min-height: 360px; flex: 1; background: hsl(var(--muted) / .18); }
+.design-layout-toolbar,.design-layout-foot { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 2.5rem; padding: 0 .8rem; border-top: 1px solid hsl(var(--border)); background: hsl(var(--toolbar, var(--card))); color: hsl(var(--muted-foreground)); font-size: .7rem; }
+.design-layout-toolbar-actions { display: inline-flex; align-items: center; gap: .8rem; }
+.design-bom-link { color: hsl(var(--muted-foreground)); font-size: .7rem; }
+.design-bom-link:hover { color: hsl(var(--foreground)); }
+.design-layout-zoom { display: inline-flex; align-items: center; gap: .45rem; }
+.design-layout-zoom button { display: grid; place-items: center; color: hsl(var(--muted-foreground)); }
+.design-layout-zoom b { min-width: 2.6rem; color: hsl(var(--foreground)); text-align: center; }
+.design-layout-foot { justify-content: space-between; color: hsl(var(--muted-foreground)); }
+@media (max-width: 1050px) { .design-layout-workspace { grid-template-columns: minmax(0, 1.35fr) minmax(320px, .9fr); } }
+@media (max-width: 800px) { .design-layout-workspace { grid-template-columns: 1fr; } .design-layout-board { min-height: 460px; } }
+@media (max-width: 520px) { .design-layout-page { width: min(100% - 1rem, 1320px); } .design-layout-panel-head { align-items: flex-start; flex-direction: column; justify-content: center; } .design-layout-board { min-height: 360px; } .design-layout-toolbar,.design-layout-foot { align-items: flex-start; flex-direction: column; justify-content: center; padding-block: .55rem; } }
 </style>

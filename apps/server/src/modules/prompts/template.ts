@@ -1,14 +1,21 @@
-export const PROMPT_PURPOSES = ['filter', 'theme', 'artwork', 'booth_concept', 'booth_plan', 'canvas_artwork'] as const;
+export const PROMPT_PURPOSES = [
+  'match_parse',
+  'scheme_theme',
+  'scheme_artwork',
+  'design_concept',
+  'design_layout',
+  'design_background',
+] as const;
 export type PromptPurpose = (typeof PROMPT_PURPOSES)[number];
 export const PROMPT_DEFAULT_VERSION = 1;
 
 export const promptVariables = {
-  filter: [],
-  theme: ['industryLabel', 'styleLabel', 'brandColors', 'brandKeywords'],
-  artwork: ['industryLabel', 'styleLabel', 'brandColors', 'brandKeywords', 'directionLabel'],
-  booth_concept: ['area', 'width', 'depth', 'height', 'description', 'directionLabel', 'directionDescription'],
-  booth_plan: ['width', 'depth', 'height', 'storageCorner'],
-  canvas_artwork: ['prompt', 'directionLabel'],
+  match_parse: [],
+  scheme_theme: ['industryLabel', 'styleLabel', 'brandColors', 'brandKeywords'],
+  scheme_artwork: ['industryLabel', 'styleLabel', 'brandColors', 'brandKeywords', 'directionLabel'],
+  design_concept: ['area', 'width', 'depth', 'height', 'description', 'directionLabel', 'directionDescription'],
+  design_layout: ['width', 'depth', 'height', 'storageCorner'],
+  design_background: ['prompt', 'directionLabel'],
 } satisfies Record<PromptPurpose, string[]>;
 
 export interface PromptIssue {

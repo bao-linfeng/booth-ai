@@ -1,8 +1,8 @@
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
-import type { Design, Filters } from '#/api/core/fs62-designs';
+import type { Design, Filters } from '#/api/core/design/records';
 
-import { listDesigns } from '#/api/core/fs62-designs';
+import { listDesigns } from '#/api/core/design/records';
 
 export const formOptions: VbenFormProps<Filters> = {
   schema: [

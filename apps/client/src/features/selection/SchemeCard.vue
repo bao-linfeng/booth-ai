@@ -10,7 +10,7 @@ import { appLocale } from '@/plugins/i18n'
 import SchemeGallery from './SchemeGallery.vue'
 import type { MatchItem, Option } from './types'
 
-const props = defineProps<{ item: MatchItem; index: number; searchId?: string; productSystems?: Option[] }>()
+const props = defineProps<{ item: MatchItem; index: number; matchId?: string; productSystems?: Option[] }>()
 const { t } = useI18n()
 const active = defineModel<number>('active', { default: 0 })
 const reasonsExpanded = ref(false)
@@ -20,7 +20,7 @@ const dimensions = computed(() => {
   return `${spec.lengthMm / 1000} × ${spec.widthMm / 1000} m`
 })
 function productSystemLabel(id: string, fallback: string) {
-  const labelKey: Record<string, string> = { fs62: 'controls.productSystemFs62', fs80: 'controls.productSystemFs80', truss: 'controls.productSystemTruss' }
+  const labelKey: Record<string, string> = { fs62: 'controls.productSystemDesign', fs80: 'controls.productSystemFs80', truss: 'controls.productSystemTruss' }
   const option = props.productSystems?.find(option => option.id === id)
   return option?.labels?.[appLocale.value] || (appLocale.value !== 'zh' ? option?.labels?.en : undefined) || option?.label || (labelKey[id] ? t(labelKey[id]) : fallback || id)
 }
@@ -48,7 +48,7 @@ const detailLocation = computed(() => {
   const image = props.item.images[active.value]
   return {
     path: `/schemes/${encodeURIComponent(props.item.code)}`,
-    query: { ...(props.searchId ? { searchId: props.searchId } : {}), ...(image ? { image: image.assetId } : {}) },
+    query: { ...(props.matchId ? { matchId: props.matchId } : {}), ...(image ? { image: image.assetId } : {}) },
   }
 })
 watch(() => props.item, () => { reasonsExpanded.value = false })

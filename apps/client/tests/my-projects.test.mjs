@@ -107,8 +107,8 @@ async function mount({ path = '/projects', loggedIn = true, list = () => ({ item
     apiFetch: async (url, init) => {
       calls.push({ url, init })
       let data
-      if (url.startsWith('/api/v1/client/me/projects?')) data = await list(url)
-      else if (url.startsWith('/api/v1/client/me/projects/')) data = await get(url.slice('/api/v1/client/me/projects/'.length))
+      if (url.startsWith('/api/v1/client/projects?')) data = await list(url)
+      else if (url.startsWith('/api/v1/client/projects/')) data = await get(url.slice('/api/v1/client/projects/'.length))
       else if (url === '/api/v1/client/catalog/options') data = await options()
       else assert.fail(`Unexpected API: ${url}`)
       return { code: 0, data: structuredClone(data) }
@@ -138,7 +138,7 @@ function card(container, title) {
 }
 
 test('list cards lead with exhibition, status, next step and recent update in user language', async () => {
-  const mounted = await mount({ list: () => ({ items: [summary(), summary({ projectId: 'p2', projectNo: 'PJ-2', sourceType: 'manual_request', schemeCode: null, status: 'quoted', exhibition: null })], total: 2, page: 1, pageSize: 10 }) })
+  const mounted = await mount({ list: () => ({ items: [summary(), summary({ projectId: 'p2', projectNo: 'PJ-2', sourceType: 'custom_request', schemeCode: null, status: 'quoted', exhibition: null })], total: 2, page: 1, pageSize: 10 }) })
   const cards = [...mounted.container.querySelectorAll('a[href^="/projects/"]')]
   assert.equal(cards.length, 2)
   const [first, second] = cards
@@ -193,7 +193,7 @@ test('catalog failure still renders numeric specs and never exposes raw option I
 
 test('detail without confirmed requirements does not fetch the catalog and legacy requests show placeholders', async () => {
   const base = detail()
-  const mounted = await mount({ path: detailPath, get: () => detail({ sourceType: 'manual_request', schemeCode: null, schemeSnapshot: null, selectedThemeSummary: null, progress: progress({ note: null, timeline: [{ step: 'submitted', at: '2026-10-01T08:00:00.000Z' }] }), request: { ...base.request, exhibition: null, company: undefined, contact: { name: '李四', legacyDetail: '微信 lisi' }, scopeCodes: [], scopeNotes: undefined, materialBudget: null, originalDescription: undefined, confirmedRequirements: undefined } }) })
+  const mounted = await mount({ path: detailPath, get: () => detail({ sourceType: 'custom_request', schemeCode: null, schemeSnapshot: null, selectedThemeSummary: null, progress: progress({ note: null, timeline: [{ step: 'submitted', at: '2026-10-01T08:00:00.000Z' }] }), request: { ...base.request, exhibition: null, company: undefined, contact: { name: '李四', legacyDetail: '微信 lisi' }, scopeCodes: [], scopeNotes: undefined, materialBudget: null, originalDescription: undefined, confirmedRequirements: undefined } }) })
   assert.ok(!mounted.calls.some(call => call.url.includes('catalog')))
   const text = mounted.container.textContent
   assert.ok(text.includes('历史人工需求') && text.includes('已提交申请') && !text.includes('顾问说明') && text.includes('尚未关联方案，顾问将与您沟通确认。') && text.includes('微信 lisi'))

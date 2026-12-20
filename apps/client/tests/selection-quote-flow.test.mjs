@@ -86,7 +86,7 @@ function matchResponse(body) {
     status: 'matched', mode: body.mode, requirement: body.requirement, items: [item],
     counts: { direct: 0, reference: 1, random: 0, total: 1 },
     diagnostics: { reviewedPublished: 1, ready: 1, exclusions: { unverifiedChecklist: 0, incompleteAssets: 0, invalidData: 0, productSystem: 0, height: 0, tags: 0, dimensions: 0 } },
-    reasons: [], suggestions: [], missingFields: [], attemptId: body.attemptId, searchId: 'search-1',
+    reasons: [], suggestions: [], missingFields: [], attemptId: body.attemptId, matchId: 'search-1',
   }
 }
 
@@ -104,14 +104,14 @@ async function mount() {
       const call = JSON.parse(JSON.stringify({ path, method: options?.method ?? 'GET', body: options?.body }))
       calls.push(call)
       if (path.startsWith('/api/v1/client/catalog/options')) return { code: 0, data: structuredClone(catalog) }
-      if (path === '/api/v1/client/requirements/parse') return { code: 0, data: {
+      if (path === '/api/v1/client/match/requirements/parse') return { code: 0, data: {
         status: 'ready', requirement: call.body.form, parser: 'rules', degraded: false,
         fieldSources: {}, overrides: [], clarifications: [], unhandledText: [], warnings: [], attemptId: call.body.attemptId, parseId: 'parse-1',
       } }
-      if (path === '/api/v1/client/scheme-matches') return { code: 0, data: matchResponse(call.body) }
+      if (path === '/api/v1/client/match/records') return { code: 0, data: matchResponse(call.body) }
       if (path === '/api/v1/client/schemes/SC-6030') return { code: 0, data: structuredClone(detail) }
       if (path.endsWith('/quote-context')) return { code: 0, data: { schemeCode: 'SC-6030', schemeRevision: 1, bomRevision: 7, drawingRevision: 1, artworkRevision: 1, materialsStatus: { bom: 'available', drawings: 'available', artworks: 'available' } } }
-      if (path === '/api/v1/client/theme-models') return { code: 0, data: [] }
+      if (path === '/api/v1/client/scheme-theme-models') return { code: 0, data: [] }
       if (path === '/api/v1/client/quote-requests') return { code: 0, data: { projectId: 'project-1', projectNo: 'PJ-001', requestNo: 'REQ-001', status: 'pending', revision: 1 } }
       assert.fail(`Unexpected API: ${call.method} ${path}`)
     },
@@ -156,7 +156,7 @@ async function selectAndOpenQuote(mounted) {
   button(mounted.container, '匹配方案').click(); await settle()
   const detailRoute = await navigate(mounted, link(mounted.container, '/schemes/SC-6030'))
   assert.equal(detailRoute.path, '/schemes/SC-6030')
-  assert.equal(detailRoute.query.searchId, 'search-1')
+  assert.equal(detailRoute.query.matchId, 'search-1')
   return link(mounted.container, '/schemes/SC-6030/quote')
 }
 async function submitQuote(mounted) {
@@ -166,14 +166,14 @@ async function submitQuote(mounted) {
   assert.match(mounted.container.textContent, /申请已受理/)
   return posts[0].body
 }
-const parsedRequirement = mounted => mounted.calls.find(call => call.path === '/api/v1/client/scheme-matches').body.requirement
+const parsedRequirement = mounted => mounted.calls.find(call => call.path === '/api/v1/client/match/records').body.requirement
 
 test('selection → detail → quote: the quote carries the original description, confirmed requirements and matching summary', async () => {
   const mounted = await mount()
   try {
     const quoteRoute = await navigate(mounted, await selectAndOpenQuote(mounted))
     assert.equal(quoteRoute.path, '/schemes/SC-6030/quote')
-    assert.equal(quoteRoute.query.searchId, 'search-1')
+    assert.equal(quoteRoute.query.matchId, 'search-1')
     assert.match(mounted.container.textContent, /4 m → 4\.5 m：高度略高于需求/)
     assert.match(mounted.container.textContent, /开口方向待确认/)
     const body = await submitQuote(mounted)
@@ -183,12 +183,29 @@ test('selection → detail → quote: the quote carries the original description
   } finally { await mounted.close() }
 })
 
-test('selection → detail → quote: a quote link carrying another search id does not attach the current session context', async () => {
+test('a saved selection with legacy searchId still attaches to the matching quote', async () => {
+  const mounted = await mount()
+  try {
+    const quoteLink = await selectAndOpenQuote(mounted)
+    const key = 'booth-ai:ai-selection'
+    const saved = JSON.parse(sessionStorage.getItem(key))
+    for (const record of [saved, saved.liveMatchData]) {
+      record.searchId = record.matchId
+      delete record.matchId
+    }
+    sessionStorage.setItem(key, JSON.stringify(saved))
+    await navigate(mounted, quoteLink)
+    const body = await submitQuote(mounted)
+    assert.equal(body.requirementContext.originalDescription, description)
+  } finally { await mounted.close() }
+})
+
+test('selection → detail → quote: a quote link carrying another match id does not attach the current session context', async () => {
   const mounted = await mount()
   try {
     const quoteLink = await selectAndOpenQuote(mounted)
     const staleHref = new URL(quoteLink.href)
-    staleHref.searchParams.set('searchId', 'search-old')
+    staleHref.searchParams.set('matchId', 'search-old')
     await mounted.router.push(staleHref.pathname + staleHref.search); await settle()
     assert.doesNotMatch(mounted.container.textContent, /高度略高于需求/)
     const body = await submitQuote(mounted)
@@ -203,7 +220,7 @@ test('selection → quote: editing requirements after matching drops the context
     button(mounted.container, '匹配方案').click(); await settle()
     button(mounted.container, '修改需求').click(); await settle()
     await input(mounted.container, '#requirement-text', '改成医疗展台')
-    await mounted.router.push({ path: '/schemes/SC-6030/quote', query: { entryPoint: 'scheme_detail', searchId: 'search-1' } }); await settle()
+    await mounted.router.push({ path: '/schemes/SC-6030/quote', query: { entryPoint: 'scheme_detail', matchId: 'search-1' } }); await settle()
     assert.doesNotMatch(mounted.container.textContent, /高度略高于需求/)
     const body = await submitQuote(mounted)
     assert.equal('requirementContext' in body, false)
@@ -218,10 +235,10 @@ test('selection → detail → theme: the view chosen on the result card stays s
     const pressedView = () => [...mounted.container.querySelectorAll('button[aria-pressed="true"][aria-label^="查看第"]')].map(element => element.getAttribute('aria-label'))
     mounted.container.querySelector('button[aria-label="查看第 2 张"]').click(); await settle()
     const detailRoute = await navigate(mounted, link(mounted.container, '/schemes/SC-6030'))
-    assert.deepEqual(detailRoute.query, { searchId: 'search-1', image: 'side' })
+    assert.deepEqual(detailRoute.query, { matchId: 'search-1', image: 'side' })
     assert.deepEqual(pressedView(), ['查看第 2 张'])
     const themeRoute = await navigate(mounted, link(mounted.container, '/schemes/SC-6030/theme'))
-    assert.deepEqual(themeRoute.query, { searchId: 'search-1', image: 'side' })
+    assert.deepEqual(themeRoute.query, { matchId: 'search-1', image: 'side' })
     assert.deepEqual(pressedView(), ['查看第 2 张'])
   } finally { await mounted.close() }
 })

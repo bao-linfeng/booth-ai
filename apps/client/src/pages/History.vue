@@ -6,7 +6,7 @@ import { ArrowLeft } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import MainLayout from '@/layouts/MainLayout.vue'
 import HistoryNav from '@/components/HistoryNav.vue'
-import DesignCollection from '@/features/fs62-layout/DesignCollection.vue'
+import DesignCollection from '@/features/design/DesignCollection.vue'
 import { Button } from '@/components/ui/button'
 
 const DesignStudio = defineAsyncComponent(() => import('@/pages/Design.vue'))
@@ -25,7 +25,7 @@ const tab = computed(() => {
       <header class="flex flex-wrap items-center justify-between gap-4">
         <div class="space-y-2">
           <RouterLink class="inline-flex items-center gap-2 text-sm text-primary" to="/">
-            <ArrowLeft class="size-4" />{{ t('fs62Studio.back') }}
+            <ArrowLeft class="size-4" />{{ t('designStudio.back') }}
           </RouterLink>
           <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
         </div>

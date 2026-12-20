@@ -1,4 +1,4 @@
-import type { MessageLocale } from '../selection/messages/index.js';
+import type { MessageLocale } from '../match/messages/index.js';
 
 // 受理回执邮件文案；受理说明与客户端回执页 quoteRequest.successNote 保持一致
 export interface ReceiptEmailMessages {

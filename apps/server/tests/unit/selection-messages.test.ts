@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { emptyRequirement, type Candidate } from '../../src/modules/selection/domain.js';
-import { matchSchemes } from '../../src/modules/selection/match.js';
-import { message, resolveMessageLocale, type MessageLocale } from '../../src/modules/selection/messages/index.js';
-import { zh } from '../../src/modules/selection/messages/zh.js';
-import { parseRequirement } from '../../src/modules/selection/parse.js';
+import { emptyRequirement, type Candidate } from '../../src/modules/match/domain.js';
+import { matchSchemes } from '../../src/modules/match/records/match.js';
+import { message, resolveMessageLocale, type MessageLocale } from '../../src/modules/match/messages/index.js';
+import { zh } from '../../src/modules/match/messages/zh.js';
+import { parseRequirement } from '../../src/modules/match/requirements/parse.js';
 
 const candidate: Candidate = {
   code: 'BOOTH-1',

@@ -12,7 +12,7 @@ import { Pagination, PaginationList, PaginationPrev, PaginationNext } from '@/co
 import HistoryNav from '@/components/HistoryNav.vue'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { generationText, getJobStatusLabels, requirementSummary, summarizeGeneration } from '@/features/searches/summary'
-import { getMySearches, type SearchPage, type SearchTheme, type SearchArtwork } from '@/services/api/searches'
+import { getMyMatchRecords, type MatchRecordPage, type MatchTheme, type MatchArtwork } from '@/services/api/match/records'
 import { getDirectionLabels } from '@/features/artwork-jobs/labels'
 
 const { t } = useI18n()
@@ -24,12 +24,12 @@ const thumbnailLimit = 4
 const loading = ref(false)
 const error = ref('')
 const page = ref(1)
-const list = ref<SearchPage>()
+const list = ref<MatchRecordPage>()
 const expanded = ref<Record<string, boolean>>({})
 const expandedImage = ref<{ url: string; label: string }>()
 
 const formatDate = (isoStr: string) => new Date(isoStr).toLocaleString(appLocale.value === 'zh' ? 'zh-CN' : appLocale.value)
-function getJobLabel(job: SearchTheme | SearchArtwork) {
+function getJobLabel(job: MatchTheme | MatchArtwork) {
   if ('deliveryStatus' in job && job.deliveryStatus === 'ready') return t('searches.artworkComplete')
   return jobStatusLabels.value[job.status]
 }
@@ -39,7 +39,7 @@ async function load(next = page.value) {
   error.value = ''
   page.value = next
   try {
-    list.value = await getMySearches({ page: next, pageSize })
+    list.value = await getMyMatchRecords({ page: next, pageSize })
     expanded.value = {}
   } catch (failure: unknown) {
     error.value = t('searches.loadError')
@@ -64,7 +64,7 @@ function getMatchLabel(matchType: string) {
   return t('searches.matchRandom')
 }
 
-const detailLink = (code: string, searchId: string) => ({ path: `/schemes/${encodeURIComponent(code)}`, query: { searchId, from: 'matches' } })
+const detailLink = (code: string, matchId: string) => ({ path: `/schemes/${encodeURIComponent(code)}`, query: { matchId, from: 'matches' } })
 
 onMounted(() => load())
 </script>
@@ -75,7 +75,7 @@ onMounted(() => load())
       <header class="flex flex-wrap items-center justify-between gap-4">
         <div class="space-y-2">
           <RouterLink class="inline-flex items-center gap-2 text-sm text-primary" to="/">
-            <ArrowLeft class="size-4" />{{ t('fs62Studio.back') }}
+            <ArrowLeft class="size-4" />{{ t('designStudio.back') }}
           </RouterLink>
           <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
           <p class="text-sm text-muted-foreground">{{ t('searches.pageNote') }}</p>

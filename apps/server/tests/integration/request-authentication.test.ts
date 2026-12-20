@@ -52,7 +52,9 @@ const adminProfile = {
 
 async function setup(t: TestContext, site: SessionSite = 'client') {
   const account = { enabled: true, roles: site === 'admin' ? ['ROLE_ADMIN'] : ['ROLE_USER'], sessionVersion: 1 };
-  const rolePermissions = { codes: ['bom.read', 'schemes.read', 'dictionaries.read', 'generation.read', 'generation.detail'] };
+  const rolePermissions = {
+    codes: ['scheme-boms.read', 'schemes.read', 'dictionaries.read', 'scheme-generation-jobs.read', 'scheme-generation-jobs.detail'],
+  };
   const values = new Map<string, string>();
   const counters = new Map<string, number>();
   const reads: string[] = [];
@@ -77,7 +79,7 @@ async function setup(t: TestContext, site: SessionSite = 'client') {
         assert.deepEqual(params, [userId]);
         return { rows: [{ balance: 50 }] };
       }
-      if (sql.includes('SELECT 1 FROM theme_jobs') || sql.includes('FROM artwork_jobs WHERE id=$1 AND user_id=$2'))
+      if (sql.includes('SELECT 1 FROM scheme_theme_jobs') || sql.includes('FROM scheme_artwork_jobs WHERE id=$1 AND user_id=$2'))
         return { rows: [{ id: jobId }] };
       if (sql.includes('count(*)::text AS count FROM scheme_boms')) return { rows: [{ count: '0' }] };
       if (sql.includes('FROM scheme_boms b JOIN schemes s')) return { rows: [] };
@@ -85,7 +87,7 @@ async function setup(t: TestContext, site: SessionSite = 'client') {
         assert.equal(params[0], userId);
         return { rows: [] };
       }
-      if (sql.includes('FROM theme_jobs j') || sql.includes('FROM (SELECT a.*,false AS cache_hit')) return { rows: [] };
+      if (sql.includes('FROM scheme_theme_jobs j') || sql.includes('FROM (SELECT a.*,false AS cache_hit')) return { rows: [] };
       throw new Error(`Unexpected business query: ${sql}`);
     },
   } as unknown as pg.Pool;
@@ -148,14 +150,14 @@ test('disabled client accounts are denied consistently before credits, generatio
   const routes = [
     { url: '/credits/balance' },
     { method: 'POST' as const, url: '/credits/sign-in' },
-    { method: 'POST' as const, url: '/theme-offers', payload: {} },
-    { method: 'POST' as const, url: '/theme-jobs', payload: {} },
-    { method: 'POST' as const, url: '/artwork-offers', payload: {} },
-    { method: 'POST' as const, url: '/artwork-jobs', payload: {} },
+    { method: 'POST' as const, url: '/scheme-theme-offers', payload: {} },
+    { method: 'POST' as const, url: '/scheme-theme-jobs', payload: {} },
+    { method: 'POST' as const, url: '/scheme-artwork-offers', payload: {} },
+    { method: 'POST' as const, url: '/scheme-artwork-jobs', payload: {} },
     { method: 'POST' as const, url: '/quote-requests', payload: {} },
-    { method: 'POST' as const, url: '/manual-requests', payload: {} },
-    { url: '/me/projects' },
-    { url: '/me/searches' },
+    { method: 'POST' as const, url: '/custom-requests', payload: {} },
+    { url: '/projects' },
+    { url: '/match/records' },
     { url: '/catalog/options' },
   ];
   for (const route of routes) {
@@ -191,7 +193,7 @@ test('admin BOM uses the entry principal without repeated session/account reads 
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
-  const result = await app.inject({ url: '/api/v1/admin/bill-of-materials', headers });
+  const result = await app.inject({ url: '/api/v1/admin/scheme-boms', headers });
   assert.equal(result.statusCode, 200, result.body);
   assert.equal(reads.length, 1);
   assert.equal(queries.filter(sql => sql.includes('session_version')).length, 1);
@@ -201,7 +203,7 @@ test('admin BOM uses the entry principal without repeated session/account reads 
 test('ROLE_ADMIN without local role grants is denied before business queries and its session is revoked', async t => {
   const { app, headers, rolePermissions, values, queries } = await setup(t, 'admin');
   rolePermissions.codes = [];
-  const response = await app.inject({ url: '/api/v1/admin/bill-of-materials', headers });
+  const response = await app.inject({ url: '/api/v1/admin/scheme-boms', headers });
   assert.equal(response.statusCode, 403, response.body);
   assert.equal(response.json().error.reason, 'ACCESS_DENIED');
   assert.equal(values.size, 0);
@@ -211,7 +213,7 @@ test('ROLE_ADMIN without local role grants is denied before business queries and
 
 test('admin audited business route uses the entry principal without reading Session again', async t => {
   const { app, headers, reads, queries } = await setup(t, 'admin');
-  const result = await app.inject({ url: `/api/v1/admin/generation-jobs/${jobId}`, headers });
+  const result = await app.inject({ url: `/api/v1/admin/scheme-generation-jobs/${jobId}`, headers });
   assert.equal(result.statusCode, 404, result.body);
   assert.equal(reads.length, 1);
   assert.equal(queries.filter(sql => sql.includes('session_version')).length, 1);
@@ -249,7 +251,7 @@ test('admin me reads the local admins row and resolved permissions without calli
     accountType: 'admin',
     enabled: true,
     roles: ['ROLE_ADMIN'],
-    permissions: ['bom.read', 'schemes.read', 'dictionaries.read', 'generation.read', 'generation.detail'],
+    permissions: ['scheme-boms.read', 'schemes.read', 'dictionaries.read', 'scheme-generation-jobs.read', 'scheme-generation-jobs.detail'],
     lastSyncedAt: adminProfile.lastSyncedAt.toISOString(),
     loginSource: 'password',
     homePath: data.homePath,
@@ -306,13 +308,13 @@ test('theme and artwork event tickets cannot outlive disabled accounts, logout o
       account.enabled = true;
       account.sessionVersion = 1;
       values.set(sessionKey, raw);
-      const ticketResult = await app.inject({ method: 'POST', url: `/api/v1/client/${kind}-jobs/${jobId}/events-ticket`, headers });
+      const ticketResult = await app.inject({ method: 'POST', url: `/api/v1/client/scheme-${kind}-jobs/${jobId}/events-ticket`, headers });
       assert.equal(ticketResult.statusCode, 200, ticketResult.body);
       const ticket = ticketResult.json().data.ticket;
       if (revoke === 'disable') account.enabled = false;
       if (revoke === 'logout') await destroySession(redis, token);
       if (revoke === 'version') account.sessionVersion = 2;
-      const url = `/api/v1/client/${kind}-jobs/${jobId}/events?ticket=${ticket}`;
+      const url = `/api/v1/client/scheme-${kind}-jobs/${jobId}/events?ticket=${ticket}`;
       const response = await app.inject({ url });
       assert.equal(response.statusCode, revoke === 'disable' ? 403 : 401, response.body);
       assert.equal(values.has(`${kind}-events-ticket:${ticket}`), false);
@@ -391,12 +393,12 @@ test('login/sync limits share one budget and private operations enforce configur
     `rate:client:generationOffer:${createHash('sha256').update(userId).digest('hex')}:${offerWindow}`,
     rateLimitPolicies.generationOffer.max,
   );
-  const submitted = await app.inject({ method: 'POST', url: '/api/v1/client/theme-jobs', payload: themeJob, headers });
+  const submitted = await app.inject({ method: 'POST', url: '/api/v1/client/scheme-theme-jobs', payload: themeJob, headers });
   assert.notEqual(submitted.statusCode, 429, 'exhausted offer budget must not block job submission');
   for (const [name, url, payload] of [
-    ['generationOffer', '/theme-offers', { schemeCode: 'S', sourceAssetId: 'source' }],
-    ['generationOffer', '/artwork-offers', { schemeCode: 'S', themeJobId: jobId, resultId: jobId, selectionRevision: 1 }],
-    ['generation', '/theme-jobs', themeJob],
+    ['generationOffer', '/scheme-theme-offers', { schemeCode: 'S', sourceAssetId: 'source' }],
+    ['generationOffer', '/scheme-artwork-offers', { schemeCode: 'S', themeJobId: jobId, resultId: jobId, selectionRevision: 1 }],
+    ['generation', '/scheme-theme-jobs', themeJob],
     [
       'quote',
       '/quote-requests',

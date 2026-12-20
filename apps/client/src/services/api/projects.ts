@@ -5,7 +5,7 @@ import type { QuoteRequest } from './quote-requests'
 export type { ProjectReceipt } from './quote-requests'
 export type ProjectStatus = 'pending' | 'following' | 'quoted' | 'won' | 'lost' | 'closed'
 export interface MyProject {
-  projectId: string; projectNo: string; schemeCode: string | null; sourceType: 'quote_request' | 'manual_request'; status: ProjectStatus;
+  projectId: string; projectNo: string; schemeCode: string | null; sourceType: 'quote_request' | 'custom_request'; status: ProjectStatus;
   exhibition: QuoteRequest['exhibition'] | null; createdAt: string; progressUpdatedAt: string
 }
 /** 客户可见进度节点，由服务端按项目事件推导 */
@@ -30,11 +30,11 @@ export interface MyProjectDetail extends Omit<MyProject,'exhibition'|'progressUp
 export interface ProjectPage { items: MyProject[]; total: number; page: number; pageSize: number }
 export async function getMyProjects(query: { page: number; pageSize: number; projectNo?: string; status?: string; sourceType?: string; exhibitionName?: string }) {
   const params = new URLSearchParams(Object.entries(query).filter(([,value])=>value!==undefined && value!=='').map(([key,value])=>[key,String(value)]))
-  return (await apiFetch<{code:number;data:ProjectPage}>(`/api/v1/client/me/projects?${params}`)).data
+  return (await apiFetch<{code:number;data:ProjectPage}>(`/api/v1/client/projects?${params}`)).data
 }
 export async function getMyProject(id: string) {
-  return (await apiFetch<{code:number;data:MyProjectDetail}>(`/api/v1/client/me/projects/${encodeURIComponent(id)}`)).data
+  return (await apiFetch<{code:number;data:MyProjectDetail}>(`/api/v1/client/projects/${encodeURIComponent(id)}`)).data
 }
 export async function bindProjectArtworks(id: string, input: { artworkJobId: string; requestKey: string; expectedRevision: number }) {
-  return (await apiFetch<{ code: number; data: { projectId: string; revision: number; artworkJobId: string; status: string } }>(`/api/v1/client/me/projects/${encodeURIComponent(id)}/artworks`, { method: 'PUT', body: input, retry: 0 })).data
+  return (await apiFetch<{ code: number; data: { projectId: string; revision: number; artworkJobId: string; status: string } }>(`/api/v1/client/projects/${encodeURIComponent(id)}/artworks`, { method: 'PUT', body: input, retry: 0 })).data
 }

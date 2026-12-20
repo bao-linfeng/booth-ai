@@ -283,7 +283,7 @@ export function eventSummary(event: ProjectEvent): {
     }
     case 'legacy_import': {
       return {
-        title: '历史人工需求迁入',
+        title: '历史定制需求迁入',
         lines: compact([
           ['迁入说明', text(payload.reason)],
           ['历史跟进', text(payload.content)],

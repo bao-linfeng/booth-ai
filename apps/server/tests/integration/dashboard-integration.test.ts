@@ -12,7 +12,7 @@ test(
   },
   async t => {
     const pool = await projectTestPool(t);
-    const permissions = ['users.read', 'search-analytics.read', 'generation.read', 'projects.read'];
+    const permissions = ['users.read', 'match-analytics.read', 'scheme-generation-jobs.read', 'projects.read'];
     const empty = await getDashboardAnalytics(pool, permissions, 7);
     assert.equal(empty.dates.length, 7);
     assert.equal(empty.months.length, 12);
@@ -42,7 +42,7 @@ test(
     (date_trunc('day',now() AT TIME ZONE 'Asia/Shanghai') + interval '30 minutes') AT TIME ZONE 'Asia/Shanghai' AS at`)
     ).rows[0]!.at;
     const attempt = randomUUID();
-    await pool.query("INSERT INTO selection_attempts(id,visitor_id) VALUES($1,'visitor-a')", [attempt]);
+    await pool.query("INSERT INTO match_attempts(id,visitor_id) VALUES($1,'visitor-a')", [attempt]);
     for (const [visitor, status, createdAt] of [
       ['visitor-a', 'matched', todayEarly],
       ['visitor-a', 'no_match', todayEarly],
@@ -50,7 +50,7 @@ test(
       ['visitor-c', 'matched', outside],
     ] as const) {
       await pool.query(
-        `INSERT INTO selection_searches(attempt_id,visitor_id,mode,status,final_requirement,rules_version,dictionary_version,duration_ms,created_at)
+        `INSERT INTO match_records(attempt_id,visitor_id,mode,status,final_requirement,rules_version,dictionary_version,duration_ms,created_at)
       VALUES($1,$2,'filtered',$3,'{}','test','test',1,$4)`,
         [attempt, visitor, status, createdAt],
       );
@@ -61,20 +61,20 @@ test(
       [browser, 'failed'],
     ] as const) {
       await pool.query(
-        `INSERT INTO theme_jobs(user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status)
+        `INSERT INTO scheme_theme_jobs(user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status)
       VALUES($1,'test',$2,'test',$3,'{}',1,$4)`,
         [user, randomUUID(), randomUUID(), status],
       );
     }
     await pool.query(
-      `INSERT INTO artwork_jobs(user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status)
+      `INSERT INTO scheme_artwork_jobs(user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status)
     VALUES($1,'test',$2,'test',$3,'{}',1,'partially_succeeded')`,
       [buyer, randomUUID(), randomUUID()],
     );
     for (const [sourceType, customer, status, createdAt] of [
       ['quote_request', buyer, 'won', todayEarly],
       ['quote_request', buyer, 'quoted', todayEarly],
-      ['manual_request', null, 'pending', todayEarly],
+      ['custom_request', null, 'pending', todayEarly],
       ['quote_request', old, 'won', outside],
     ] as const) {
       await pool.query(
@@ -172,7 +172,7 @@ test(
       const id = randomUUID();
       await pool.query(
         `INSERT INTO projects(id,request_no,source_type,assignee_admin_id,status,request_snapshot,created_at)
-      VALUES($1,$2,'manual_request',$3,$4,'{"company":"","contact":{"name":"联系人"},"exhibition":{"name":"上海展"}}',$5)`,
+      VALUES($1,$2,'custom_request',$3,$4,'{"company":"","contact":{"name":"联系人"},"exhibition":{"name":"上海展"}}',$5)`,
         [id, randomUUID(), assignee, status, createdAt],
       );
       return id;

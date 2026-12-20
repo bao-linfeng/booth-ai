@@ -11,7 +11,7 @@ import sharp from 'sharp';
 import JSZip from 'jszip';
 import { seedAiModel } from '../helpers/ai-fixtures.js';
 import type { createStorage } from '../../src/infra/storage.js';
-import { registerArtworkJobRoutes } from '../../src/http/client/artwork-jobs/index.js';
+import { registerArtworkJobRoutes } from '../../src/http/client/scheme-artwork-jobs/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
 import { artworkArchive } from '../../src/modules/generation/artwork/download.js';
 import { artworkFiles, getArtworkJob, readyArtworkFiles } from '../../src/modules/generation/artwork/queries.js';
@@ -160,7 +160,7 @@ test(
       )
     ).rows[0]!.id;
     await pool.query(
-      `INSERT INTO theme_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status,usable_count,selected_result_id,selection_revision)
+      `INSERT INTO scheme_theme_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status,usable_count,selected_result_id,selection_revision)
       VALUES($1,$2,$3,$4,'test',$5,$6,1,'succeeded',1,$7,1)`,
       [
         themeJob,
@@ -172,16 +172,16 @@ test(
         result,
       ],
     );
-    await pool.query('INSERT INTO theme_job_results(id,job_id,ordinal,asset_id,asset_version_id) VALUES($1,$2,1,$3,$4)', [
+    await pool.query('INSERT INTO scheme_theme_job_results(id,job_id,ordinal,asset_id,asset_version_id) VALUES($1,$2,1,$3,$4)', [
       result,
       themeJob,
       source,
       version,
     ]);
     const encryptionKey = 'a'.repeat(64);
-    await seedAiModel(pool, { protocol: 'openai', purpose: 'artwork', unitCredits: 10, encryptionKey });
+    await seedAiModel(pool, { protocol: 'openai', purpose: 'scheme_artwork', unitCredits: 10, encryptionKey });
     // 前半部分按调用顺序断言提示词、附图与中断点，逐个方向执行；方向并发在末尾单独覆盖
-    await pool.query('UPDATE artwork_generation_settings SET direction_concurrency = 1');
+    await pool.query('UPDATE scheme_artwork_generation_settings SET direction_concurrency = 1');
     await pool.query("INSERT INTO credit_transactions(user_id,kind,amount) VALUES($1,'recharge',500)", [user]);
     const redisData = new Map<string, string>();
     for (const [token, id] of [
@@ -207,42 +207,49 @@ test(
     const context = { schemeCode: code, themeJobId: themeJob, resultId: result, selectionRevision: 1 };
     const headers = { authorization: 'Bearer user' };
     async function submission() {
-      const offer = await app.inject({ method: 'POST', url: '/artwork-offers', headers, payload: context });
+      const offer = await app.inject({ method: 'POST', url: '/scheme-artwork-offers', headers, payload: context });
       assert.equal(offer.statusCode, 200, offer.body);
       assert.equal(offer.json().data.offer.maxCredits, 40);
       return { ...context, requestKey: randomUUID(), offerId: offer.json().data.offer.id as string };
     }
     async function accept(body: Awaited<ReturnType<typeof submission>>) {
-      const accepted = await app.inject({ method: 'POST', url: '/artwork-jobs', headers, payload: body });
+      const accepted = await app.inject({ method: 'POST', url: '/scheme-artwork-jobs', headers, payload: body });
       assert.equal(accepted.statusCode, 202, accepted.body);
       return accepted.json().data.jobId as string;
     }
     const request = await submission();
     const parallel = await Promise.all(
-      [1, 2, 3].map(() => app.inject({ method: 'POST', url: '/artwork-jobs', headers, payload: request })),
+      [1, 2, 3].map(() => app.inject({ method: 'POST', url: '/scheme-artwork-jobs', headers, payload: request })),
     );
     assert.equal(parallel.filter(r => r.statusCode === 202).length, 1);
     const jobId = parallel[0]!.json().data.jobId as string;
     assert.ok(parallel.every(r => r.json().data.jobId === jobId));
     assert.equal(
-      (await pool.query('SELECT reserved_amount FROM credit_reservations WHERE artwork_job_id=$1', [jobId])).rows[0].reserved_amount,
+      (await pool.query('SELECT reserved_amount FROM credit_reservations WHERE scheme_artwork_job_id=$1', [jobId])).rows[0].reserved_amount,
       40,
     );
-    assert.equal((await pool.query('SELECT * FROM artwork_job_directions WHERE job_id=$1', [jobId])).rowCount, 4);
-    assert.equal((await pool.query('SELECT * FROM artwork_job_outbox WHERE job_id=$1', [jobId])).rowCount, 1);
+    assert.equal((await pool.query('SELECT * FROM scheme_artwork_job_directions WHERE job_id=$1', [jobId])).rowCount, 4);
+    assert.equal((await pool.query('SELECT * FROM scheme_artwork_job_outbox WHERE job_id=$1', [jobId])).rowCount, 1);
     assert.equal(
-      (await app.inject({ method: 'POST', url: '/artwork-jobs', headers, payload: { ...request, selectionRevision: 2 } })).statusCode,
-      409,
-    );
-    assert.equal(
-      (await app.inject({ method: 'POST', url: '/artwork-offers', headers: { authorization: 'Bearer other' }, payload: context }))
+      (await app.inject({ method: 'POST', url: '/scheme-artwork-jobs', headers, payload: { ...request, selectionRevision: 2 } }))
         .statusCode,
       409,
     );
-    assert.equal((await app.inject({ method: 'POST', url: '/artwork-offers', payload: context })).statusCode, 401);
     assert.equal(
-      (await app.inject({ method: 'POST', url: '/artwork-offers', headers, payload: { ...context, sourceUrl: 'https://example.test' } }))
+      (await app.inject({ method: 'POST', url: '/scheme-artwork-offers', headers: { authorization: 'Bearer other' }, payload: context }))
         .statusCode,
+      409,
+    );
+    assert.equal((await app.inject({ method: 'POST', url: '/scheme-artwork-offers', payload: context })).statusCode, 401);
+    assert.equal(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/scheme-artwork-offers',
+          headers,
+          payload: { ...context, sourceUrl: 'https://example.test' },
+        })
+      ).statusCode,
       400,
     );
     const originalFetch = globalThis.fetch;
@@ -292,13 +299,13 @@ test(
       const update = event as (typeof notifications)[number];
       if (update.direction) {
         const state = (
-          await pool.query('SELECT status FROM artwork_job_directions WHERE job_id=$1 AND direction=$2', [id, update.direction])
+          await pool.query('SELECT status FROM scheme_artwork_job_directions WHERE job_id=$1 AND direction=$2', [id, update.direction])
         ).rows[0];
         notifications.push(update);
         observedStates.push({ status: state.status });
       } else if (update.deliveryStatus) {
-        const state = (await pool.query('SELECT status,delivery_status FROM artwork_jobs WHERE id=$1', [id])).rows[0];
-        const reservation = (await pool.query('SELECT status FROM credit_reservations WHERE artwork_job_id=$1', [id])).rows[0];
+        const state = (await pool.query('SELECT status,delivery_status FROM scheme_artwork_jobs WHERE id=$1', [id])).rows[0];
+        const reservation = (await pool.query('SELECT status FROM credit_reservations WHERE scheme_artwork_job_id=$1', [id])).rows[0];
         notifications.push(update);
         observedStates.push({ status: state.status, deliveryStatus: state.delivery_status, reservationStatus: reservation.status });
       }
@@ -320,7 +327,9 @@ test(
     assert.equal(calls, 4);
     assert.equal(new Set(prompts).size, 4);
     const frozen = (
-      await pool.query<{ snapshot: ArtworkSnapshot }>('SELECT generation_snapshot AS snapshot FROM artwork_jobs WHERE id=$1', [jobId])
+      await pool.query<{ snapshot: ArtworkSnapshot }>('SELECT generation_snapshot AS snapshot FROM scheme_artwork_jobs WHERE id=$1', [
+        jobId,
+      ])
     ).rows[0]!.snapshot;
     assert.equal(frozen.pipelineRevision, 6);
     // 只有正视图：正面带原视图，背面带翻转后的正视图，左右没有可用立面
@@ -360,27 +369,27 @@ test(
     await processArtworkJob(pool, jobId, config, storage);
     await settleArtworkJob(pool, jobId);
     assert.equal(calls, 4);
-    assert.equal((await pool.query('SELECT * FROM credit_transactions WHERE artwork_job_id=$1', [jobId])).rowCount, 1);
+    assert.equal((await pool.query('SELECT * FROM credit_transactions WHERE scheme_artwork_job_id=$1', [jobId])).rowCount, 1);
     const zip = await JSZip.loadAsync(await streamBuffer((await artworkArchive(pool, storage, user, jobId)).stream));
     assert.deepEqual(Object.keys(zip.files).sort(), ['back.jpg', 'front.jpg', 'left.jpg', 'right.jpg']);
     for (const direction of DIRECTIONS)
       assert.equal((await sharp(await zip.file(`${direction}.jpg`)!.async('nodebuffer')).metadata()).format, 'jpeg');
     const files = await artworkFiles(pool, jobId);
     assert.ok(files.every(file => file.mimeType === 'image/jpeg' && file.filename === `${file.direction}.jpg`));
-    const single = await app.inject({ url: `/artwork-jobs/${jobId}/assets/${files[0]!.assetId}/download`, headers });
+    const single = await app.inject({ url: `/scheme-artwork-jobs/${jobId}/assets/${files[0]!.assetId}/download`, headers });
     assert.equal(single.statusCode, 200);
     assert.equal(single.headers['content-type'], 'image/jpeg');
     assert.match(String(single.headers['content-disposition']), /filename="front\.jpg"/);
-    assert.equal((await app.inject({ url: `/artwork-jobs/${jobId}`, headers: { authorization: 'Bearer other' } })).statusCode, 404);
+    assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${jobId}`, headers: { authorization: 'Bearer other' } })).statusCode, 404);
     assert.equal(
-      (await app.inject({ url: `/artwork-jobs/${jobId}/download`, headers: { authorization: 'Bearer other' } })).statusCode,
+      (await app.inject({ url: `/scheme-artwork-jobs/${jobId}/download`, headers: { authorization: 'Bearer other' } })).statusCode,
       404,
     );
-    assert.equal((await app.inject({ url: `/artwork-jobs/${jobId}/assets/${source}/download`, headers })).statusCode, 404);
+    assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${jobId}/assets/${source}/download`, headers })).statusCode, 404);
     const brokenFile = files[0]!;
     const correctBytes = buffers.get(brokenFile.objectKey)!;
     buffers.set(brokenFile.objectKey, Buffer.from('broken'));
-    assert.equal((await app.inject({ url: `/artwork-jobs/${jobId}/download`, headers })).statusCode, 503);
+    assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${jobId}/download`, headers })).statusCode, 503);
     buffers.set(brokenFile.objectKey, correctBytes);
     const adminList = await listGenerationJobs(pool, { jobType: 'artwork' });
     assert.equal(adminList.total, 1);
@@ -435,12 +444,12 @@ test(
       bindProjectArtworks(pool, user, projectId, { artworkJobId: jobId, requestKey: randomUUID(), expectedRevision: 2 }),
       { reason: 'PROJECT_REVISION_CHANGED' },
     );
-    await pool.query('UPDATE theme_jobs SET selection_revision=2 WHERE id=$1', [themeJob]);
+    await pool.query('UPDATE scheme_theme_jobs SET selection_revision=2 WHERE id=$1', [themeJob]);
     redisData.delete(`artwork-offer:${request.offerId}`);
-    const replay = await app.inject({ method: 'POST', url: '/artwork-jobs', headers, payload: request });
+    const replay = await app.inject({ method: 'POST', url: '/scheme-artwork-jobs', headers, payload: request });
     assert.equal(replay.statusCode, 200);
-    assert.equal((await app.inject({ method: 'POST', url: '/artwork-offers', headers, payload: context })).statusCode, 409);
-    assert.equal((await app.inject({ url: `/artwork-jobs/${jobId}/download`, headers })).statusCode, 200);
+    assert.equal((await app.inject({ method: 'POST', url: '/scheme-artwork-offers', headers, payload: context })).statusCode, 409);
+    assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${jobId}/download`, headers })).statusCode, 200);
     const bindInput = { artworkJobId: jobId, requestKey: randomUUID(), expectedRevision: 1 };
     const deliveries = await Promise.all([1, 2].map(() => bindProjectArtworks(pool, user, projectId, bindInput)));
     assert.equal(deliveries[0]!.revision, 2);
@@ -463,7 +472,7 @@ test(
       (await pool.query('SELECT materials_snapshot FROM projects WHERE id=$1', [projectId])).rows[0].materials_snapshot,
       pinned,
     );
-    await pool.query('UPDATE theme_jobs SET selection_revision=1 WHERE id=$1', [themeJob]);
+    await pool.query('UPDATE scheme_theme_jobs SET selection_revision=1 WHERE id=$1', [themeJob]);
     mode = 'partial';
     const partialId = await accept(await submission());
     const partialEvents: unknown[] = [];
@@ -529,14 +538,14 @@ test(
       GenerationInterruptedError,
     );
     assert.equal(calls, beforeDrain + 1);
-    assert.deepEqual((await pool.query('SELECT status,lease_token FROM artwork_jobs WHERE id=$1', [drainId])).rows[0], {
+    assert.deepEqual((await pool.query('SELECT status,lease_token FROM scheme_artwork_jobs WHERE id=$1', [drainId])).rows[0], {
       status: 'running',
       lease_token: null,
     });
     assert.deepEqual(
-      (await pool.query('SELECT direction,status FROM artwork_job_directions WHERE job_id=$1 ORDER BY direction', [drainId])).rows.map(
-        row => `${row.direction}:${row.status}`,
-      ),
+      (
+        await pool.query('SELECT direction,status FROM scheme_artwork_job_directions WHERE job_id=$1 ORDER BY direction', [drainId])
+      ).rows.map(row => `${row.direction}:${row.status}`),
       ['back:pending', 'front:succeeded', 'left:pending', 'right:pending'],
     );
     await processArtworkJob(pool, drainId, config, storage);
@@ -558,7 +567,8 @@ test(
     }) as typeof fetch;
     await assert.rejects(processArtworkJob(pool, downloadId, config, storage), /IMAGE_DOWNLOAD_UNAVAILABLE/);
     assert.equal(
-      (await pool.query("SELECT status FROM artwork_job_directions WHERE job_id=$1 AND direction='front'", [downloadId])).rows[0].status,
+      (await pool.query("SELECT status FROM scheme_artwork_job_directions WHERE job_id=$1 AND direction='front'", [downloadId])).rows[0]
+        .status,
       'generated',
     );
     downloadUnavailable = false;
@@ -570,11 +580,11 @@ test(
     globalThis.fetch = providerFetch;
     const uncertainId = await accept(await submission());
     const historicalPrompt = '历史任务：{{directionLabel}}正交立面，只生成{{directionLabel}}。';
-    await pool.query(`UPDATE artwork_jobs SET generation_snapshot=(generation_snapshot-'directionPrompts') || $2::jsonb WHERE id=$1`, [
-      uncertainId,
-      JSON.stringify({ prompt: historicalPrompt, pipelineRevision: 2 }),
-    ]);
-    await pool.query("UPDATE artwork_job_directions SET status='submitting' WHERE job_id=$1 AND direction='front'", [uncertainId]);
+    await pool.query(
+      `UPDATE scheme_artwork_jobs SET generation_snapshot=(generation_snapshot-'directionPrompts') || $2::jsonb WHERE id=$1`,
+      [uncertainId, JSON.stringify({ prompt: historicalPrompt, pipelineRevision: 2 })],
+    );
+    await pool.query("UPDATE scheme_artwork_job_directions SET status='submitting' WHERE job_id=$1 AND direction='front'", [uncertainId]);
     const beforeUnknown = calls;
     await processArtworkJob(pool, uncertainId, config, storage);
     assert.equal(calls, beforeUnknown + 3);
@@ -602,7 +612,7 @@ test(
       }
     }) as typeof fetch;
     for (const concurrency of [2, 4]) {
-      await pool.query('UPDATE artwork_generation_settings SET direction_concurrency = $1', [concurrency]);
+      await pool.query('UPDATE scheme_artwork_generation_settings SET direction_concurrency = $1', [concurrency]);
       const concurrentId = await accept(await submission());
       const beforeConcurrent: number = calls;
       peak = 0;
@@ -617,12 +627,12 @@ test(
     await assert.rejects(processArtworkJob(pool, limitedId, config, storage), { code: 'PROVIDER_RATE_LIMITED' });
     assert.equal(calls, beforeLimited + 4);
     assert.deepEqual(
-      (await pool.query('SELECT direction,status FROM artwork_job_directions WHERE job_id=$1 ORDER BY direction', [limitedId])).rows.map(
-        row => `${row.direction}:${row.status}`,
-      ),
+      (
+        await pool.query('SELECT direction,status FROM scheme_artwork_job_directions WHERE job_id=$1 ORDER BY direction', [limitedId])
+      ).rows.map(row => `${row.direction}:${row.status}`),
       ['back:pending', 'front:succeeded', 'left:succeeded', 'right:succeeded'],
     );
-    assert.deepEqual((await pool.query('SELECT status,lease_token FROM artwork_jobs WHERE id=$1', [limitedId])).rows[0], {
+    assert.deepEqual((await pool.query('SELECT status,lease_token FROM scheme_artwork_jobs WHERE id=$1', [limitedId])).rows[0], {
       status: 'running',
       lease_token: null,
     });
@@ -632,7 +642,7 @@ test(
     assert.equal((await getArtworkJob(pool, storage, user, limitedId)).deliveryStatus, 'ready');
     globalThis.fetch = providerFetch;
     const abandonedId = await accept(await submission());
-    await pool.query("UPDATE artwork_jobs SET status='running',lease_until=now()-interval '20 minutes' WHERE id=$1", [abandonedId]);
+    await pool.query("UPDATE scheme_artwork_jobs SET status='running',lease_until=now()-interval '20 minutes' WHERE id=$1", [abandonedId]);
     await settleArtworkJob(pool, abandonedId);
     const abandoned = await getArtworkJob(pool, storage, user, abandonedId);
     assert.equal(abandoned.status, 'failed');
@@ -642,8 +652,8 @@ test(
       [user],
     );
     const insufficient = await submission();
-    const blocked = await app.inject({ method: 'POST', url: '/artwork-jobs', headers, payload: insufficient });
+    const blocked = await app.inject({ method: 'POST', url: '/scheme-artwork-jobs', headers, payload: insufficient });
     assert.equal(blocked.statusCode, 402);
-    assert.equal((await pool.query('SELECT id FROM artwork_jobs WHERE request_key=$1', [insufficient.requestKey])).rowCount, 0);
+    assert.equal((await pool.query('SELECT id FROM scheme_artwork_jobs WHERE request_key=$1', [insufficient.requestKey])).rowCount, 0);
   },
 );

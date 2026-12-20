@@ -27,7 +27,8 @@ const columns = `send_mask AS "sendMask", composite, background_mode AS "backgro
   background_color AS "backgroundColor", revision, updated_at AS "updatedAt"`;
 
 export async function getThemeGenerationSettings(database: Pick<pg.Pool, 'query'>): Promise<ThemeGenerationSettings> {
-  const row = (await database.query<ThemeGenerationSettings>(`SELECT ${columns} FROM theme_generation_settings WHERE id = TRUE`)).rows[0];
+  const row = (await database.query<ThemeGenerationSettings>(`SELECT ${columns} FROM scheme_theme_generation_settings WHERE id = TRUE`))
+    .rows[0];
   if (!row) throw new Error('Theme generation settings missing');
   return row;
 }
@@ -45,14 +46,14 @@ export async function updateThemeGenerationSettings(
   const backgroundColor = input.backgroundColor.toUpperCase();
   return transaction(pool, async client => {
     const before = (
-      await client.query<ThemeGenerationSettings>(`SELECT ${columns} FROM theme_generation_settings WHERE id = TRUE FOR UPDATE`)
+      await client.query<ThemeGenerationSettings>(`SELECT ${columns} FROM scheme_theme_generation_settings WHERE id = TRUE FOR UPDATE`)
     ).rows[0];
     if (!before) throw new Error('Theme generation settings missing');
     if (before.revision !== input.expectedRevision)
       throw Object.assign(new Error('Theme generation settings changed'), { statusCode: 409, reason: 'REVISION_CONFLICT' });
     const after = (
       await client.query<ThemeGenerationSettings>(
-        `UPDATE theme_generation_settings SET send_mask = $1, composite = $2, background_mode = $3, background_color = $4,
+        `UPDATE scheme_theme_generation_settings SET send_mask = $1, composite = $2, background_mode = $3, background_color = $4,
         revision = revision + 1, updated_by = $5, updated_at = now() WHERE id = TRUE RETURNING ${columns}`,
         [input.sendMask, input.composite, input.backgroundMode, backgroundColor, adminId],
       )
@@ -60,8 +61,8 @@ export async function updateThemeGenerationSettings(
     const strip = ({ revision: _revision, updatedAt: _updatedAt, ...options }: ThemeGenerationSettings) => options;
     await writeAuditLog(client, {
       adminId,
-      action: 'theme_generation_settings.update',
-      targetType: 'theme_generation_settings',
+      action: 'scheme_theme_generation_settings.update',
+      targetType: 'scheme_theme_generation_settings',
       targetId: 'default',
       detail: { before: strip(before), after: strip(after) },
     });

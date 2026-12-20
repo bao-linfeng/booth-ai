@@ -1,0 +1,463 @@
+import assert from 'node:assert/strict'
+import { readFileSync, statSync } from 'node:fs'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { compileScript, parse, registerTS } from '@vue/compiler-sfc'
+import { Window } from 'happy-dom'
+import ts from 'typescript'
+import { createServer, transformWithEsbuild } from 'vite'
+
+const window = new Window({ url: 'http://localhost/' })
+for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'SVGElement', 'Node', 'Event', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+  Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'].includes(name) ? window[name].bind(window) : window[name] })
+}
+registerTS(() => ts)
+const server = await createServer({
+  root: fileURLToPath(new URL('../', import.meta.url)), configFile: false,
+  server: { middlewareMode: true, hmr: false },
+  optimizeDeps: { noDiscovery: true, include: [] },
+  resolve: { alias: {
+    '@': fileURLToPath(new URL('../src', import.meta.url)),
+    'vue-i18n': fileURLToPath(new URL('./mock-i18n.ts', import.meta.url)),
+  } },
+  plugins: [{
+    name: 'design-bom-flow', enforce: 'pre',
+    resolveId(id) {
+      if (id === 'virtual:app') return '\0app'
+      if (id.endsWith('/layouts/MainLayout.vue')) return '\0layout'
+      if (id.endsWith('/lib/api-client')) return '\0api'
+      if (id.endsWith('/stores/auth')) return '\0auth'
+      if (id === '@/components/ui/button') return '\0button'
+    },
+    load(id) {
+      if (id === '\0app') return "export { createApp, h, nextTick, ref } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
+      if (id === '\0layout') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
+      if (id === '\0api') return 'export const apiFetch = (...args) => globalThis.__designApi(...args)'
+      if (id === '\0auth') return "export const useAuthStore = () => ({ currentUser: { id: 'design-tester' } })"
+      if (id === '\0button') return "import { h } from 'vue'; export const Button = { inheritAttrs: false, setup(props, { attrs, slots }) { return () => h('button', { ...attrs, ...props }, slots.default?.()) } }"
+    },
+    async transform(source, id) {
+      if (!id.endsWith('.vue')) return
+      const { descriptor } = parse(source, { filename: id })
+      const script = compileScript(descriptor, { id, inlineTemplate: true, fs: {
+        fileExists: path => { try { return statSync(path).isFile() } catch { return false } }, readFile: path => readFileSync(path, 'utf8'),
+      } })
+      return transformWithEsbuild(script.content, `${id}.ts`, { loader: 'ts' })
+    },
+  }],
+})
+after(async () => { delete globalThis.__designApi; await server.close(); await window.happyDOM.close() })
+
+test('unconfirmed generated walls expose their bound top arches for editing', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: LayoutControls } = await server.ssrLoadModule('/src/features/design/DesignLayoutControls.vue')
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({
+    render: () => h(LayoutControls, {
+      width: 6,
+      depth: 3,
+      height: 2.5,
+      wings: 'both',
+      stations: 6,
+      entities: [{
+        id: 'generated-wall-0', name: '识别后墙', kind: 'wall', x: 0, y: 0,
+        width: 5952, depth: 62, movable: true, unconfirmed: true,
+        arches: [{ span: 496, reach: 992, offset: 0, side: 1 }],
+      }],
+      selected: {
+        id: 'generated-wall-0', name: '识别后墙', kind: 'wall', x: 0, y: 0,
+        width: 5952, depth: 62, movable: true, unconfirmed: true,
+        arches: [{ span: 496, reach: 992, offset: 0, side: 1 }],
+      },
+      checks: [],
+      summary: '',
+      activeTab: 'layout',
+      brief: { theme: '', decor: '' },
+    }),
+  })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  assert.ok(root.textContent.includes('单端拱带（1）'))
+  assert.ok(Boolean(root.querySelector('[aria-label="移除拱带 1"]')))
+})
+
+test('unconfirmed structure requires valid FS62 dimensions before confirmation', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: LayoutControls } = await server.ssrLoadModule('/src/features/design/DesignLayoutControls.vue')
+  const wall = {
+    id: 'generated-wall-0', name: '识别后墙', kind: 'wall', x: 0, y: 0,
+    width: 5952, depth: 62, movable: true, unconfirmed: true,
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(LayoutControls, {
+    width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6,
+    entities: [wall], selected: wall, checks: ['墙长 6000 mm，来源及现场尺寸待复核。'], summary: '',
+    activeTab: 'layout', brief: { theme: '', decor: '' },
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  const confirm = [...root.querySelectorAll('button')].find(button => button.textContent.includes('确认构件信息'))
+  assert.ok(Boolean(confirm))
+  assert.equal(confirm.disabled, true)
+  assert.ok(root.textContent.includes('我已核对构件位置、尺寸和规格'))
+  assert.equal(confirm.disabled, true)
+  const acknowledgement = root.querySelector('.design-review-acknowledgement input')
+  acknowledgement.click()
+  await nextTick()
+  assert.equal(confirm.disabled, false)
+})
+
+test('arch reach beyond the booth boundary blocks render generation and explains the invalid wall', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: LayoutControls } = await server.ssrLoadModule('/src/features/design/DesignLayoutControls.vue')
+  const wall = {
+    id: 'rear-wall', name: '连续主背墙', kind: 'wall', x: 48, y: 2938,
+    width: 5952, depth: 62, angle: 0, movable: true,
+    unconfirmed: true,
+    arches: [{ span: 496, reach: 2976, offset: 0, side: 1 }],
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(LayoutControls, {
+    width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6,
+    entities: [wall], selected: wall, checks: [], summary: '',
+    activeTab: 'art', brief: { theme: '', decor: '' },
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  const generateButton = [...root.querySelectorAll('button')].find(button => button.textContent.includes('生成效果图'))
+  assert.ok(Boolean(generateButton))
+  assert.equal(generateButton.disabled, true)
+  assert.ok(root.textContent.includes('连续主背墙上的顶部造型超出展位边界'))
+})
+
+test('over-height fixture blocks entry to artwork design and explains how to recover', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: LayoutControls } = await server.ssrLoadModule('/src/features/design/DesignLayoutControls.vue')
+  const fixture = {
+    id: 'fixture-1', name: '后墙产品陈列架', kind: 'fixture', x: 4330, y: 2330,
+    width: 1116, depth: 376, height: 2980, movable: true, modelId: 'dz-11', fixtureKind: 'display',
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const requestedTabs = []
+  const app = createApp({ render: () => h(LayoutControls, {
+    width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6,
+    entities: [{ id: 'rear-wall', name: '后墙', kind: 'wall', x: 0, y: 0, width: 6000, depth: 62 }, fixture],
+    selected: fixture, checks: [], summary: '', activeTab: 'layout', brief: { theme: '', decor: '' },
+    fixtureModels: [{ id: 'dz-11', kind: 'display', name: 'DZ-11', width: 1116, depth: 376, height: 2980, group: '公司展具' }],
+    fixtureModelsState: 'ready',
+    'onUpdate:activeTab': value => requestedTabs.push(value),
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  const artButton = [...root.querySelectorAll('button')].find(button => button.textContent.includes('画面设计'))
+  artButton.click()
+  await nextTick()
+  assert.deepEqual(requestedTabs, [])
+  assert.ok(root.textContent.includes('请更换符合限高的展具型号或提高场馆限高，再进入画面设计。'))
+})
+
+test('top arches move along the wall and resize in stock modules without crossing the booth boundary', async t => {
+  const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
+  const { default: PlanCanvas } = await server.ssrLoadModule('/src/features/design/DesignPlanCanvas.vue')
+  const wall = ref({
+    id: 'right-wall', name: '右侧墙', kind: 'wall', x: 5938, y: 24,
+    width: 62, depth: 2976, angle: 90,
+    arches: [{ span: 496, reach: 3968, offset: 0, side: 1 }],
+  })
+  const selectedArch = ref(null)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(PlanCanvas, {
+    widthMm: 6000, depthMm: 3000, entities: [wall.value], selectedId: null,
+    selectedArch: selectedArch.value, entrance: 'bottom',
+    onSelectArch: selection => { selectedArch.value = selection },
+    onUpdateArch: ({ index, patch }) => Object.assign(wall.value.arches[index], patch),
+    onMove: () => assert.fail('Dragging an arch must not move its host wall'),
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+  const svg = root.querySelector('svg')
+  svg.getScreenCTM = () => ({ inverse: () => ({}) })
+  svg.createSVGPoint = () => ({ matrixTransform() { return this } })
+  svg.setPointerCapture = () => {}
+  svg.hasPointerCapture = () => false
+  const scale = 820 / 6000
+  const pointer = (target, type, x, y) => target.dispatchEvent(new window.PointerEvent(type, {
+    bubbles: true, pointerId: 1, clientX: 90 + x * scale, clientY: 85 + y * scale,
+  }))
+  const arch = root.querySelector('[aria-label="右侧墙顶部造型 1"]')
+  pointer(arch, 'pointerdown', 5500, 248)
+  pointer(svg, 'pointermove', 4500, 748)
+  pointer(svg, 'pointerup', 4500, 748)
+  await nextTick()
+  assert.equal(arch.getAttribute('aria-pressed'), 'true')
+  assert.equal(root.querySelectorAll('.design-plan-arch-handle').length, 2)
+  assert.deepEqual(wall.value.arches[0], { span: 496, reach: 3968, offset: 496, side: 1 })
+
+  pointer(root.querySelector('.design-plan-arch-handle--span'), 'pointerdown', 3954, 992)
+  pointer(svg, 'pointermove', 3954, 2200)
+  pointer(svg, 'pointerup', 3954, 2200)
+  await nextTick()
+  assert.equal(wall.value.arches[0].span, 992)
+
+  pointer(root.querySelector('.design-plan-arch-handle--reach'), 'pointerdown', 1970, 992)
+  pointer(svg, 'pointermove', 2500, 992)
+  assert.equal(wall.value.arches[0].reach, 3472)
+  pointer(svg, 'pointermove', -2000, 992)
+  pointer(svg, 'pointerup', -2000, 992)
+  assert.equal(wall.value.arches[0].reach, 3968)
+
+  pointer(arch, 'pointerdown', 5500, 992)
+  pointer(svg, 'pointermove', 5500, 5000)
+  pointer(svg, 'pointerup', 5500, 5000)
+  assert.equal(wall.value.arches[0].offset, 1984)
+})
+
+test('clicking a plan entity renders its selection highlight and marks pointer focus on the canvas', async t => {
+  const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
+  const { default: PlanCanvas } = await server.ssrLoadModule('/src/features/design/DesignPlanCanvas.vue')
+  const fixture = {
+    id: 'fixture-1', name: '中央产品展示台', kind: 'fixture', x: 1000, y: 1000,
+    width: 1200, depth: 560, movable: true,
+  }
+  const selectedId = ref(null)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(PlanCanvas, {
+    widthMm: 4000, depthMm: 3000, entities: [fixture], selectedId: selectedId.value,
+    selectedArch: null, entrance: 'bottom',
+    onSelect: id => { selectedId.value = id },
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  await nextTick()
+
+  const svg = root.querySelector('svg.design-plan-svg')
+  svg.getScreenCTM = () => ({ inverse: () => ({}) })
+  svg.createSVGPoint = () => ({ matrixTransform() { return this } })
+  svg.setPointerCapture = () => {}
+  svg.hasPointerCapture = () => false
+
+  assert.equal(root.querySelector('.design-plan-entity__selection'), null)
+  const entityGroup = root.querySelector('.design-plan-entity')
+  entityGroup.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: 200, clientY: 200 }))
+  await nextTick()
+
+  assert.equal(selectedId.value, 'fixture-1')
+  assert.ok(entityGroup.classList.contains('is-selected'))
+  assert.ok(Boolean(entityGroup.querySelector('.design-plan-entity__selection')))
+  assert.ok(svg.classList.contains('is-pointer-focus'))
+
+  svg.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+  await nextTick()
+  assert.equal(svg.classList.contains('is-pointer-focus'), false)
+})
+
+test('a separately loaded layout module injects the parent design session', async t => {
+  const { createApp, createRouter, createMemoryHistory, h } = await server.ssrLoadModule('virtual:app')
+  const { provideDesign } = await server.ssrLoadModule('/src/features/design/design.ts')
+  const { useDesign } = await server.ssrLoadModule('/src/features/design/design.ts?layout')
+  let parent, child
+  const Layout = { setup() {
+    child = useDesign()
+    return () => null
+  } }
+  const app = createApp({ setup() {
+    parent = provideDesign()
+    return () => h(Layout)
+  } })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: Layout }] })
+  await router.push('/')
+  app.use(router)
+  app.mount(document.createElement('div'))
+  t.after(() => app.unmount())
+  assert.ok(child && child === parent)
+})
+
+test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
+  const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
+  const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/', component: { render: () => null } },
+    { path: '/editor/:designId', name: 'Editor', component: Editor },
+  ] })
+  const requests = []
+  const saves = []
+  const designs = []
+  let failVersionSave = false
+  globalThis.__designApi = async (url, options) => {
+    if (url.includes('/design/renderings/latest?')) return { code: 0, data: { images: {} } }
+    if (url.includes('/design/records/')) {
+      if (options?.method === 'PUT') designs.push({ designId: url.split('/').at(-1), ...options.body })
+      return { code: 0, data: structuredClone(designs.at(-1)) }
+    }
+    if (url.endsWith('/bom/versions')) {
+      if (failVersionSave) throw new Error('offline')
+      saves.push(options.body)
+      return { code: 0, data: { id: 'saved', revision: 1, bom: { ruleVersion: 1 } } }
+    }
+    if (!url.endsWith('/bom/preview')) return { code: 0, data: [] }
+    const { layout } = options.body
+    requests.push(layout)
+    return { code: 0, data: { frames: 7, columns: 2, fixtures: 3, area: layout.width * layout.depth / 1e6, heightMm: 2495, walls: 3, doors: layout.doors.length, arches: 0, ruleVersion: 1, notes: ['核对实际孔位'], rows: layout.doors.map(door => ({ group: '门模块', sku: `FS62-992x${door.height}M`, name: door.name, spec: `992 × ${door.height} mm`, qty: 1, unit: '樘' })) } }
+  }
+  await router.push('/editor/new?fresh=1&from=designs')
+  const root = document.createElement('div')
+  document.body.append(root)
+  const { pageKey } = await server.ssrLoadModule('/src/router/page-key.ts')
+  const app = createApp({ render: () => h(RouterView, { key: pageKey(router.currentRoute.value) }) })
+  app.use(router).mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  const until = async predicate => {
+    for (let tries = 0; tries < 100; tries++) {
+      if (predicate()) return
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.fail('FS62 interaction did not settle')
+  }
+  await until(() => Boolean(root.querySelector('[role="combobox"]')))
+  const { designId } = router.currentRoute.value.params
+  assert.notEqual(designId, 'new')
+  assert.equal(router.currentRoute.value.query.designId, undefined)
+  const width = root.querySelector('[role="combobox"]')
+  assert.ok(Boolean(width))
+  width.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  await nextTick()
+  const widthOption = [...document.querySelectorAll('[role="option"]')].find(option => option.textContent.trim() === '4 米')
+  assert.ok(Boolean(widthOption))
+  widthOption.dispatchEvent(new window.Event('pointerup', { bubbles: true }))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await nextTick()
+  const click = text => {
+    const button = [...root.querySelectorAll('button')].find(item => item.textContent.includes(text))
+    assert.ok(Boolean(button), `missing button: ${text}`)
+    button.click()
+  }
+  click('平面布局')
+  await until(() => root.querySelector('.design-layout-page header p')?.textContent.includes('4 × 3 m'))
+  click('查看物料清单')
+  await until(() => requests.length > 0)
+  assert.equal(requests.at(-1).width, 4000)
+  assert.equal(requests.at(-1).doors.length, 0)
+  click('添加成品门')
+  await until(() => root.textContent.includes('FS62-992x2480M'))
+  assert.equal(requests.at(-1).doors.length, 1)
+  assert.equal(router.currentRoute.value.path, `/editor/${designId}`)
+  assert.equal(router.currentRoute.value.query.view, 'bom')
+  assert.equal(router.currentRoute.value.query.from, 'designs')
+  assert.equal(root.querySelector('.design-layout-page header a')?.getAttribute('href'), '/history/designs')
+  assert.equal(router.currentRoute.value.query.layoutView, 'bom')
+  assert.equal(router.currentRoute.value.params.designId, designId)
+  assert.ok(!root.textContent.includes('待核对项目'))
+
+  click('平面布局')
+  await until(() => Boolean(root.querySelector('.design-plan-svg')))
+  const host = root.querySelector('[aria-label="依附墙体"]')
+  assert.ok(Boolean(host))
+  host.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  await nextTick()
+  const rightWall = [...document.querySelectorAll('[role="option"]')].find(option => option.textContent.trim() === '右侧墙')
+  assert.ok(Boolean(rightWall))
+  rightWall.dispatchEvent(new window.Event('pointerup', { bubbles: true }))
+  await until(() => host.textContent.includes('右侧墙'))
+  click('添加顶部拱形')
+  await until(() => Boolean(root.querySelector('.is-selected .design-plan-arch')))
+
+  assert.equal([...root.querySelectorAll('button')].some(button => button.textContent.trim() === '填写主题与装饰'), false)
+  const theme = root.querySelector('[aria-label="主题与装饰"] input')
+  const decor = root.querySelector('[aria-label="主题与装饰"] textarea')
+  const brief = { theme: '新品体验展', decor: '蓝白配色，展台主灯用暖光。' }
+  for (const [field, value] of [[theme, brief.theme], [decor, brief.decor]]) {
+    assert.ok(Boolean(field))
+    field.value = value
+    field.dispatchEvent(new window.Event('input', { bubbles: true }))
+    await nextTick()
+  }
+  assert.equal(root.querySelector('h1')?.textContent, brief.theme)
+  click('保存方案')
+  await nextTick()
+  assert.ok(root.querySelector('button[aria-live="polite"]:disabled')?.textContent.includes('保存中'))
+  await until(() => root.textContent.includes('已保存 · v1'))
+  assert.ok(root.textContent.includes('保存成功'))
+  assert.equal(designs.at(-1).designId, saves.at(-1).designId)
+  assert.deepEqual(designs.at(-1).draft.brief, brief)
+  assert.ok(designs.at(-1).draft.entities.some(item => item.kind === 'door'))
+  assert.deepEqual(saves.at(-1).layout.brief, brief)
+  assert.deepEqual(saves.at(-1).layout.walls.find(wall => wall.id === 'right-wall').arches, [{ span: 992, reach: 3472, offset: 0 }])
+  assert.equal(saves.at(-1).layout.walls.find(wall => wall.id === 'rear-wall').arches, undefined)
+
+  click('画面设置')
+  await until(() => router.currentRoute.value.path === `/editor/${designId}` && router.currentRoute.value.query.view === 'art')
+  assert.ok(root.querySelector('[aria-label="展台画面预览"]'))
+  assert.equal(router.currentRoute.value.params.designId, designId)
+  assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
+  assert.equal(root.querySelector('nav[aria-label="展台设计视图"] [aria-pressed="true"] span')?.textContent, '展台画面')
+  assert.ok(!root.textContent.includes('识别结果与待核对项'))
+  assert.ok(!root.textContent.includes('保存成功'))
+  click('保存方案')
+  await until(() => root.textContent.includes('保存成功'))
+  failVersionSave = true
+  click('保存成功')
+  await until(() => root.textContent.includes('服务端未保存清单版本'))
+  assert.ok(!root.textContent.includes('保存成功'))
+  failVersionSave = false
+  click('布局设置')
+  await until(() => router.currentRoute.value.path === `/editor/${designId}` && router.currentRoute.value.query.view === 'layout')
+  assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
+  assert.equal(root.querySelector('nav[aria-label="展台设计视图"] [aria-pressed="true"] span')?.textContent, '平面布局')
+  assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
+  assert.equal(root.querySelector('[aria-label="主题与装饰"] textarea')?.value, brief.decor)
+  assert.equal(root.querySelectorAll('.design-plan-arch').length, 1)
+
+  assert.equal(router.currentRoute.value.params.designId, designId)
+  const draftKey = 'fs62.draft.v3.design-tester.' + designId
+  const local = JSON.parse(localStorage.getItem(draftKey))
+  assert.equal(local.id, saves.at(-1).designId)
+  assert.ok(local.draft.entities.some(item => item.kind === 'door'))
+
+  // Reopen the server snapshot in a new component without local storage.
+  localStorage.clear()
+  router.addRoute({ path: '/away', component: { render: () => null } })
+  await router.push('/away')
+  await nextTick()
+  await router.push({ path: `/editor/${local.id}`, query: { view: 'layout' } })
+  await until(() => Boolean(root.querySelector('.design-plan-arch')))
+  assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
+  assert.equal(JSON.parse(localStorage.getItem(draftKey)).id, local.id)
+  assert.equal(router.currentRoute.value.params.designId, designId)
+
+  // A clean copy picks up another device's save. A dirty one survives a new design and Back.
+  const currentTheme = () => root.querySelector('[aria-label="主题与装饰"] input')
+  designs.at(-1).draft.brief.theme = '远端更新'
+  await router.push('/away')
+  router.back()
+  await until(() => currentTheme()?.value === '远端更新')
+  currentTheme().value = '尚未同步'
+  currentTheme().dispatchEvent(new window.Event('input', { bubbles: true }))
+  await nextTick()
+  await router.push({ path: '/editor/new', query: { fresh: '1', blank: '1', view: 'layout' } })
+  await until(() => currentTheme()?.value === '' && router.currentRoute.value.params.designId !== 'new')
+  const secondId = router.currentRoute.value.params.designId
+  assert.notEqual(secondId, designId)
+  assert.deepEqual(JSON.parse(localStorage.getItem('fs62.draft.v3.design-tester.' + secondId)).draft.entities, [])
+  assert.equal(router.currentRoute.value.query.blank, undefined)
+  assert.equal(localStorage.getItem('fs62.active.v3.design-tester'), secondId)
+  router.back()
+  await until(() => currentTheme()?.value === '尚未同步')
+  assert.equal(router.currentRoute.value.params.designId, designId)
+  assert.ok(localStorage.getItem('fs62.draft.v3.design-tester.' + secondId))
+
+  // A stale link without a target must not apply a background to the active design.
+  await router.push({ path: '/editor/new', query: { view: 'art', backgroundJobId: 'unscoped' } })
+  await until(() => root.textContent.includes('选择要应用背景图的展台方案'))
+  assert.equal(JSON.parse(localStorage.getItem(draftKey)).draft.brief.theme, '尚未同步')
+})

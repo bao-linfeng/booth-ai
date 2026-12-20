@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { contractApp } from '../helpers/http-app.js';
 import type pg from 'pg';
-import { registerAdminGenerationJobRoutes } from '../../src/http/admin/generation-jobs/index.js';
+import { registerAdminGenerationJobRoutes } from '../../src/http/admin/scheme-generation-jobs/index.js';
 import { getGenerationJob, listGenerationJobs } from '../../src/modules/generation/queries.js';
 
 const jobId = '00000000-0000-4000-8000-000000000001';
@@ -93,13 +93,13 @@ test('admin artwork list queries real task records and mixed lists include both 
   const result = await listGenerationJobs(pool, { jobType: 'artwork' });
   assert.equal(result.data[0]?.jobType, 'artwork');
   assert.equal(result.data[0]?.totalCreditsConsumed, 30);
-  assert.ok(queries.every(sql => sql.includes('FROM artwork_jobs')));
+  assert.ok(queries.every(sql => sql.includes('FROM scheme_artwork_jobs')));
   await listGenerationJobs(pool, {});
   assert.match(queries[2]!, /UNION ALL/);
   // 主题任务取成功尝试的模型（全部失败取最后一次），素材任务取生成快照中的模型；只在分页后的列表查询里计算。
-  assert.match(queries[2]!, /theme_job_provider_attempts a WHERE a\.job_id = j\.id AND a\.status = 'succeeded'/);
+  assert.match(queries[2]!, /scheme_theme_job_provider_attempts a WHERE a\.job_id = j\.id AND a\.status = 'succeeded'/);
   assert.match(queries[2]!, /generation_snapshot->'model'->>'model'/);
-  assert.ok(!queries[3]!.includes('theme_job_provider_attempts'), 'count query must not compute models');
+  assert.ok(!queries[3]!.includes('scheme_theme_job_provider_attempts'), 'count query must not compute models');
 });
 
 test('admin generation job detail loads results, labels and signed thumbnails and previews', async () => {
@@ -107,8 +107,8 @@ test('admin generation job detail loads results, labels and signed thumbnails an
   const pool = {
     query: async (sql: string, args: unknown[]) => {
       queries.push({ sql, args });
-      if (sql.includes('FROM theme_jobs')) return { rows: [{ ...row, unitCredits: null, selectedResultId: resultId }] };
-      if (sql.includes('FROM theme_job_results'))
+      if (sql.includes('FROM scheme_theme_jobs')) return { rows: [{ ...row, unitCredits: null, selectedResultId: resultId }] };
+      if (sql.includes('FROM scheme_theme_job_results'))
         return {
           rows: [
             {
@@ -134,9 +134,9 @@ test('admin generation job detail loads results, labels and signed thumbnails an
           ],
         };
       if (sql.includes('FROM scheme_assets')) return { rows: [{ objectKey: 'original/key', renditions: null }] };
-      if (sql.includes('FROM credit_reservations WHERE theme_job_id'))
+      if (sql.includes('FROM credit_reservations WHERE scheme_theme_job_id'))
         return { rows: [{ status: 'settled', amount: 20, createdAt: row.createdAt, updatedAt: row.updatedAt }] };
-      if (sql.includes('FROM credit_transactions WHERE theme_job_id'))
+      if (sql.includes('FROM credit_transactions WHERE scheme_theme_job_id'))
         return { rows: [{ id: 'charge-id', amount: -20, createdAt: row.updatedAt }] };
       throw new Error(`Unexpected query: ${sql}`);
     },
@@ -200,7 +200,7 @@ test('admin generation job detail tolerates missing labels, missing asset and si
   let hasAsset = false;
   const pool = {
     query: async (sql: string) => {
-      if (sql.includes('FROM theme_jobs')) return { rows: [{ ...row, input: { industryId: userId } }] };
+      if (sql.includes('FROM scheme_theme_jobs')) return { rows: [{ ...row, input: { industryId: userId } }] };
       if (sql.includes('FROM scheme_assets')) return { rows: hasAsset ? [{ objectKey: 'original/key' }] : [] };
       return { rows: [] };
     },
@@ -223,7 +223,7 @@ test('admin generation job detail tolerates missing labels, missing asset and si
 test('admin generation job detail route forwards storage for original preview', async t => {
   const pool = {
     query: async (sql: string) => {
-      if (sql.includes('FROM theme_jobs')) return { rows: [row] };
+      if (sql.includes('FROM scheme_theme_jobs')) return { rows: [row] };
       if (sql.includes('FROM scheme_assets')) return { rows: [{ objectKey: 'original/key' }] };
       return { rows: [] };
     },
@@ -237,7 +237,7 @@ test('admin generation job detail route forwards storage for original preview', 
     },
   });
   t.after(() => app.close());
-  const response = await app.inject(`/generation-jobs/${jobId}`);
+  const response = await app.inject(`/scheme-generation-jobs/${jobId}`);
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().data.sourcePreviewUrl, 'https://example.test/original');
 });
@@ -250,13 +250,13 @@ test('admin generation job routes validate queries and params, and return 404 fo
   await registerAdminGenerationJobRoutes(app, pool, { signDownload: async () => 'https://example.test/original' });
   t.after(() => app.close());
 
-  const list = await app.inject('/generation-jobs?jobType=artwork');
+  const list = await app.inject('/scheme-generation-jobs?jobType=artwork');
   assert.deepEqual(list.json(), { code: 0, data: { data: [], total: 0, page: 1, pageSize: 20 } });
-  assert.equal((await app.inject('/generation-jobs?pageSize=101')).statusCode, 400);
-  assert.equal((await app.inject('/generation-jobs?from=not-a-date')).statusCode, 400);
-  assert.equal((await app.inject('/generation-jobs?status=unknown')).statusCode, 400);
-  assert.equal((await app.inject('/generation-jobs/not-a-uuid')).statusCode, 400);
-  const missing = await app.inject(`/generation-jobs/${jobId}`);
+  assert.equal((await app.inject('/scheme-generation-jobs?pageSize=101')).statusCode, 400);
+  assert.equal((await app.inject('/scheme-generation-jobs?from=not-a-date')).statusCode, 400);
+  assert.equal((await app.inject('/scheme-generation-jobs?status=unknown')).statusCode, 400);
+  assert.equal((await app.inject('/scheme-generation-jobs/not-a-uuid')).statusCode, 400);
+  const missing = await app.inject(`/scheme-generation-jobs/${jobId}`);
   assert.equal(missing.statusCode, 404);
   assert.equal(missing.json().error.reason, 'RESOURCE_NOT_FOUND');
 });

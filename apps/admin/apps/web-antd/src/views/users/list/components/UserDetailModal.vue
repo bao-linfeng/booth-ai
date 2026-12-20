@@ -98,7 +98,7 @@ defineExpose({ open });
 
 const kindMap: Record<string, string> = {
   artwork_consume: '消耗(方案)',
-  booth_concept_consume: '消耗(FS62概念图)',
+  booth_concept_consume: '消耗(概念图)',
   recharge: '充值',
   sign_in: '签到',
   theme_consume: '消耗(主题)',

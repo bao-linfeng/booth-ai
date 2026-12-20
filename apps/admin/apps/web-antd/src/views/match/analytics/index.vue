@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { EchartsUIType } from '@vben/plugins/echarts';
 
-import type { SchemeSearchStatistics } from '#/api/core/scheme-searches';
+import type { MatchStatistics } from '#/api/core/match/records';
 
 import { computed, onMounted, ref } from 'vue';
 
@@ -16,11 +16,11 @@ import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
 
 import { Card, DatePicker, Divider, Segmented } from 'ant-design-vue';
 
-import { getSchemeSearchStatisticsApi } from '#/api/core/scheme-searches';
+import { getMatchStatisticsApi } from '#/api/core/match/records';
 
 type Granularity = 'date' | 'hour';
 
-const statistics = ref<SchemeSearchStatistics>();
+const statistics = ref<MatchStatistics>();
 const range = ref<[string, string] | undefined>();
 const granularity = ref<Granularity>('date');
 const trendRef = ref<EchartsUIType>();
@@ -59,7 +59,7 @@ const overviewItems = computed(() => {
 
 async function load() {
   const dates = range.value;
-  statistics.value = await getSchemeSearchStatisticsApi({
+  statistics.value = await getMatchStatisticsApi({
     from: dates?.[0],
     to: dates?.[1],
     granularity: granularity.value,

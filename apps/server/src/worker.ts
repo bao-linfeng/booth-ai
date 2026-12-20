@@ -19,12 +19,12 @@ import {
   CS_TRANSLATE_TASK_NAME,
   BOOTH_CONCEPT_QUEUE_NAME,
   BOOTH_CONCEPT_TASK_NAME,
-  FS62_RENDER_QUEUE_NAME,
-  FS62_RENDER_TASK_NAME,
+  DESIGN_RENDER_QUEUE_NAME,
+  DESIGN_RENDER_TASK_NAME,
 } from './infra/queue.js';
 import { settleThemeJob, processThemeJob } from './modules/generation/theme/execution.js';
 import { processArtworkJob, settleArtworkJob } from './modules/generation/artwork/execution.js';
-import { processCanvasArtworkJob, settleCanvasArtworkJob } from './modules/generation/canvas-artwork/execution.js';
+import { processCanvasArtworkJob, settleCanvasArtworkJob } from './modules/design/backgrounds/execution.js';
 import { dispatchGenerationOutbox } from './workers/generation-outbox.js';
 import { GenerationInterruptedError } from './modules/generation/execution.js';
 import { reconcileJobCredits } from './modules/generation/credit-reconciliation.js';
@@ -45,8 +45,13 @@ import { dispatchCsTranslations } from './workers/cs-translation.js';
 import { deliverCsEmails } from './workers/cs-emails.js';
 import { runCsRetention, sweepCsAgents } from './workers/cs-maintenance.js';
 import { processPendingRenditions } from './modules/media/sweeper.js';
-import { dispatchConceptOutbox, processConceptJob, recoverConceptJobs, settleConceptJob } from './modules/booth-design/service.js';
-import { dispatchFs62ModelJobs, failFs62ModelJob, failStaleFs62ModelJobs, processFs62ModelJob } from './modules/booth-design/model-jobs.js';
+import { dispatchConceptOutbox, processConceptJob, recoverConceptJobs, settleConceptJob } from './modules/design/concepts/service.js';
+import {
+  dispatchDesignModelJobs,
+  failDesignModelJob,
+  failStaleDesignModelJobs,
+  processDesignModelJob,
+} from './modules/design/models/model-jobs.js';
 
 // Liveness marker for the container healthcheck (mtime) and a JSON status report for diagnosis.
 const heartbeatPath = '/tmp/worker-ready';
@@ -73,7 +78,7 @@ async function main() {
   const canvasArtworkQueue = createQueue(producerRedis, CANVAS_ARTWORK_QUEUE_NAME, 2000);
   const csQueue = createQueue(producerRedis, CS_QUEUE_NAME, 2000);
   const conceptQueue = createQueue(producerRedis, BOOTH_CONCEPT_QUEUE_NAME, 2000);
-  const fs62RenderQueue = createQueue(producerRedis, FS62_RENDER_QUEUE_NAME, 2000);
+  const designRenderQueue = createQueue(producerRedis, DESIGN_RENDER_QUEUE_NAME, 2000);
   const jobStats = createJobStats();
   // Aborted on SIGTERM: generation jobs stop at their next checkpoint between provider calls.
   const draining = new AbortController();
@@ -182,20 +187,20 @@ async function main() {
       log.error({ queue: BOOTH_CONCEPT_QUEUE_NAME, jobId: job.id, code: errorCode(error) }, 'Unable to settle failed concept job'),
     );
   });
-  const fs62RenderWorker = new Worker(
-    FS62_RENDER_QUEUE_NAME,
-    observed(FS62_RENDER_QUEUE_NAME, async job => {
-      if (job.name !== FS62_RENDER_TASK_NAME || typeof job.data.jobId !== 'string' || job.data.jobId !== job.id)
-        throw new Error('Invalid FS62 model job');
-      return processFs62ModelJob(database, storage, config.fs62, job.data.jobId);
+  const designRenderWorker = new Worker(
+    DESIGN_RENDER_QUEUE_NAME,
+    observed(DESIGN_RENDER_QUEUE_NAME, async job => {
+      if (job.name !== DESIGN_RENDER_TASK_NAME || typeof job.data.jobId !== 'string' || job.data.jobId !== job.id)
+        throw new Error('Invalid design model job');
+      return processDesignModelJob(database, storage, config.designRenderer, job.data.jobId);
     }),
     { connection: consumerRedis, concurrency: 1 },
   );
-  fs62RenderWorker.on('error', () => log.error({ queue: FS62_RENDER_QUEUE_NAME }, 'Worker connection error'));
-  fs62RenderWorker.on('failed', (job, error) => {
+  designRenderWorker.on('error', () => log.error({ queue: DESIGN_RENDER_QUEUE_NAME }, 'Worker connection error'));
+  designRenderWorker.on('failed', (job, error) => {
     if (!job?.id) return;
-    void failFs62ModelJob(database, job.id, errorCode(error)).catch(failure =>
-      log.error({ queue: FS62_RENDER_QUEUE_NAME, jobId: job.id, code: errorCode(failure) }, 'Unable to persist failed FS62 model job'),
+    void failDesignModelJob(database, job.id, errorCode(error)).catch(failure =>
+      log.error({ queue: DESIGN_RENDER_QUEUE_NAME, jobId: job.id, code: errorCode(failure) }, 'Unable to persist failed design model job'),
     );
   });
 
@@ -229,7 +234,7 @@ async function main() {
   await canvasArtworkWorker.waitUntilReady();
   await csWorker.waitUntilReady();
   await conceptWorker.waitUntilReady();
-  await fs62RenderWorker.waitUntilReady();
+  await designRenderWorker.waitUntilReady();
 
   const generationQueues = { theme: themeQueue, artwork: artworkQueue, canvas_artwork: canvasArtworkQueue };
   const tasks: ScheduledTask[] = [
@@ -261,7 +266,7 @@ async function main() {
       name: 'fs62-model-outbox',
       intervalMs: 1000,
       staleAfterMs: 30_000,
-      run: () => dispatchFs62ModelJobs(database, fs62RenderQueue),
+      run: () => dispatchDesignModelJobs(database, designRenderQueue),
     },
     {
       name: 'fs62-model-recovery',
@@ -270,8 +275,8 @@ async function main() {
       critical: false,
       lane: BACKGROUND_LANE,
       run: async () => {
-        const failed = await failStaleFs62ModelJobs(database);
-        if (failed) log.warn({ failed }, 'Stale FS62 model jobs marked interrupted');
+        const failed = await failStaleDesignModelJobs(database);
+        if (failed) log.warn({ failed }, 'Stale design model jobs marked interrupted');
       },
     },
     {
@@ -405,7 +410,7 @@ async function main() {
         themeWorker: themeWorker.isRunning(),
         artworkWorker: artworkWorker.isRunning(),
         conceptWorker: conceptWorker.isRunning(),
-        fs62RenderWorker: fs62RenderWorker.isRunning(),
+        fs62RenderWorker: designRenderWorker.isRunning(),
         csWorker: csWorker.isRunning(),
       });
       // Right after start the first passes are still running; report "unhealthy" only once they had time to finish.
@@ -438,7 +443,7 @@ async function main() {
       themeWorker.close(),
       artworkWorker.close(),
       conceptWorker.close(),
-      fs62RenderWorker.close(),
+      designRenderWorker.close(),
       csWorker.close(),
     ]);
     await healthLoop;
@@ -448,7 +453,7 @@ async function main() {
     await themeQueue.close();
     await artworkQueue.close();
     await conceptQueue.close();
-    await fs62RenderQueue.close();
+    await designRenderQueue.close();
     await csQueue.close();
     consumerRedis.disconnect();
     producerRedis.disconnect();

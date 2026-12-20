@@ -20,12 +20,12 @@ export const createFormOptions = (
         placeholder: '请选择',
         allowClear: true,
         options: [
-          { label: '方案匹配 · 需求解析', value: 'filter' },
-          { label: 'AI 换主题', value: 'theme' },
-          { label: 'AI 四向图', value: 'artwork' },
-          { label: '展台设计 · 概念图生成', value: 'booth_concept' },
-          { label: '展台设计 · 参考图平面识图', value: 'booth_plan' },
-          { label: '展台设计 · 背景图生成', value: 'canvas_artwork' },
+          { label: '方案匹配 · 需求解析', value: 'match_parse' },
+          { label: 'AI 换主题', value: 'scheme_theme' },
+          { label: 'AI 四向图', value: 'scheme_artwork' },
+          { label: '展台设计 · 概念图生成', value: 'design_concept' },
+          { label: '展台设计 · 参考图平面识图', value: 'design_layout' },
+          { label: '展台设计 · 背景图生成', value: 'design_background' },
         ],
       },
     },
@@ -36,7 +36,10 @@ export const createFormOptions = (
       dependencies: {
         triggerFields: ['purpose'],
         show(values) {
-          return values.purpose === 'theme' || values.purpose === 'artwork';
+          return (
+            values.purpose === 'scheme_theme' ||
+            values.purpose === 'scheme_artwork'
+          );
         },
       },
       componentProps: {
@@ -52,7 +55,10 @@ export const createFormOptions = (
       dependencies: {
         triggerFields: ['purpose'],
         show(values) {
-          return values.purpose === 'theme' || values.purpose === 'artwork';
+          return (
+            values.purpose === 'scheme_theme' ||
+            values.purpose === 'scheme_artwork'
+          );
         },
       },
       componentProps: {
@@ -137,11 +143,13 @@ export const createGridOptions = (): VxeGridProps<PromptTemplate> => ({
               ? formValues.enabled
               : undefined,
           industryId:
-            formValues.purpose === 'theme' || formValues.purpose === 'artwork'
+            formValues.purpose === 'scheme_theme' ||
+            formValues.purpose === 'scheme_artwork'
               ? formValues.industryId || undefined
               : undefined,
           styleId:
-            formValues.purpose === 'theme' || formValues.purpose === 'artwork'
+            formValues.purpose === 'scheme_theme' ||
+            formValues.purpose === 'scheme_artwork'
               ? formValues.styleId || undefined
               : undefined,
         });

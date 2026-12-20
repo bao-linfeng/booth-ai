@@ -141,7 +141,7 @@
     "dateRange": "{start} hingga {end}",
     "downloadArtworkZip": "bahan-empat-sisi",
     "downloadBom": "senarai-ringkas",
-    "productSystemFs62": "FS62",
+    "productSystemDesign": "FS62",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Sistem kekuda",
     "footerSlogan": "Ruang pameran sejak 1986"
@@ -264,7 +264,7 @@
     "dimWidth": "Lebar {value} m",
     "dimMaxHeight": "Had ketinggian {value} m",
     "dimOpening": "{count} sisi terbuka",
-    "previewSystemFs62": "FS62 fabric frame",
+    "previewSystemDesign": "FS62 fabric frame",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Paparan awal",

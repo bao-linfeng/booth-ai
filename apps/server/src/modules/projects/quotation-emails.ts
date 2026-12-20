@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { leasedOutbox } from '../../infra/leased-outbox.js';
 import { escapeHtml, fill } from '../../infra/mail-template.js';
 import { MAIL_RETRY_BACKOFF } from '../../infra/mailer.js';
-import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../selection/messages/index.js';
+import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../match/messages/index.js';
 import { quotationEmailMessages } from './quotation-email-messages.js';
 import type { SavedQuotation } from './quotation.js';
 import { quotationWorkbookMessages } from './quotation-workbook-messages.js';

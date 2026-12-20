@@ -24,7 +24,7 @@ export function listProtocols() {
             {
               kind: 'text' as const,
               params: text.params,
-              purposes: [...TEXT_PURPOSES].filter(purpose => purpose !== 'booth_plan' || id === 'openai') as AiPurpose[],
+              purposes: [...TEXT_PURPOSES].filter(purpose => purpose !== 'design_layout' || id === 'openai') as AiPurpose[],
             },
           ]
         : []),

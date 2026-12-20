@@ -78,7 +78,7 @@ test('supplier errors distinguish explicit rejection from uncertain acceptance w
   const reference = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#123456' } })
     .png()
     .toBuffer();
-  const model = activeModel('openai', 'theme');
+  const model = activeModel('openai', 'scheme_theme');
   for (const [status, retryable, unknown] of [
     [400, false, false],
     [429, true, false],
@@ -126,7 +126,7 @@ test('submitted requests keep reading a slow response body past the header timeo
         return new Promise<Response>(resolveResponse => (respond = resolveResponse));
       };
     });
-    const result = edit(activeModel('openai', 'artwork'), reference, 'prompt', { deadline: new Date(Date.now() + 600_000) });
+    const result = edit(activeModel('openai', 'scheme_artwork'), reference, 'prompt', { deadline: new Date(Date.now() + 600_000) });
     result.catch(() => {});
     await called;
     // 出图期间（等待响应头）不超过 180 秒不中止
@@ -180,7 +180,7 @@ test('gemini edits send the documented generateContent payload and keep only fin
   const reference = await sharp({ create: { width: 1200, height: 800, channels: 3, background: '#123456' } })
     .png()
     .toBuffer();
-  const model = activeModel('gemini', 'artwork', { apiKey: 'gemini-secret' });
+  const model = activeModel('gemini', 'scheme_artwork', { apiKey: 'gemini-secret' });
   assert.equal(model.model, 'gemini-3.1-flash-image');
   const requests: { url: string; headers: Headers; body: any }[] = [];
   globalThis.fetch = async (input, init) => {
@@ -229,7 +229,7 @@ test('gemini edits send the documented generateContent payload and keep only fin
   const portrait = await sharp({ create: { width: 900, height: 1600, channels: 3, background: '#123456' } })
     .jpeg()
     .toBuffer();
-  await edit(activeModel('gemini', 'theme', { apiKey: 'gemini-secret' }), portrait, 'theme prompt');
+  await edit(activeModel('gemini', 'scheme_theme', { apiKey: 'gemini-secret' }), portrait, 'theme prompt');
   assert.equal(requests[1]?.body.generationConfig.imageConfig.aspectRatio, '16:9');
   assert.equal(requests[1]?.body.contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
 });
@@ -258,7 +258,7 @@ test('gemini responses without final images are classified instead of silently e
   const reference = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#123456' } })
     .png()
     .toBuffer();
-  const model = activeModel('gemini', 'theme');
+  const model = activeModel('gemini', 'scheme_theme');
   const cases: [unknown, string, boolean][] = [
     [{ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } }, 'PROVIDER_CONTENT_BLOCKED', false],
     [{ candidates: [{ finishReason: 'IMAGE_SAFETY', content: { parts: [] } }] }, 'PROVIDER_CONTENT_BLOCKED', false],
@@ -309,7 +309,7 @@ test('gemini re-encodes references that would exceed the inline request limit', 
     sent = JSON.parse(String(init?.body)).contents[0].parts[1].inlineData;
     return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'ZmluYWw=' } }] } }] });
   };
-  await edit(activeModel('gemini', 'theme'), reference, 'prompt');
+  await edit(activeModel('gemini', 'scheme_theme'), reference, 'prompt');
   assert.equal(sent?.mimeType, 'image/jpeg');
   assert.ok(Buffer.from(sent!.data, 'base64').length < 14 * 1024 * 1024);
 });
@@ -326,9 +326,9 @@ test('protocol registry declares capabilities, purposes and parameter schemas co
         assert.equal(defaults[field.key], field.default);
       }
   }
-  assert.equal(supportsPurpose('dashscope', 'image', 'theme'), false);
-  assert.equal(supportsPurpose('openai', 'text', 'theme'), false);
-  assert.equal(supportsPurpose('gemini', 'image', 'artwork'), true);
+  assert.equal(supportsPurpose('dashscope', 'image', 'scheme_theme'), false);
+  assert.equal(supportsPurpose('openai', 'text', 'scheme_theme'), false);
+  assert.equal(supportsPurpose('gemini', 'image', 'scheme_artwork'), true);
   assert.throws(() => normalizeParams('gemini', 'image', { imageSize: '1K' }), /Invalid model parameter/);
   assert.throws(() => normalizeParams('openai', 'text', { temperature: 3 }), /Invalid model parameter/);
   assert.throws(() => normalizeParams('openai', 'text', { unknown: 1 }), /Unknown model parameter/);
@@ -348,11 +348,11 @@ test('adapters honour the configured base URL and refuse private endpoints befor
     urls.push(String(input));
     return Response.json({ data: [{ b64_json: 'aW1n' }] });
   };
-  await edit(activeModel('openai', 'theme', { baseUrl: 'https://203.0.113.10/proxy/v1' }), reference, 'prompt');
+  await edit(activeModel('openai', 'scheme_theme', { baseUrl: 'https://203.0.113.10/proxy/v1' }), reference, 'prompt');
   assert.deepEqual(urls, ['https://203.0.113.10/proxy/v1/images/edits']);
   for (const baseUrl of ['https://127.0.0.1/v1', 'https://10.1.2.3/v1', 'https://[::1]/v1', 'http://api.openai.com/v1']) {
     await assert.rejects(
-      edit(activeModel('openai', 'theme', { baseUrl }), reference, 'prompt'),
+      edit(activeModel('openai', 'scheme_theme', { baseUrl }), reference, 'prompt'),
       error =>
         error instanceof ImageGenerationError && error.code === 'PROVIDER_ENDPOINT_INVALID' && !error.retryable && !error.outcomeUnknown,
     );
@@ -373,9 +373,9 @@ test('openai adapter derives size and quality from the purpose and model params'
     forms.push(init?.body as FormData);
     return Response.json({ data: [{ b64_json: 'aW1n' }] });
   };
-  assert.deepEqual(await edit(activeModel('openai', 'artwork'), reference, 'prompt'), ['data:image/jpeg;base64,aW1n']);
-  await edit(activeModel('openai', 'theme'), reference, 'prompt', { count: 3, mask: reference });
-  await edit(activeModel('openai', 'theme', { params: { quality: 'medium' } }), reference, 'prompt');
+  assert.deepEqual(await edit(activeModel('openai', 'scheme_artwork'), reference, 'prompt'), ['data:image/jpeg;base64,aW1n']);
+  await edit(activeModel('openai', 'scheme_theme'), reference, 'prompt', { count: 3, mask: reference });
+  await edit(activeModel('openai', 'scheme_theme', { params: { quality: 'medium' } }), reference, 'prompt');
   assert.deepEqual(
     [forms[0]?.get('model'), forms[0]?.get('size'), forms[0]?.get('quality'), forms[0]?.get('n')],
     ['gpt-image-1.5', '2048x1152', 'high', '1'],
@@ -422,7 +422,7 @@ test('qwen-image edits send the multimodal payload synchronously and collect eve
     });
   };
   const observed: string[] = [];
-  const model = activeModel('qwen-image', 'artwork', { apiKey: 'qwen-secret' });
+  const model = activeModel('qwen-image', 'scheme_artwork', { apiKey: 'qwen-secret' });
   const images = await edit(model, reference, 'artwork prompt', {
     count: 2,
     mask: reference,
@@ -441,7 +441,7 @@ test('qwen-image edits send the multimodal payload synchronously and collect eve
   const [image, text] = request!.body.input.messages[0].content;
   assert.deepEqual(text, { text: 'artwork prompt' });
   assert.equal(image.image, `data:image/png;base64,${reference.toString('base64')}`);
-  assert.equal(supportsPurpose('qwen-image', 'image', 'artwork'), true);
+  assert.equal(supportsPurpose('qwen-image', 'image', 'scheme_artwork'), true);
   assert.equal(imageAdapter(model).maxImagesPerRequest, 6);
 });
 
@@ -460,7 +460,7 @@ test('qwen-image shrinks oversized references and classifies empty or malformed 
       output: { choices: [{ message: { content: [{ image: 'https://dashscope.oss-cn-beijing.aliyuncs.com/a.png' }] } }] },
     });
   };
-  await edit(activeModel('qwen-image', 'theme'), large, 'prompt');
+  await edit(activeModel('qwen-image', 'scheme_theme'), large, 'prompt');
   assert.match(sent, /^data:image\/jpeg;base64,/);
   const { width, height } = await sharp(Buffer.from(sent.split(',')[1]!, 'base64')).metadata();
   assert.deepEqual([width, height], [3072, 1728]);
@@ -475,13 +475,13 @@ test('qwen-image shrinks oversized references and classifies empty or malformed 
   for (const [body, code, unknown] of cases) {
     globalThis.fetch = async () => Response.json(body);
     await assert.rejects(
-      edit(activeModel('qwen-image', 'theme'), reference, 'prompt'),
+      edit(activeModel('qwen-image', 'scheme_theme'), reference, 'prompt'),
       error => error instanceof ImageGenerationError && error.code === code && !error.retryable && error.outcomeUnknown === unknown,
     );
   }
   globalThis.fetch = async () => new Response('{"code":"DataInspectionFailed","message":"secret upstream"}', { status: 400 });
   await assert.rejects(
-    edit(activeModel('qwen-image', 'theme'), reference, 'prompt'),
+    edit(activeModel('qwen-image', 'scheme_theme'), reference, 'prompt'),
     error => error instanceof ImageGenerationError && error.code === 'PROVIDER_REQUEST_FAILED' && !error.retryable && !error.outcomeUnknown,
   );
 });
@@ -505,7 +505,7 @@ test('ark seedream edits send one inline reference per call and return base64 re
     );
   };
   const observed: string[] = [];
-  const model = activeModel('ark', 'artwork', { apiKey: 'ark-secret' });
+  const model = activeModel('ark', 'scheme_artwork', { apiKey: 'ark-secret' });
   const images = await edit(model, reference, 'artwork prompt', {
     mask: reference,
     onProviderRequest: id => {
@@ -527,8 +527,8 @@ test('ark seedream edits send one inline reference per call and return base64 re
     stream: false,
   });
   assert.equal(image, `data:image/png;base64,${reference.toString('base64')}`);
-  assert.equal(supportsPurpose('ark', 'image', 'artwork'), true);
-  assert.equal(supportsPurpose('ark', 'image', 'theme'), true);
+  assert.equal(supportsPurpose('ark', 'image', 'scheme_artwork'), true);
+  assert.equal(supportsPurpose('ark', 'image', 'scheme_theme'), true);
   assert.equal(imageAdapter(model).maxImagesPerRequest, 1);
 
   globalThis.fetch = async () => Response.json({ data: [{ b64_json: 'aGVsbG8=', output_format: 'png' }] });
@@ -548,7 +548,7 @@ test('ark seedream shrinks oversized references and classifies blocked, empty or
     sent = JSON.parse(String(init?.body)).image;
     return Response.json({ data: [{ b64_json: 'aGVsbG8=' }] });
   };
-  await edit(activeModel('ark', 'theme'), large, 'prompt');
+  await edit(activeModel('ark', 'scheme_theme'), large, 'prompt');
   assert.match(sent, /^data:image\/jpeg;base64,/);
   const { width, height } = await sharp(Buffer.from(sent.split(',')[1]!, 'base64')).metadata();
   assert.deepEqual([width, height], [4096, 2048]);
@@ -564,7 +564,7 @@ test('ark seedream shrinks oversized references and classifies blocked, empty or
   for (const [body, code, unknown] of cases) {
     globalThis.fetch = async () => Response.json(body);
     await assert.rejects(
-      edit(activeModel('ark', 'theme'), reference, 'prompt'),
+      edit(activeModel('ark', 'scheme_theme'), reference, 'prompt'),
       error =>
         error instanceof ImageGenerationError &&
         error.code === code &&
@@ -576,7 +576,7 @@ test('ark seedream shrinks oversized references and classifies blocked, empty or
   globalThis.fetch = async () =>
     new Response('{"error":{"code":"InputImageSensitiveContentDetected","message":"secret upstream"}}', { status: 400 });
   await assert.rejects(
-    edit(activeModel('ark', 'theme'), reference, 'prompt'),
+    edit(activeModel('ark', 'scheme_theme'), reference, 'prompt'),
     error => error instanceof ImageGenerationError && error.code === 'PROVIDER_REQUEST_FAILED' && !error.retryable && !error.outcomeUnknown,
   );
 });
@@ -603,7 +603,7 @@ test('every image adapter sends supplementary references after the primary image
   };
   const references = [top, elevation];
   for (const protocol of ['openai', 'ark', 'gemini', 'qwen-image'] as const) {
-    const model = activeModel(protocol, 'artwork');
+    const model = activeModel(protocol, 'scheme_artwork');
     assert.ok(imageAdapter(model).maxReferenceImages >= 3, protocol);
     await edit(model, reference, 'prompt', { references });
     await edit(model, reference, 'prompt');
@@ -646,7 +646,7 @@ test('providerJson logs safe error tokens and request_id from non-2xx responses 
       { status: 400, headers: { 'content-type': 'application/json' } },
     );
   await assert.rejects(
-    imageAdapter(activeModel('openai', 'booth_concept')).edit(activeModel('openai', 'booth_concept'), {
+    imageAdapter(activeModel('openai', 'design_concept')).edit(activeModel('openai', 'design_concept'), {
       prompt: 'prompt',
       count: 1,
       deadline: deadline(),

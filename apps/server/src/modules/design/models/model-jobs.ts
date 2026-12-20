@@ -1,0 +1,277 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type pg from 'pg';
+import type { Queue } from 'bullmq';
+import { DESIGN_RENDER_TASK_NAME } from '../../../infra/queue.js';
+import { getDesignSystem, lockDesignSystem } from '../product-systems/index.js';
+import type { DesignModelJobStatus, DesignModelType, ModelArtwork, ModelJob, RenderConfig, RenderLayout, RenderStorage } from './types.js';
+
+const notFound = () => Object.assign(new Error('Design model job not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
+const unavailable = () =>
+  Object.assign(new Error('Blender renderer is not configured'), { statusCode: 503, reason: 'FS62_RENDERER_UNAVAILABLE' });
+
+export async function createDesignModelJob(
+  pool: pg.Pool,
+  userId: string,
+  designId: string,
+  sourceHash: string,
+  layout: RenderLayout,
+  config: RenderConfig,
+  artwork: ModelArtwork,
+) {
+  if (!config.enabled || (!config.bridgeUrl && (!config.blenderExecutable || !config.assetsDirectory))) throw unavailable();
+  if (config.bridgeUrl) {
+    try {
+      const token = (await readFile(config.bridgeTokenFile, 'utf8')).trim();
+      if (token.length < 48) throw new Error('Invalid Blender bridge token');
+    } catch {
+      throw unavailable();
+    }
+  }
+  if (!layout.walls.length && !layout.columns.length)
+    throw Object.assign(new Error('Add a wall or column before generating a model'), { statusCode: 400, reason: 'REQUEST_ERROR' });
+  const artworkEntries = Object.entries(artwork.artworkFiles);
+  if (
+    artworkEntries.length > 56 ||
+    artworkEntries.reduce((size, [face, encoded]) => size + face.length + encoded.length, 0) > 10_000_000 ||
+    artworkEntries.some(([face, encoded]) => !/^w\d{1,2}-(front|back)$/.test(face) || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) ||
+    Object.entries(artwork.previewFaces).some(([face, label]) => !/^w\d{1,2}-(front|back)$/.test(face) || label.length > 200)
+  ) {
+    throw Object.assign(new Error('Artwork payload is invalid or too large'), { statusCode: 400, reason: 'REQUEST_ERROR' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { renderer } = await lockDesignSystem(client, designId, userId);
+    const storedLayout = await renderer.prepare(client, layout, artwork);
+    const params = [userId, designId, layout.structureOnly ? 'structure' : 'full', sourceHash, JSON.stringify(storedLayout)];
+    // sourceHash 用于客户端查找，不能替代对实际渲染输入的校验。仅复用 latest 接口会返回的同一条记录。
+    const existing = await client.query<{ id: string; status: DesignModelJobStatus; matches: boolean }>(
+      `SELECT id, status, layout = $5::jsonb AS matches FROM design_model_jobs
+       WHERE user_id = $1 AND design_id = $2 AND model_type = $3 AND source_hash = $4
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      params,
+    );
+    const latest = existing.rows[0];
+    if (latest?.matches && latest.status !== 'failed') {
+      await client.query('COMMIT');
+      return { id: latest.id, status: latest.status };
+    }
+    const { rows } = await client.query<{ id: string }>(
+      `INSERT INTO design_model_jobs(user_id, design_id, model_type, source_hash, layout, content_hash)
+       VALUES($1, $2, $3, $4, $5::jsonb, encode(sha256(convert_to($5::jsonb::text, 'UTF8')), 'hex')) RETURNING id`,
+      params,
+    );
+    await client.query('INSERT INTO design_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
+    await client.query('COMMIT');
+    return { id: rows[0]!.id, status: 'pending' };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function getDesignModelJob(pool: pg.Pool, storage: RenderStorage, id: string, userId?: string) {
+  const { rows } = await pool.query<{
+    id: string;
+    designId: string;
+    sourceHash: string;
+    status: DesignModelJobStatus;
+    modelType: DesignModelType;
+    errorCode: string | null;
+    errorMessage: string | null;
+    modelKey: string | null;
+    previewKeys: Record<string, string> | null;
+    createdAt: Date;
+    completedAt: Date | null;
+  }>(
+    `SELECT id, design_id AS "designId", source_hash AS "sourceHash", status, error_code AS "errorCode", error_message AS "errorMessage",
+        model_object_key AS "modelKey", preview_object_keys AS "previewKeys", model_type AS "modelType", created_at AS "createdAt", completed_at AS "completedAt"
+     FROM design_model_jobs WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2)`,
+    [id, userId ?? null],
+  );
+  const job = rows[0];
+  if (!job) throw notFound();
+  return {
+    id: job.id,
+    designId: job.designId,
+    sourceHash: job.sourceHash,
+    status: job.status,
+    errorCode: job.errorCode,
+    errorMessage: job.errorMessage,
+    modelUrl: job.modelKey ? await storage.signDownload(job.modelKey, 900) : null,
+    modelType: job.modelType,
+    previews:
+      job.modelType === 'structure'
+        ? null
+        : job.previewKeys
+          ? Object.fromEntries(
+              await Promise.all(Object.entries(job.previewKeys).map(async ([view, key]) => [view, await storage.signDownload(key, 900)])),
+            )
+          : null,
+    createdAt: job.createdAt,
+    completedAt: job.completedAt,
+  };
+}
+
+export async function getLatestDesignModelJob(
+  pool: pg.Pool,
+  storage: RenderStorage,
+  designId: string,
+  userId: string,
+  sourceHash: string,
+  modelType: DesignModelType = 'full',
+) {
+  const design = await pool.query<{ ownerId: string }>('SELECT user_id AS "ownerId" FROM design_records WHERE id = $1', [designId]);
+  if (design.rows[0] && design.rows[0].ownerId !== userId) throw notFound();
+  if (!design.rows[0]) return null;
+
+  const { rows } = await pool.query<{ id: string }>(
+    `SELECT id FROM design_model_jobs WHERE design_id = $1 AND user_id = $2 AND model_type = $3 AND source_hash = $4
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [designId, userId, modelType, sourceHash],
+  );
+  if (!rows[0]) return null;
+  return getDesignModelJob(pool, storage, rows[0].id, userId);
+}
+
+export async function listAdminDesignModelJobs(
+  pool: pg.Pool,
+  query: {
+    page: number;
+    pageSize: number;
+    username?: string;
+    modelJobId?: string;
+    designId?: string;
+    modelType?: DesignModelType;
+    status?: string;
+  },
+) {
+  const username = query.username?.trim() || null;
+  const jobId = query.modelJobId?.trim() || null;
+  const designId = query.designId?.trim() || null;
+  const status = query.status || null;
+  const condition = `WHERE ($1::text IS NULL OR strpos(lower(u.username), lower($1)) > 0)
+      AND ($2::text IS NULL OR strpos(lower(j.id::text), lower($2)) > 0)
+      AND ($3::text IS NULL OR strpos(lower(j.design_id::text), lower($3)) > 0)
+      AND ($4::text IS NULL OR j.status = $4) AND ($5::text IS NULL OR j.model_type = $5)`;
+  const [items, count] = await Promise.all([
+    pool.query<{
+      id: string;
+      designId: string;
+      modelType: DesignModelType;
+      status: DesignModelJobStatus;
+      errorCode: string | null;
+      createdAt: Date;
+      completedAt: Date | null;
+      username: string | null;
+    }>(
+      `SELECT j.id, j.design_id AS "designId", j.model_type AS "modelType", j.status, j.error_code AS "errorCode", j.created_at AS "createdAt",
+         j.completed_at AS "completedAt", u.username
+       FROM design_model_jobs j JOIN users u ON u.id = j.user_id ${condition}
+       ORDER BY j.created_at DESC, j.id DESC LIMIT $6 OFFSET $7`,
+      [username, jobId, designId, status, query.modelType ?? null, query.pageSize, (query.page - 1) * query.pageSize],
+    ),
+    pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM design_model_jobs j JOIN users u ON u.id = j.user_id ${condition}`, [
+      username,
+      jobId,
+      designId,
+      status,
+      query.modelType ?? null,
+    ]),
+  ]);
+  return { items: items.rows, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize };
+}
+
+export async function processDesignModelJob(pool: pg.Pool, storage: RenderStorage, config: RenderConfig, id: string) {
+  const claimed = await pool.query<ModelJob>(
+    `UPDATE design_model_jobs SET status = 'running', started_at = COALESCE(started_at, now()), updated_at = now()
+     WHERE id = $1 AND (status IN ('pending', 'queued') OR (status = 'running' AND updated_at < now() - interval '30 minutes'))
+       RETURNING id, user_id AS "userId", design_id AS "designId", layout, model_type AS "modelType", status`,
+    [id],
+  );
+  const job = claimed.rows[0];
+  if (!job) return;
+  const work = await mkdtemp(join(tmpdir(), 'design-model-'));
+  const objectKeys: string[] = [];
+  try {
+    const { renderer } = await getDesignSystem(pool, job.designId, job.userId);
+    await renderer.render(pool, storage, config, job, work);
+    const jobPrefix = `booth-designs/${job.userId}/fs62-models/${job.designId}/${job.id}`;
+    const model = await readFile(join(work, job.modelType === 'structure' ? 'structure.glb' : 'model.glb'));
+    const modelKey = `${jobPrefix}/${job.modelType === 'structure' ? 'structure.glb' : 'model.glb'}`;
+    objectKeys.push(modelKey);
+    await storage.putBuffer(modelKey, model, 'model/gltf-binary');
+    const previews: Record<string, string> = {};
+    for (const view of job.modelType === 'structure' ? [] : ['front', 'left', 'right']) {
+      const key = `${jobPrefix}/${view}.png`;
+      objectKeys.push(key);
+      await storage.putBuffer(key, await readFile(join(work, `${view}.png`)), 'image/png');
+      previews[view] = key;
+    }
+    await pool.query(
+      `UPDATE design_model_jobs SET status = 'succeeded', model_object_key = $2, preview_object_keys = $3,
+         error_code = NULL, error_message = NULL, completed_at = now(), updated_at = now() WHERE id = $1`,
+      [id, modelKey, job.modelType === 'structure' ? null : JSON.stringify(previews)],
+    );
+  } catch (error) {
+    await Promise.all(objectKeys.map(key => storage.deleteObject(key).catch(() => {})));
+    const code = error instanceof Error && 'code' in error ? String(error.code) : 'FS62_RENDER_FAILED';
+    await pool.query(
+      `UPDATE design_model_jobs SET status = 'failed', model_object_key = NULL, preview_object_keys = NULL,
+         error_code = $2, error_message = '三维模型生成失败，请稍后重试。',
+         completed_at = now(), updated_at = now() WHERE id = $1`,
+      [id, code],
+    );
+    throw error;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+export async function dispatchDesignModelJobs(pool: pg.Pool, queue: Pick<Queue, 'add'>) {
+  const client = await pool.connect();
+  const queued: string[] = [];
+  try {
+    await client.query('BEGIN');
+    const pending = await client.query<{ id: string }>(
+      `SELECT o.job_id AS id FROM design_model_job_outbox o JOIN design_model_jobs j ON j.id = o.job_id
+       WHERE o.picked_at IS NULL AND j.status IN ('pending', 'queued') ORDER BY o.created_at LIMIT 5 FOR UPDATE OF o, j SKIP LOCKED`,
+    );
+    for (const { id } of pending.rows) {
+      await queue.add(DESIGN_RENDER_TASK_NAME, { jobId: id }, { jobId: id, attempts: 1 });
+      await client.query('UPDATE design_model_job_outbox SET picked_at = now() WHERE job_id = $1', [id]);
+      await client.query("UPDATE design_model_jobs SET status = 'queued', updated_at = now() WHERE id = $1 AND status = 'pending'", [id]);
+      queued.push(id);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  return queued.length;
+}
+
+export async function failStaleDesignModelJobs(pool: pg.Pool) {
+  const result = await pool.query(
+    `UPDATE design_model_jobs
+     SET status = 'failed', error_code = 'FS62_RENDER_INTERRUPTED',
+         error_message = '三维模型生成中断，请重新提交任务。', completed_at = now(), updated_at = now()
+     WHERE status = 'running' AND updated_at < now() - interval '30 minutes'`,
+  );
+  return result.rowCount ?? 0;
+}
+
+export async function failDesignModelJob(pool: pg.Pool, id: string, code: string) {
+  await pool.query(
+    `UPDATE design_model_jobs SET status = 'failed', model_object_key = NULL, preview_object_keys = NULL,
+       error_code = $2, error_message = '三维模型生成失败，请稍后重试。', completed_at = now(), updated_at = now()
+     WHERE id = $1 AND status NOT IN ('succeeded', 'failed')`,
+    [id, code],
+  );
+}

@@ -1,9 +1,9 @@
 import type pg from 'pg';
-import { getBom } from '../schemes/bill-of-materials/repository.js';
+import { getBom } from '../schemes/bom/repository.js';
 import { projectError, type QuoteInput } from './domain.js';
-import { loadCandidatePool, loadCatalog } from '../selection/repository.js';
-import { matchSchemes } from '../selection/match.js';
-import { isEmpty, validateRequirement, type Requirement } from '../selection/domain.js';
+import { loadCandidatePool, loadCatalog } from '../match/records/repository.js';
+import { matchSchemes } from '../match/records/match.js';
+import { isEmpty, validateRequirement, type Requirement } from '../match/domain.js';
 import { readyArtworkFiles } from '../generation/artwork/queries.js';
 import { loadAndEvaluate } from '../schemes/readiness.js';
 
@@ -128,7 +128,7 @@ export async function captureScheme(
     const job = (
       await client.query<{ resultId: string; revision: number; status: string }>(
         `SELECT selected_result_id AS "resultId",selection_revision AS revision,status
-      FROM theme_jobs WHERE id=$1 AND user_id=$2 AND scheme_code=$3 FOR UPDATE`,
+      FROM scheme_theme_jobs WHERE id=$1 AND user_id=$2 AND scheme_code=$3 FOR UPDATE`,
         [selection.themeJobId, userId, scheme.code],
       )
     ).rows[0];
@@ -143,7 +143,7 @@ export async function captureScheme(
       await client.query<AssetSnapshot>(
         `SELECT a.id AS "assetId",a.type,a.name,a.revision,a.metadata,
       v.id AS "versionId",v.object_key AS "objectKey",v.checksum,v.original_filename AS filename,v.mime_type AS "mimeType"
-      FROM theme_job_results r JOIN scheme_assets a ON a.id=r.asset_id
+      FROM scheme_theme_job_results r JOIN scheme_assets a ON a.id=r.asset_id
       JOIN asset_versions v ON v.id=r.asset_version_id AND v.asset_id=a.id
       WHERE r.id=$1 AND r.job_id=$2 AND v.byte_size>0
         AND a.source='theme_generation' AND a.visibility='private' AND a.owner_user_id=$3`,

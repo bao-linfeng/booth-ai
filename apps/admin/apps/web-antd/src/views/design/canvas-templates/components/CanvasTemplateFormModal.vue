@@ -3,7 +3,7 @@ import type {
   CanvasTemplate,
   CreateTemplateInput,
   UpdateTemplateInput,
-} from '#/api/core/canvas-templates';
+} from '#/api/core/design/canvas-templates';
 
 import { ref } from 'vue';
 
@@ -16,7 +16,7 @@ import {
   createCanvasTemplateApi,
   getCanvasTemplateApi,
   updateCanvasTemplateApi,
-} from '#/api/core/canvas-templates';
+} from '#/api/core/design/canvas-templates';
 
 const emit = defineEmits<{ reload: [] }>();
 

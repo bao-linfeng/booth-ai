@@ -1,7 +1,7 @@
-import type { SearchHistoryItem, SearchRecord, SearchTheme } from '@/services/api/searches'
+import type { MatchHistoryItem, MatchRecord, MatchTheme } from '@/services/api/match/records'
 import type { ComposerTranslation } from 'vue-i18n'
 
-export function getJobStatusLabels(t: ComposerTranslation): Record<SearchTheme['status'], string> {
+export function getJobStatusLabels(t: ComposerTranslation): Record<MatchTheme['status'], string> {
   return {
     pending: t('searches.jobPending'),
     queued: t('searches.jobQueued'),
@@ -14,16 +14,16 @@ export function getJobStatusLabels(t: ComposerTranslation): Record<SearchTheme['
 }
 
 export type JobTone = 'done' | 'active' | 'failed'
-const activeStatuses: SearchTheme['status'][] = ['pending', 'queued', 'running', 'settling']
+const activeStatuses: MatchTheme['status'][] = ['pending', 'queued', 'running', 'settling']
 
-export function jobTone(status: SearchTheme['status']): JobTone {
+export function jobTone(status: MatchTheme['status']): JobTone {
   if (status === 'succeeded' || status === 'partially_succeeded') return 'done'
   return activeStatuses.includes(status) ? 'active' : 'failed'
 }
 
 export interface GenerationSummary { themes: number; artworks: number; active: number; failed: number }
 
-export function summarizeGeneration(items: SearchHistoryItem[]): GenerationSummary {
+export function summarizeGeneration(items: MatchHistoryItem[]): GenerationSummary {
   const summary: GenerationSummary = { themes: 0, artworks: 0, active: 0, failed: 0 }
   for (const item of items) {
     for (const job of [item.theme, item.artwork]) {
@@ -48,7 +48,7 @@ export function generationText(summary: GenerationSummary, t: ComposerTranslatio
   ].filter(Boolean).join(' · ')
 }
 
-export function requirementSummary(requirement: SearchRecord['finalRequirement'], t: ComposerTranslation) {
+export function requirementSummary(requirement: MatchRecord['finalRequirement'], t: ComposerTranslation) {
   const meters = (mm: number) => Number((mm / 1000).toFixed(3))
   return [
     requirement.lengthMm && requirement.widthMm ? `${meters(requirement.lengthMm)} × ${meters(requirement.widthMm)} m` : '',

@@ -68,7 +68,7 @@ const draftKey = 'booth:artwork-request:user-1:theme-1:result-1:3'
 const submitLabel = '确认费用，生成四面素材'
 const retryLabel = '确认上次提交结果'
 const themeJob = {
-  jobId: 'theme-1', schemeCode: 'SC-6030', searchId: 'search-1', status: 'succeeded', phase: null, requestedCount: 1, usableCount: 1,
+  jobId: 'theme-1', schemeCode: 'SC-6030', matchId: 'search-1', status: 'succeeded', phase: null, requestedCount: 1, usableCount: 1,
   original: { assetId: 'source', previewUrl: '/source.png' }, results: [{ resultId: 'result-1', thumbnailUrl: '/theme-result-thumb.webp', previewUrl: '/theme-result.png', width: 1600, height: 900 }],
   selection: { resultId: 'result-1', revision: 3 }, credits: { status: 'settled', reservedCredits: 10, chargedCredits: 10, releasedCredits: 0 }, failure: null, pollAfterMs: null,
 }
@@ -98,12 +98,12 @@ async function mount({ path = createPath, keepStorage = false, offers = [offer()
     apiFetch: async (url, options = {}) => {
       const method = options.method ?? 'GET'
       calls.push({ url, method, body: options.body ? JSON.parse(JSON.stringify(options.body)) : undefined })
-      if (url === '/api/v1/client/theme-jobs/theme-1') return { code: 0, data: structuredClone(themeJob) }
-      if (url === '/api/v1/client/artwork-jobs' && method === 'GET') return { code: 0, data: { items: [] } }
-      if (url === '/api/v1/client/artwork-offers') return { code: 0, data: { offer: offers[Math.min(offerIndex++, offers.length - 1)] } }
-      if (url === '/api/v1/client/artwork-jobs' && method === 'POST') return { code: 0, data: await create(options.body) }
-      if (url === '/api/v1/client/artwork-jobs/job-1') return { code: 0, data: job() }
-      if (url === '/api/v1/client/artwork-jobs/job-1/events-ticket') return { code: 0, data: { ticket: 'ticket' } }
+      if (url === '/api/v1/client/scheme-theme-jobs/theme-1') return { code: 0, data: structuredClone(themeJob) }
+      if (url === '/api/v1/client/scheme-artwork-jobs' && method === 'GET') return { code: 0, data: { items: [] } }
+      if (url === '/api/v1/client/scheme-artwork-offers') return { code: 0, data: { offer: offers[Math.min(offerIndex++, offers.length - 1)] } }
+      if (url === '/api/v1/client/scheme-artwork-jobs' && method === 'POST') return { code: 0, data: await create(options.body) }
+      if (url === '/api/v1/client/scheme-artwork-jobs/job-1') return { code: 0, data: job() }
+      if (url === '/api/v1/client/scheme-artwork-jobs/job-1/events-ticket') return { code: 0, data: { ticket: 'ticket' } }
       assert.fail(`Unexpected API: ${method} ${url}`)
     },
     raw: async url => {
@@ -129,8 +129,8 @@ function button(container, text) {
   return found
 }
 async function click(container, text) { button(container, text).click(); await settle() }
-const creations = mounted => mounted.calls.filter(call => call.url === '/api/v1/client/artwork-jobs' && call.method === 'POST')
-const offerCalls = mounted => mounted.calls.filter(call => call.url === '/api/v1/client/artwork-offers')
+const creations = mounted => mounted.calls.filter(call => call.url === '/api/v1/client/scheme-artwork-jobs' && call.method === 'POST')
+const offerCalls = mounted => mounted.calls.filter(call => call.url === '/api/v1/client/scheme-artwork-offers')
 const alertText = mounted => mounted.container.querySelector('[role="alert"]')?.textContent ?? ''
 function rejection(status, reason) { return Object.assign(new Error('rejected'), { response: { status }, data: { error: reason ? { reason } : {} } }) }
 
@@ -277,7 +277,7 @@ test('a complete job downloads single directions and the ZIP and links the quote
     assert.equal(single.length, 4)
     single[0].click(); await settle()
     await click(mounted.container, '下载完整四面 ZIP')
-    assert.deepEqual(mounted.calls.filter(call => call.url.includes('download')).map(call => call.url), ['/api/v1/client/artwork-jobs/job-1/assets/asset-front/download', '/api/v1/client/artwork-jobs/job-1/download'])
+    assert.deepEqual(mounted.calls.filter(call => call.url.includes('download')).map(call => call.url), ['/api/v1/client/scheme-artwork-jobs/job-1/assets/asset-front/download', '/api/v1/client/scheme-artwork-jobs/job-1/download'])
     assert.equal(downloads.length, 2)
     assert.equal(downloads[0], 'front.jpg')
     assert.match(downloads[1], /\.zip$/)
@@ -297,7 +297,7 @@ test('a historical PNG direction remains downloadable', async () => {
   try {
     [...mounted.container.querySelectorAll('button')].find(element => element.textContent.trim() === '单张').click()
     await settle()
-    assert.deepEqual(mounted.calls.filter(call => call.url.includes('/assets/')).map(call => call.url), ['/api/v1/client/artwork-jobs/job-1/assets/asset-front/download'])
+    assert.deepEqual(mounted.calls.filter(call => call.url.includes('/assets/')).map(call => call.url), ['/api/v1/client/scheme-artwork-jobs/job-1/assets/asset-front/download'])
     assert.deepEqual(downloads, ['front.png'])
   } finally { await mounted.close() }
 })
@@ -307,7 +307,7 @@ test('an expired direction link is re-signed by re-reading the job', async () =>
   const mounted = await mount({ path: '/artworks/job-1', job: () => artworkJob(true, version) })
   const realNow = Date.now
   try {
-    const reads = () => mounted.calls.filter(call => call.url === '/api/v1/client/artwork-jobs/job-1').length
+    const reads = () => mounted.calls.filter(call => call.url === '/api/v1/client/scheme-artwork-jobs/job-1').length
     const before = reads()
     Date.now = () => realNow() + 60_000
     version = 1

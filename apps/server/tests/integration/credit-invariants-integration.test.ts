@@ -63,7 +63,7 @@ test(
       await transaction(pool, async client => {
         await lockCreditUser(client, userId);
         await client.query(
-          `INSERT INTO ${kind}_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,unit_credits)
+          `INSERT INTO scheme_${kind}_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,unit_credits)
         VALUES($1,$2,'CREDIT-TEST',$3,'offer',$6,'{}',$4,$5)`,
           [id, userId, source, count, price, id],
         );
@@ -76,12 +76,13 @@ test(
       .toBuffer();
     async function generated(task: CreditJob, count = 1, url = `data:image/png;base64,${image.toString('base64')}`) {
       for (let i = 1; i <= count; i++)
-        await pool.query('INSERT INTO theme_job_generated_urls(job_id,ordinal,url) VALUES($1,$2,$3)', [task.id, i, url]);
+        await pool.query('INSERT INTO scheme_theme_job_generated_urls(job_id,ordinal,url) VALUES($1,$2,$3)', [task.id, i, url]);
     }
     async function state(task: CreditJob) {
-      const current = (await pool.query(`SELECT status, usable_count FROM ${task.kind}_jobs WHERE id=$1`, [task.id])).rows[0];
-      const reservation = (await pool.query(`SELECT status FROM credit_reservations WHERE ${task.kind}_job_id=$1`, [task.id])).rows[0];
-      const charges = (await pool.query(`SELECT amount FROM credit_transactions WHERE ${task.kind}_job_id=$1`, [task.id])).rows;
+      const current = (await pool.query(`SELECT status, usable_count FROM scheme_${task.kind}_jobs WHERE id=$1`, [task.id])).rows[0];
+      const reservation = (await pool.query(`SELECT status FROM credit_reservations WHERE scheme_${task.kind}_job_id=$1`, [task.id]))
+        .rows[0];
+      const charges = (await pool.query(`SELECT amount FROM credit_transactions WHERE scheme_${task.kind}_job_id=$1`, [task.id])).rows;
       return {
         status: current.status as string,
         usable: current.usable_count as number,
@@ -115,8 +116,8 @@ test(
       },
     } as unknown as Pick<Queue, 'getJob' | 'add'>;
     async function reconcile() {
-      await pool.query('UPDATE theme_jobs SET credit_checked_at=NULL');
-      await pool.query('UPDATE artwork_jobs SET credit_checked_at=NULL');
+      await pool.query('UPDATE scheme_theme_jobs SET credit_checked_at=NULL');
+      await pool.query('UPDATE scheme_artwork_jobs SET credit_checked_at=NULL');
       await recoverGenerationJobs(pool, { theme: queue, artwork: queue, canvas_artwork: queue });
       return reconcileJobCredits(pool);
     }
@@ -127,22 +128,22 @@ test(
       await generated(task, 2);
       await pool.query(`CREATE FUNCTION reject_credit_commit() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN IF NEW.status IN ('succeeded','partially_succeeded') THEN RAISE EXCEPTION 'injected credit commit failure'; END IF; RETURN NEW; END $$;
-      CREATE CONSTRAINT TRIGGER reject_credit_commit AFTER UPDATE ON theme_jobs
+      CREATE CONSTRAINT TRIGGER reject_credit_commit AFTER UPDATE ON scheme_theme_jobs
       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_credit_commit()`);
       try {
         await assert.rejects(run(task), /injected credit commit failure/);
       } finally {
-        await pool.query('DROP TRIGGER reject_credit_commit ON theme_jobs');
+        await pool.query('DROP TRIGGER reject_credit_commit ON scheme_theme_jobs');
       }
       assert.deepEqual(await state(task), { status: 'running', usable: 0, reservation: 'reserved', charges: [] });
-      assert.equal((await pool.query('SELECT id FROM theme_job_results WHERE job_id=$1', [task.id])).rowCount, 2);
+      assert.equal((await pool.query('SELECT id FROM scheme_theme_job_results WHERE job_id=$1', [task.id])).rowCount, 2);
       await assert.rejects(job(owner), { statusCode: 402 });
       const concurrent = await Promise.allSettled([run(task), run(task)]);
       assert.ok(concurrent.some(result => result.status === 'fulfilled'));
       assert.ok(concurrent.every(result => result.status === 'fulfilled' || /GENERATION_LEASE_BUSY/.test(String(result.reason))));
       await run(task);
       assert.deepEqual(await state(task), { status: 'succeeded', usable: 2, reservation: 'settled', charges: [-20] });
-      assert.equal((await pool.query('SELECT id FROM theme_job_results WHERE job_id=$1', [task.id])).rowCount, 2);
+      assert.equal((await pool.query('SELECT id FROM scheme_theme_job_results WHERE job_id=$1', [task.id])).rowCount, 2);
     });
 
     await t.test('theme and artwork reservations serialize on the same user balance', async () => {
@@ -167,7 +168,7 @@ test(
         transaction(pool, client => jobLedger.release(client, task)),
         { name: 'CreditInvariantError', code: 'CREDIT_RELEASE_NOT_FAILED', message: new RegExp(`theme_job ${task.id}`) },
       );
-      await pool.query("UPDATE credit_reservations SET status='released' WHERE theme_job_id=$1", [task.id]);
+      await pool.query("UPDATE credit_reservations SET status='released' WHERE scheme_theme_job_id=$1", [task.id]);
       await assert.rejects(run(task), { code: 'CREDIT_RESERVATION_INACTIVE', message: /Active credit reservation required/ });
       assert.equal((await state(task)).charges.length, 0);
       await reconcile();
@@ -180,19 +181,19 @@ test(
       const owner = await user(10);
       const old = await job(owner);
       await generated(old);
-      await pool.query("UPDATE credit_reservations SET status='released' WHERE theme_job_id=$1", [old.id]);
+      await pool.query("UPDATE credit_reservations SET status='released' WHERE scheme_theme_job_id=$1", [old.id]);
       const next = await job(owner);
       await generated(next);
       await run(next);
       const report = await reconcile();
       assert.ok(report.issues.some(issue => issue.id === old.id && issue.reason === 'RESERVATION_RESTORE_INSUFFICIENT_CREDITS'));
-      const persisted = (await pool.query('SELECT credit_issue,credit_issue_at FROM theme_jobs WHERE id=$1', [old.id])).rows[0];
+      const persisted = (await pool.query('SELECT credit_issue,credit_issue_at FROM scheme_theme_jobs WHERE id=$1', [old.id])).rows[0];
       assert.equal(persisted.credit_issue, 'RESERVATION_RESTORE_INSUFFICIENT_CREDITS');
       assert.ok(persisted.credit_issue_at);
-      assert.equal((await pool.query('SELECT credit_issue FROM theme_jobs WHERE id=$1', [next.id])).rows[0].credit_issue, null);
+      assert.equal((await pool.query('SELECT credit_issue FROM scheme_theme_jobs WHERE id=$1', [next.id])).rows[0].credit_issue, null);
       await assert.rejects(run(old), /Active credit reservation required/);
       assert.deepEqual((await state(old)).charges, []);
-      await pool.query('DELETE FROM theme_job_results WHERE job_id=$1', [old.id]);
+      await pool.query('DELETE FROM scheme_theme_job_results WHERE job_id=$1', [old.id]);
       await settleThemeJob(pool, old.id);
     });
 
@@ -219,16 +220,16 @@ test(
         assert.equal((await state(task)).reservation, 'reserved');
         await pool.query(`CREATE FUNCTION reject_failure_${failure}() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN IF NEW.status='failed' THEN RAISE EXCEPTION 'injected failure commit'; END IF; RETURN NEW; END $$;
-        CREATE CONSTRAINT TRIGGER reject_failure AFTER UPDATE ON theme_jobs
+        CREATE CONSTRAINT TRIGGER reject_failure AFTER UPDATE ON scheme_theme_jobs
         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_failure_${failure}()`);
         try {
           await assert.rejects(settleThemeJob(pool, task.id), /injected failure commit/);
         } finally {
-          await pool.query('DROP TRIGGER reject_failure ON theme_jobs');
+          await pool.query('DROP TRIGGER reject_failure ON scheme_theme_jobs');
         }
         assert.equal((await state(task)).reservation, 'reserved');
         await pool.query(
-          "UPDATE theme_jobs SET updated_at=now()-interval '31 minutes',execution_deadline=now()-interval '1 minute' WHERE id=$1",
+          "UPDATE scheme_theme_jobs SET updated_at=now()-interval '31 minutes',execution_deadline=now()-interval '1 minute' WHERE id=$1",
           [task.id],
         );
         states.set(task.id, 'failed');
@@ -247,14 +248,14 @@ test(
           ...storage,
           putBuffer: async () => {
             await assert.rejects(settleThemeJob(pool, task.id), /GENERATION_LEASE_BUSY/);
-            await pool.query("UPDATE theme_jobs SET lease_until=now()-interval '1 minute' WHERE id=$1", [task.id]);
+            await pool.query("UPDATE scheme_theme_jobs SET lease_until=now()-interval '1 minute' WHERE id=$1", [task.id]);
             await settleThemeJob(pool, task.id);
           },
         } as ReturnType<typeof createStorage>),
         /GENERATION_LEASE_LOST_OR_EXPIRED/,
       );
       assert.deepEqual(await state(task), { status: 'failed', usable: 0, reservation: 'released', charges: [] });
-      assert.equal((await pool.query('SELECT id FROM theme_job_results WHERE job_id=$1', [task.id])).rowCount, 0);
+      assert.equal((await pool.query('SELECT id FROM scheme_theme_job_results WHERE job_id=$1', [task.id])).rowCount, 0);
     });
 
     await t.test('partial success charges only usable results and releases the remainder', async () => {
@@ -271,7 +272,7 @@ test(
       const asset = randomUUID();
       const version = randomUUID();
       await pool.query(
-        "INSERT INTO scheme_assets(id,scheme_id,type,name,source,owner_user_id,visibility) SELECT $1,$2,'artwork','front','artwork_generation',user_id,'private' FROM artwork_jobs WHERE id=$3",
+        "INSERT INTO scheme_assets(id,scheme_id,type,name,source,owner_user_id,visibility) SELECT $1,$2,'artwork','front','artwork_generation',user_id,'private' FROM scheme_artwork_jobs WHERE id=$3",
         [asset, scheme, task.id],
       );
       await pool.query(
@@ -279,17 +280,17 @@ test(
         [version, asset],
       );
       await pool.query(
-        "INSERT INTO artwork_job_results(job_id,ordinal,asset_id,asset_version_id,direction,width,height) VALUES($1,1,$2,$3,'front',1536,1024)",
+        "INSERT INTO scheme_artwork_job_results(job_id,ordinal,asset_id,asset_version_id,direction,width,height) VALUES($1,1,$2,$3,'front',1536,1024)",
         [task.id, asset, version],
       );
       await pool.query(`CREATE FUNCTION reject_artwork_commit() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'injected artwork commit'; END $$;
-      CREATE CONSTRAINT TRIGGER reject_artwork_commit AFTER UPDATE ON artwork_jobs
+      CREATE CONSTRAINT TRIGGER reject_artwork_commit AFTER UPDATE ON scheme_artwork_jobs
       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_artwork_commit()`);
       try {
         await assert.rejects(settleArtworkJob(pool, task.id), /injected artwork commit/);
       } finally {
-        await pool.query('DROP TRIGGER reject_artwork_commit ON artwork_jobs');
+        await pool.query('DROP TRIGGER reject_artwork_commit ON scheme_artwork_jobs');
       }
       assert.deepEqual(await state(task), { status: 'pending', usable: 0, reservation: 'reserved', charges: [] });
       await Promise.all([settleArtworkJob(pool, task.id), settleArtworkJob(pool, task.id)]);
@@ -301,25 +302,27 @@ test(
       async () => {
         const owner = await user(500);
         const failed = await job(owner);
-        await pool.query("UPDATE theme_jobs SET status='failed' WHERE id=$1", [failed.id]);
+        await pool.query("UPDATE scheme_theme_jobs SET status='failed' WHERE id=$1", [failed.id]);
         const missing = await job(owner, 'theme', 1, 10, false);
         const successful = await job(owner);
         await generated(successful);
         await run(successful);
-        await pool.query("UPDATE credit_reservations SET status='reserved' WHERE theme_job_id=$1", [successful.id]);
+        await pool.query("UPDATE credit_reservations SET status='reserved' WHERE scheme_theme_job_id=$1", [successful.id]);
         const cached = await job(owner, 'theme', 1, 10, false);
-        await pool.query("UPDATE theme_jobs SET cache_hit=true,status='succeeded' WHERE id=$1", [cached.id]);
+        await pool.query("UPDATE scheme_theme_jobs SET cache_hit=true,status='succeeded' WHERE id=$1", [cached.id]);
         const retryable = [];
         for (const queueState of ['active', 'waiting', 'delayed', 'paused', 'waiting-children']) {
           const task = await job(owner, 'artwork', 4);
-          await pool.query("UPDATE artwork_jobs SET status='running',updated_at=now()-interval '16 minutes' WHERE id=$1", [task.id]);
+          await pool.query("UPDATE scheme_artwork_jobs SET status='running',updated_at=now()-interval '16 minutes' WHERE id=$1", [task.id]);
           states.set(task.id, queueState);
           retryable.push(task);
         }
         const orphan = await job(owner);
-        await pool.query("UPDATE theme_jobs SET status='running',updated_at=now()-interval '16 minutes' WHERE id=$1", [orphan.id]);
+        await pool.query("UPDATE scheme_theme_jobs SET status='running',updated_at=now()-interval '16 minutes' WHERE id=$1", [orphan.id]);
         const exhausted = await job(owner, 'artwork', 4);
-        await pool.query("UPDATE artwork_jobs SET status='running',updated_at=now()-interval '31 minutes' WHERE id=$1", [exhausted.id]);
+        await pool.query("UPDATE scheme_artwork_jobs SET status='running',updated_at=now()-interval '31 minutes' WHERE id=$1", [
+          exhausted.id,
+        ]);
         states.set(exhausted.id, 'failed');
         const report = await reconcile();
         assert.ok(report.repaired >= 3);
@@ -339,39 +342,44 @@ test(
       for (const kind of ['theme', 'artwork'] as const) {
         for (const status of ['succeeded', 'partially_succeeded']) {
           const task = await job(await user(), kind);
-          await pool.query(`UPDATE ${kind}_jobs SET status=$2,lease_token=$3,lease_until=now()+interval '15 minutes' WHERE id=$1`, [
+          await pool.query(`UPDATE scheme_${kind}_jobs SET status=$2,lease_token=$3,lease_until=now()+interval '15 minutes' WHERE id=$1`, [
             task.id,
             status,
             randomUUID(),
           ]);
           if (kind === 'artwork') {
-            await pool.query("UPDATE artwork_jobs SET delivery_status='ready' WHERE id=$1", [task.id]);
+            await pool.query("UPDATE scheme_artwork_jobs SET delivery_status='ready' WHERE id=$1", [task.id]);
             await pool.query(
-              "INSERT INTO artwork_job_directions(job_id,direction,status,generated_url) VALUES($1,'front','succeeded','stale-url')",
+              "INSERT INTO scheme_artwork_job_directions(job_id,direction,status,generated_url) VALUES($1,'front','succeeded','stale-url')",
               [task.id],
             );
           }
           await pool.query(`CREATE FUNCTION reject_zero_result_recovery() RETURNS trigger LANGUAGE plpgsql AS $$
           BEGIN IF NEW.status='failed' AND OLD.status<>'failed' THEN RAISE EXCEPTION 'injected recovery commit'; END IF; RETURN NEW; END $$;
-          CREATE CONSTRAINT TRIGGER reject_zero_result_recovery AFTER UPDATE ON ${kind}_jobs
+          CREATE CONSTRAINT TRIGGER reject_zero_result_recovery AFTER UPDATE ON scheme_${kind}_jobs
           DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_zero_result_recovery()`);
           try {
             const report = await reconcile();
             assert.ok(report.issues.some(issue => issue.id === task.id && issue.reason === 'RECONCILIATION_FAILED'));
             assert.deepEqual(await state(task), { status, usable: 0, reservation: 'reserved', charges: [] });
-            assert.deepEqual((await pool.query(`SELECT credit_checked_at,credit_issue FROM ${kind}_jobs WHERE id=$1`, [task.id])).rows[0], {
-              credit_checked_at: null,
-              credit_issue: 'RECONCILIATION_FAILED',
-            });
+            assert.deepEqual(
+              (await pool.query(`SELECT credit_checked_at,credit_issue FROM scheme_${kind}_jobs WHERE id=$1`, [task.id])).rows[0],
+              {
+                credit_checked_at: null,
+                credit_issue: 'RECONCILIATION_FAILED',
+              },
+            );
           } finally {
-            await pool.query(`DROP TRIGGER reject_zero_result_recovery ON ${kind}_jobs; DROP FUNCTION reject_zero_result_recovery()`);
+            await pool.query(
+              `DROP TRIGGER reject_zero_result_recovery ON scheme_${kind}_jobs; DROP FUNCTION reject_zero_result_recovery()`,
+            );
           }
           const report = await reconcile();
           assert.ok(!report.issues.some(issue => issue.id === task.id));
           assert.deepEqual(await state(task), { status: 'failed', usable: 0, reservation: 'released', charges: [] });
           const current = (
             await pool.query(
-              `SELECT lease_token,lease_until,credit_checked_at,credit_issue,credit_issue_at FROM ${kind}_jobs WHERE id=$1`,
+              `SELECT lease_token,lease_until,credit_checked_at,credit_issue,credit_issue_at FROM scheme_${kind}_jobs WHERE id=$1`,
               [task.id],
             )
           ).rows[0];
@@ -382,11 +390,11 @@ test(
           assert.ok(current.credit_checked_at);
           if (kind === 'artwork') {
             assert.equal(
-              (await pool.query('SELECT delivery_status FROM artwork_jobs WHERE id=$1', [task.id])).rows[0].delivery_status,
+              (await pool.query('SELECT delivery_status FROM scheme_artwork_jobs WHERE id=$1', [task.id])).rows[0].delivery_status,
               'incomplete',
             );
             assert.deepEqual(
-              (await pool.query('SELECT status,generated_url,reason FROM artwork_job_directions WHERE job_id=$1', [task.id])).rows,
+              (await pool.query('SELECT status,generated_url,reason FROM scheme_artwork_job_directions WHERE job_id=$1', [task.id])).rows,
               [{ status: 'failed', generated_url: null, reason: 'PROCESSING_FAILED' }],
             );
           }
@@ -394,7 +402,7 @@ test(
           assert.deepEqual(await state(task), { status: 'failed', usable: 0, reservation: 'released', charges: [] });
         }
         const missingHold = await job(await user(), kind, 1, 10, false);
-        await pool.query(`UPDATE ${kind}_jobs SET status='succeeded' WHERE id=$1`, [missingHold.id]);
+        await pool.query(`UPDATE scheme_${kind}_jobs SET status='succeeded' WHERE id=$1`, [missingHold.id]);
         await reconcile();
         assert.deepEqual(await state(missingHold), { status: 'failed', usable: 0, reservation: undefined, charges: [] });
       }
@@ -402,7 +410,7 @@ test(
 
     await t.test('zero-result cached jobs release stray holds without changing their terminal status', async () => {
       const task = await job(await user());
-      await pool.query("UPDATE theme_jobs SET status='succeeded',cache_hit=true WHERE id=$1", [task.id]);
+      await pool.query("UPDATE scheme_theme_jobs SET status='succeeded',cache_hit=true WHERE id=$1", [task.id]);
       const report = await reconcile();
       assert.ok(!report.issues.some(issue => issue.id === task.id));
       assert.deepEqual(await state(task), { status: 'succeeded', usable: 0, reservation: 'released', charges: [] });
@@ -415,13 +423,13 @@ test(
         const withResult = await job(await user(), kind);
         const asset = randomUUID();
         await pool.query("INSERT INTO scheme_assets(id,scheme_id,type,name) VALUES($1,$2,'artwork','legacy')", [asset, scheme]);
-        await pool.query(`INSERT INTO ${kind}_job_results(job_id,ordinal,asset_id) VALUES($1,1,$2)`, [withResult.id, asset]);
-        await pool.query(`UPDATE ${kind}_jobs SET status='succeeded' WHERE id=$1`, [withResult.id]);
+        await pool.query(`INSERT INTO scheme_${kind}_job_results(job_id,ordinal,asset_id) VALUES($1,1,$2)`, [withResult.id, asset]);
+        await pool.query(`UPDATE scheme_${kind}_jobs SET status='succeeded' WHERE id=$1`, [withResult.id]);
         const charged = await job(await user(), kind);
-        await pool.query(`UPDATE ${kind}_jobs SET status='succeeded' WHERE id=$1`, [charged.id]);
+        await pool.query(`UPDATE scheme_${kind}_jobs SET status='succeeded' WHERE id=$1`, [charged.id]);
         await pool.query(
-          `INSERT INTO credit_transactions(user_id,kind,amount,${kind}_job_id)
-        SELECT user_id,$2,-10,id FROM ${kind}_jobs WHERE id=$1`,
+          `INSERT INTO credit_transactions(user_id,kind,amount,scheme_${kind}_job_id)
+        SELECT user_id,$2,-10,id FROM scheme_${kind}_jobs WHERE id=$1`,
           [charged.id, `${kind}_consume`],
         );
         const report = await reconcile();
@@ -430,23 +438,25 @@ test(
         assert.deepEqual(await state(withResult), { status: 'succeeded', usable: 0, reservation: 'reserved', charges: [] });
         assert.deepEqual(await state(charged), { status: 'succeeded', usable: 0, reservation: 'reserved', charges: [-10] });
         for (const task of [withResult, charged]) {
-          assert.ok((await pool.query(`SELECT credit_checked_at FROM ${kind}_jobs WHERE id=$1`, [task.id])).rows[0].credit_checked_at);
+          assert.ok(
+            (await pool.query(`SELECT credit_checked_at FROM scheme_${kind}_jobs WHERE id=$1`, [task.id])).rows[0].credit_checked_at,
+          );
         }
       }
     });
 
     await t.test('reconciliation failures keep the underlying error code and clear once the job can be repaired', async () => {
       const task = await job(await user());
-      await pool.query("UPDATE theme_jobs SET status='failed' WHERE id=$1", [task.id]);
+      await pool.query("UPDATE scheme_theme_jobs SET status='failed' WHERE id=$1", [task.id]);
       await pool.query(`CREATE FUNCTION reject_reservation_update() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'injected reservation failure' USING ERRCODE = 'check_violation'; END $$;
       CREATE TRIGGER reject_reservation_update BEFORE UPDATE ON credit_reservations
-      FOR EACH ROW WHEN (NEW.theme_job_id = '${task.id}') EXECUTE FUNCTION reject_reservation_update()`);
+      FOR EACH ROW WHEN (NEW.scheme_theme_job_id = '${task.id}') EXECUTE FUNCTION reject_reservation_update()`);
       try {
         const report = await reconcile();
         assert.ok(report.issues.some(issue => issue.id === task.id && issue.reason === 'RECONCILIATION_FAILED' && issue.error === '23514'));
         assert.equal(
-          (await pool.query('SELECT credit_issue FROM theme_jobs WHERE id=$1', [task.id])).rows[0].credit_issue,
+          (await pool.query('SELECT credit_issue FROM scheme_theme_jobs WHERE id=$1', [task.id])).rows[0].credit_issue,
           'RECONCILIATION_FAILED',
         );
       } finally {
@@ -454,7 +464,7 @@ test(
       }
       await reconcile();
       assert.equal((await state(task)).reservation, 'released');
-      assert.equal((await pool.query('SELECT credit_issue FROM theme_jobs WHERE id=$1', [task.id])).rows[0].credit_issue, null);
+      assert.equal((await pool.query('SELECT credit_issue FROM scheme_theme_jobs WHERE id=$1', [task.id])).rows[0].credit_issue, null);
     });
 
     await t.test('job ledger links reservations and charges to the admin transaction list and job detail', async () => {

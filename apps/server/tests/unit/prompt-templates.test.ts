@@ -15,7 +15,7 @@ const industryId = '00000000-0000-0000-0000-000000000003';
 const styleId = '00000000-0000-0000-0000-000000000004';
 const row = () => ({
   id,
-  purpose: 'theme',
+  purpose: 'scheme_theme',
   industryId: null,
   styleId: null,
   body: '{{industryLabel}}',
@@ -34,13 +34,13 @@ test('prompt template list filters and pagination return only public fields', as
       return { rows: sql.includes('count(*)') ? [{ total: '12' }] : [{ ...row(), createdBy: adminId, updatedBy: adminId }] };
     },
   } as unknown as pg.Pool;
-  const result = await listPromptTemplates(pool, { purpose: 'theme', enabled: false, page: 2, pageSize: 5 });
+  const result = await listPromptTemplates(pool, { purpose: 'scheme_theme', enabled: false, page: 2, pageSize: 5 });
   assert.equal(result.total, 12);
   assert.deepEqual(
     calls.map(call => call.params),
     [
-      ['theme', false],
-      ['theme', false, 5, 5],
+      ['scheme_theme', false],
+      ['scheme_theme', false, 5, 5],
     ],
   );
   assert.match(calls[1]!.sql, /ORDER BY created_at DESC, id DESC/);
@@ -58,9 +58,9 @@ test('create defaults to disabled and update applies CAS revision', async () => 
       return { rows: [row()] };
     },
   } as unknown as pg.Pool;
-  const created = await createPromptTemplate(pool, { purpose: 'theme', body: '{{industryLabel}}' }, adminId);
+  const created = await createPromptTemplate(pool, { purpose: 'scheme_theme', body: '{{industryLabel}}' }, adminId);
   assert.equal(created.enabled, false);
-  assert.deepEqual(calls[0]?.params, ['theme', null, null, '{{industryLabel}}', ['industryLabel'], adminId]);
+  assert.deepEqual(calls[0]?.params, ['scheme_theme', null, null, '{{industryLabel}}', ['industryLabel'], adminId]);
   const updated = await updatePromptTemplate(pool, id, { enabled: true, expectedRevision: 1 }, adminId);
   assert.equal(updated.revision, 2);
   assert.match(calls[2]!.sql, /WHERE id = \$5 AND revision = \$6/);
@@ -75,10 +75,10 @@ test('create validates filter scope and dictionary scope before insert', async (
       return { rows: [] };
     },
   } as unknown as pg.Pool;
-  await assert.rejects(() => createPromptTemplate(pool, { purpose: 'filter', body: '业务解析', industryId }, adminId), {
+  await assert.rejects(() => createPromptTemplate(pool, { purpose: 'match_parse', body: '业务解析', industryId }, adminId), {
     reason: 'INVALID_PROMPT_SCOPE',
   });
-  await assert.rejects(() => createPromptTemplate(pool, { purpose: 'theme', body: '{{industryLabel}}', industryId }, adminId), {
+  await assert.rejects(() => createPromptTemplate(pool, { purpose: 'scheme_theme', body: '{{industryLabel}}', industryId }, adminId), {
     reason: 'INVALID_PROMPT_SCOPE',
   });
   assert.equal(calls.length, 1);
@@ -123,11 +123,11 @@ test('active template lookup matches specific or global dimensions and returns n
       return { rows: calls.length === 1 ? [{ ...row(), enabled: true }] : [] };
     },
   } as unknown as pg.Pool;
-  assert.equal((await getActivePromptTemplate(pool, 'theme', industryId, styleId))?.id, id);
-  assert.equal(await getActivePromptTemplate(pool, 'theme'), null);
+  assert.equal((await getActivePromptTemplate(pool, 'scheme_theme', industryId, styleId))?.id, id);
+  assert.equal(await getActivePromptTemplate(pool, 'scheme_theme'), null);
   assert.deepEqual(calls, [
-    ['theme', industryId, styleId],
-    ['theme', null, null],
+    ['scheme_theme', industryId, styleId],
+    ['scheme_theme', null, null],
   ]);
   const detail = { query: async () => ({ rows: [] }) } as unknown as pg.Pool;
   assert.equal(await getPromptTemplate(detail, id), null);

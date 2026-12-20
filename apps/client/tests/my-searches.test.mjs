@@ -85,7 +85,7 @@ async function mount({ loggedIn = true, get = () => ({ items: [record()], total:
     auth: { isLoggedIn: loggedIn },
     apiFetch: async (path, options) => {
       calls.push({ path, options })
-      assert.ok(path.startsWith('/api/v1/client/me/searches?'), `Unexpected API: ${path}`)
+      assert.ok(path.startsWith('/api/v1/client/match/records?'), `Unexpected API: ${path}`)
       return { code: 0, data: structuredClone(await get(path)) }
     },
   }
@@ -119,7 +119,7 @@ test('collapsed record shows requirement summary, time, thumbnails and generatio
   for (const hidden of ['四面视图', '未定制品牌主题', '尚未生成', '本次检索尚未定制品牌主题']) assert.ok(!recordText.includes(hidden), hidden)
   assertNoNode(record.querySelector('ul'), "record.querySelector('ul')")
   assert.equal(button(record, '查看 6 套方案的成果').getAttribute('aria-expanded'), 'false')
-  assert.ok(hrefs(record).includes('/schemes/SC-1?searchId=search-1&from=matches'))
+  assert.ok(hrefs(record).includes('/schemes/SC-1?matchId=search-1&from=matches'))
   await mounted.close()
 })
 

@@ -13,7 +13,7 @@ async function loadArtworkJob(database: pg.Pool, jobId: string) {
   const job = (
     await database.query<ArtworkJob>(
       `SELECT request_id AS "requestId", scheme_code AS "schemeCode", user_id AS "userId",
-    unit_credits AS "unitCredits", generation_snapshot AS snapshot, status FROM artwork_jobs WHERE id = $1`,
+    unit_credits AS "unitCredits", generation_snapshot AS snapshot, status FROM scheme_artwork_jobs WHERE id = $1`,
       [jobId],
     )
   ).rows[0];
@@ -49,7 +49,7 @@ export async function processArtworkJob(
     await refreshGeneration(database, { kind: 'artwork', id: jobId }, lease, 'credit_settling');
     await settleArtworkJob(database, jobId, lease, publish);
   } finally {
-    await database.query('UPDATE artwork_jobs SET lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2', [jobId, lease]);
+    await database.query('UPDATE scheme_artwork_jobs SET lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2', [jobId, lease]);
   }
 }
 
@@ -65,20 +65,20 @@ export async function settleArtworkJob(database: pg.Pool, jobId: string, lease?:
       throw new CreditInvariantError('CREDIT_JOB_PRICE_MISSING', 'Artwork price missing', { kind: 'artwork', id: jobId });
     if (usable) await jobLedger.settle(client, { kind: 'artwork', id: jobId }, usable * job.unitCredits!);
     await client.query(
-      "UPDATE artwork_job_directions SET status='failed',reason=COALESCE(reason,'PROCESSING_FAILED'),generated_url=NULL WHERE job_id=$1 AND status<>'succeeded'",
+      "UPDATE scheme_artwork_job_directions SET status='failed',reason=COALESCE(reason,'PROCESSING_FAILED'),generated_url=NULL WHERE job_id=$1 AND status<>'succeeded'",
       [jobId],
     );
     const status = usable === 4 ? 'succeeded' : usable ? 'partially_succeeded' : 'failed';
     const deliveryStatus = completeArtworkFiles(files) ? 'ready' : 'incomplete';
     if (!usable)
       await client.query(
-        "UPDATE artwork_jobs SET status='failed',delivery_status=$2,usable_count=0,phase=NULL,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1",
+        "UPDATE scheme_artwork_jobs SET status='failed',delivery_status=$2,usable_count=0,phase=NULL,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1",
         [jobId, deliveryStatus],
       );
     if (!usable) await jobLedger.release(client, { kind: 'artwork', id: jobId });
     if (usable)
       await client.query(
-        `UPDATE artwork_jobs SET status=$2,delivery_status=$3,usable_count=$4,phase=NULL,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1`,
+        `UPDATE scheme_artwork_jobs SET status=$2,delivery_status=$3,usable_count=$4,phase=NULL,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1`,
         [jobId, status, deliveryStatus, usable],
       );
     return { status, deliveryStatus, phase: null };

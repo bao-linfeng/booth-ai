@@ -1,10 +1,10 @@
 import type pg from 'pg';
-import { buildSelectionMessages, extractionInstruction, SELECTION_FIXED_INSTRUCTIONS } from '../selection/prompt.js';
-import { loadCatalog } from '../selection/repository.js';
+import { buildSelectionMessages, extractionInstruction, SELECTION_FIXED_INSTRUCTIONS } from '../match/requirements/prompt.js';
+import { loadCatalog } from '../match/records/repository.js';
 import { buildThemePrompt, DEFAULT_THEME_BODY, THEME_FIXED_INSTRUCTIONS } from '../generation/theme/prompt.js';
 import { normalizeThemeInput } from '../generation/theme/domain.js';
 import { ARTWORK_FIXED_INSTRUCTIONS, buildArtworkPrompts, DEFAULT_ARTWORK_BODY } from '../generation/artwork/prompt.js';
-import { BOOTH_CONCEPT_DIRECTIONS, DEFAULT_BOOTH_CONCEPT_BODY, DEFAULT_BOOTH_PLAN_BODY } from '../booth-design/prompt.js';
+import { BOOTH_CONCEPT_DIRECTIONS, DEFAULT_BOOTH_CONCEPT_BODY, DEFAULT_BOOTH_PLAN_BODY } from '../design/concepts/prompt.js';
 import { inspectPrompt, PROMPT_DEFAULT_VERSION, renderPrompt, type PromptPurpose } from '../prompts/template.js';
 
 const brandVariables = [
@@ -41,7 +41,7 @@ const brandVariables = [
 export function promptDefinitions() {
   return [
     {
-      purpose: 'filter' as const,
+      purpose: 'match_parse' as const,
       label: 'AI 智选 · 需求解析',
       defaultBody: extractionInstruction,
       defaultVersion: PROMPT_DEFAULT_VERSION,
@@ -55,7 +55,7 @@ export function promptDefinitions() {
       ],
     },
     {
-      purpose: 'theme' as const,
+      purpose: 'scheme_theme' as const,
       label: 'AI 换主题',
       defaultBody: DEFAULT_THEME_BODY,
       defaultVersion: PROMPT_DEFAULT_VERSION,
@@ -65,7 +65,7 @@ export function promptDefinitions() {
       inputs: ['行业、风格、品牌色和补充要求总会注入，不依赖正文是否引用变量。', '原始效果图和可用蒙版由任务资产绑定，经图像接口发送。'],
     },
     {
-      purpose: 'artwork' as const,
+      purpose: 'scheme_artwork' as const,
       label: 'AI 四向图',
       defaultBody: DEFAULT_ARTWORK_BODY,
       defaultVersion: PROMPT_DEFAULT_VERSION,
@@ -88,7 +88,7 @@ export function promptDefinitions() {
       ],
     },
     {
-      purpose: 'booth_concept' as const,
+      purpose: 'design_concept' as const,
       label: 'FS62 Studio · 概念方案生图',
       defaultBody: DEFAULT_BOOTH_CONCEPT_BODY,
       defaultVersion: PROMPT_DEFAULT_VERSION,
@@ -129,7 +129,7 @@ export function promptDefinitions() {
       ],
     },
     {
-      purpose: 'booth_plan' as const,
+      purpose: 'design_layout' as const,
       label: 'FS62 Studio · 参考图平面识图',
       defaultBody: DEFAULT_BOOTH_PLAN_BODY,
       defaultVersion: PROMPT_DEFAULT_VERSION,
@@ -140,11 +140,11 @@ export function promptDefinitions() {
         { name: 'height', label: '场馆限高', source: '用户输入限高', example: '2.5', fallback: '2.5 m' },
         { name: 'storageCorner', label: '储藏间位置', source: '用户选择或识图', example: 'rear-left', fallback: '由图片识别' },
       ],
-      scope: '仅全局通用；调用管理员分配的 booth_plan 视觉文本模型。',
+      scope: '仅全局通用；调用管理员分配的 design_layout 视觉文本模型。',
       inputs: ['1 至 6 张用户上传的 JPG、PNG 或 WebP 参考图。', '平面坐标按地台尺寸归一化为 0–1000。'],
     },
     {
-      purpose: 'canvas_artwork' as const,
+      purpose: 'design_background' as const,
       label: 'FS62 Studio · 画面背景生成',
       defaultBody: '为展台{{directionLabel}}生成画面背景底图。\n{{prompt}}\n底图须干净、留白合理，风格统一，方便后续品牌文字叠加。',
       defaultVersion: PROMPT_DEFAULT_VERSION,
@@ -178,7 +178,7 @@ export interface PreviewInput {
 }
 
 export function previewBoothConceptPrompt(body: string) {
-  const validation = inspectPrompt('booth_concept', body);
+  const validation = inspectPrompt('design_concept', body);
   const sample = {
     area: '18',
     width: '6',
@@ -202,14 +202,14 @@ export function previewBoothConceptPrompt(body: string) {
 }
 
 function renderConceptPreview(body: string, values: Record<string, string>) {
-  return renderPrompt('booth_concept', body, values);
+  return renderPrompt('design_concept', body, values);
 }
 
 export async function previewPrompt(pool: pg.Pool, input: PreviewInput) {
-  if (input.purpose === 'canvas_artwork') return previewCanvasArtworkPrompt(input.body);
-  if (input.purpose === 'booth_concept') return previewBoothConceptPrompt(input.body);
-  if (input.purpose === 'booth_plan') {
-    const validation = inspectPrompt('booth_plan', input.body);
+  if (input.purpose === 'design_background') return previewCanvasArtworkPrompt(input.body);
+  if (input.purpose === 'design_concept') return previewBoothConceptPrompt(input.body);
+  if (input.purpose === 'design_layout') {
+    const validation = inspectPrompt('design_layout', input.body);
     return {
       ...validation,
       messages: validation.issues.length
@@ -217,7 +217,7 @@ export async function previewPrompt(pool: pg.Pool, input: PreviewInput) {
         : [
             {
               role: 'system',
-              content: renderPrompt('booth_plan', input.body, { width: '6', depth: '3', height: '2.5', storageCorner: '由图片识别' }),
+              content: renderPrompt('design_layout', input.body, { width: '6', depth: '3', height: '2.5', storageCorner: '由图片识别' }),
             },
           ],
       directionPrompts: null,
@@ -227,7 +227,7 @@ export async function previewPrompt(pool: pg.Pool, input: PreviewInput) {
   const validation = inspectPrompt(input.purpose, input.body);
   if (validation.issues.length) return { ...validation, messages: [], directionPrompts: null, attachments: [] };
   const sample = input.sample ?? {};
-  if (input.purpose === 'filter') {
+  if (input.purpose === 'match_parse') {
     const catalog = await loadCatalog(pool);
     return {
       ...validation,
@@ -264,7 +264,7 @@ export async function previewPrompt(pool: pg.Pool, input: PreviewInput) {
     brandColors: sample.brandColors ?? [],
     brandKeywords: sample.brandKeywords ?? '',
   });
-  if (input.purpose === 'theme')
+  if (input.purpose === 'scheme_theme')
     return {
       ...validation,
       messages: [{ role: 'prompt', content: buildThemePrompt(brief, industryLabel ?? '示例行业', styleLabel ?? '示例风格', input.body) }],
@@ -276,7 +276,7 @@ export async function previewPrompt(pool: pg.Pool, input: PreviewInput) {
 }
 
 function previewCanvasArtworkPrompt(body: string) {
-  const validation = inspectPrompt('canvas_artwork', body);
+  const validation = inspectPrompt('design_background', body);
   const DIRECTION_LABELS_CN: Record<string, string> = { front: '正面', back: '背面', left: '左侧', right: '右侧' };
   return {
     ...validation,
@@ -286,7 +286,7 @@ function previewCanvasArtworkPrompt(body: string) {
       : (Object.fromEntries(
           ['front', 'back', 'left', 'right'].map(d => [
             d,
-            renderPrompt('canvas_artwork', body, {
+            renderPrompt('design_background', body, {
               prompt: '示例提示词：蓝白配色，细胞显微纹理，干净留白',
               directionLabel: DIRECTION_LABELS_CN[d]!,
             }),

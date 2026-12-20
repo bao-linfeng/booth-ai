@@ -1,4 +1,4 @@
-import type { ThemeJob } from '@/services/api/theme-jobs'
+import type { ThemeJob } from '@/services/api/scheme-theme-jobs'
 import type { ComposerTranslation } from 'vue-i18n'
 
 export function getThemeJobStatusLabels(t: ComposerTranslation): Record<ThemeJob['status'], string> {

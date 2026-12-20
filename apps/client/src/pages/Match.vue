@@ -30,7 +30,7 @@ const authStore = useAuthStore()
 
 const flow = useSelectionFlow({ enabled: () => true })
 const {
-  requirement, text, state, parseResult, parsedRequirement, matchData, searchId, interruptedRequest, activeImageByCode,
+  requirement, text, state, parseResult, parsedRequirement, matchData, matchId, interruptedRequest, activeImageByCode,
   busy, stale, clarifications, textChangedSinceParse, unresolvedClarifications, clearText,
 } = flow
 const outcomeVisible = computed(() => state.value === 'results' || state.value === 'empty')
@@ -232,7 +232,7 @@ onMounted(() => {
   <MainLayout>
     <main id="main-content" class="studio-page !space-y-6 !py-6 md:!py-8">
       <RouterLink class="inline-flex items-center gap-2 text-sm text-primary" to="/">
-        <ArrowLeft class="size-4" />{{ t('fs62Studio.back') }}
+        <ArrowLeft class="size-4" />{{ t('designStudio.back') }}
       </RouterLink>
       <section class="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
         <div class="space-y-2">
@@ -311,7 +311,7 @@ onMounted(() => {
           </div>
           
           <Card v-if="busy" aria-live="polite" aria-busy="true"><CardContent class="flex min-h-80 flex-col items-center justify-center gap-4 p-8 text-center"><LoaderCircle class="size-8 animate-spin text-primary" /><h2 class="text-lg font-medium">{{ state === 'parsing' ? t('selection.loadingParsing') : t('selection.loadingMatching') }}</h2><p class="text-sm text-muted-foreground">{{ t('selection.loadingMatchingHint') }}</p><div class="w-full max-w-xs space-y-3"><Skeleton class="h-3 w-full" /><Skeleton class="h-3 w-4/5" /><Skeleton class="h-3 w-3/5" /></div></CardContent></Card>
-              <section v-else-if="state === 'results'" class="space-y-4" aria-live="polite"><div class="flex flex-wrap items-center justify-between gap-3"><h2 class="text-xl font-semibold">{{ inspirationResults ? t('selection.resultsHeadingInspiration') : t('selection.resultsHeadingMatched') }}</h2><Badge variant="secondary">{{ inspirationResults ? t('selection.resultsTagInspiration') : t('selection.resultsDirectN', { direct: matchData?.counts.direct ?? 0, reference: matchData?.counts.reference ?? 0 }) }}</Badge></div><SchemeCard v-for="(item, index) in items" :key="item.code" :item="item" :index="index" :product-systems="catalog.productSystems" :search-id="searchId" :active="activeImageByCode[item.code] ?? 0" @update:active="activeImageByCode[item.code] = $event" /><p class="text-sm leading-relaxed text-muted-foreground">{{ t('selection.resultsDirectNote') }}</p></section>
+              <section v-else-if="state === 'results'" class="space-y-4" aria-live="polite"><div class="flex flex-wrap items-center justify-between gap-3"><h2 class="text-xl font-semibold">{{ inspirationResults ? t('selection.resultsHeadingInspiration') : t('selection.resultsHeadingMatched') }}</h2><Badge variant="secondary">{{ inspirationResults ? t('selection.resultsTagInspiration') : t('selection.resultsDirectN', { direct: matchData?.counts.direct ?? 0, reference: matchData?.counts.reference ?? 0 }) }}</Badge></div><SchemeCard v-for="(item, index) in items" :key="item.code" :item="item" :index="index" :product-systems="catalog.productSystems" :match-id="matchId" :active="activeImageByCode[item.code] ?? 0" @update:active="activeImageByCode[item.code] = $event" /><p class="text-sm leading-relaxed text-muted-foreground">{{ t('selection.resultsDirectNote') }}</p></section>
           <Card v-else-if="state === 'empty' || state === 'error'" :role="state === 'error' ? 'alert' : 'status'"><CardContent class="flex min-h-64 flex-col items-center justify-center gap-4 p-6 text-center"><Search v-if="state === 'empty'" class="size-8 text-muted-foreground" /><CircleAlert v-else class="size-8 text-muted-foreground" /><h2 class="text-lg font-medium">{{ state === 'empty' ? t('selection.emptyTitle') : t('selection.emptyTitleError') }}</h2><div v-if="state === 'empty'" class="max-w-md space-y-1 text-sm leading-relaxed text-muted-foreground"><p v-for="reason in matchData?.reasons ?? [t('selection.emptyHint')]" :key="reason">{{ reason }}</p></div><p v-else class="max-w-md text-sm leading-relaxed text-muted-foreground">{{ t('selection.emptyErrorHint') }}</p><div class="flex flex-wrap justify-center gap-2"><Button v-if="state === 'empty'" @click="editRequirement">{{ t('selection.editConditions') }}</Button><Button v-else :disabled="!canSearch" @click="submit">{{ t('common.retry') }}</Button><Button variant="outline" @click="manualOpen = true">{{ t('selection.transferToAdvisor') }}</Button></div></CardContent></Card>
           <div class="flex flex-wrap items-center justify-between gap-4 border-t pt-5"><div class="flex items-center gap-3"><MessageCircle class="size-5 shrink-0 text-muted-foreground" /><p class="text-sm text-muted-foreground">{{ t('selection.advisorCta') }}</p></div><Button variant="ghost" @click="manualOpen = true">{{ t('selection.advisorCtaLink') }}<ArrowUpRight class="ms-2 size-4 rtl:-scale-x-100" /></Button></div>
       </div>

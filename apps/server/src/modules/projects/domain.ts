@@ -1,5 +1,5 @@
 import { domainError as projectError } from '../../lib/errors.js';
-import type { Requirement } from '../selection/domain.js';
+import type { Requirement } from '../match/domain.js';
 
 export { projectError };
 export { digest } from '../../lib/digest.js';
@@ -39,7 +39,7 @@ export interface Receipt {
   materialsStatus: { bom: string; drawings: string; artworks: string };
   createdAt: string;
 }
-export interface ManualInput extends Omit<
+export interface CustomRequestInput extends Omit<
   QuoteInput,
   | 'schemeCode'
   | 'schemeRevision'
@@ -60,7 +60,7 @@ export const contactMethods = ['phone', 'email', 'customer_service', 'meeting', 
 export type ContactMethod = (typeof contactMethods)[number];
 export type ProjectStatus = 'pending' | 'following' | 'quoted' | 'won' | 'lost' | 'closed';
 export const terminalStatuses: ProjectStatus[] = ['won', 'lost', 'closed'];
-export function normalizeManual(input: ManualInput): ManualInput {
+export function normalizeCustomRequest(input: CustomRequestInput): CustomRequestInput {
   const quote = normalizeQuote({ ...input, schemeCode: 'manual' });
   const { schemeCode: _scheme, ...normalized } = quote;
   if (!input.originalDescription.trim()) throw projectError('INVALID_INPUT', 400);

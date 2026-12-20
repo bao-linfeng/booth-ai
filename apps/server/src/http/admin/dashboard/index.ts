@@ -118,7 +118,7 @@ const workspaceSchema = {
             properties: {
               projectId: string,
               projectNo: string,
-              sourceType: { type: 'string', enum: ['quote_request', 'manual_request'] },
+              sourceType: { type: 'string', enum: ['quote_request', 'custom_request'] },
               company: nullableString,
               contactName: nullableString,
               exhibitionName: nullableString,

@@ -45,7 +45,7 @@ export async function assertThemeSelection(database: Database, userId: string, c
   const job = (
     await database.query<{ input: ThemeInput; sourceAssetId: string; versionId: string; objectKey: string; checksum: string }>(
       `SELECT j.input,r.asset_id AS "sourceAssetId",v.id AS "versionId",v.object_key AS "objectKey",v.checksum
-     FROM theme_jobs j JOIN theme_job_results r ON r.job_id=j.id AND r.id=j.selected_result_id
+     FROM scheme_theme_jobs j JOIN scheme_theme_job_results r ON r.job_id=j.id AND r.id=j.selected_result_id
      JOIN scheme_assets a ON a.id=r.asset_id AND a.is_active
        AND a.source='theme_generation' AND a.visibility='private' AND a.owner_user_id=j.user_id
      JOIN asset_versions v ON v.id=r.asset_version_id AND v.asset_id=r.asset_id
@@ -81,7 +81,7 @@ export async function artworkFiles(database: Database, jobId: string): Promise<A
     await database.query<ArtworkFile>(
       `SELECT r.direction,r.width,r.height,a.id AS "assetId",a.type,a.name,a.revision,a.metadata,
     v.id AS "versionId",v.object_key AS "objectKey",v.checksum,v.original_filename AS filename,v.mime_type AS "mimeType",v.byte_size::float8 AS "byteSize"
-    FROM artwork_job_results r JOIN artwork_jobs j ON j.id=r.job_id
+    FROM scheme_artwork_job_results r JOIN scheme_artwork_jobs j ON j.id=r.job_id
     JOIN scheme_assets a ON a.id=r.asset_id
       AND a.source='artwork_generation' AND a.visibility='private' AND a.owner_user_id=j.user_id
     JOIN asset_versions v ON v.id=r.asset_version_id AND v.asset_id=r.asset_id
@@ -125,7 +125,7 @@ export async function ownedArtworkJob(database: Database, userId: string, jobId:
     >(
       `SELECT id,status,delivery_status AS "deliveryStatus",unit_credits AS "unitCredits",usable_count AS "usableCount",scheme_code AS "schemeCode",
       theme_job_id AS "themeJobId",theme_result_id AS "resultId",theme_selection_revision AS "selectionRevision",generation_snapshot AS snapshot,phase
-     FROM artwork_jobs WHERE id=$1 AND user_id=$2`,
+     FROM scheme_artwork_jobs WHERE id=$1 AND user_id=$2`,
       [jobId, userId],
     )
   ).rows[0];
@@ -142,7 +142,7 @@ export async function getArtworkJob(
   const files = await artworkFiles(pool, jobId);
   const states = (
     await pool.query<{ direction: Direction; status: string; reason: string | null }>(
-      'SELECT direction,status,reason FROM artwork_job_directions WHERE job_id=$1',
+      'SELECT direction,status,reason FROM scheme_artwork_job_directions WHERE job_id=$1',
       [jobId],
     )
   ).rows;
@@ -203,7 +203,7 @@ export async function listArtworkJobs(pool: pg.Pool, userId: string, context: Ar
   await assertThemeSelection(pool, userId, context);
   const rows = (
     await pool.query<{ jobId: string; status: string; deliveryStatus: string }>(
-      `SELECT id AS "jobId",status,delivery_status AS "deliveryStatus" FROM artwork_jobs
+      `SELECT id AS "jobId",status,delivery_status AS "deliveryStatus" FROM scheme_artwork_jobs
      WHERE user_id=$1 AND scheme_code=$2 AND theme_job_id=$3 AND theme_result_id=$4 AND theme_selection_revision=$5 ORDER BY created_at DESC,id DESC`,
       [userId, context.schemeCode, context.themeJobId, context.resultId, context.selectionRevision],
     )
@@ -219,7 +219,7 @@ export async function artworkJobStatus(
 ): Promise<{ status: string; phase: string | null; deliveryStatus: string }> {
   const job = (
     await pool.query<{ status: string; phase: string | null; deliveryStatus: string }>(
-      'SELECT status, phase, delivery_status AS "deliveryStatus" FROM artwork_jobs WHERE id = $1 AND user_id = $2',
+      'SELECT status, phase, delivery_status AS "deliveryStatus" FROM scheme_artwork_jobs WHERE id = $1 AND user_id = $2',
       [jobId, userId],
     )
   ).rows[0];

@@ -18,7 +18,7 @@ interface ThemeJobDetail {
   cacheHit: boolean;
   createdAt: string;
   updatedAt: string;
-  searchId: string | null;
+  matchId: string | null;
 }
 
 function themeError(reason: string, statusCode: number) {
@@ -26,7 +26,7 @@ function themeError(reason: string, statusCode: number) {
 }
 
 export async function ownedThemeJob(pool: pg.Pool, userId: string, jobId: string): Promise<void> {
-  if (!(await pool.query('SELECT 1 FROM theme_jobs WHERE id = $1 AND user_id = $2', [jobId, userId])).rows[0]) {
+  if (!(await pool.query('SELECT 1 FROM scheme_theme_jobs WHERE id = $1 AND user_id = $2', [jobId, userId])).rows[0]) {
     throw themeError('RESOURCE_NOT_FOUND', 404);
   }
 }
@@ -38,8 +38,8 @@ export async function getThemeJob(pool: pg.Pool, userId: string, jobId: string) 
       (SELECT av.renditions FROM asset_versions av WHERE av.object_key = src.key) AS "sourceRenditions",
       status, phase, requested_count AS "requestedCount", usable_count AS "usableCount",
       selected_result_id AS "selectedResultId", selection_revision AS "selectionRevision",
-      unit_credits AS "unitCredits", cache_hit AS "cacheHit", input, created_at AS "createdAt", updated_at AS "updatedAt", search_id AS "searchId"
-     FROM theme_jobs j
+      unit_credits AS "unitCredits", cache_hit AS "cacheHit", input, created_at AS "createdAt", updated_at AS "updatedAt", match_id AS "matchId"
+     FROM scheme_theme_jobs j
      CROSS JOIN LATERAL (SELECT COALESCE(j.generation_snapshot->'source'->>'objectKey',
        (SELECT av.object_key FROM asset_versions av WHERE av.asset_id = j.source_asset_id ORDER BY av.created_at DESC, av.id DESC LIMIT 1)) AS key) src
      WHERE id = $1 AND user_id = $2`,
@@ -57,7 +57,7 @@ export async function getThemeJob(pool: pg.Pool, userId: string, jobId: string) 
       renditions: Renditions | null;
     }>(
       `SELECT tjr.id, tjr.ordinal, tjr.width, tjr.height, av.object_key AS "objectKey", av.renditions
-     FROM theme_job_results tjr
+     FROM scheme_theme_job_results tjr
      JOIN scheme_assets sa ON sa.id = tjr.asset_id
        AND sa.source = 'theme_generation' AND sa.visibility = 'private' AND sa.owner_user_id = $2
      JOIN asset_versions av ON av.id = tjr.asset_version_id AND av.asset_id = sa.id
@@ -72,7 +72,7 @@ export async function selectThemeResult(pool: pg.Pool, userId: string, jobId: st
   const job = (
     await pool.query<{ id: string; schemeCode: string; status: string; selectedResultId: string | null; selectionRevision: number }>(
       `SELECT id, scheme_code AS "schemeCode", status, selected_result_id AS "selectedResultId", selection_revision AS "selectionRevision"
-     FROM theme_jobs WHERE id = $1 AND user_id = $2`,
+     FROM scheme_theme_jobs WHERE id = $1 AND user_id = $2`,
       [jobId, userId],
     )
   ).rows[0];
@@ -82,12 +82,12 @@ export async function selectThemeResult(pool: pg.Pool, userId: string, jobId: st
     return { jobId, schemeCode: job.schemeCode, resultId, revision: job.selectionRevision, selectedAt: new Date().toISOString() };
   }
   if (job.selectionRevision !== expectedRevision) throw themeError('SELECTION_CONFLICT', 409);
-  if (!(await pool.query('SELECT id FROM theme_job_results WHERE id = $1 AND job_id = $2', [resultId, jobId])).rows[0]) {
+  if (!(await pool.query('SELECT id FROM scheme_theme_job_results WHERE id = $1 AND job_id = $2', [resultId, jobId])).rows[0]) {
     throw themeError('RESOURCE_NOT_FOUND', 404);
   }
   const updated = (
     await pool.query<{ selectionRevision: number; updatedAt: string }>(
-      `UPDATE theme_jobs SET selected_result_id = $1, selection_revision = selection_revision + 1, updated_at = now()
+      `UPDATE scheme_theme_jobs SET selected_result_id = $1, selection_revision = selection_revision + 1, updated_at = now()
      WHERE id = $2 AND user_id = $3 AND selection_revision = $4
      RETURNING selection_revision AS "selectionRevision", updated_at AS "updatedAt"`,
       [resultId, jobId, userId, expectedRevision],
@@ -104,10 +104,10 @@ export async function themeJobStatus(
   jobId: string,
 ): Promise<{ status: string; phase: string | null }> {
   const job = (
-    await pool.query<{ status: string; phase: string | null }>('SELECT status, phase FROM theme_jobs WHERE id = $1 AND user_id = $2', [
-      jobId,
-      userId,
-    ])
+    await pool.query<{ status: string; phase: string | null }>(
+      'SELECT status, phase FROM scheme_theme_jobs WHERE id = $1 AND user_id = $2',
+      [jobId, userId],
+    )
   ).rows[0];
   if (!job) throw new Error('Theme job not found');
   return job;

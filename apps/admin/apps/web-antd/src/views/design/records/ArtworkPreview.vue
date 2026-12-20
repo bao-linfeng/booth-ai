@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { ArtworkJobDetail } from '#/api/core/artwork-jobs';
-import type { DesignArtwork } from '#/api/core/fs62-designs';
+import type { BackgroundJobDetail } from '#/api/core/design/background-jobs';
+import type { DesignArtwork } from '#/api/core/design/records';
 
 import { computed, ref, watch } from 'vue';
 
@@ -11,7 +11,10 @@ import {
   paintArtwork,
 } from '../../../../../../../../packages/fs62-artwork';
 
-const props = defineProps<{ config: DesignArtwork; job?: ArtworkJobDetail }>();
+const props = defineProps<{
+  config: DesignArtwork;
+  job?: BackgroundJobDetail;
+}>();
 const selected = ref(props.config.activeFace);
 const face = computed(
   () =>

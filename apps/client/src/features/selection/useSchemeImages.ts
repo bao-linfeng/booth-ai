@@ -1,5 +1,5 @@
 import { onMounted, onUnmounted, ref, type Ref } from 'vue'
-import { getSchemeImages } from '@/services/api/selection'
+import { getSchemeImages } from '@/services/api/match/requirements'
 import type { MatchItem, MatchResponse, SchemeImage } from './types'
 
 // 拿到链接后按 270 秒有效期计，剩余不足 30 秒即换新；页面可见时每分钟检查一次

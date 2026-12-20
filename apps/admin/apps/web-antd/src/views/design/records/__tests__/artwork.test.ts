@@ -1,4 +1,4 @@
-import type { DesignArtwork } from '#/api/core/fs62-designs';
+import type { DesignArtwork } from '#/api/core/design/records';
 
 import { createApp, nextTick } from 'vue';
 

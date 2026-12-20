@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { emptyRequirement, type Catalog } from '../../src/modules/selection/domain.js';
-import { mergeExtraction, parseWithModels, requestExtraction } from '../../src/modules/selection/llm.js';
-import { matchSchemes } from '../../src/modules/selection/match.js';
+import { emptyRequirement, type Catalog } from '../../src/modules/match/domain.js';
+import { mergeExtraction, parseWithModels, requestExtraction } from '../../src/modules/match/requirements/llm.js';
+import { matchSchemes } from '../../src/modules/match/records/match.js';
 import type { ActiveAiModel } from '../../src/infra/ai/types.js';
 import { activeModel } from '../helpers/ai-fixtures.js';
 
@@ -17,7 +17,7 @@ const catalog: Catalog = {
   features: [],
 };
 const models: ActiveAiModel[] = ['qwen', 'deepseek'].map((name, index) =>
-  activeModel('openai', 'selection_parse', { model: name, position: index + 1, apiKey: 'test-key' }),
+  activeModel('openai', 'match_parse', { model: name, position: index + 1, apiKey: 'test-key' }),
 );
 
 const fullCatalog: Catalog = {

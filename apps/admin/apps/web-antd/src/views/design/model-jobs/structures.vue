@@ -3,5 +3,5 @@ import ModelJobs from './index.vue';
 </script>
 
 <template>
-  <ModelJobs structure-only />
+  <ModelJobs model-type="structure" />
 </template>

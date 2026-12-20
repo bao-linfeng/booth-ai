@@ -55,8 +55,8 @@ const listColumns = `j.id,j.user_id AS "userId",u.username AS "username",j.schem
 
 // 主题任务取成功出图的模型；全部失败时取最后一次尝试的模型。早期任务没有尝试记录，返回空数组。
 const themeModels = (job: string) => `COALESCE(
-  (SELECT array_agg(DISTINCT a.model ORDER BY a.model) FROM theme_job_provider_attempts a WHERE a.job_id = ${job}.id AND a.status = 'succeeded'),
-  (SELECT ARRAY[a.model] FROM theme_job_provider_attempts a WHERE a.job_id = ${job}.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1),
+  (SELECT array_agg(DISTINCT a.model ORDER BY a.model) FROM scheme_theme_job_provider_attempts a WHERE a.job_id = ${job}.id AND a.status = 'succeeded'),
+  (SELECT ARRAY[a.model] FROM scheme_theme_job_provider_attempts a WHERE a.job_id = ${job}.id ORDER BY a.created_at DESC, a.id DESC LIMIT 1),
   '{}'::text[])`;
 const artworkModels = (job: string) => `array_remove(ARRAY[${job}.generation_snapshot->'model'->>'model'], NULL)`;
 
@@ -82,14 +82,14 @@ export async function listGenerationJobs(pool: pg.Pool, params: GenerationJobQue
   const pageSize = params.pageSize ?? 20;
   const source =
     params.jobType === 'theme'
-      ? 'theme_jobs'
+      ? 'scheme_theme_jobs'
       : params.jobType === 'artwork'
-        ? "(SELECT a.*,false AS cache_hit,'artwork'::text AS job_type FROM artwork_jobs a)"
-        : `(SELECT id,user_id,scheme_code,status::text,phase,requested_count,usable_count,unit_credits,cache_hit,input,credit_issue,credit_issue_at,created_at,updated_at,completed_at,'theme'::text AS job_type FROM theme_jobs
-      UNION ALL SELECT id,user_id,scheme_code,status::text,phase,requested_count,usable_count,unit_credits,false,input,credit_issue,credit_issue_at,created_at,updated_at,completed_at,'artwork'::text FROM artwork_jobs)`;
+        ? "(SELECT a.*,false AS cache_hit,'artwork'::text AS job_type FROM scheme_artwork_jobs a)"
+        : `(SELECT id,user_id,scheme_code,status::text,phase,requested_count,usable_count,unit_credits,cache_hit,input,credit_issue,credit_issue_at,created_at,updated_at,completed_at,'theme'::text AS job_type FROM scheme_theme_jobs
+      UNION ALL SELECT id,user_id,scheme_code,status::text,phase,requested_count,usable_count,unit_credits,false,input,credit_issue,credit_issue_at,created_at,updated_at,completed_at,'artwork'::text FROM scheme_artwork_jobs)`;
   const typeColumn = params.jobType === 'theme' ? '\'theme\' AS "jobType"' : 'j.job_type AS "jobType"';
   const modelsColumn = `CASE WHEN ${params.jobType === 'theme' ? "'theme'" : 'j.job_type'} = 'theme' THEN ${themeModels('j')}
-    ELSE (SELECT ${artworkModels('aw')} FROM artwork_jobs aw WHERE aw.id = j.id) END AS "aiModels"`;
+    ELSE (SELECT ${artworkModels('aw')} FROM scheme_artwork_jobs aw WHERE aw.id = j.id) END AS "aiModels"`;
 
   const values: unknown[] = [];
   const filters: string[] = [];
@@ -146,7 +146,7 @@ export async function getGenerationJob(pool: pg.Pool, jobId: string, storage?: S
     await pool.query<JobRow>(
       `SELECT ${listColumns},j.source_asset_id AS "sourceAssetId",j.offer_id AS "offerId",
     j.request_key AS "requestKey",j.cache_mode AS "cacheMode",j.selection_revision AS "selectionRevision",
-    j.selected_result_id AS "selectedResultId",${themeModels('j')} AS "aiModels" FROM theme_jobs j LEFT JOIN users u ON u.id = j.user_id WHERE j.id=$1`,
+    j.selected_result_id AS "selectedResultId",${themeModels('j')} AS "aiModels" FROM scheme_theme_jobs j LEFT JOIN users u ON u.id = j.user_id WHERE j.id=$1`,
       [jobId],
     )
   ).rows[0];
@@ -165,7 +165,7 @@ export async function getGenerationJob(pool: pg.Pool, jobId: string, storage?: S
       createdAt: Date;
     }>(
       `SELECT r.id,r.ordinal,r.asset_id AS "assetId",v.object_key AS "objectKey",v.renditions,r.width,r.height,
-       r.created_at AS "createdAt" FROM theme_job_results r
+       r.created_at AS "createdAt" FROM scheme_theme_job_results r
        JOIN asset_versions v ON v.id=r.asset_version_id AND v.asset_id=r.asset_id
        WHERE r.job_id=$1 ORDER BY r.ordinal ASC,r.id ASC`,
       [jobId],
@@ -223,7 +223,7 @@ async function getArtworkGenerationJob(pool: pg.Pool, jobId: string, storage?: S
       `SELECT ${listColumns},j.source_asset_id AS "sourceAssetId",j.offer_id AS "offerId",j.request_key AS "requestKey",j.cache_mode AS "cacheMode",
       j.selection_revision AS "selectionRevision",j.selected_result_id AS "selectedResultId",j.generation_snapshot AS snapshot,
       j.delivery_status AS "deliveryStatus",${artworkModels('j')} AS "aiModels",j.theme_job_id AS "themeJobId",j.theme_result_id AS "themeResultId",j.theme_selection_revision AS "themeSelectionRevision"
-      FROM (SELECT a.*,false AS cache_hit FROM artwork_jobs a) j LEFT JOIN users u ON u.id=j.user_id WHERE j.id=$1`,
+      FROM (SELECT a.*,false AS cache_hit FROM scheme_artwork_jobs a) j LEFT JOIN users u ON u.id=j.user_id WHERE j.id=$1`,
       [jobId],
     )
   ).rows[0];
@@ -231,7 +231,7 @@ async function getArtworkGenerationJob(pool: pg.Pool, jobId: string, storage?: S
   const [files, credits] = await Promise.all([artworkFiles(pool, jobId), getJobCreditLedger(pool, { kind: 'artwork', id: jobId })]);
   const directions = (
     await pool.query<{ direction: string; status: string; reason: string | null }>(
-      'SELECT direction,status,reason FROM artwork_job_directions WHERE job_id=$1 ORDER BY direction',
+      'SELECT direction,status,reason FROM scheme_artwork_job_directions WHERE job_id=$1 ORDER BY direction',
       [jobId],
     )
   ).rows;

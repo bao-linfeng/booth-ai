@@ -6,11 +6,11 @@ import { contractApp } from '../helpers/http-app.js';
 import type { Redis } from 'ioredis';
 import { registerQuoteRequestRoutes } from '../../src/http/client/quote-requests/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
-import { createManualProject, createQuoteRequest } from '../../src/modules/projects/service.js';
+import { createCustomProject, createQuoteRequest } from '../../src/modules/projects/service.js';
 import { linkProjectScheme, saveQuotation, type SchemeLinkInput } from '../../src/modules/projects/admin-service.js';
 import { getProject } from '../../src/modules/projects/repository.js';
-import type { ManualInput, QuoteInput } from '../../src/modules/projects/domain.js';
-import { emptyRequirement } from '../../src/modules/selection/domain.js';
+import type { CustomRequestInput, QuoteInput } from '../../src/modules/projects/domain.js';
+import { emptyRequirement } from '../../src/modules/match/domain.js';
 import { listDeliverables, signDeliverable } from '../../src/modules/assets/deliverables.js';
 
 test(
@@ -149,7 +149,7 @@ test(
     const second = await createQuoteRequest(pool, other, input);
     projects.push(second.receipt.projectId);
     assert.notEqual(second.receipt.projectId, receipt.projectId);
-    const manualInput: ManualInput = {
+    const manualInput: CustomRequestInput = {
       requestKey: randomUUID(),
       entryPoint: 'matching_results',
       originalDescription: '需要人工确认展台方案',
@@ -161,11 +161,11 @@ test(
       company: input.company,
       contact: input.contact,
     };
-    const manual = await createManualProject(pool, other, manualInput);
+    const manual = await createCustomProject(pool, other, manualInput);
     const manualId = String(manual.receipt.projectId);
     projects.push(manualId);
     const unlinked = await getProject(pool, manualId);
-    assert.equal(unlinked.sourceType, 'manual_request');
+    assert.equal(unlinked.sourceType, 'custom_request');
     assert.equal(unlinked.schemeCode, null);
     assert.equal(unlinked.schemeSnapshot, null);
     assert.deepEqual(unlinked.materials, {});
@@ -187,7 +187,7 @@ test(
       materialsStatus: { bom: 'available', drawings: 'available', artworks: 'available' },
     });
     const linkedProject = await getProject(pool, manualId);
-    assert.equal(linkedProject.sourceType, 'manual_request');
+    assert.equal(linkedProject.sourceType, 'custom_request');
     assert.equal(linkedProject.schemeCode, code);
     assert.equal(linkedProject.revision, 2);
     assert.equal(linkedProject.status, 'pending');
@@ -232,7 +232,7 @@ test(
     assert.equal((await getProject(pool, manualId)).revision, 2);
     assert.deepEqual(await pinnedVersions(manualId), linkedVersions);
     // 未报价、未结束的人工需求可以重新关联方案：替换冻结的资料版本，事件记录原方案
-    const relinkId = String((await createManualProject(pool, other, { ...manualInput, requestKey: randomUUID() })).receipt.projectId);
+    const relinkId = String((await createCustomProject(pool, other, { ...manualInput, requestKey: randomUUID() })).receipt.projectId);
     projects.push(relinkId);
     await linkProjectScheme(pool, relinkId, admin, { ...linkInput, requestKey: randomUUID() });
     const relinked = await linkProjectScheme(pool, relinkId, admin, {
@@ -277,7 +277,7 @@ test(
     const result = randomUUID();
     const themedAsset = randomUUID();
     await pool.query(
-      "INSERT INTO theme_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status,selected_result_id,selection_revision) VALUES($1,$2,$3,$4,'test',$5,'{}',1,'succeeded',$6,1)",
+      "INSERT INTO scheme_theme_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status,selected_result_id,selection_revision) VALUES($1,$2,$3,$4,'test',$5,'{}',1,'succeeded',$6,1)",
       [job, user, code, randomUUID(), randomUUID(), result],
     );
     await pool.query(
@@ -290,7 +290,7 @@ test(
         [themedAsset, `project-tests/${randomUUID()}`],
       )
     ).rows[0]!.id;
-    await pool.query('INSERT INTO theme_job_results(id,job_id,ordinal,asset_id,asset_version_id) VALUES($1,$2,1,$3,$4)', [
+    await pool.query('INSERT INTO scheme_theme_job_results(id,job_id,ordinal,asset_id,asset_version_id) VALUES($1,$2,1,$3,$4)', [
       result,
       job,
       themedAsset,
@@ -313,7 +313,7 @@ test(
       }),
       { reason: 'THEME_SELECTION_CHANGED' },
     );
-    await pool.query('UPDATE theme_jobs SET selection_revision=2 WHERE id=$1', [job]);
+    await pool.query('UPDATE scheme_theme_jobs SET selection_revision=2 WHERE id=$1', [job]);
     assert.equal((await createQuoteRequest(pool, user, themeInput)).receipt.projectId, themed.receipt.projectId);
     await assert.rejects(
       createQuoteRequest(pool, user, {
@@ -323,8 +323,8 @@ test(
       }),
       { reason: 'THEME_SELECTION_CHANGED' },
     );
-    await pool.query('DELETE FROM theme_job_results WHERE job_id=$1', [job]);
-    await pool.query('DELETE FROM theme_jobs WHERE id=$1', [job]);
+    await pool.query('DELETE FROM scheme_theme_job_results WHERE job_id=$1', [job]);
+    await pool.query('DELETE FROM scheme_theme_jobs WHERE id=$1', [job]);
     // 智选需求带展位尺寸时，匹配摘要需按目录中的展位尺寸重新匹配
     const boothSpaceId = (
       await pool.query<{ id: string }>(

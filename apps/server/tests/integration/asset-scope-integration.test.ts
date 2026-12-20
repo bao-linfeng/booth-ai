@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { migrateTestSchema } from '../helpers/migrate-test-schema.js';
 import test from 'node:test';
 import pg from 'pg';
 import { getSchemeReadiness, publishScheme } from '../../src/modules/schemes/reviews.js';
-import { loadCandidatePool, loadCatalog } from '../../src/modules/selection/repository.js';
+import { loadCandidatePool, loadCatalog } from '../../src/modules/match/records/repository.js';
 import { deliverableAvailability, listDeliverables, signDeliverable } from '../../src/modules/assets/deliverables.js';
 import { addAssetVersion, createAssetWithVersion, deleteAsset, updateAsset } from '../../src/modules/assets/service.js';
 import { getAsset, listAssets, listSchemeAssets } from '../../src/modules/assets/queries.js';
@@ -27,11 +28,7 @@ test(
       await adminPool.query(`DROP SCHEMA ${schema} CASCADE`);
       await adminPool.end();
     });
-    for (const name of (await readdir(new URL('../../migrations/', import.meta.url)))
-      .filter(n => /^\d+_.+\.sql$/.test(n) && !n.startsWith('050_'))
-      .sort()) {
-      await pool.query(await readFile(new URL(`../../migrations/${name}`, import.meta.url), 'utf8'));
-    }
+    await migrateTestSchema(pool, { before: 124, defer: 50 });
     const user = randomUUID();
     const other = randomUUID();
     const admin = randomUUID();
@@ -131,6 +128,7 @@ test(
     const assetsBefore = (await pool.query('SELECT id,revision,created_at,updated_at FROM scheme_assets ORDER BY id')).rows;
     const versionsBefore = (await pool.query('SELECT * FROM asset_versions ORDER BY id')).rows;
     await pool.query(await readFile(new URL('../../migrations/050_asset_scope.sql', import.meta.url), 'utf8'));
+    await migrateTestSchema(pool, { from: 124 });
 
     await t.test('backfill recognizes result links, cache reuse, metadata-only and orphaned inactive assets', async () => {
       for (const [item, source, owner] of [
@@ -219,10 +217,11 @@ test(
         10,
       );
       await pool.query(
-        'UPDATE theme_jobs SET selected_result_id=(SELECT id FROM theme_job_results WHERE job_id=$1),selection_revision=1 WHERE id=$1',
+        'UPDATE scheme_theme_jobs SET selected_result_id=(SELECT id FROM scheme_theme_job_results WHERE job_id=$1),selection_revision=1 WHERE id=$1',
         [cachedJob],
       );
-      const resultId = (await pool.query<{ id: string }>('SELECT id FROM theme_job_results WHERE job_id=$1', [cachedJob])).rows[0]!.id;
+      const resultId = (await pool.query<{ id: string }>('SELECT id FROM scheme_theme_job_results WHERE job_id=$1', [cachedJob])).rows[0]!
+        .id;
       const themedInput = { ...input, requestKey: randomUUID(), themeSelection: { themeJobId: cachedJob, resultId, selectionRevision: 1 } };
       const themed = await createQuoteRequest(pool, user, themedInput);
       assert.equal(
@@ -233,7 +232,7 @@ test(
       await assert.rejects(createQuoteRequest(pool, other, { ...themedInput, requestKey: randomUUID() }), {
         reason: 'THEME_SELECTION_CHANGED',
       });
-      await pool.query("UPDATE theme_jobs SET cache_key='scope-cache' WHERE id=$1", [themeJob]);
+      await pool.query("UPDATE scheme_theme_jobs SET cache_key='scope-cache' WHERE id=$1", [themeJob]);
       assert.equal(await findCachedThemeJob(pool, user, 'scope-cache', 1), themeJob);
       assert.equal(await findCachedThemeJob(pool, other, 'scope-cache', 1), null);
       await assert.rejects(

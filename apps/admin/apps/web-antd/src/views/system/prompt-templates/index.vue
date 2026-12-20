@@ -109,28 +109,28 @@ async function handleToggle(row: PromptTemplate) {
         <Tag
           class="!mr-0"
           :color="
-            row.purpose === 'theme'
+            row.purpose === 'scheme_theme'
               ? 'blue'
-              : row.purpose === 'filter'
+              : row.purpose === 'match_parse'
                 ? 'green'
-                : row.purpose === 'booth_concept' ||
-                    row.purpose === 'booth_plan'
+                : row.purpose === 'design_concept' ||
+                    row.purpose === 'design_layout'
                   ? 'purple'
-                  : row.purpose === 'canvas_artwork'
+                  : row.purpose === 'design_background'
                     ? 'cyan'
                     : 'orange'
           "
         >
           {{
-            row.purpose === 'theme'
+            row.purpose === 'scheme_theme'
               ? 'AI 换主题'
-              : row.purpose === 'filter'
+              : row.purpose === 'match_parse'
                 ? '方案匹配 · 需求解析'
-                : row.purpose === 'booth_concept'
+                : row.purpose === 'design_concept'
                   ? '展台设计 · 概念图生成'
-                  : row.purpose === 'booth_plan'
+                  : row.purpose === 'design_layout'
                     ? '展台设计 · 参考图平面识图'
-                    : row.purpose === 'canvas_artwork'
+                    : row.purpose === 'design_background'
                       ? '展台设计 · 背景图'
                       : 'AI 四向图'
           }}

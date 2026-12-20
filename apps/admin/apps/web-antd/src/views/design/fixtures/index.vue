@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { FixtureModel } from '#/api/core/fixture-models';
+import type { FixtureModel } from '#/api/core/design/fixtures';
 
 import { ref } from 'vue';
 
@@ -12,7 +12,7 @@ import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   deleteFixtureModelApi,
   updateFixtureModelApi,
-} from '#/api/core/fixture-models';
+} from '#/api/core/design/fixtures';
 
 import FixtureModelFormModal from './components/FixtureModelFormModal.vue';
 import { createFormOptions, createGridOptions } from './options';
@@ -79,7 +79,7 @@ function onReload() {
     <Grid>
       <template #toolbar-actions>
         <Button
-          v-access:code="['fixture-models.create']"
+          v-access:code="['design-fixtures.create']"
           type="primary"
           @click="handleCreate"
         >
@@ -102,7 +102,7 @@ function onReload() {
       <template #enabled="{ row }: { row: FixtureModel }">
         <Switch
           :checked="row.enabled"
-          :disabled="!hasAccessByCodes(['fixture-models.update'])"
+          :disabled="!hasAccessByCodes(['design-fixtures.update'])"
           :loading="togglingIds.has(row.id)"
           checked-children="启用"
           size="small"
@@ -116,9 +116,9 @@ function onReload() {
           <Button
             aria-label="编辑"
             v-access:code="[
-              'fixture-models.update',
-              'fixture-models.upload-thumbnail',
-              'fixture-models.upload-blend',
+              'design-fixtures.update',
+              'design-fixtures.upload-thumbnail',
+              'design-fixtures.upload-blend',
             ]"
             size="small"
             type="link"
@@ -130,7 +130,7 @@ function onReload() {
         <Tooltip title="删除">
           <Button
             aria-label="删除"
-            v-access:code="['fixture-models.delete']"
+            v-access:code="['design-fixtures.delete']"
             danger
             size="small"
             type="link"

@@ -1,13 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../../infra/database.js';
-import { digest, normalizeQuote, normalizeManual, projectError, type ManualInput, type QuoteInput, type Receipt } from './domain.js';
+import {
+  digest,
+  normalizeQuote,
+  normalizeCustomRequest,
+  projectError,
+  type CustomRequestInput,
+  type QuoteInput,
+  type Receipt,
+} from './domain.js';
 import { captureScheme } from './snapshot.js';
-import { loadCatalog } from '../selection/repository.js';
-import { validateRequirement } from '../selection/domain.js';
+import { loadCatalog } from '../match/records/repository.js';
+import { validateRequirement } from '../match/domain.js';
 import { configuredAssignee } from './assignment.js';
 import { enqueueReceiptEmail } from './receipt-emails.js';
-import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../selection/messages/index.js';
+import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../match/messages/index.js';
 
 /** 受理事件与通知：进入待分配池的项目只通知有分配权限的人 */
 async function recordAcceptance(client: pg.PoolClient, projectId: string, assignment: Awaited<ReturnType<typeof configuredAssignee>>) {
@@ -35,14 +43,14 @@ function submitter(userId: string | null, contact: QuoteInput['contact']) {
   return { actorType: 'anonymous', actorId: ANONYMOUS_ACTOR, claimEmail: contact.email.toLowerCase() };
 }
 // visitorId：匿名提交时携带的客服访客（在线客服设计 §4.2），只用于访客附加项目上下文，不参与归属；登录提交忽略
-export async function createManualProject(
+export async function createCustomProject(
   pool: pg.Pool,
   userId: string | null,
-  raw: ManualInput,
+  raw: CustomRequestInput,
   locale: MessageLocale = DEFAULT_MESSAGE_LOCALE,
   visitorId: string | null = null,
 ) {
-  const input = normalizeManual(raw);
+  const input = normalizeCustomRequest(raw);
   const hash = digest({ ...input, requestKey: undefined });
   const { actorType, actorId, claimEmail } = submitter(userId, input.contact);
   return transaction(pool, async client => {
@@ -65,7 +73,7 @@ export async function createManualProject(
     const row = (
       await client.query<{ projectNo: string; createdAt: Date }>(
         `INSERT INTO projects(id,request_no,source_type,customer_user_id,assignee_admin_id,request_snapshot,claim_email,visitor_id)
-      VALUES($1,$2,'manual_request',$3,$4,$5,$6,$7) RETURNING project_no AS "projectNo",created_at AS "createdAt"`,
+      VALUES($1,$2,'custom_request',$3,$4,$5,$6,$7) RETURNING project_no AS "projectNo",created_at AS "createdAt"`,
         [
           id,
           requestNo,

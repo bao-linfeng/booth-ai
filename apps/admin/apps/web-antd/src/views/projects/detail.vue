@@ -86,10 +86,10 @@ const terminal = computed(
   () => !!project.value && terminalStatuses.includes(project.value.status),
 );
 const publicResult = ref<InstanceType<typeof PublicResultModal>>();
-/** 人工需求可关联方案；已关联的在未结束且还没有报价修订时可重新关联 */
+/** 定制需求可关联方案；已关联的在未结束且还没有报价修订时可重新关联 */
 const canLinkScheme = computed(
   () =>
-    project.value?.sourceType === 'manual_request' &&
+    project.value?.sourceType === 'custom_request' &&
     (!project.value.schemeCode ||
       (!terminal.value && project.value.quotation === null)),
 );
@@ -378,7 +378,7 @@ onMounted(load);
                 {{
                   project.sourceType === 'quote_request'
                     ? '报价申请'
-                    : '人工需求'
+                    : '定制需求'
                 }}
                 <template v-if="project.request.entryPoint">
                   /

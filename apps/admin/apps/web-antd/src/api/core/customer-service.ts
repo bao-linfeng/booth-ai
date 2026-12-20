@@ -45,7 +45,8 @@ export interface SchemeSnapshot {
 export interface ProjectSnapshot {
   projectNo: string;
   schemeCode: null | string;
-  sourceType: 'manual_request' | 'quote_request';
+  /** 历史客服会话保留创建时的项目快照。 */
+  sourceType: 'custom_request' | 'manual_request' | 'quote_request';
   status: ProjectStatus;
   customerType: 'company' | 'individual';
   countryCode: string;

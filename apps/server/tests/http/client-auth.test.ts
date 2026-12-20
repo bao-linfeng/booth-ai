@@ -46,7 +46,7 @@ async function setup(t: TestContext) {
         if (sql.includes('INSERT INTO users'))
           return { rows: [{ id: 'local-user-id', enabled: true, sessionVersion: 1, type: values[14] }] };
         if (sql.includes('FROM users WHERE id=')) return { rows: [{ enabled: true, roles: ['ROLE_USER'], sessionVersion: 1 }] };
-        if (sql.startsWith('UPDATE selection_')) return { rows: [] };
+        if (sql.startsWith('UPDATE match_')) return { rows: [] };
         if (sql.includes('UPDATE projects SET customer_user_id')) return { rows: [] };
         throw new Error('Unexpected query');
       },
@@ -106,7 +106,7 @@ test('external token login wraps the profile, synchronizes the visitor and creat
   assert.equal(new Headers(requests[0]?.init?.headers).get('authorization'), `Bearer ${token}`);
   assert.equal(queries[0]?.values[0], 123);
   assert.equal(queries[0]?.values[13], 'sso_token');
-  assert.equal(queries.filter(query => query.sql.startsWith('UPDATE selection_')).length, 3);
+  assert.equal(queries.filter(query => query.sql.startsWith('UPDATE match_')).length, 3);
   assert.deepEqual(queries.find(query => query.sql.includes('UPDATE projects SET customer_user_id'))?.values, [
     'local-user-id',
     'demo@example.test',

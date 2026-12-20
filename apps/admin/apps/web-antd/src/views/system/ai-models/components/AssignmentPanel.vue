@@ -39,29 +39,29 @@ const emit = defineEmits<{ reload: [] }>();
 const { hasAccessByCodes } = useAccess();
 
 const PURPOSE_HINTS: Record<AiPurpose, string> = {
-  selection_parse:
+  match_parse:
     '按顺序调用，第一个为主用，失败时在 2.8 秒预算内切换下一个；全部失败时回退规则解析。不计积分。',
-  theme:
+  scheme_theme:
     '按顺序回退：第一个可用模型为主用，失败时依次尝试后续模型。积分按张计，客户端报价按主用模型单价。',
-  artwork:
+  scheme_artwork:
     '只使用第一个可用模型生成四个方向，不跨模型回退。积分按方向计（每套 4 个方向）。',
-  booth_concept:
+  design_concept:
     '展台设计 概念图生成；每次生成三张独立方向，按成功生成的图片数量计费。',
-  booth_plan:
+  design_layout:
     '展台设计 参考图识图并生成结构化平面初稿；使用支持图片输入的文本模型，不计积分。',
   cs_translation:
     '客服消息双向翻译：按顺序调用，失败或改写编号时切换下一个；全部失败时显示原文。不计积分。',
-  canvas_artwork:
+  design_background:
     '展台设计 背景图生成；根据用户文字描述为各方向生成底图，积分按方向计。',
 };
 const UNIT_LABELS: Record<AiPurpose, string> = {
-  selection_parse: '',
-  theme: '积分/张',
-  artwork: '积分/方向',
-  booth_concept: '积分/张',
-  booth_plan: '',
+  match_parse: '',
+  scheme_theme: '积分/张',
+  scheme_artwork: '积分/方向',
+  design_concept: '积分/张',
+  design_layout: '',
   cs_translation: '',
-  canvas_artwork: '积分/方向',
+  design_background: '积分/方向',
 };
 
 type ModelOption = AiModelRecord & { provider: AiProviderRecord };

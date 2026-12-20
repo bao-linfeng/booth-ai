@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Design, Filters } from '#/api/core/fs62-designs';
+import type { Design, Filters } from '#/api/core/design/records';
 
 import { computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -15,10 +15,12 @@ import { designGridOptions, formOptions } from './options';
 
 const route = useRoute();
 const source = computed(() => {
-  const { conceptJobId, artworkJobId } = route.query;
+  const { conceptJobId, backgroundJobId = route.query.artworkJobId } =
+    route.query;
   return {
     conceptJobId: typeof conceptJobId === 'string' ? conceptJobId : undefined,
-    artworkJobId: typeof artworkJobId === 'string' ? artworkJobId : undefined,
+    backgroundJobId:
+      typeof backgroundJobId === 'string' ? backgroundJobId : undefined,
   };
 });
 const [Grid, gridApi] = useVbenVxeGrid<Design, Filters>({
@@ -37,14 +39,15 @@ const [Grid, gridApi] = useVbenVxeGrid<Design, Filters>({
           row.conceptJobId ? '已关联' : '—',
       },
       {
-        field: 'artworkJobId',
+        field: 'backgroundJobId',
         title: '画面稿',
         width: 90,
         formatter: ({ row }: { row: Design }) =>
-          row.artworkJobId ? '已关联' : '—',
+          row.backgroundJobId ? '已关联' : '—',
       },
-      { field: 'modelCount', title: '模型任务', width: 100 },
-      { field: 'versionCount', title: '清单版本数', width: 110 },
+      { field: 'productSystemLabel', title: '产品体系', width: 120 },
+      { field: 'modelJobCount', title: '模型任务', width: 100 },
+      { field: 'bomVersionCount', title: '清单版本数', width: 110 },
       { field: 'designId', title: '设计 ID', minWidth: 200 },
       {
         field: 'createdAt',
@@ -75,14 +78,14 @@ watch(source, () => {
 <template>
   <Page auto-content-height>
     <Alert
-      v-if="source.conceptJobId || source.artworkJobId"
+      v-if="source.conceptJobId || source.backgroundJobId"
       type="info"
       class="mb-3"
       show-icon
     >
       <template #message>
         {{ source.conceptJobId ? '概念图任务' : '背景图任务' }}
-        {{ source.conceptJobId || source.artworkJobId }}
+        {{ source.conceptJobId || source.backgroundJobId }}
         <RouterLink :to="{ name: 'DesignRecords' }">清除关联筛选</RouterLink>
       </template>
     </Alert>

@@ -1,4 +1,4 @@
-import type { ThemeJobSubmission, ThemeOffer } from '@/services/api/theme-jobs'
+import type { ThemeJobSubmission, ThemeOffer } from '@/services/api/scheme-theme-jobs'
 
 /**
  * 已发出但结果未确认的换主题提交（sessionStorage）。刷新或离开后回到同一方案，先用原请求键重放，
@@ -9,29 +9,36 @@ export interface PendingThemeRequest {
   quote: NonNullable<ThemeOffer['offer']>
 }
 
-export function pendingThemeRequestKey(userId: string, schemeCode: string, searchId: string | undefined) {
-  return `booth:theme-request:${userId}:${schemeCode}:${searchId ?? ''}`
+export function pendingThemeRequestKey(userId: string, schemeCode: string, matchId: string | undefined) {
+  return `booth:theme-request:${userId}:${schemeCode}:${matchId ?? ''}`
 }
 
-function isPendingThemeRequest(value: unknown, schemeCode: string, searchId: string | undefined): value is PendingThemeRequest {
+function isPendingThemeRequest(value: unknown, schemeCode: string, matchId: string | undefined): value is PendingThemeRequest {
   if (typeof value !== 'object' || value === null) return false
   const { payload, quote } = value as Record<string, Record<string, unknown> | undefined>
   const input = payload?.input as Record<string, unknown> | undefined
   return !!payload && !!quote && !!input &&
     typeof payload.requestKey === 'string' && typeof payload.offerId === 'string' &&
-    payload.schemeCode === schemeCode && (payload.searchId ?? undefined) === searchId &&
+    payload.schemeCode === schemeCode && (payload.matchId ?? undefined) === matchId &&
     typeof payload.sourceAssetId === 'string' && typeof payload.requestedCount === 'number' &&
     typeof input.industryId === 'string' && typeof input.styleId === 'string' && typeof input.brandKeywords === 'string' &&
     Array.isArray(input.brandColors) && input.brandColors.every(color => typeof color === 'string') &&
     typeof quote.id === 'string' && typeof quote.expiresAt === 'string' && typeof quote.maxCredits === 'number' && typeof quote.unitCredits === 'number'
 }
 
-export function readPendingThemeRequest(key: string, schemeCode: string, searchId: string | undefined): PendingThemeRequest | null {
+export function readPendingThemeRequest(key: string, schemeCode: string, matchId: string | undefined): PendingThemeRequest | null {
   try {
     const raw = sessionStorage.getItem(key)
     if (!raw) return null
     const value: unknown = JSON.parse(raw)
-    if (isPendingThemeRequest(value, schemeCode, searchId)) return value
+    if (value && typeof value === 'object' && 'payload' in value) {
+      const payload = value.payload
+      if (payload && typeof payload === 'object' && 'searchId' in payload) {
+        if (!('matchId' in payload)) Object.assign(payload, { matchId: payload.searchId })
+        Reflect.deleteProperty(payload, 'searchId')
+      }
+    }
+    if (isPendingThemeRequest(value, schemeCode, matchId)) return value
     sessionStorage.removeItem(key)
   } catch { /* 存储不可用或内容损坏时按无待确认提交处理 */ }
   return null

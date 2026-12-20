@@ -4,15 +4,15 @@ import test from 'node:test';
 import type { Redis } from 'ioredis';
 import { projectTestPool } from '../helpers/project-fixtures.js';
 import { contractApp } from '../helpers/http-app.js';
-import { createManualProject } from '../../src/modules/projects/service.js';
+import { createCustomProject } from '../../src/modules/projects/service.js';
 import { followUpProject, listQuotationRevisions, saveQuotation } from '../../src/modules/projects/admin-service.js';
 import { getProject, listProjects } from '../../src/modules/projects/repository.js';
 import { claimQuotationEmails, completeQuotationEmail, failQuotationEmail } from '../../src/modules/projects/quotation-emails.js';
-import { emptyRequirement } from '../../src/modules/selection/domain.js';
+import { emptyRequirement } from '../../src/modules/match/domain.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
 import { registerAdminProjectRoutes } from '../../src/http/admin/projects/index.js';
 import type { createStorage } from '../../src/infra/storage.js';
-import type { ManualInput } from '../../src/modules/projects/domain.js';
+import type { CustomRequestInput } from '../../src/modules/projects/domain.js';
 import type { QuotationInput } from '../../src/modules/projects/quotation.js';
 
 test(
@@ -33,7 +33,7 @@ test(
       await pool.query('INSERT INTO admins(id,external_user_id,username,roles) VALUES($1,$2,$1::uuid::text,$3)', [id, index + 1, [role]]);
     await pool.query('INSERT INTO users(id,external_user_id,username) VALUES($1,1,$1::uuid::text)', [user]);
     await pool.query('UPDATE project_assignment_config SET default_assignee_admin_id=$1', [admin]);
-    const input: ManualInput = {
+    const input: CustomRequestInput = {
       requestKey: randomUUID(),
       entryPoint: 'matching_results',
       originalDescription: '需要报价',
@@ -44,7 +44,7 @@ test(
       customerType: 'individual',
       contact: { name: '客户', email: 'workflow@example.com' },
     };
-    const create = async () => String((await createManualProject(pool, user, { ...input, requestKey: randomUUID() })).receipt.projectId);
+    const create = async () => String((await createCustomProject(pool, user, { ...input, requestKey: randomUUID() })).receipt.projectId);
     const id = await create();
     const projectNo = (await getProject(pool, id)).projectNo;
     const quote: QuotationInput = {
@@ -82,7 +82,7 @@ test(
       statusCode: 403,
     });
     const phoneOnly = String(
-      (await createManualProject(pool, user, { ...input, requestKey: randomUUID(), contact: { name: '客户', phone: '13800000000' } }))
+      (await createCustomProject(pool, user, { ...input, requestKey: randomUUID(), contact: { name: '客户', phone: '13800000000' } }))
         .receipt.projectId,
     );
     await assert.rejects(saveQuotation(pool, phoneOnly, admin, { ...quote, requestKey: randomUUID(), sendEmail: true }), {

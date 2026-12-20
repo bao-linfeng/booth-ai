@@ -1,4 +1,4 @@
-import { requirementSchema } from '../../../modules/selection/domain.js';
+import { requirementSchema } from '../../../modules/match/domain.js';
 import { scopeCodes } from '../../../modules/projects/domain.js';
 import { currencyCodes, keySchema, revisionSchema, text } from '../../../modules/projects/schema.js';
 
@@ -95,7 +95,7 @@ export const quoteReceiptSchema = {
   },
 } as const;
 
-export const manualReceiptSchema = {
+export const customRequestReceiptSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {

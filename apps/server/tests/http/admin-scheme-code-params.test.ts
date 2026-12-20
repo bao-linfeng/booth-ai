@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type pg from 'pg';
 import { registerAdminAssetsRoutes } from '../../src/http/admin/assets/index.js';
-import { registerAdminBomRoutes } from '../../src/http/admin/bill-of-materials/index.js';
+import { registerAdminBomRoutes } from '../../src/http/admin/schemes/bom/index.js';
 import { registerAdminReviewsRoutes } from '../../src/http/admin/reviews/index.js';
 import { registerAdminSchemesRoutes } from '../../src/http/admin/schemes/index.js';
 import type { createStorage } from '../../src/infra/storage.js';
@@ -10,7 +10,7 @@ import { contractApp } from '../helpers/http-app.js';
 
 // Fastify 已解码路由参数，方案编号不得再解码一次（否则 A%41 会命中 AA，A%B 会被拒绝）
 const codes = ['A%41', 'A%B', '100%', '方案 1', 'A/B'];
-const paths = ['', '/readiness', '/assets', '/bill-of-materials'];
+const paths = ['', '/readiness', '/assets', '/bom'];
 
 test('admin scheme routes pass the scheme code to queries exactly as Fastify decoded it', async () => {
   const seen: unknown[][] = [];

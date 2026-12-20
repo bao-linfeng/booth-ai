@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Design, Filters, Layout } from '#/api/core/fs62-designs';
+import type { Design, Filters, Layout } from '#/api/core/design/records';
 
 import { ref, shallowRef } from 'vue';
 
@@ -8,7 +8,7 @@ import { Page, useVbenModal } from '@vben/common-ui';
 import { Alert, Button, Spin, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { getDesign } from '#/api/core/fs62-designs';
+import { getDesign } from '#/api/core/design/records';
 
 import DesignDetailAction from '../DesignDetailAction.vue';
 import LayoutPreview from './LayoutPreview.vue';
@@ -83,7 +83,7 @@ async function preview(row: Design) {
         <Tooltip title="预览布局">
           <Button
             aria-label="预览布局"
-            v-access:code="['generation.detail']"
+            v-access:code="['design-records.detail']"
             type="link"
             size="small"
             @click="preview(row)"

@@ -64,7 +64,7 @@ export async function resolveContext(db: Pick<pg.Pool, 'query'>, subject: Subjec
     if (subject.kind !== 'user' || !UUID.test(input.themeJobId)) throw contextNotFound();
     const theme = (
       await db.query<{ resultId: string }>(
-        `SELECT r.id AS "resultId" FROM theme_jobs j JOIN theme_job_results r ON r.id=j.selected_result_id AND r.job_id=j.id
+        `SELECT r.id AS "resultId" FROM scheme_theme_jobs j JOIN scheme_theme_job_results r ON r.id=j.selected_result_id AND r.job_id=j.id
        WHERE j.id=$1 AND j.user_id=$2 AND j.scheme_code=$3 AND j.status IN ('succeeded','partially_succeeded')`,
         [input.themeJobId, subject.userId, row.code],
       )
@@ -102,8 +102,8 @@ export async function themeContextObjectKey(db: Pick<pg.Pool, 'query'>, contextI
     await db.query<{ objectKey: string }>(
       `SELECT av.object_key AS "objectKey" FROM cs_conversation_contexts x
      JOIN cs_conversations c ON c.id=x.conversation_id AND c.deleted_at IS NULL
-     JOIN theme_job_results r ON r.id=(x.snapshot->>'themeResultId')::uuid
-     JOIN theme_jobs j ON j.id=r.job_id
+     JOIN scheme_theme_job_results r ON r.id=(x.snapshot->>'themeResultId')::uuid
+     JOIN scheme_theme_jobs j ON j.id=r.job_id
      JOIN scheme_assets sa ON sa.id=r.asset_id AND sa.source='theme_generation' AND sa.visibility='private' AND sa.owner_user_id=j.user_id
      JOIN asset_versions av ON av.id=r.asset_version_id AND av.asset_id=sa.id
      WHERE x.id=$1 AND x.kind='scheme'`,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Fs62RendererAsset } from '#/api/core/fs62-renderer-assets';
+import type { DesignRendererAsset } from '#/api/core/design/renderer-assets';
 
 import { computed, ref } from 'vue';
 
@@ -8,17 +8,18 @@ import { Page } from '@vben/common-ui';
 import { Button, message, Modal, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { deleteFs62RendererAssetApi } from '#/api/core/fs62-renderer-assets';
+import { deleteDesignRendererAssetApi } from '#/api/core/design/renderer-assets';
 
-import Fs62RendererAssetUploadModal from './components/Fs62RendererAssetUploadModal.vue';
+import DesignRendererAssetUploadModal from './components/DesignRendererAssetUploadModal.vue';
 import {
   categoryLabels,
   createFormOptions,
   createGridOptions,
 } from './options';
 
-const uploadModalRef = ref<InstanceType<typeof Fs62RendererAssetUploadModal>>();
-const allAssets = ref<Fs62RendererAsset[]>([]);
+const uploadModalRef =
+  ref<InstanceType<typeof DesignRendererAssetUploadModal>>();
+const allAssets = ref<DesignRendererAsset[]>([]);
 
 const hasScene = computed(() => allAssets.value.some((a) => a.key === 'scene'));
 const hasLibrary = computed(() =>
@@ -36,23 +37,23 @@ function handleUpload() {
   uploadModalRef.value?.open();
 }
 
-function handleDelete(row: Fs62RendererAsset) {
+function handleDelete(row: DesignRendererAsset) {
   Modal.confirm({
-    title: `删除「${row.fileName}」？`,
-    content: '删除后对应 FS62 渲染功能将不可用，确认继续？',
+    title: `删除「${row.filename}」？`,
+    content: '删除后对应的展台渲染功能将不可用，确认继续？',
     okType: 'danger',
     okText: '删除',
     cancelText: '取消',
     onOk: async () => {
-      await deleteFs62RendererAssetApi(row.key);
+      await deleteDesignRendererAssetApi(row.key);
       message.success('资源已删除');
       gridApi.reload();
     },
   });
 }
 
-function formatSize(sizeBytes: number) {
-  return `${(sizeBytes / 1024 / 1024).toFixed(2)} MB`;
+function formatSize(byteSize: number) {
+  return `${(byteSize / 1024 / 1024).toFixed(2)} MB`;
 }
 
 function onReload() {
@@ -76,7 +77,7 @@ function onReload() {
             </Tag>
           </Tooltip>
           <Button
-            v-access:code="['fs62-renderer-assets.upload']"
+            v-access:code="['design-renderer-assets.upload']"
             type="primary"
             @click="handleUpload"
           >
@@ -85,7 +86,7 @@ function onReload() {
         </div>
       </template>
 
-      <template #category="{ row }: { row: Fs62RendererAsset }">
+      <template #category="{ row }: { row: DesignRendererAsset }">
         <Tag
           :color="
             row.category === 'scene'
@@ -99,14 +100,14 @@ function onReload() {
         </Tag>
       </template>
 
-      <template #sizeBytes="{ row }: { row: Fs62RendererAsset }">
-        {{ formatSize(row.sizeBytes) }}
+      <template #byteSize="{ row }: { row: DesignRendererAsset }">
+        {{ formatSize(row.byteSize) }}
       </template>
 
-      <template #action="{ row }: { row: Fs62RendererAsset }">
+      <template #action="{ row }: { row: DesignRendererAsset }">
         <Tooltip title="删除">
           <Button
-            v-access:code="['fs62-renderer-assets.delete']"
+            v-access:code="['design-renderer-assets.delete']"
             danger
             size="small"
             type="link"
@@ -118,6 +119,6 @@ function onReload() {
       </template>
     </Grid>
 
-    <Fs62RendererAssetUploadModal ref="uploadModalRef" @reload="onReload" />
+    <DesignRendererAssetUploadModal ref="uploadModalRef" @reload="onReload" />
   </Page>
 </template>

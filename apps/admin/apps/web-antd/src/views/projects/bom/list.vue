@@ -159,7 +159,7 @@ function handleDelete(row: BomListEntry) {
         <div class="flex gap-2">
           <Button
             type="primary"
-            v-access:code="['bom.import']"
+            v-access:code="['scheme-boms.import']"
             @click="importModalRef?.open(linkedSchemeCode)"
           >
             导入方案清单
@@ -204,7 +204,7 @@ function handleDelete(row: BomListEntry) {
             size="small"
             :disabled="row.status === 'verified'"
             @click="workspaceModalRef?.open(row.schemeCode, 'edit')"
-            v-access:code="['bom.update', 'bom.delete-item']"
+            v-access:code="['scheme-boms.update', 'scheme-boms.delete-item']"
           >
             <span class="icon-[lucide--pencil]" aria-hidden="true"></span>
           </Button>
@@ -216,7 +216,7 @@ function handleDelete(row: BomListEntry) {
             size="small"
             :disabled="row.status === 'verified'"
             @click="importModalRef?.open(row.schemeCode)"
-            v-access:code="['bom.import']"
+            v-access:code="['scheme-boms.import']"
           >
             <span class="icon-[lucide--file-up]" aria-hidden="true"></span>
           </Button>
@@ -229,7 +229,7 @@ function handleDelete(row: BomListEntry) {
             danger
             :disabled="row.status === 'verified'"
             @click="handleDelete(row)"
-            v-access:code="['bom.delete']"
+            v-access:code="['scheme-boms.delete']"
           >
             <span class="icon-[lucide--trash-2]" aria-hidden="true"></span>
           </Button>

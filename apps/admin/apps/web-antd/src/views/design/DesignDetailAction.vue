@@ -15,7 +15,7 @@ withDefaults(defineProps<{ designId: string; label?: string }>(), {
   >
     <Tooltip :title="label">
       <Button
-        v-access:code="['generation.detail']"
+        v-access:code="['design-records.detail']"
         :aria-label="label"
         type="link"
         size="small"

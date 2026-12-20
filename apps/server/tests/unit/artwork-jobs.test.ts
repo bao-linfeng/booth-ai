@@ -27,8 +27,9 @@ test('default artwork snapshot freezes single-reference reconstruction and resol
   };
   const pool = {
     query: async (sql: string) => {
-      if (sql.includes('FROM theme_jobs')) return { rows: [source] };
-      if (sql.includes('FROM ai_model_assignments')) return { rows: [assignedRow('openai', 'artwork', { unitCredits: 5, revision: 2 })] };
+      if (sql.includes('FROM scheme_theme_jobs')) return { rows: [source] };
+      if (sql.includes('FROM ai_model_assignments'))
+        return { rows: [assignedRow('openai', 'scheme_artwork', { unitCredits: 5, revision: 2 })] };
       if (sql.includes('FROM dictionary_items'))
         return {
           rows: [
@@ -37,7 +38,7 @@ test('default artwork snapshot freezes single-reference reconstruction and resol
           ],
         };
       if (sql.includes('FROM prompt_templates')) return { rows: templateEnabled ? [template] : [] };
-      if (sql.includes('FROM artwork_generation_settings')) return { rows: [artworkSettingsRow] };
+      if (sql.includes('FROM scheme_artwork_generation_settings')) return { rows: [artworkSettingsRow] };
       if (sql.includes("a.type = 'drawing'")) return { rows: [] };
       throw new Error(`Unexpected query: ${sql}`);
     },
@@ -113,18 +114,18 @@ test('artwork snapshot freezes the first assigned model able to render artwork',
   };
   const pool = {
     query: async (sql: string) => {
-      if (sql.includes('FROM theme_jobs')) return { rows: [source] };
+      if (sql.includes('FROM scheme_theme_jobs')) return { rows: [source] };
       // Rows come back in position order; a protocol that is no longer registered is skipped even if assigned.
       if (sql.includes('FROM ai_model_assignments'))
         return {
           rows: [
-            assignedRow('gemini', 'artwork', { protocol: 'retired' as ProviderProtocol, unitCredits: 1, revision: 9 }),
-            assignedRow('gemini', 'artwork', { id: 'gemini-model', unitCredits: 6, revision: 3, position: 2 }),
+            assignedRow('gemini', 'scheme_artwork', { protocol: 'retired' as ProviderProtocol, unitCredits: 1, revision: 9 }),
+            assignedRow('gemini', 'scheme_artwork', { id: 'gemini-model', unitCredits: 6, revision: 3, position: 2 }),
           ],
         };
       if (sql.includes('FROM dictionary_items')) return { rows: [] };
       if (sql.includes('FROM prompt_templates')) return { rows: [] };
-      if (sql.includes('FROM artwork_generation_settings')) return { rows: [artworkSettingsRow] };
+      if (sql.includes('FROM scheme_artwork_generation_settings')) return { rows: [artworkSettingsRow] };
       if (sql.includes("a.type = 'drawing'")) return { rows: [] };
       throw new Error(`Unexpected query: ${sql}`);
     },

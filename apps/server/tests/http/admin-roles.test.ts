@@ -82,28 +82,23 @@ test('permission catalog rejects unknown and orphan actions; route grants follow
   const adminRoutePermissions = await routePermissions();
   assert.throws(() => validatePermissionCodes(['roles.write']), { statusCode: 400 });
   assert.throws(() => validatePermissionCodes(['unknown.read']), { statusCode: 400 });
-  assert.throws(() => validatePermissionCodes(['bom.read']), { statusCode: 400 });
-  assert.deepEqual(validatePermissionCodes(['bom.read', 'schemes.read', 'dictionaries.read']), [
-    'bom.read',
+  assert.throws(() => validatePermissionCodes(['scheme-boms.read']), { statusCode: 400 });
+  assert.deepEqual(validatePermissionCodes(['scheme-boms.read', 'schemes.read', 'dictionaries.read']), [
     'dictionaries.read',
+    'scheme-boms.read',
     'schemes.read',
   ]);
   assert.deepEqual(validatePermissionCodes(['roles.write', 'roles.read', 'roles.read']), ['roles.read', 'roles.write']);
   const summary = accessSummary(['schemes.read', 'schemes.create']);
   assert.ok(summary.routeNames.includes('SchemeCreate'));
-  const reader = accessSummary(['generation.read']).routeNames;
-  assert.deepEqual(reader, [
-    'Profile',
-    'GenerationJobs',
-    'DesignConcepts',
-    'DesignLayouts',
-    'DesignBackgrounds',
-    'DesignStructures',
-    'DesignModelJobs',
-    'DesignRecords',
-  ]);
-  assert.ok(!reader.includes('DesignDetail'));
-  assert.ok(accessSummary(['generation.read', 'generation.detail']).routeNames.includes('DesignDetail'));
+  assert.deepEqual(accessSummary(['scheme-generation-jobs.read']).routeNames, ['Profile', 'GenerationJobs']);
+  assert.deepEqual(accessSummary(['design-records.read']).routeNames, ['Profile', 'DesignRecords', 'DesignLayouts']);
+  assert.deepEqual(accessSummary(['design-backgrounds.read']).routeNames, ['Profile', 'DesignBackgrounds']);
+  assert.deepEqual(accessSummary(['design-concepts.read']).routeNames, ['Profile', 'DesignConcepts']);
+  assert.deepEqual(accessSummary(['design-model-jobs.read']).routeNames, ['Profile', 'DesignStructures', 'DesignModelJobs']);
+  assert.ok(!accessSummary(['design-records.read', 'scheme-generation-jobs.detail']).routeNames.includes('DesignDetail'));
+  assert.ok(accessSummary(['design-records.read', 'design-records.detail']).routeNames.includes('DesignDetail'));
+  assert.throws(() => validatePermissionCodes(['design-backgrounds.detail', 'design-concepts.read']), { statusCode: 400 });
   assert.ok(!summary.routeNames.includes('UserRoles'));
   assert.equal(summary.homePath, '/profile');
   assert.equal(adminRoutePermissions('POST', '/api/v1/admin/schemes/:code/publish')?.[0], 'schemes.publish');
@@ -114,8 +109,8 @@ test('permission catalog rejects unknown and orphan actions; route grants follow
 
 test('page grants and business actions are independent and enforce their real dependencies', async () => {
   const adminRoutePermissions = await routePermissions();
-  assert.deepEqual(accessSummary(['searches.read']).routeNames, ['Profile', 'MatchRecords']);
-  assert.deepEqual(accessSummary(['search-analytics.read']).routeNames, ['Profile', 'MatchAnalytics']);
+  assert.deepEqual(accessSummary(['match-records.read']).routeNames, ['Profile', 'MatchRecords']);
+  assert.deepEqual(accessSummary(['match-analytics.read']).routeNames, ['Profile', 'MatchAnalytics']);
   assert.deepEqual(accessSummary(['assets-drawings.read']).routeNames, ['Profile', 'AssetsVenueMaterials']);
   assert.ok(!accessSummary(['dashboard.read']).routeNames.includes('Workspace'));
   assert.equal(accessSummary(['workspace.read']).homePath, '/dashboard/workspace');
@@ -134,12 +129,19 @@ test('page grants and business actions are independent and enforce their real de
     ['PUT', '/credits/sign-in-config', 'credits.sign_in_config'],
     ['GET', '/credits/sign-in-config', 'credits.read'],
     ['HEAD', '/credits/sign-in-config', 'credits.read'],
-    ['GET', '/scheme-searches/:id', 'searches.detail'],
-    ['GET', '/scheme-searches/statistics', 'search-analytics.read'],
+    ['GET', '/match/records/:matchId', 'match-records.detail'],
+    ['GET', '/design/background-jobs', 'design-backgrounds.read'],
+    ['GET', '/design/background-jobs/:backgroundJobId', 'design-backgrounds.detail'],
+    ['GET', '/scheme-artwork-jobs', 'scheme-generation-jobs.read'],
+    ['GET', '/scheme-artwork-jobs/:artworkJobId', 'scheme-generation-jobs.detail'],
+    ['GET', '/design/records/:designId', 'design-records.detail'],
+    ['GET', '/design/model-jobs', 'design-model-jobs.read'],
+    ['GET', '/design/concept-jobs', 'design-concepts.read'],
+    ['GET', '/match/analytics', 'match-analytics.read'],
     ['POST', '/schemes/:code/unpublish', 'schemes.unpublish'],
-    ['POST', '/schemes/:code/bill-of-materials/imports/:importId/commit', 'bom.import'],
-    ['DELETE', '/schemes/:code/bill-of-materials/items/:itemId', 'bom.delete-item'],
-    ['DELETE', '/schemes/:code/bill-of-materials', 'bom.delete'],
+    ['POST', '/schemes/:code/bom/imports/:importId/commit', 'scheme-boms.import'],
+    ['DELETE', '/schemes/:code/bom/items/:itemId', 'scheme-boms.delete-item'],
+    ['DELETE', '/schemes/:code/bom', 'scheme-boms.delete'],
     ['PUT', '/projects/:projectId/assignee', 'projects.assign'],
     ['POST', '/projects/:projectId/claim', 'projects.follow-up'],
     ['POST', '/projects/:projectId/follow-ups', 'projects.follow-up'],

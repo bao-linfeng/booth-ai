@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../selection/messages/index.js';
+import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../match/messages/index.js';
 import { projectError } from './domain.js';
 import type { SavedQuotation } from './quotation.js';
 import { quotationWorkbookMessages } from './quotation-workbook-messages.js';

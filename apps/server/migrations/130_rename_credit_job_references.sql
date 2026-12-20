@@ -1,0 +1,8 @@
+ALTER TABLE credit_reservations RENAME COLUMN theme_job_id TO scheme_theme_job_id;
+ALTER TABLE credit_reservations RENAME COLUMN artwork_job_id TO scheme_artwork_job_id;
+ALTER TABLE credit_reservations RENAME COLUMN booth_concept_job_id TO design_concept_job_id;
+ALTER TABLE credit_reservations RENAME COLUMN canvas_artwork_job_id TO design_background_job_id;
+ALTER TABLE credit_transactions RENAME COLUMN theme_job_id TO scheme_theme_job_id;
+ALTER TABLE credit_transactions RENAME COLUMN artwork_job_id TO scheme_artwork_job_id;
+ALTER TABLE credit_transactions RENAME COLUMN booth_concept_job_id TO design_concept_job_id;
+ALTER TABLE credit_transactions RENAME COLUMN canvas_artwork_job_id TO design_background_job_id;

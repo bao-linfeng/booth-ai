@@ -26,7 +26,7 @@ export const queryProperties = {
   projectNo: text(200),
   schemeCode: text(200),
   status: { type: 'string', enum: statuses },
-  sourceType: { type: 'string', enum: ['quote_request', 'manual_request'] },
+  sourceType: { type: 'string', enum: ['quote_request', 'custom_request'] },
   exhibitionName: text(200),
   createdFrom: { type: 'string', format: 'date' },
   createdTo: { type: 'string', format: 'date' },

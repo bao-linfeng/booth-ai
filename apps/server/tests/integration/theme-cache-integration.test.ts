@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { migrateTestSchema } from '../helpers/migrate-test-schema.js';
 import test from 'node:test';
 import { contractApp } from '../helpers/http-app.js';
 import type { Redis } from 'ioredis';
@@ -8,7 +8,7 @@ import pg from 'pg';
 import sharp from 'sharp';
 import { seedAiModel } from '../helpers/ai-fixtures.js';
 import type { createStorage } from '../../src/infra/storage.js';
-import { registerThemeModelRoutes } from '../../src/http/client/theme-jobs/index.js';
+import { registerThemeModelRoutes } from '../../src/http/client/scheme-theme-jobs/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
 import { processThemeJob } from '../../src/modules/generation/theme/execution.js';
 
@@ -25,26 +25,7 @@ test(
       await adminPool.query(`DROP SCHEMA ${schema} CASCADE`);
       await adminPool.end();
     });
-    for (const name of [
-      '002_auth',
-      '003_schemes',
-      '004_assets',
-      '009_dictionaries',
-      '024_ai_model_configs',
-      '025_ai_model_credentials',
-      '029_openai_theme_model',
-      '030_credits',
-      '031_theme_jobs',
-      '032_theme_job_results',
-      '033_prompt_templates',
-      '034_theme_result_assets',
-      '038_credit_reservations_and_generated_urls',
-      '039_credit_idempotency',
-      '083_theme_generation_settings',
-      '088_asset_renditions',
-    ]) {
-      await pool.query(await readFile(new URL(`../../migrations/${name}.sql`, import.meta.url), 'utf8'));
-    }
+    await migrateTestSchema(pool, { before: 40 });
     const image = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#123456' } })
       .png()
       .toBuffer();
@@ -78,35 +59,17 @@ test(
       )
     ).rows[0]!.id;
     await pool.query('INSERT INTO theme_job_results(job_id,ordinal,asset_id) VALUES ($1,1,$2)', [legacy, legacyAsset]);
-    await pool.query(await readFile(new URL('../../migrations/040_theme_result_cache.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/027_selection_analytics.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/044_theme_job_search.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/048_theme_worker_lease.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/037_artwork_jobs.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/041_artwork_delivery.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/049_generation_recovery.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/050_asset_scope.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/051_account_session_versions.sql', import.meta.url), 'utf8'));
-    await pool.query(await readFile(new URL('../../migrations/052_generation_observability.sql', import.meta.url), 'utf8'));
-    for (const name of [
-      '054_gemini_artwork_model',
-      '055_ai_model_catalog',
-      '056_ai_providers_and_models',
-      '057_ai_model_identity_and_catalog',
-    ]) {
-      await pool.query(await readFile(new URL(`../../migrations/${name}.sql`, import.meta.url), 'utf8'));
-    }
+    await migrateTestSchema(pool, { from: 40 });
     assert.equal(
-      (await pool.query('SELECT asset_version_id FROM theme_job_results WHERE job_id=$1', [legacy])).rows[0].asset_version_id,
+      (await pool.query('SELECT asset_version_id FROM scheme_theme_job_results WHERE job_id=$1', [legacy])).rows[0].asset_version_id,
       legacyVersion,
     );
-    assert.equal((await pool.query('SELECT cache_key FROM theme_jobs WHERE id=$1', [legacy])).rows[0].cache_key, null);
+    assert.equal((await pool.query('SELECT cache_key FROM scheme_theme_jobs WHERE id=$1', [legacy])).rows[0].cache_key, null);
     for (const [code, item] of [
       ['industry', industry],
       ['style', style],
     ]) {
-      const dictionary = (await pool.query<{ id: string }>('INSERT INTO dictionaries(code,name) VALUES ($1,$1) RETURNING id', [code]))
-        .rows[0]!.id;
+      const dictionary = (await pool.query<{ id: string }>('SELECT id FROM dictionaries WHERE code=$1', [code])).rows[0]!.id;
       await pool.query('INSERT INTO dictionary_items(id,dictionary_id,item_value,item_label) VALUES ($1,$2,$3,$3)', [
         item,
         dictionary,
@@ -114,9 +77,9 @@ test(
       ]);
     }
     const encryptionKey = 'a'.repeat(64);
-    const modelId = await seedAiModel(pool, { protocol: 'openai', purpose: 'theme', unitCredits: 10, encryptionKey });
+    const modelId = await seedAiModel(pool, { protocol: 'openai', purpose: 'scheme_theme', unitCredits: 10, encryptionKey });
     await pool.query(
-      "INSERT INTO prompt_templates(id,purpose,industry_id,style_id,body,enabled) VALUES ($1,'theme',$2,$3,'{{brandColors}}/{{brandKeywords}}',true)",
+      "INSERT INTO prompt_templates(id,purpose,industry_id,style_id,body,enabled) VALUES ($1,'scheme_theme',$2,$3,'{{brandColors}}/{{brandKeywords}}',true)",
       [template, industry, style],
     );
     await pool.query("INSERT INTO credit_transactions(user_id,kind,amount) VALUES ($1,'recharge',100)", [user]);
@@ -162,7 +125,7 @@ test(
     async function offerFor(body = parameters, token = 'user') {
       const response = await app.inject({
         method: 'POST',
-        url: '/theme-offers',
+        url: '/scheme-theme-offers',
         headers: { authorization: `Bearer ${token}` },
         payload: body,
       });
@@ -172,7 +135,7 @@ test(
     async function submit(offerId: string, body = parameters, token = 'user', requestKey = randomUUID()) {
       return app.inject({
         method: 'POST',
-        url: '/theme-jobs',
+        url: '/scheme-theme-jobs',
         headers: { authorization: `Bearer ${token}` },
         payload: { ...body, offerId, requestKey },
       });
@@ -182,8 +145,8 @@ test(
     const initial = await submit(offer.id);
     assert.equal(initial.statusCode, 202, initial.body);
     const jobId = initial.json().data.jobId as string;
-    const acceptedPrompt = (await pool.query('SELECT generation_snapshot FROM theme_jobs WHERE id=$1', [jobId])).rows[0].generation_snapshot
-      .prompt as string;
+    const acceptedPrompt = (await pool.query('SELECT generation_snapshot FROM scheme_theme_jobs WHERE id=$1', [jobId])).rows[0]
+      .generation_snapshot.prompt as string;
     assert.match(acceptedPrompt, /#AABBCC\/brand/);
     assert.deepEqual(JSON.parse(acceptedPrompt.split('\n')[2]!), {
       行业: 'industry',
@@ -221,7 +184,7 @@ test(
       storage,
     );
     assert.equal(providerCalls, 1);
-    const persistedResults = await pool.query('SELECT id FROM theme_job_results WHERE job_id=$1', [jobId]);
+    const persistedResults = await pool.query('SELECT id FROM scheme_theme_job_results WHERE job_id=$1', [jobId]);
     await processThemeJob(
       pool,
       jobId,
@@ -239,9 +202,12 @@ test(
       storage,
     );
     assert.equal(providerCalls, 1, 'redelivery must not call the provider again');
-    assert.deepEqual((await pool.query('SELECT id FROM theme_job_results WHERE job_id=$1', [jobId])).rows, persistedResults.rows);
-    assert.equal((await pool.query('SELECT id FROM credit_transactions WHERE theme_job_id=$1', [jobId])).rowCount, 1);
-    assert.equal((await pool.query('SELECT status FROM credit_reservations WHERE theme_job_id=$1', [jobId])).rows[0].status, 'settled');
+    assert.deepEqual((await pool.query('SELECT id FROM scheme_theme_job_results WHERE job_id=$1', [jobId])).rows, persistedResults.rows);
+    assert.equal((await pool.query('SELECT id FROM credit_transactions WHERE scheme_theme_job_id=$1', [jobId])).rowCount, 1);
+    assert.equal(
+      (await pool.query('SELECT status FROM credit_reservations WHERE scheme_theme_job_id=$1', [jobId])).rows[0].status,
+      'settled',
+    );
     await pool.query("UPDATE prompt_templates SET body='{{brandColors}}/{{brandKeywords}}' WHERE id=$1", [template]);
     assert.equal(
       (await pool.query('SELECT sum(amount)::int AS balance FROM credit_transactions WHERE user_id=$1', [user])).rows[0].balance,
@@ -271,15 +237,15 @@ test(
       0,
     );
     await pool.query("INSERT INTO credit_transactions(user_id,kind,amount) VALUES ($1,'recharge',90)", [user]);
-    assert.equal((await pool.query('SELECT id FROM theme_job_outbox WHERE job_id=$1', [cachedId])).rowCount, 0);
-    assert.equal((await pool.query('SELECT id FROM credit_reservations WHERE theme_job_id=$1', [cachedId])).rowCount, 0);
-    assert.equal((await pool.query('SELECT id FROM credit_transactions WHERE theme_job_id=$1', [cachedId])).rowCount, 0);
-    const sourceResult = (await pool.query('SELECT * FROM theme_job_results WHERE job_id=$1', [jobId])).rows[0];
-    const cachedResult = (await pool.query('SELECT * FROM theme_job_results WHERE job_id=$1', [cachedId])).rows[0];
+    assert.equal((await pool.query('SELECT id FROM scheme_theme_job_outbox WHERE job_id=$1', [cachedId])).rowCount, 0);
+    assert.equal((await pool.query('SELECT id FROM credit_reservations WHERE scheme_theme_job_id=$1', [cachedId])).rowCount, 0);
+    assert.equal((await pool.query('SELECT id FROM credit_transactions WHERE scheme_theme_job_id=$1', [cachedId])).rowCount, 0);
+    const sourceResult = (await pool.query('SELECT * FROM scheme_theme_job_results WHERE job_id=$1', [jobId])).rows[0];
+    const cachedResult = (await pool.query('SELECT * FROM scheme_theme_job_results WHERE job_id=$1', [cachedId])).rows[0];
     assert.equal(sourceResult.asset_id, cachedResult.asset_id);
     assert.equal(sourceResult.asset_version_id, cachedResult.asset_version_id);
     assert.notEqual(sourceResult.id, cachedResult.id);
-    const details = await app.inject({ method: 'GET', url: `/theme-jobs/${cachedId}`, headers: { authorization: 'Bearer user' } });
+    const details = await app.inject({ method: 'GET', url: `/scheme-theme-jobs/${cachedId}`, headers: { authorization: 'Bearer user' } });
     assert.equal(details.json().data.cacheHit, true);
     assert.equal(details.json().data.credits.status, 'not_charged');
     offers.delete(`theme-offer:${cachedOffer.id}`);
@@ -300,13 +266,13 @@ test(
     const refreshed = await submit(refreshOffer.id, refresh);
     assert.equal(refreshed.statusCode, 202, refreshed.body);
     assert.equal(
-      (await pool.query('SELECT reserved_amount FROM credit_reservations WHERE theme_job_id=$1', [refreshed.json().data.jobId])).rows[0]
-        .reserved_amount,
+      (await pool.query('SELECT reserved_amount FROM credit_reservations WHERE scheme_theme_job_id=$1', [refreshed.json().data.jobId]))
+        .rows[0].reserved_amount,
       10,
     );
-    await pool.query("UPDATE theme_jobs SET status='partially_succeeded' WHERE id=$1", [jobId]);
+    await pool.query("UPDATE scheme_theme_jobs SET status='partially_succeeded' WHERE id=$1", [jobId]);
     assert.equal((await offerFor()).cacheHit, false);
-    await pool.query("UPDATE theme_jobs SET status='succeeded' WHERE id=$1", [jobId]);
+    await pool.query("UPDATE scheme_theme_jobs SET status='succeeded' WHERE id=$1", [jobId]);
     await pool.query('UPDATE scheme_assets SET is_active=false WHERE id=$1', [sourceResult.asset_id]);
     assert.equal((await offerFor()).cacheHit, false);
     await pool.query('UPDATE scheme_assets SET is_active=true WHERE id=$1', [sourceResult.asset_id]);
@@ -323,7 +289,7 @@ test(
       [source],
     );
     assert.equal((await offerFor()).cacheHit, false);
-    const pinned = await app.inject({ method: 'GET', url: `/theme-jobs/${cachedId}`, headers: { authorization: 'Bearer user' } });
+    const pinned = await app.inject({ method: 'GET', url: `/scheme-theme-jobs/${cachedId}`, headers: { authorization: 'Bearer user' } });
     assert.equal(pinned.json().data.original.previewUrl, 'https://assets.example/source-v1.png');
     assert.equal(providerCalls, 1);
   },

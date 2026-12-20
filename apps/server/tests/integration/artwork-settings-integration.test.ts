@@ -72,7 +72,10 @@ test(
       "INSERT INTO admin_roles(id,name,permission_codes,revision) VALUES(901,'ROLE_DRAWINGS',ARRAY['assets-drawings.read','assets-drawings.upload','schemes.read'],1),(902,'ROLE_VIEWER',ARRAY['assets-drawings.read','schemes.read'],1)",
     );
 
-    await run(migrations.filter(name => name >= '084_'));
+    await run(migrations.filter(name => name >= '084_' && name < '134_'));
+    const beforeRename = (await pool.query('SELECT * FROM artwork_generation_settings')).rows;
+    await run(migrations.filter(name => name >= '134_'));
+    assert.deepEqual((await pool.query('SELECT * FROM scheme_artwork_generation_settings')).rows, beforeRename);
     const metadata = async (id: string) => (await pool.query('SELECT metadata FROM scheme_assets WHERE id=$1', [id])).rows[0].metadata;
     assert.deepEqual(await metadata(side), { viewCodes: ['left', 'top'], purpose: '施工' });
     assert.deepEqual(await metadata(duplicate), { viewCodes: ['left'] });
@@ -117,12 +120,12 @@ test(
       { statusCode: 409, reason: 'REVISION_CONFLICT' },
     );
     await assert.rejects(
-      pool.query("UPDATE artwork_generation_settings SET drawing_directions = ARRAY['top']"),
+      pool.query("UPDATE scheme_artwork_generation_settings SET drawing_directions = ARRAY['top']"),
       /artwork_generation_settings_drawing_directions_check/,
     );
     for (const invalid of [0, 5])
       await assert.rejects(
-        pool.query('UPDATE artwork_generation_settings SET direction_concurrency = $1', [invalid]),
+        pool.query('UPDATE scheme_artwork_generation_settings SET direction_concurrency = $1', [invalid]),
         /artwork_generation_settings_direction_concurrency_check/,
       );
     const disabled = await updateArtworkGenerationSettings(
@@ -152,8 +155,8 @@ test(
         row.detail.after.directionConcurrency,
       ]),
       [
-        ['artwork_generation_settings.update', ['front', 'back', 'left', 'right'], ['front', 'right'], 4, 2],
-        ['artwork_generation_settings.update', ['front', 'right'], [], 2, 1],
+        ['scheme_artwork_generation_settings.update', ['front', 'back', 'left', 'right'], ['front', 'right'], 4, 2],
+        ['scheme_artwork_generation_settings.update', ['front', 'right'], [], 2, 1],
       ],
     );
   },

@@ -35,7 +35,7 @@ export interface WorkspaceActivity {
 export interface UnassignedProject {
   projectId: string;
   projectNo: string;
-  sourceType: 'manual_request' | 'quote_request';
+  sourceType: 'custom_request' | 'quote_request';
   company: string | null;
   contactName: string | null;
   exhibitionName: string | null;

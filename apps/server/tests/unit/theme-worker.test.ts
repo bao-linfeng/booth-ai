@@ -33,7 +33,7 @@ async function fixture(count = 2, prompt?: string, protocol: ProviderProtocol = 
   const urls: { ordinal: number; url: string }[] = [];
   const results: { ordinal: number; resultId: string; previewUrl: string }[] = [];
   const attempts: { id: string; status: string; modelId: string; revision: number }[] = [];
-  const modelRow = assignedRow(protocol, 'theme', { id: randomUUID(), apiKey: 'api-key' }, encryptionKey);
+  const modelRow = assignedRow(protocol, 'scheme_theme', { id: randomUUID(), apiKey: 'api-key' }, encryptionKey);
   let status = 'pending';
   let leaseToken: string | null = null;
   let charged = false;
@@ -61,20 +61,20 @@ async function fixture(count = 2, prompt?: string, protocol: ProviderProtocol = 
   });
   const run = async (sql: string, params?: unknown[]) => {
     queries.push({ sql, params });
-    if (sql.startsWith('UPDATE theme_jobs SET lease_token = $2')) {
+    if (sql.startsWith('UPDATE scheme_theme_jobs SET lease_token = $2')) {
       if (['succeeded', 'partially_succeeded', 'failed'].includes(status) || leaseToken) return { rows: [], rowCount: 0 };
       leaseToken = String(params?.[1]);
       status = 'running';
       return { rows: [{ deadline: new Date(Date.now() + 30 * 60_000) }], rowCount: 1 };
     }
-    if (sql.startsWith('UPDATE theme_jobs SET lease_token = NULL')) leaseToken = null;
-    if (sql.includes('UPDATE theme_jobs SET status = $1')) status = String(params?.[0]);
+    if (sql.startsWith('UPDATE scheme_theme_jobs SET lease_token = NULL')) leaseToken = null;
+    if (sql.includes('UPDATE scheme_theme_jobs SET status = $1')) status = String(params?.[0]);
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
     if (sql.includes('FROM credit_reservations')) return { rows: [{ userId, amount: count * 3, status: 'reserved' }] };
     if (sql.includes('FROM credit_transactions'))
       return { rows: charged ? [{ userId, amount: -results.length * 3, kind: 'theme_consume' }] : [] };
     if (sql.includes('INSERT INTO credit_transactions')) charged = true;
-    if (sql.includes('FROM theme_jobs')) return { rows: [job()], rowCount: 1 };
+    if (sql.includes('FROM scheme_theme_jobs')) return { rows: [job()], rowCount: 1 };
     if (sql.includes('RETURNING id')) return { rows: [{ id: jobId }], rowCount: 1 };
     if (sql.includes('FROM dictionary_items'))
       return {
@@ -86,18 +86,18 @@ async function fixture(count = 2, prompt?: string, protocol: ProviderProtocol = 
     if (sql.includes('FROM prompt_templates')) return { rows: [] };
     if (sql.includes('FROM ai_model_assignments')) return { rows: enabled ? [modelRow] : [] };
     if (sql.includes('FROM scheme_baseline_assets')) return { rows: [{ objectKey: 'source/image.png' }] };
-    if (sql.includes('FROM theme_job_generated_urls')) return { rows: [...urls] };
-    if (sql.includes('INSERT INTO theme_job_generated_urls')) urls.push({ ordinal: Number(params?.[1]), url: String(params?.[2]) });
-    if (sql.includes('FROM theme_job_provider_attempts')) return { rows: [...attempts] };
-    if (sql.includes('INSERT INTO theme_job_provider_attempts'))
+    if (sql.includes('FROM scheme_theme_job_generated_urls')) return { rows: [...urls] };
+    if (sql.includes('INSERT INTO scheme_theme_job_generated_urls')) urls.push({ ordinal: Number(params?.[1]), url: String(params?.[2]) });
+    if (sql.includes('FROM scheme_theme_job_provider_attempts')) return { rows: [...attempts] };
+    if (sql.includes('INSERT INTO scheme_theme_job_provider_attempts'))
       attempts.push({ id: String(params?.[0]), status: 'submitting', modelId: String(params?.[5]), revision: Number(params?.[4]) });
-    if (sql.includes('UPDATE theme_job_provider_attempts')) {
+    if (sql.includes('UPDATE scheme_theme_job_provider_attempts')) {
       const attempt = attempts.find(a => a.id === params?.[0]);
       if (attempt) attempt.status = sql.includes("status = 'succeeded'") ? 'succeeded' : String(params?.[1]);
     }
-    if (sql.includes('FROM theme_job_results'))
+    if (sql.includes('FROM scheme_theme_job_results'))
       return { rows: params?.length === 2 ? results.filter(r => r.ordinal === params[1]) : [...results] };
-    if (sql.includes('INSERT INTO theme_job_results'))
+    if (sql.includes('INSERT INTO scheme_theme_job_results'))
       results.push({ resultId: String(params?.[0]), ordinal: Number(params?.[2]), previewUrl: String(params?.[4]) });
     return { rows: [], rowCount: 1 };
   };
@@ -169,8 +169,8 @@ test('theme worker persists generation, accepts real images and settles once des
   assert.equal(charges.length, 1);
   assert.deepEqual(charges[0]?.params, [f.userId, 'theme_consume', -6, `theme_job:${f.jobId}`, f.jobId]);
   assert.ok(
-    f.queries.findIndex(q => q.sql.includes('INSERT INTO theme_job_provider_attempts')) <
-      f.queries.findIndex(q => q.sql.includes('INSERT INTO theme_job_generated_urls')),
+    f.queries.findIndex(q => q.sql.includes('INSERT INTO scheme_theme_job_provider_attempts')) <
+      f.queries.findIndex(q => q.sql.includes('INSERT INTO scheme_theme_job_generated_urls')),
   );
 });
 
@@ -224,7 +224,7 @@ test('a draining worker hands back a theme job before its first provider call an
   assert.equal(f.attempts.length, 0);
   assert.equal(f.state(), 'running');
   assert.ok(
-    f.queries.some(q => q.sql.startsWith('UPDATE theme_jobs SET lease_token = NULL')),
+    f.queries.some(q => q.sql.startsWith('UPDATE scheme_theme_jobs SET lease_token = NULL')),
     'lease is released for the next worker',
   );
   await processThemeJob(f.pool, f.jobId, config, f.storage as never);

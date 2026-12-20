@@ -159,7 +159,7 @@
     "dateRange": "{start}～{end}",
     "downloadArtworkZip": "四面素材",
     "downloadBom": "簡易一覧",
-    "productSystemFs62": "FS62",
+    "productSystemDesign": "FS62",
     "productSystemFs80": "FS80",
     "productSystemTruss": "トラスシステム",
     "footerSlogan": "展示空間に特化 · Since 1986"
@@ -282,7 +282,7 @@
     "dimWidth": "幅{value}m",
     "dimMaxHeight": "最高高さ{value}m",
     "dimOpening": "{count}面開口",
-    "previewSystemFs62": "FS62 fabric frame",
+    "previewSystemDesign": "FS62 fabric frame",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "初期画面",

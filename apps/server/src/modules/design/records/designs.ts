@@ -1,0 +1,126 @@
+import type { DesignLayout } from '../layouts/types.js';
+import { designArtwork } from './design-artwork.js';
+import type pg from 'pg';
+import type { createStorage } from '../../../infra/storage.js';
+import { getLatestDesignRendering } from '../renderings/renderings.js';
+
+type Summary = {
+  designId: string;
+  productSystemId: string;
+  productSystemLabel: string;
+  name: string;
+  username: string;
+  conceptJobId: string | null;
+  backgroundJobId: string | null;
+  bomVersionCount: number;
+  modelJobCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+};
+type Input = { name: string; layout: object; draft: object; conceptJobId?: string | null; backgroundJobId?: string | null };
+type Filter = {
+  page?: number;
+  pageSize?: number;
+  keyword?: string;
+  username?: string;
+  conceptJobId?: string;
+  backgroundJobId?: string;
+  designId?: string;
+};
+const missing = () => Object.assign(new Error('Design or linked task unavailable'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
+
+export async function saveDesign(pool: pg.Pool, userId: string, id: string, input: Input) {
+  const result = await pool.query<Pick<Summary, 'designId' | 'updatedAt'>>(
+    `INSERT INTO design_records AS d(id,user_id,name,layout,draft,concept_job_id,background_job_id)
+ SELECT $1,$2,$3,$4,$5,$6,$7
+ WHERE ($6::uuid IS NULL OR EXISTS(SELECT 1 FROM design_concept_jobs WHERE id=$6 AND user_id=$2))
+ AND ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM design_background_jobs WHERE id=$7 AND user_id=$2))
+ ON CONFLICT(id) DO UPDATE SET name=excluded.name, layout=excluded.layout,draft=excluded.draft,
+ concept_job_id=excluded.concept_job_id,background_job_id=excluded.background_job_id,updated_at=clock_timestamp()
+ WHERE d.user_id=excluded.user_id
+ RETURNING id AS "designId",updated_at AS "updatedAt"`,
+    [
+      id,
+      userId,
+      input.name.trim(),
+      JSON.stringify(input.layout),
+      JSON.stringify(input.draft),
+      input.conceptJobId ?? null,
+      input.backgroundJobId ?? null,
+    ],
+  );
+  if (!result.rows[0]) throw missing();
+  return result.rows[0];
+}
+
+const nameSql = "coalesce(d.name,v.name,ps.item_label || ' ' || left(d.id::text,8))";
+const fields = `d.id AS "designId",${nameSql} AS name,u.username,d.created_at AS "createdAt",d.updated_at AS "updatedAt",
+ d.product_system_id AS "productSystemId",ps.item_label AS "productSystemLabel",
+ d.concept_job_id AS "conceptJobId",d.background_job_id AS "backgroundJobId",
+ (SELECT count(*)::int FROM design_bom_versions WHERE design_id=d.id) AS "bomVersionCount",
+ (SELECT count(*)::int FROM design_model_jobs WHERE design_id=d.id) AS "modelJobCount"`;
+const source = `FROM design_records d JOIN users u ON u.id=d.user_id
+ JOIN dictionary_items ps ON ps.id=d.product_system_id
+ LEFT JOIN LATERAL (SELECT name,layout FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1) v ON true`;
+
+// Drafts may contain embedded images and arbitrary legacy data. Project only bounded geometry.
+type Preview = {
+  width: number;
+  depth: number;
+  blocks: Array<{ kind: string; x: number; y: number; width: number; depth: number }>;
+};
+const previewSql = `, CASE WHEN d.layout IS NOT NULL THEN jsonb_build_object(
+ 'width',d.layout->'width','depth',d.layout->'depth',
+ 'blocks',ARRAY(
+   SELECT jsonb_build_object('kind',e->'kind','x',e->'x','y',e->'y','width',e->'width','depth',e->'depth')
+   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.draft->'entities')='array' THEN d.draft->'entities' ELSE '[]'::jsonb END) e
+   WHERE e->>'kind' IN ('wall','column','door','fixture')
+     AND jsonb_typeof(e->'x')='number' AND jsonb_typeof(e->'y')='number'
+     AND jsonb_typeof(e->'width')='number' AND jsonb_typeof(e->'depth')='number'
+     AND e->'width' > '0'::jsonb AND e->'depth' > '0'::jsonb
+   LIMIT 128
+ )) END AS preview`;
+
+export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
+  const { page = 1, pageSize = 20 } = q;
+  const where = `${source} WHERE ($1::uuid IS NULL OR (d.user_id=$1 AND d.draft IS NOT NULL))
+ AND ($2::uuid IS NULL OR d.id=$2) AND ($3::uuid IS NULL OR d.concept_job_id=$3)
+ AND ($4::uuid IS NULL OR d.background_job_id=$4)
+ AND ($5::text IS NULL OR strpos(lower(u.username),lower($5))>0)
+ AND ($6::text IS NULL OR strpos(lower(${nameSql}),lower($6))>0 OR d.id::text=$6)`;
+  const params = [userId, q.designId, q.conceptJobId, q.backgroundJobId, q.username?.trim() || null, q.keyword?.trim() || null];
+  const [list, count] = await Promise.all([
+    pool.query<Summary & { preview?: Preview | null }>(
+      `SELECT ${fields}${userId ? previewSql : ''} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $7 OFFSET $8`,
+      [...params, pageSize, (page - 1) * pageSize],
+    ),
+    pool.query<{ total: number }>(`SELECT count(*)::int AS total ${where}`, params),
+  ]);
+  return { items: list.rows, total: count.rows[0]!.total };
+}
+
+export async function loadDesign(pool: pg.Pool, userId: string, id: string) {
+  const result = await pool.query<Summary & { layout: object; draft: Record<string, unknown> }>(
+    `SELECT ${fields},d.layout,d.draft ${source}
+ WHERE d.id=$1 AND d.user_id=$2 AND d.draft IS NOT NULL`,
+    [id, userId],
+  );
+  if (!result.rows[0]) throw missing();
+  return result.rows[0];
+}
+
+export async function inspectDesign(pool: pg.Pool, storage: ReturnType<typeof createStorage>, id: string) {
+  const result = await pool.query<Summary & { owner: string; layout: DesignLayout | null; draft: Record<string, unknown> | null }>(
+    `SELECT ${fields},d.user_id AS owner, d.draft,
+ coalesce(d.layout,v.layout,(SELECT layout - 'artworkFiles' - 'previewFaces' FROM design_model_jobs WHERE design_id=d.id ORDER BY created_at DESC LIMIT 1)) AS layout
+ ${source} WHERE d.id=$1`,
+    [id],
+  );
+  if (!result.rows[0]) throw missing();
+  const { owner, draft, ...design } = result.rows[0];
+  const [rendering, artwork] = await Promise.all([
+    getLatestDesignRendering(pool, storage, owner, id),
+    designArtwork(pool, draft, design.layout),
+  ]);
+  return { ...design, artwork, renderingUrl: rendering?.images.front ?? null, renderingImages: rendering?.images ?? null };
+}

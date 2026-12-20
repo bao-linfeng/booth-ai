@@ -43,11 +43,11 @@ export class CreditInvariantError extends Error {
 
 const validCreditAmount = (amount: number) => Number.isSafeInteger(amount) && amount > 0 && amount <= 2147483647;
 
-function jobColumn(job: CreditJob): string {
-  if (job.kind === 'theme') return 'theme_job_id';
-  if (job.kind === 'artwork') return 'artwork_job_id';
-  if (job.kind === 'canvas_artwork') return 'canvas_artwork_job_id';
-  return 'booth_concept_job_id';
+export function jobColumn(job: CreditJob): string {
+  if (job.kind === 'theme') return 'scheme_theme_job_id';
+  if (job.kind === 'artwork') return 'scheme_artwork_job_id';
+  if (job.kind === 'canvas_artwork') return 'design_background_job_id';
+  return 'design_concept_job_id';
 }
 
 function jobChargeKind(job: CreditJob): string {

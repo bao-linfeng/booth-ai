@@ -24,7 +24,8 @@ const emit = defineEmits<{ select: [id: string] }>();
 const router = useRouter();
 
 const sourceLabels = {
-  manual_request: '人工需求',
+  custom_request: '定制需求',
+  manual_request: '定制需求',
   quote_request: '报价申请',
 } as const;
 const entryLabels = {

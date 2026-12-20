@@ -254,8 +254,10 @@ function handleReload() {
           <Tooltip :title="(row as CreditTransaction).jobId">
             <Button
               v-if="
-                hasAccessByCodes(['generation.detail']) &&
-                (row as CreditTransaction).jobType !== 'booth_concept'
+                hasAccessByCodes(['scheme-generation-jobs.detail']) &&
+                ['theme', 'artwork'].includes(
+                  (row as CreditTransaction).jobType ?? '',
+                )
               "
               type="link"
               size="small"

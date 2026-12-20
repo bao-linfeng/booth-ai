@@ -45,7 +45,7 @@ function quotePool(options: { available?: boolean; cached?: boolean; searchOwned
     query: async (sql: string, params?: unknown[]) => {
       queries.push(sql);
       if (sql.includes('FROM ai_model_assignments'))
-        return { rows: options.available === false ? [] : [assignedRow('openai', 'theme', { unitCredits: 7, revision: 3 })] };
+        return { rows: options.available === false ? [] : [assignedRow('openai', 'scheme_theme', { unitCredits: 7, revision: 3 })] };
       if (sql.includes('FROM dictionaries d'))
         return {
           rows: [
@@ -54,7 +54,7 @@ function quotePool(options: { available?: boolean; cached?: boolean; searchOwned
             { type: 'style', id: 'style', label: '现代' },
           ],
         };
-      if (sql.includes('FROM selection_searches')) {
+      if (sql.includes('FROM match_records')) {
         assert.deepEqual(params, ['search', userId, theme.schemeCode]);
         return { rows: options.searchOwned === false ? [] : [{ exists: 1 }] };
       }
@@ -68,9 +68,9 @@ function quotePool(options: { available?: boolean; cached?: boolean; searchOwned
             { id: 'style', label: '现代' },
           ],
         };
-      if (sql.includes('FROM theme_generation_settings')) return { rows: [themeSettingsRow] };
+      if (sql.includes('FROM scheme_theme_generation_settings')) return { rows: [themeSettingsRow] };
       if (sql.includes('FROM prompt_templates')) return { rows: [] };
-      if (sql.includes('FROM theme_jobs j')) return { rows: options.cached ? [{ id: 'cached' }] : [] };
+      if (sql.includes('FROM scheme_theme_jobs j')) return { rows: options.cached ? [{ id: 'cached' }] : [] };
       throw new Error(`Unexpected query: ${sql}`);
     },
   } as unknown as pg.Pool;
@@ -101,7 +101,7 @@ test('theme service freezes normalized pricing and snapshot with a five-minute R
   const before = Date.now();
   const result = await createThemeOffer(pool, redis, userId, {
     ...theme,
-    searchId: 'search',
+    matchId: 'search',
     input: { ...theme.input, brandColors: ['#aabbcc', '#AABBCC'], brandKeywords: '  brand  ' },
   });
   assert.ok(result.offer);
@@ -111,7 +111,7 @@ test('theme service freezes normalized pricing and snapshot with a five-minute R
   assert.deepEqual(writes, [{ key: `theme-offer:${result.offer.id}`, mode: 'EX', ttl: 300 }]);
   const stored = await loadThemeOffer(redis, result.offer.id);
   assert.equal(stored.userId, userId);
-  assert.equal(stored.searchId, 'search');
+  assert.equal(stored.matchId, 'search');
   assert.equal(stored.requestedCount, 2);
   assert.deepEqual(stored.input, { ...theme.input, brandColors: ['#AABBCC'], brandKeywords: 'brand' });
   assert.equal(stored.unitCredits, result.offer.unitCredits);
@@ -138,13 +138,13 @@ test('theme quote defaults to one reused image and refresh bypasses a free cache
   const refreshed = await createThemeOffer(pool, redis, userId, { ...theme, cacheMode: 'refresh' });
   assert.equal(refreshed.offer?.maxCredits, 14);
   assert.equal(refreshed.offer?.cacheHit, false);
-  assert.ok(!queries.some(sql => sql.includes('FROM theme_jobs j')));
+  assert.ok(!queries.some(sql => sql.includes('FROM scheme_theme_jobs j')));
 });
 
 test('theme quote rejects an unowned search before reading snapshots or writing offers', async () => {
   const { pool, queries } = quotePool({ searchOwned: false });
   const { redis, writes } = offerStore();
-  await assert.rejects(createThemeOffer(pool, redis, userId, { ...theme, searchId: 'search' }), { reason: 'SEARCH_UNAVAILABLE' });
+  await assert.rejects(createThemeOffer(pool, redis, userId, { ...theme, matchId: 'search' }), { reason: 'SEARCH_UNAVAILABLE' });
   assert.equal(writes.length, 0);
   assert.ok(!queries.some(sql => sql.includes('scheme_baseline_assets')));
 });
@@ -153,7 +153,7 @@ test('theme submission replays before accessing Redis, rejects conflicts and rej
   let exists = true;
   const pool = {
     query: async (sql: string) => {
-      assert.ok(sql.includes('FROM theme_jobs WHERE user_id'));
+      assert.ok(sql.includes('FROM scheme_theme_jobs WHERE user_id'));
       return { rows: exists ? [{ ...theme, id: 'job', status: 'pending', cacheHit: false, usableCount: 0, unitCredits: 7 }] : [] };
     },
   } as unknown as pg.Pool;
@@ -183,15 +183,15 @@ test('artwork offer service freezes selected artwork and four-direction pricing 
   let selectionAvailable = true;
   const pool = {
     query: async (sql: string) => {
-      if (sql.includes('FROM theme_jobs'))
+      if (sql.includes('FROM scheme_theme_jobs'))
         return {
           rows: selectionAvailable
             ? [{ input: theme.input, sourceAssetId: 'selected', versionId: 'v1', objectKey: 'selected.png', checksum: 'hash' }]
             : [],
         };
-      if (sql.includes('FROM ai_model_assignments')) return { rows: [assignedRow('openai', 'artwork', { unitCredits: 9 })] };
+      if (sql.includes('FROM ai_model_assignments')) return { rows: [assignedRow('openai', 'scheme_artwork', { unitCredits: 9 })] };
       if (sql.includes('FROM dictionary_items') || sql.includes('FROM prompt_templates')) return { rows: [] };
-      if (sql.includes('FROM artwork_generation_settings')) return { rows: [artworkSettingsRow] };
+      if (sql.includes('FROM scheme_artwork_generation_settings')) return { rows: [artworkSettingsRow] };
       if (sql.includes("a.type = 'drawing'")) return { rows: [] };
       throw new Error(`Unexpected query: ${sql}`);
     },
@@ -221,7 +221,7 @@ test('artwork submission replays before accessing Redis, rejects conflicts and r
   let exists = true;
   const pool = {
     query: async (sql: string) => {
-      assert.ok(sql.includes('FROM artwork_jobs WHERE user_id'));
+      assert.ok(sql.includes('FROM scheme_artwork_jobs WHERE user_id'));
       return {
         rows: exists
           ? [{ id: 'job', status: 'pending', deliveryStatus: 'pending', unitCredits: 9, usableCount: 0, requestHash: artworkHash(artwork) }]

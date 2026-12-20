@@ -93,7 +93,7 @@ const projectProperties = {
   projectId: string,
   projectNo: string,
   requestNo: string,
-  sourceType: { type: 'string', enum: ['quote_request', 'manual_request'] },
+  sourceType: { type: 'string', enum: ['quote_request', 'custom_request'] },
   customerUserId: nullableString,
   assigneeAdminId: { ...nullableString, description: '待分配项目为 null' },
   assigneeName: nullableString,

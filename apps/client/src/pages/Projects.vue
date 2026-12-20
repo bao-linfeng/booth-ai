@@ -61,7 +61,7 @@ const materialTypeLabels = computed(() => ({
 }))
 const sourceLabels = computed(() => ({
   quote_request: t('projects.sourceQuoteRequest'),
-  manual_request: t('projects.sourceManualRequest'),
+  custom_request: t('projects.sourceManualRequest'),
 }))
 const exhibitionPlace = (exhibition: MyProjectDetail['request']['exhibition']) =>
   joinParts([regionName(exhibition?.countryCode, appLocale.value), exhibition?.city], ' / ')
@@ -136,7 +136,7 @@ onBeforeUnmount(() => { loadSeq++ })
           <p class="text-sm text-muted-foreground">{{ t('projects.pageDesc') }}</p>
         </div>
         <Button variant="outline" as-child>
-          <RouterLink :to="route.params.projectId ? '/projects' : '/'"><ArrowLeft class="mr-2 size-4" />{{ route.params.projectId ? t('projects.backToList') : t('fs62Studio.back') }}</RouterLink>
+          <RouterLink :to="route.params.projectId ? '/projects' : '/'"><ArrowLeft class="mr-2 size-4" />{{ route.params.projectId ? t('projects.backToList') : t('designStudio.back') }}</RouterLink>
         </Button>
       </header>
 

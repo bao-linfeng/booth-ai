@@ -255,10 +255,10 @@ export async function linkProjectScheme(pool: pg.Pool, id: string, adminId: stri
     'scheme',
     input,
     async (client, project) => {
-      if (project.schemeCode || project.sourceType !== 'manual_request') {
+      if (project.schemeCode || project.sourceType !== 'custom_request') {
         // 重新关联：只允许未结束、还没有任何报价修订的人工需求，旧方案冻结的资料版本一并替换
         const quoted = (await client.query('SELECT 1 FROM project_quotation_revisions WHERE project_id=$1 LIMIT 1', [id])).rowCount;
-        if (project.sourceType !== 'manual_request' || terminalStatuses.includes(project.status) || quoted)
+        if (project.sourceType !== 'custom_request' || terminalStatuses.includes(project.status) || quoted)
           throw projectError('SCHEME_RELINK_BLOCKED');
       } else editable(project);
       if (!input.confirmationNote.trim()) throw projectError('INVALID_INPUT', 400);

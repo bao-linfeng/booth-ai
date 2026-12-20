@@ -58,20 +58,20 @@ test(
     ]);
     const openai = providers.find(provider => provider.name === 'OpenAI')!;
     assert.deepEqual(openai.models.map(model => [model.model, model.purposes]).sort(), [
-      ['gpt-image-1.5', ['artwork']],
+      ['gpt-image-1.5', ['scheme_artwork']],
       ['gpt-image-2.5-sunburst', []],
     ]);
     const stored = (await pool.query('SELECT credential_ciphertext AS c, credential_scope AS s FROM ai_providers WHERE id=$1', [openai.id]))
       .rows[0];
     assert.equal(decryptCredential(stored.c, stored.s, encryptionKey), 'openai-key');
-    const [theme] = await activeAiModels(pool, 'theme', encryptionKey);
+    const [theme] = await activeAiModels(pool, 'scheme_theme', encryptionKey);
     assert.deepEqual([theme?.model, theme?.unitCredits, theme?.apiKey, theme?.position], ['gemini-3.1-flash-image', 7, 'gemini-key', 1]);
     assert.deepEqual(
-      (await activeAiModels(pool, 'selection_parse', encryptionKey)).map(model => model.model),
+      (await activeAiModels(pool, 'match_parse', encryptionKey)).map(model => model.model),
       ['deepseek-v4-flash'],
     );
     assert.deepEqual(
-      (await activeAiModels(pool, 'artwork', encryptionKey)).map(model => [model.model, model.unitCredits]),
+      (await activeAiModels(pool, 'scheme_artwork', encryptionKey)).map(model => [model.model, model.unitCredits]),
       [['gpt-image-1.5', 5]],
     );
 
@@ -103,14 +103,14 @@ test(
       ),
       { statusCode: 400, reason: 'KIND_UNSUPPORTED' },
     );
-    const parse = (await listAssignments(pool)).find(item => item.purpose === 'selection_parse')!;
+    const parse = (await listAssignments(pool)).find(item => item.purpose === 'match_parse')!;
     await replaceAssignments(
       pool,
-      'selection_parse',
+      'match_parse',
       { expectedVersion: parse.version, items: [...parse.items, { modelId: chat, unitCredits: null }] },
       admin,
     );
-    const parsers = await activeAiModels(pool, 'selection_parse', encryptionKey);
+    const parsers = await activeAiModels(pool, 'match_parse', encryptionKey);
     assert.deepEqual(
       parsers.map(model => [model.model, model.position, model.baseUrl, model.apiKey, model.params.temperature]),
       [
@@ -126,28 +126,28 @@ test(
 
     // A single image model can serve theme and artwork at different prices.
     const gemini = providers.find(provider => provider.protocol === 'gemini')!.models[0]!;
-    const artwork = (await listAssignments(pool)).find(item => item.purpose === 'artwork')!;
+    const artwork = (await listAssignments(pool)).find(item => item.purpose === 'scheme_artwork')!;
     await replaceAssignments(
       pool,
-      'artwork',
+      'scheme_artwork',
       { expectedVersion: artwork.version, items: [{ modelId: gemini.id, unitCredits: 12 }, ...artwork.items] },
       admin,
     );
     assert.deepEqual(
-      (await activeAiModels(pool, 'artwork', encryptionKey)).map(model => [model.model, model.unitCredits]),
+      (await activeAiModels(pool, 'scheme_artwork', encryptionKey)).map(model => [model.model, model.unitCredits]),
       [
         ['gemini-3.1-flash-image', 12],
         ['gpt-image-1.5', 5],
       ],
     );
     assert.deepEqual((await listProviders(pool)).flatMap(provider => provider.models).find(model => model.id === gemini.id)?.purposes, [
-      'artwork',
-      'theme',
+      'scheme_artwork',
+      'scheme_theme',
     ]);
 
     await updateModel(pool, chat, { model: 'gpt-test-2', params: {}, enabled: false, expectedRevision: 1 }, admin);
     assert.deepEqual(
-      (await activeAiModels(pool, 'selection_parse', encryptionKey)).map(model => model.model),
+      (await activeAiModels(pool, 'match_parse', encryptionKey)).map(model => model.model),
       ['deepseek-v4-flash'],
     );
     await assert.rejects(updateModel(pool, chat, { model: 'x', params: {}, enabled: true, expectedRevision: 1 }, admin), {
@@ -170,10 +170,10 @@ test(
     );
     // The saved catalog came from the old endpoint, so moving the provider clears it.
     assert.deepEqual([relayRow.modelCatalog, relayRow.catalogRefreshedAt], [[], null]);
-    const cleared = (await listAssignments(pool)).find(item => item.purpose === 'selection_parse')!;
+    const cleared = (await listAssignments(pool)).find(item => item.purpose === 'match_parse')!;
     await replaceAssignments(
       pool,
-      'selection_parse',
+      'match_parse',
       { expectedVersion: cleared.version, items: cleared.items.filter(item => item.modelId !== chat) },
       admin,
     );

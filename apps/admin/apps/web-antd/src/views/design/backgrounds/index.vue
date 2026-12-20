@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type {
-  ArtworkJobDetail,
-  ArtworkJobStatus,
-  ArtworkJobSummary,
-  ListArtworkJobsAdminQuery,
-} from '#/api/core/artwork-jobs';
+  BackgroundJobDetail,
+  BackgroundJobStatus,
+  BackgroundJobSummary,
+  ListBackgroundJobsAdminQuery,
+} from '#/api/core/design/background-jobs';
 
 import { ref, watch } from 'vue';
 
@@ -24,11 +24,11 @@ import {
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
-  getArtworkJobAdminApi,
-  listArtworkJobsAdminApi,
-} from '#/api/core/artwork-jobs';
+  getBackgroundJobAdminApi,
+  listBackgroundJobsAdminApi,
+} from '#/api/core/design/background-jobs';
 
-const statusLabels: Record<ArtworkJobStatus, string> = {
+const statusLabels: Record<BackgroundJobStatus, string> = {
   pending: '排队中',
   queued: '已入队',
   running: '执行中',
@@ -38,7 +38,7 @@ const statusLabels: Record<ArtworkJobStatus, string> = {
   failed: '失败',
 };
 
-const statusColors: Record<ArtworkJobStatus, string> = {
+const statusColors: Record<BackgroundJobStatus, string> = {
   pending: 'default',
   queued: 'blue',
   running: 'processing',
@@ -73,8 +73,7 @@ const statuses = Object.entries(statusLabels).map(([value, label]) => ({
 }));
 
 type FormValues = {
-  status?: ArtworkJobStatus;
-  schemeCode?: string;
+  status?: BackgroundJobStatus;
 };
 
 const [Grid] = useVbenVxeGrid({
@@ -85,12 +84,6 @@ const [Grid] = useVbenVxeGrid({
         fieldName: 'status',
         label: '状态',
         componentProps: { options: statuses, allowClear: true },
-      },
-      {
-        component: 'Input',
-        fieldName: 'schemeCode',
-        label: '方案代码',
-        componentProps: { allowClear: true, placeholder: '方案代码' },
       },
     ],
   },
@@ -104,12 +97,6 @@ const [Grid] = useVbenVxeGrid({
         title: '任务 ID',
         width: 120,
         slots: { default: 'jobId' },
-      },
-      {
-        field: 'schemeCode',
-        title: '方案',
-        minWidth: 100,
-        slots: { default: 'schemeCode' },
       },
       {
         field: 'userEmail',
@@ -161,14 +148,12 @@ const [Grid] = useVbenVxeGrid({
           { page }: { page: { currentPage: number; pageSize: number } },
           formValues: FormValues = {},
         ) => {
-          const query: ListArtworkJobsAdminQuery = {
+          const query: ListBackgroundJobsAdminQuery = {
             page: page.currentPage,
             pageSize: page.pageSize,
-            purpose: 'canvas_artwork',
             status: formValues.status || undefined,
-            schemeCode: formValues.schemeCode || undefined,
           };
-          return listArtworkJobsAdminApi(query);
+          return listBackgroundJobsAdminApi(query);
         },
       },
     },
@@ -177,19 +162,19 @@ const [Grid] = useVbenVxeGrid({
 
 const drawerVisible = ref(false);
 const drawerLoading = ref(false);
-const detail = ref<ArtworkJobDetail | null>(null);
+const detail = ref<BackgroundJobDetail | null>(null);
 const selectedJobId = ref<string>('');
 
 watch(drawerVisible, (visible) => {
   if (!visible) detail.value = null;
 });
 
-async function handleView(row: ArtworkJobSummary) {
+async function handleView(row: BackgroundJobSummary) {
   selectedJobId.value = row.jobId;
   drawerVisible.value = true;
   drawerLoading.value = true;
   try {
-    detail.value = await getArtworkJobAdminApi(row.jobId);
+    detail.value = await getBackgroundJobAdminApi(row.jobId);
   } finally {
     drawerLoading.value = false;
   }
@@ -206,10 +191,6 @@ function directionStatusColor(status: string) {
 <template>
   <Page auto-content-height>
     <Grid>
-      <template #schemeCode="{ row }">
-        <span v-if="row.schemeCode">{{ row.schemeCode }}</span>
-        <span v-else class="text-muted-foreground text-xs">—</span>
-      </template>
       <template #jobId="{ row }">
         <Tooltip :title="row.jobId">
           <span class="font-mono text-xs">{{ row.jobId.slice(0, 8) }}…</span>
@@ -222,8 +203,8 @@ function directionStatusColor(status: string) {
         </Tooltip>
       </template>
       <template #status="{ row }">
-        <Tag :color="statusColors[row.status as ArtworkJobStatus]">
-          {{ statusLabels[row.status as ArtworkJobStatus] ?? row.status }}
+        <Tag :color="statusColors[row.status as BackgroundJobStatus]">
+          {{ statusLabels[row.status as BackgroundJobStatus] ?? row.status }}
         </Tag>
       </template>
       <template #deliveryStatus="{ row }">
@@ -233,14 +214,15 @@ function directionStatusColor(status: string) {
       </template>
       <template #action="{ row }">
         <RouterLink
+          v-if="$router.hasRoute('DesignRecords')"
           v-slot="{ href, navigate }"
           custom
-          :to="{ name: 'DesignRecords', query: { artworkJobId: row.jobId } }"
+          :to="{ name: 'DesignRecords', query: { backgroundJobId: row.jobId } }"
         >
           <Tooltip title="关联设计">
             <Button
               aria-label="关联设计"
-              v-access:code="['generation.read']"
+              v-access:code="['design-records.read']"
               type="link"
               size="small"
               :href="href"
@@ -253,10 +235,10 @@ function directionStatusColor(status: string) {
         <Tooltip title="查看">
           <Button
             aria-label="查看"
-            v-access:code="['generation.detail']"
+            v-access:code="['design-backgrounds.detail']"
             type="link"
             size="small"
-            @click="handleView(row as ArtworkJobSummary)"
+            @click="handleView(row as BackgroundJobSummary)"
           >
             <span class="icon-[lucide--eye]" aria-hidden="true"></span>
           </Button>
@@ -275,9 +257,6 @@ function directionStatusColor(status: string) {
           <Descriptions bordered :column="2" size="small">
             <DescriptionsItem label="任务 ID" :span="2">
               <span class="font-mono text-xs">{{ detail.jobId }}</span>
-            </DescriptionsItem>
-            <DescriptionsItem label="方案代码">
-              {{ detail.schemeCode }}
             </DescriptionsItem>
             <DescriptionsItem label="用户">
               {{ detail.userEmail ?? detail.userId }}
@@ -329,7 +308,8 @@ function directionStatusColor(status: string) {
                   }}</span>
                   <Tag :color="directionStatusColor(dir.status)" class="ml-1">
                     {{
-                      statusLabels[dir.status as ArtworkJobStatus] ?? dir.status
+                      statusLabels[dir.status as BackgroundJobStatus] ??
+                      dir.status
                     }}
                   </Tag>
                 </div>

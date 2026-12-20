@@ -13,7 +13,7 @@ export interface Config {
   sessionTtlSeconds: number;
   csVisitorCookieSecure: boolean;
   externalApiUrl: string;
-  fs62: { blenderExecutable: string; assetsDirectory: string; bridgeUrl: string; bridgeTokenFile: string; enabled: boolean };
+  designRenderer: { blenderExecutable: string; assetsDirectory: string; bridgeUrl: string; bridgeTokenFile: string; enabled: boolean };
   s3: { endpoint: string; publicEndpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
   projectNotificationWebhook?: { url: string; secret: string };
   // 反向代理信任范围：false 时 request.ip 为直连地址；部署在代理后必须配置，否则按 IP 的限流会共用代理地址
@@ -139,7 +139,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionTtlSeconds,
     csVisitorCookieSecure: csVisitorCookieSecure ? csVisitorCookieSecure === 'true' : nodeEnv === 'production',
     externalApiUrl: url('EXTERNAL_API_URL', ['http:', 'https:']),
-    fs62: {
+    designRenderer: {
       blenderExecutable: env.FS62_BLENDER_EXE?.trim() || 'blender',
       assetsDirectory: env.FS62_ASSETS_DIR?.trim() || '/app/fs62-renderer',
       bridgeUrl: env.FS62_BRIDGE_URL?.trim() || '',

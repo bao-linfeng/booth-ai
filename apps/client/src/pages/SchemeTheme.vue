@@ -16,8 +16,8 @@ import SchemeGallery from '@/features/selection/SchemeGallery.vue'
 import { apiFetch } from '@/lib/api-client'
 import { randomUuid } from '@/lib/random-uuid'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
-import { getThemeOffer, createThemeJob, type ThemeOffer, type ThemeJobSubmission } from '@/services/api/theme-jobs'
-import { getThemeModels, type ThemeModel } from '@/services/api/theme-models'
+import { getThemeOffer, createThemeJob, type ThemeOffer, type ThemeJobSubmission } from '@/services/api/scheme-theme-jobs'
+import { getThemeModels, type ThemeModel } from '@/services/api/scheme-theme-models'
 import type { SchemeDetail } from '@/features/selection/types'
 import { useAuthStore } from '@/stores/auth'
 import { useCredits } from '@/composables/useCredits'
@@ -32,7 +32,7 @@ const authStore = useAuthStore()
 const { balance, loading: loadingCredits, fetchBalance } = useCredits()
 const isLoggedIn = computed(() => authStore.isLoggedIn)
 const schemeCode = route.params.code as string
-const searchId = typeof route.query.searchId === 'string' ? route.query.searchId : undefined
+const matchId = typeof route.query.matchId === 'string' ? route.query.matchId : undefined
 const detailPath = computed(() => `/schemes/${encodeURIComponent(schemeCode)}`)
 
 const schemeData = ref<SchemeDetail | null>(null)
@@ -75,7 +75,7 @@ const formLocked = computed(() => creatingJob.value || confirmDialogOpen.value)
 const invalidColors = computed(() => brandColors.value.some(color => !/^#[0-9a-f]{6}$/i.test(color)))
 const keywordError = computed(() => brandKeywords.value.length > limits.value.maxKeywordCharacters ? t('schemeTheme.keywordsLimitError') : '')
 const parameters = computed(() => ({
-  schemeCode, sourceAssetId: selectedAssetId.value, searchId,
+  schemeCode, sourceAssetId: selectedAssetId.value, matchId,
   input: { industryId: industryId.value, styleId: styleId.value, brandColors: [...brandColors.value], brandKeywords: brandKeywords.value },
   requestedCount: requestedCount.value, cacheMode: 'reuse' as const,
 }))
@@ -85,7 +85,7 @@ const blockedReasonText = computed(() => {
   if (!themeOffer.value || themeOffer.value.available) return ''
   return getBlockedReasonText(themeOffer.value.blockedReasons, t)
 })
-const pendingKey = computed(() => authStore.currentUser?.id ? pendingThemeRequestKey(authStore.currentUser.id, schemeCode, searchId) : null)
+const pendingKey = computed(() => authStore.currentUser?.id ? pendingThemeRequestKey(authStore.currentUser.id, schemeCode, matchId) : null)
 let offerRequest = 0
 let offerTimer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
@@ -117,8 +117,8 @@ async function loadScheme() {
 
 // 从同一次智选检索进入时，默认采用智选中确认的行业与风格（取目录中第一个可用项），否则取目录第一项
 function selectionPreferences() {
-  const session = searchId ? readSelectionSession() : null
-  return session?.searchId === searchId && session ? session.requirement : { industryIds: [], styleIds: [] }
+  const session = matchId ? readSelectionSession() : null
+  return session?.matchId === matchId && session ? session.requirement : { industryIds: [], styleIds: [] }
 }
 
 function firstAvailable(options: CatalogOption[], preferred: string[]) {
@@ -128,7 +128,7 @@ function firstAvailable(options: CatalogOption[], preferred: string[]) {
 // 上次提交未确认结果（刷新或离开前未收到回执）：恢复原参数与请求键，确认时由服务端按原请求重放
 function restorePendingRequest() {
   if (!pendingKey.value) return
-  const pending = readPendingThemeRequest(pendingKey.value, schemeCode, searchId)
+  const pending = readPendingThemeRequest(pendingKey.value, schemeCode, matchId)
   if (!pending) return
   const { payload } = pending
   selectedAssetId.value = payload.sourceAssetId
@@ -206,7 +206,7 @@ async function fetchOffer() {
   offerError.value = ''
   loadingOffer.value = true
   try {
-    const res = await getThemeOffer(schemeCode, snapshot.sourceAssetId, snapshot.input, snapshot.requestedCount, searchId)
+    const res = await getThemeOffer(schemeCode, snapshot.sourceAssetId, snapshot.input, snapshot.requestedCount, matchId)
     if (disposed || request !== offerRequest || key !== parameterKey.value) return null
     themeOffer.value = res
     limits.value = res.limits
@@ -311,7 +311,7 @@ function setDialogOpen(open: boolean) {
     <main id="main-content" class="studio-page">
       <header class="studio-header">
         <Button as-child variant="ghost" class="-ml-3">
-          <RouterLink :to="{ path: detailPath, query: { ...(searchId ? { searchId } : {}), ...(selectedAssetId ? { image: selectedAssetId } : {}) } }"><ArrowLeft class="mr-2 size-4" />{{ t('schemeTheme.backToScheme') }}</RouterLink>
+          <RouterLink :to="{ path: detailPath, query: { ...(matchId ? { matchId } : {}), ...(selectedAssetId ? { image: selectedAssetId } : {}) } }"><ArrowLeft class="mr-2 size-4" />{{ t('schemeTheme.backToScheme') }}</RouterLink>
         </Button>
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div class="min-w-0 flex-1 basis-64 space-y-2">
@@ -320,7 +320,7 @@ function setDialogOpen(open: boolean) {
             <p class="text-sm leading-relaxed text-muted-foreground">{{ t('schemeTheme.subheading') }}</p>
           </div>
           <Button as-child variant="outline" class="shrink-0">
-            <RouterLink :to="{ path: `/schemes/${encodeURIComponent(schemeCode)}/quote`, query: { entryPoint: 'scheme_detail', ...(searchId ? { searchId } : {}) } }">{{ t('schemeTheme.quoteBtn') }}<ArrowUpRight class="ml-2 size-4" /></RouterLink>
+            <RouterLink :to="{ path: `/schemes/${encodeURIComponent(schemeCode)}/quote`, query: { entryPoint: 'scheme_detail', ...(matchId ? { matchId } : {}) } }">{{ t('schemeTheme.quoteBtn') }}<ArrowUpRight class="ml-2 size-4" /></RouterLink>
           </Button>
         </div>
       </header>

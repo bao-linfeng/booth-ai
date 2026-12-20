@@ -3,9 +3,9 @@ import type { VxeGridProps } from '#/adapter/vxe-table';
 import type {
   CanvasTemplate,
   ListTemplatesQuery,
-} from '#/api/core/canvas-templates';
+} from '#/api/core/design/canvas-templates';
 
-import { listCanvasTemplatesApi } from '#/api/core/canvas-templates';
+import { listCanvasTemplatesApi } from '#/api/core/design/canvas-templates';
 
 export const createFormOptions = (): VbenFormProps => ({
   schema: [

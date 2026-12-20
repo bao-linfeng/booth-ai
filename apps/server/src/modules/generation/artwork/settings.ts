@@ -24,7 +24,7 @@ const columns = `drawing_directions AS "drawingDirections", drawing_grayscale AS
 const normalizeDirections = (directions: readonly string[]) => DIRECTIONS.filter(direction => directions.includes(direction));
 
 export async function getArtworkGenerationSettings(database: Pick<pg.Pool, 'query'>): Promise<ArtworkGenerationSettings> {
-  const row = (await database.query<ArtworkGenerationSettings>(`SELECT ${columns} FROM artwork_generation_settings WHERE id = TRUE`))
+  const row = (await database.query<ArtworkGenerationSettings>(`SELECT ${columns} FROM scheme_artwork_generation_settings WHERE id = TRUE`))
     .rows[0];
   if (!row) throw new Error('Artwork generation settings missing');
   return { ...row, drawingDirections: normalizeDirections(row.drawingDirections) };
@@ -47,14 +47,14 @@ export async function updateArtworkGenerationSettings(
   const drawingDirections = normalizeDirections(input.drawingDirections);
   return transaction(pool, async client => {
     const before = (
-      await client.query<ArtworkGenerationSettings>(`SELECT ${columns} FROM artwork_generation_settings WHERE id = TRUE FOR UPDATE`)
+      await client.query<ArtworkGenerationSettings>(`SELECT ${columns} FROM scheme_artwork_generation_settings WHERE id = TRUE FOR UPDATE`)
     ).rows[0];
     if (!before) throw new Error('Artwork generation settings missing');
     if (before.revision !== input.expectedRevision)
       throw Object.assign(new Error('Artwork generation settings changed'), { statusCode: 409, reason: 'REVISION_CONFLICT' });
     const after = (
       await client.query<ArtworkGenerationSettings>(
-        `UPDATE artwork_generation_settings SET drawing_directions = $1, drawing_grayscale = $2, direction_concurrency = $3,
+        `UPDATE scheme_artwork_generation_settings SET drawing_directions = $1, drawing_grayscale = $2, direction_concurrency = $3,
         revision = revision + 1, updated_by = $4, updated_at = now() WHERE id = TRUE RETURNING ${columns}`,
         [drawingDirections, input.drawingGrayscale, input.directionConcurrency, adminId],
       )
@@ -62,8 +62,8 @@ export async function updateArtworkGenerationSettings(
     const strip = ({ revision: _revision, updatedAt: _updatedAt, ...options }: ArtworkGenerationSettings) => options;
     await writeAuditLog(client, {
       adminId,
-      action: 'artwork_generation_settings.update',
-      targetType: 'artwork_generation_settings',
+      action: 'scheme_artwork_generation_settings.update',
+      targetType: 'scheme_artwork_generation_settings',
       targetId: 'default',
       detail: { before: strip(before), after: strip(after) },
     });

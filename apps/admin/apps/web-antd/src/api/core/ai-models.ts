@@ -1,18 +1,18 @@
 import { requestClient } from '#/api/request';
 
 export type AiPurpose =
-  | 'artwork'
-  | 'booth_concept'
-  | 'booth_plan'
-  | 'canvas_artwork'
   | 'cs_translation'
-  | 'selection_parse'
-  | 'theme';
+  | 'design_background'
+  | 'design_concept'
+  | 'design_layout'
+  | 'match_parse'
+  | 'scheme_artwork'
+  | 'scheme_theme';
 
 /** 文本用途调用文本模型且不计积分，与服务端 TEXT_PURPOSES 一致 */
 export const TEXT_PURPOSES: readonly AiPurpose[] = [
-  'selection_parse',
-  'booth_plan',
+  'match_parse',
+  'design_layout',
   'cs_translation',
 ];
 export function isTextPurpose(purpose: AiPurpose): boolean {
@@ -205,7 +205,7 @@ export interface ThemeGenerationSettings extends ThemeGenerationOptions {
 
 export function getThemeGenerationSettingsApi() {
   return requestClient.get<ThemeGenerationSettings>(
-    '/v1/admin/theme-generation-settings',
+    '/v1/admin/scheme-theme-generation-settings',
   );
 }
 
@@ -213,7 +213,7 @@ export function saveThemeGenerationSettingsApi(
   input: ThemeGenerationOptions & { expectedRevision: number },
 ) {
   return requestClient.put<ThemeGenerationSettings>(
-    '/v1/admin/theme-generation-settings',
+    '/v1/admin/scheme-theme-generation-settings',
     input,
   );
 }
@@ -236,7 +236,7 @@ export interface ArtworkGenerationSettings extends ArtworkGenerationOptions {
 
 export function getArtworkGenerationSettingsApi() {
   return requestClient.get<ArtworkGenerationSettings>(
-    '/v1/admin/artwork-generation-settings',
+    '/v1/admin/scheme-artwork-generation-settings',
   );
 }
 
@@ -244,19 +244,19 @@ export function saveArtworkGenerationSettingsApi(
   input: ArtworkGenerationOptions & { expectedRevision: number },
 ) {
   return requestClient.put<ArtworkGenerationSettings>(
-    '/v1/admin/artwork-generation-settings',
+    '/v1/admin/scheme-artwork-generation-settings',
     input,
   );
 }
 
 export const PURPOSE_LABELS: Record<AiPurpose, string> = {
-  selection_parse: '方案匹配 · 需求解析',
-  theme: 'AI 换主题',
-  artwork: '四面平面素材',
-  booth_concept: '展台设计 · 概念图生成',
-  booth_plan: '展台设计 · 参考图平面识图',
+  match_parse: '方案匹配 · 需求解析',
+  scheme_theme: 'AI 换主题',
+  scheme_artwork: '四面平面素材',
+  design_concept: '展台设计 · 概念图生成',
+  design_layout: '展台设计 · 参考图平面识图',
   cs_translation: '在线客服 · 消息翻译',
-  canvas_artwork: '展台设计 · 背景图生成',
+  design_background: '展台设计 · 背景图生成',
 };
 
 export const KIND_LABELS: Record<ModelKind, string> = {

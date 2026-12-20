@@ -72,7 +72,7 @@ export interface MatchResponse {
   suggestions: string[]
   missingFields: string[]
   attemptId?: string
-  searchId?: string
+  matchId?: string
   visitorId?: string
 }
 export interface ParseResponse {

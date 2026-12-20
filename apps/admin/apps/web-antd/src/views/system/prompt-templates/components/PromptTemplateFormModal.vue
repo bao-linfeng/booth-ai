@@ -45,7 +45,7 @@ type FormValues = {
 
 const emit = defineEmits<{ reload: [] }>();
 const definitions = ref<PromptDefinition[]>([]);
-const purpose = ref<TemplatePurpose>('filter');
+const purpose = ref<TemplatePurpose>('match_parse');
 const definition = computed(() =>
   definitions.value.find((item) => item.purpose === purpose.value),
 );
@@ -84,7 +84,7 @@ async function changePurpose(next: TemplatePurpose, body: string) {
 const imageOnly = {
   triggerFields: ['purpose'],
   show: (values: Record<string, unknown>) =>
-    values.purpose === 'theme' || values.purpose === 'artwork',
+    values.purpose === 'scheme_theme' || values.purpose === 'scheme_artwork',
 };
 const [Form, formApi] = useVbenForm<FormValues>({
   wrapperClass: 'grid-cols-1 md:grid-cols-2',
@@ -116,11 +116,13 @@ const [Form, formApi] = useVbenForm<FormValues>({
             purpose: values.purpose,
             body: values.body,
             industryId:
-              values.purpose === 'theme' || values.purpose === 'artwork'
+              values.purpose === 'scheme_theme' ||
+              values.purpose === 'scheme_artwork'
                 ? values.industryId || null
                 : null,
             styleId:
-              values.purpose === 'theme' || values.purpose === 'artwork'
+              values.purpose === 'scheme_theme' ||
+              values.purpose === 'scheme_artwork'
                 ? values.styleId || null
                 : null,
           });
@@ -203,7 +205,7 @@ const [Form, formApi] = useVbenForm<FormValues>({
       formItemClass: 'md:col-span-2',
       dependencies: {
         triggerFields: ['purpose'],
-        show: (values) => values.purpose === 'filter',
+        show: (values) => values.purpose === 'match_parse',
       },
       componentProps: { rows: 3, maxlength: 1000, onChange: invalidatePreview },
     },
@@ -297,18 +299,19 @@ async function renderPreview() {
   const values = await formApi.getValues<FormValues>();
   const colors = (values.sampleColors ?? '').split(/[,，\s]+/).filter(Boolean);
   if (
-    (values.purpose === 'theme' || values.purpose === 'artwork') &&
+    (values.purpose === 'scheme_theme' ||
+      values.purpose === 'scheme_artwork') &&
     (colors.length > 3 || colors.some((color) => !/^#[\da-f]{6}$/i.test(color)))
   ) {
     message.error('示例品牌色需为 #RRGGBB 格式，最多 3 色，以逗号分隔');
     return;
   }
   let sample: PromptPreviewInput['sample'];
-  if (values.purpose === 'filter') {
+  if (values.purpose === 'match_parse') {
     sample = { text: values.sampleText };
   } else if (
-    values.purpose === 'booth_concept' ||
-    values.purpose === 'booth_plan'
+    values.purpose === 'design_concept' ||
+    values.purpose === 'design_layout'
   ) {
     sample = {};
   } else {
@@ -369,7 +372,7 @@ async function open(row?: PromptTemplate, mode: 'edit' | 'preview' = 'edit') {
     if (sequence !== openSequence) return;
     definitions.value = items;
     editing.value = detail;
-    purpose.value = detail?.purpose ?? 'filter';
+    purpose.value = detail?.purpose ?? 'match_parse';
     const industries = (options.industry ?? []).map((item) => ({
       label: item.label,
       value: item.id,

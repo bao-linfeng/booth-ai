@@ -1,4 +1,4 @@
-import type { MessageLocale } from '../selection/messages/index.js';
+import type { MessageLocale } from '../match/messages/index.js';
 import type { QuotationItem } from './quotation.js';
 
 type PriceBasis = 'included' | 'excluded' | 'not_applicable';

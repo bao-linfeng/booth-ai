@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent } from 'vue'
 import { editorPath } from '@/router/editor'
 import { useReturnLink } from '@/router/return-link'
-import { provideDesign } from '@/features/fs62-layout/design'
+import { provideDesign } from '@/features/design/design'
 import { useAuthStore } from '@/stores/auth'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -15,7 +15,7 @@ const back = useReturnLink('/')
 const id = route.params.designId
 const designId = typeof id === 'string' && id !== 'new' ? id : undefined
 const { fresh, blank, legacy, resume, ...query } = route.query
-const create = !designId && (fresh === '1' || (!resume && !legacy && !query.artworkJobId))
+const create = !designId && (fresh === '1' || (!resume && !legacy && !query.backgroundJobId))
 void load(designId, create, typeof legacy === 'string' ? legacy : undefined).then(() => {
   if (ready.value && (designId !== session.id || fresh || blank || legacy || resume)) {
     void router.replace({ path: editorPath(session.id), query, hash: route.hash })

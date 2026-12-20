@@ -294,13 +294,13 @@ const quoteLocation = computed(() => ({
   query: {
     entryPoint: showBom.value ? 'bill_of_materials' : 'scheme_detail',
     ...(bomData.value ? { bomRevision: String(bomData.value.revision) } : {}),
-    ...(typeof route.query.searchId === 'string' ? { searchId: route.query.searchId } : {}),
+    ...(typeof route.query.matchId === 'string' ? { matchId: route.query.matchId } : {}),
   },
 }));
 const themeLocation = computed(() => ({
   path: `/schemes/${encodeURIComponent(item.value?.code ?? '')}/theme`,
   query: {
-    ...(typeof route.query.searchId === 'string' ? { searchId: route.query.searchId } : {}),
+    ...(typeof route.query.matchId === 'string' ? { matchId: route.query.matchId } : {}),
     ...(item.value?.images[activeImageIndex.value] ? { image: item.value.images[activeImageIndex.value].assetId } : {}),
   },
 }));

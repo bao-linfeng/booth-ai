@@ -38,7 +38,7 @@ const revision = { type: 'integer', minimum: 1 } as const;
 const string = { type: 'string' } as const;
 const purpose = {
   type: 'string',
-  enum: ['selection_parse', 'theme', 'artwork', 'booth_concept', 'booth_plan', 'cs_translation', 'canvas_artwork'],
+  enum: ['match_parse', 'scheme_theme', 'scheme_artwork', 'design_concept', 'design_layout', 'cs_translation', 'design_background'],
 } as const;
 const modelKind = { type: 'string', enum: ['text', 'image'] } as const;
 const discoveredModel = {
@@ -412,7 +412,7 @@ export async function registerAdminAiModelRoutes(app: FastifyInstance, pool: pg.
   );
 
   routes.get(
-    '/theme-generation-settings',
+    '/scheme-theme-generation-settings',
     {
       config: { permissions: ['ai-models.read'] },
       schema: { tags, summary: '换主题生图设置（蒙版、合成、透明背景）', response: { 200: successResponse(themeSettingsSchema) } },
@@ -421,7 +421,7 @@ export async function registerAdminAiModelRoutes(app: FastifyInstance, pool: pg.
   );
 
   routes.put(
-    '/theme-generation-settings',
+    '/scheme-theme-generation-settings',
     {
       config: { permissions: ['ai-models.assign'] },
       schema: {
@@ -440,7 +440,7 @@ export async function registerAdminAiModelRoutes(app: FastifyInstance, pool: pg.
   );
 
   routes.get(
-    '/artwork-generation-settings',
+    '/scheme-artwork-generation-settings',
     {
       config: { permissions: ['ai-models.read'] },
       schema: { tags, summary: '四向图生图设置（报馆图结构校正、方向并发）', response: { 200: successResponse(artworkSettingsSchema) } },
@@ -449,7 +449,7 @@ export async function registerAdminAiModelRoutes(app: FastifyInstance, pool: pg.
   );
 
   routes.put(
-    '/artwork-generation-settings',
+    '/scheme-artwork-generation-settings',
     {
       config: { permissions: ['ai-models.assign'] },
       schema: {

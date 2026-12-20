@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
-import { emptyRequirement, type Catalog } from '../../src/modules/selection/domain.js';
-import type { ExtractionAttempt } from '../../src/modules/selection/llm.js';
-import { getSearch } from '../../src/modules/selection/analytics/queries.js';
-import { ensureAttempt, recordParse, recordSearch } from '../../src/modules/selection/analytics/recording.js';
+import { emptyRequirement, type Catalog } from '../../src/modules/match/domain.js';
+import type { ExtractionAttempt } from '../../src/modules/match/requirements/llm.js';
+import { getMatchRecord } from '../../src/modules/match/analytics/queries.js';
+import { ensureAttempt, recordParse, recordMatch } from '../../src/modules/match/analytics/recording.js';
 
 const catalog: Catalog = {
   boothSpaces: [],
@@ -62,7 +62,7 @@ test(
         durationMs: 2300,
         llmAttempts,
       });
-      const searchId = await recordSearch(pool, {
+      const matchId = await recordMatch(pool, {
         attemptId,
         parseId,
         identity,
@@ -82,7 +82,7 @@ test(
         degradedParse: true,
         durationMs: 10,
       });
-      return (await getSearch(pool, searchId)) as { llmAttempts: unknown };
+      return (await getMatchRecord(pool, matchId)) as { llmAttempts: unknown };
     };
 
     assert.deepEqual((await record(attempts)).llmAttempts, attempts);
@@ -130,7 +130,7 @@ test(
       durationMs: 5,
     });
     const search = async (attemptId: string, identity: typeof owner, parse: string | null) => {
-      const searchId = await recordSearch(pool, {
+      const matchId = await recordMatch(pool, {
         attemptId,
         parseId: parse,
         identity,
@@ -150,7 +150,7 @@ test(
         degradedParse: false,
         durationMs: 1,
       });
-      return (await pool.query<{ parseId: string | null }>('SELECT parse_id AS "parseId" FROM selection_searches WHERE id=$1', [searchId]))
+      return (await pool.query<{ parseId: string | null }>('SELECT parse_id AS "parseId" FROM match_records WHERE id=$1', [matchId]))
         .rows[0]!.parseId;
     };
 

@@ -1,6 +1,6 @@
-import type { Layout } from '#/api/core/fs62-designs';
+import type { Layout } from '#/api/core/design/records';
 
-// FS62 记录的是旋转后包围盒的左上角，SVG 以墙体局部原点旋转。
+// 设计布局记录的是旋转后包围盒的左上角，SVG 以墙体局部原点旋转。
 export function wallTransform(wall: Layout['walls'][number]) {
   const radians = (wall.angle * Math.PI) / 180;
   const c = Math.cos(radians);

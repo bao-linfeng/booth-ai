@@ -13,7 +13,7 @@ async function loadThemeJob(database: pg.Pool, jobId: string) {
   const job = (
     await database.query<ThemeJob>(
       `SELECT request_id AS "requestId", requested_count AS "requestedCount", source_asset_id AS "sourceAssetId", scheme_code AS "schemeCode", input,
-    unit_credits AS "unitCredits", user_id AS "userId", status, generation_snapshot AS snapshot FROM theme_jobs WHERE id = $1`,
+    unit_credits AS "unitCredits", user_id AS "userId", status, generation_snapshot AS snapshot FROM scheme_theme_jobs WHERE id = $1`,
       [jobId],
     )
   ).rows[0];
@@ -28,12 +28,12 @@ export async function settleThemeJob(database: pg.Pool, jobId: string, lease?: s
     if (lease ? job.leaseToken !== lease : job.leaseUntil && new Date(job.leaseUntil).getTime() > Date.now())
       throw new ImageGenerationError('GENERATION_LEASE_BUSY', true);
     const results = await client.query<{ resultId: string; previewUrl: string }>(
-      'SELECT id AS "resultId", preview_url AS "previewUrl" FROM theme_job_results WHERE job_id = $1 ORDER BY ordinal',
+      'SELECT id AS "resultId", preview_url AS "previewUrl" FROM scheme_theme_job_results WHERE job_id = $1 ORDER BY ordinal',
       [jobId],
     );
     const usable = results.rows.length;
     await client.query(
-      `UPDATE theme_job_provider_attempts SET status = 'unknown', reason = COALESCE(reason, 'PROVIDER_OUTCOME_UNKNOWN'),
+      `UPDATE scheme_theme_job_provider_attempts SET status = 'unknown', reason = COALESCE(reason, 'PROVIDER_OUTCOME_UNKNOWN'),
       updated_at = now() WHERE job_id = $1 AND status = 'submitting'`,
       [jobId],
     );
@@ -44,7 +44,7 @@ export async function settleThemeJob(database: pg.Pool, jobId: string, lease?: s
     }
     const status = usable === job.requestedCount ? 'succeeded' : usable ? 'partially_succeeded' : 'failed';
     await client.query(
-      'UPDATE theme_jobs SET status = $1, phase = NULL, usable_count = $2, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $3',
+      'UPDATE scheme_theme_jobs SET status = $1, phase = NULL, usable_count = $2, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $3',
       [status, usable, jobId],
     );
     if (!usable) await jobLedger.release(client, { kind: 'theme', id: jobId });
@@ -83,6 +83,9 @@ export async function processThemeJob(
     await refreshGeneration(database, { kind: 'theme', id: jobId }, lease, 'credit_settling');
     await settleThemeJob(database, jobId, lease, publish);
   } finally {
-    await database.query('UPDATE theme_jobs SET lease_token = NULL, lease_until = NULL WHERE id = $1 AND lease_token = $2', [jobId, lease]);
+    await database.query('UPDATE scheme_theme_jobs SET lease_token = NULL, lease_until = NULL WHERE id = $1 AND lease_token = $2', [
+      jobId,
+      lease,
+    ]);
   }
 }

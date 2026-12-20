@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { contractApp } from '../helpers/http-app.js';
 import type pg from 'pg';
-import { registerClientBomRoutes } from '../../src/http/client/bill-of-materials/index.js';
+import { registerClientBomRoutes } from '../../src/http/client/schemes/bom/index.js';
 
 function createPool(published: boolean) {
   return {
@@ -19,17 +19,17 @@ test('anonymous requests reach published BOM routes and unpublished schemes retu
   const app = contractApp();
   t.after(() => app.close());
   await registerClientBomRoutes(app, createPool(true));
-  const list = await app.inject('/schemes/S-1/bill-of-materials');
+  const list = await app.inject('/schemes/S-1/bom');
   assert.equal(list.statusCode, 409);
   assert.equal(list.headers['cache-control'], 'no-store');
-  const download = await app.inject('/schemes/S-1/bill-of-materials/download?revision=1');
+  const download = await app.inject('/schemes/S-1/bom/download?revision=1');
   assert.equal(download.statusCode, 409);
 
   const unpublished = contractApp();
   t.after(() => unpublished.close());
   await registerClientBomRoutes(unpublished, createPool(false));
-  assert.equal((await unpublished.inject('/schemes/S-1/bill-of-materials')).statusCode, 404);
-  assert.equal((await unpublished.inject('/schemes/S-1/bill-of-materials/download?revision=1')).statusCode, 404);
+  assert.equal((await unpublished.inject('/schemes/S-1/bom')).statusCode, 404);
+  assert.equal((await unpublished.inject('/schemes/S-1/bom/download?revision=1')).statusCode, 404);
 });
 
 test('verified BOM is returned in the { code, data } envelope without internal pricing', async t => {
@@ -81,7 +81,7 @@ test('verified BOM is returned in the { code, data } envelope without internal p
   t.after(() => app.close());
   await registerClientBomRoutes(app, pool);
 
-  const response = await app.inject('/schemes/S-1/bill-of-materials');
+  const response = await app.inject('/schemes/S-1/bom');
   assert.equal(response.statusCode, 200);
   const body = response.json();
   assert.equal(body.code, 0);

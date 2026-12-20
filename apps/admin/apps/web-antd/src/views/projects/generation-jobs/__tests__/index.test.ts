@@ -1,6 +1,6 @@
 import type { App } from 'vue';
 
-import type { GenerationJobDetail } from '#/api/core/generation-jobs';
+import type { GenerationJobDetail } from '#/api/core/scheme-generation-jobs';
 
 import { createApp, nextTick } from 'vue';
 
@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
   listGenerationJobsApi: vi.fn(),
 }));
 
-vi.mock('#/api/core/generation-jobs', () => api);
+vi.mock('#/api/core/scheme-generation-jobs', () => api);
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {} }),
   useRouter: () => ({ push: vi.fn() }),

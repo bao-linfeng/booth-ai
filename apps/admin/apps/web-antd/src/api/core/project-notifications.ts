@@ -8,7 +8,7 @@ export interface ProjectNotification {
   kind: string;
   projectId: string;
   projectNo: string;
-  sourceType: 'manual_request' | 'quote_request';
+  sourceType: 'custom_request' | 'quote_request';
   company: null | string;
   contactName: null | string;
   exhibitionName: null | string;

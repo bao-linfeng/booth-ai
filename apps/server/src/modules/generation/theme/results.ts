@@ -75,7 +75,7 @@ async function storeResult(run: ThemeRun, ordinal: number, image: NormalizedImag
       ],
     );
     await client.query(
-      `INSERT INTO theme_job_results (id, job_id, ordinal, asset_id, preview_url, asset_version_id, width, height)
+      `INSERT INTO scheme_theme_job_results (id, job_id, ordinal, asset_id, preview_url, asset_version_id, width, height)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [resultId, jobId, ordinal, assetId, previewUrl, versionId, image.width, image.height],
     );
@@ -86,13 +86,13 @@ async function storeResult(run: ThemeRun, ordinal: number, image: NormalizedImag
 export async function persistThemeResults(run: ThemeRun) {
   const { database, jobId, lease } = run;
   const saved = await database.query<{ ordinal: number; url: string }>(
-    'SELECT ordinal, url FROM theme_job_generated_urls WHERE job_id = $1 ORDER BY ordinal',
+    'SELECT ordinal, url FROM scheme_theme_job_generated_urls WHERE job_id = $1 ORDER BY ordinal',
     [jobId],
   );
   const composite = themeOptions(run.job).composite;
   let images: ThemeImages | undefined;
   for (const { ordinal, url } of saved.rows) {
-    const existing = await database.query('SELECT id FROM theme_job_results WHERE job_id = $1 AND ordinal = $2', [jobId, ordinal]);
+    const existing = await database.query('SELECT id FROM scheme_theme_job_results WHERE job_id = $1 AND ordinal = $2', [jobId, ordinal]);
     if (existing.rows[0]) continue;
     await refreshGeneration(database, { kind: 'theme', id: run.jobId }, lease, 'result_validating');
     const image = await fetchValidImage(run, ordinal, url);

@@ -24,19 +24,20 @@ import { projectTestPool } from '../helpers/project-fixtures.js';
 const introducedBy075 = ['customer-service.read', 'customer-service.reply', 'customer-service.supervise', 'customer-service.settings'];
 const introducedBy082 = ['assets-artworks.update'];
 const introducedBy084 = ['assets-drawings.update'];
-const introducedAfter072 = [
-  ...introducedBy075,
-  ...introducedBy082,
-  ...introducedBy084,
-  ...allPermissionCodes.filter(code => code.startsWith('canvas-templates.')),
-  ...allPermissionCodes.filter(code => code.startsWith('fs62-bom.')),
-  ...allPermissionCodes.filter(code => code.startsWith('fs62-bom-rules.')),
-  ...allPermissionCodes.filter(code => code.startsWith('fixture-models.')),
-  ...allPermissionCodes.filter(code => code.startsWith('fs62-renderer-assets.')),
-];
+const introducedAfter072 = [...introducedBy075, ...introducedBy082, ...introducedBy084];
+// Historical migrations predate the split of generation permissions and renaming of match and BOM.
+const historicalGroups: Record<string, string> = {
+  'scheme-generation-jobs': 'generation',
+  'match-records': 'searches',
+  'match-analytics': 'search-analytics',
+  'scheme-boms': 'bom',
+};
+const historicalCodes = allPermissionCodes
+  .filter(code => !code.startsWith('design-'))
+  .map(code => code.replace(/^[^.]+/, group => historicalGroups[group] ?? group));
 const introducedAfter061 = ['credits.sign_in_config', ...introducedAfter072];
-const grantedBy061 = allPermissionCodes.filter(code => !introducedAfter061.includes(code));
-const grantedBy072 = allPermissionCodes.filter(code => !introducedAfter072.includes(code));
+const grantedBy061 = historicalCodes.filter(code => !introducedAfter061.includes(code));
+const grantedBy072 = historicalCodes.filter(code => !introducedAfter072.includes(code));
 
 test(
   '060 seeds the original grants, 061 migrates them to page actions and 072 grants later permissions without changing the role ID',
@@ -74,7 +75,10 @@ test(
         assert.deepEqual([...migrated.permissionCodes].sort(), [...grantedBy061, ...historicalQuestionPermissions].sort());
         assert.equal(migrated.revision, role.revision + 1);
         assert.equal((await pool.query('SELECT count(*)::int AS count FROM admin_roles')).rows[0].count, 1);
-        assert.deepEqual((await resolveAdminPermissions(pool, ['ROLE_ADMIN'])).sort(), [...grantedBy061].sort());
+        assert.deepEqual(
+          (await resolveAdminPermissions(pool, ['ROLE_ADMIN'])).sort(),
+          grantedBy061.filter(code => allPermissionCodes.includes(code)).sort(),
+        );
 
         const grant = await readFile(new URL('../../migrations/072_grant_sign_in_config_to_admin.sql', import.meta.url), 'utf8');
         await pool.query(grant);

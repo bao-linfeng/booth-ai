@@ -1,7 +1,7 @@
 import type {
-  Fs62BomRuleSettings,
-  Fs62RuleScope,
-} from '#/api/core/fs62-bom-rules';
+  DesignBomRuleSettings,
+  DesignRuleScope,
+} from '#/api/core/design/bom-rules';
 
 export const parameters = [
   { key: 'deckMm', label: '地面厚度', min: 0, max: 100, precision: 0 },
@@ -41,14 +41,14 @@ export const parameters = [
     precision: 1,
   },
 ] as const satisfies readonly {
-  key: keyof Omit<Fs62BomRuleSettings, 'rules'>;
+  key: keyof Omit<DesignBomRuleSettings, 'rules'>;
   label: string;
   max: number;
   min: number;
   precision: number;
 }[];
 
-export const scopeLabels: Record<Fs62RuleScope, string> = {
+export const scopeLabels: Record<DesignRuleScope, string> = {
   plan: '整套设计',
   wall: '标准墙体',
   arch: '标准拱带',

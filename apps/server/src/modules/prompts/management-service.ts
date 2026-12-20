@@ -133,7 +133,7 @@ export async function updatePromptTemplate(
 }
 
 async function validateTemplateScope(pool: pg.Pool, input: Pick<CreateTemplateInput, 'purpose' | 'industryId' | 'styleId'>) {
-  if (['filter', 'booth_concept', 'booth_plan'].includes(input.purpose) && (input.industryId || input.styleId)) {
+  if (['match_parse', 'design_concept', 'design_layout'].includes(input.purpose) && (input.industryId || input.styleId)) {
     throw Object.assign(new Error('This prompt purpose must be global'), { statusCode: 400, reason: 'INVALID_PROMPT_SCOPE' });
   }
   for (const [code, id] of [

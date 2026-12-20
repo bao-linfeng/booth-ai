@@ -161,11 +161,11 @@ test('artwork snapshot freezes the drawing plan and pipeline options for the ena
   const pool = {
     query: async (sql: string, params: unknown[]) => {
       queries.push(sql);
-      if (sql.includes('FROM theme_jobs'))
+      if (sql.includes('FROM scheme_theme_jobs'))
         return { rows: [{ input, sourceAssetId: 'theme-asset', versionId: 'theme-version', objectKey: 'theme.png', checksum: 'x' }] };
-      if (sql.includes('FROM ai_model_assignments')) return { rows: [assignedRow('qwen-image', 'artwork', { unitCredits: 5 })] };
+      if (sql.includes('FROM ai_model_assignments')) return { rows: [assignedRow('qwen-image', 'scheme_artwork', { unitCredits: 5 })] };
       if (sql.includes('FROM dictionary_items') || sql.includes('FROM prompt_templates')) return { rows: [] };
-      if (sql.includes('FROM artwork_generation_settings')) return { rows: [settings] };
+      if (sql.includes('FROM scheme_artwork_generation_settings')) return { rows: [settings] };
       if (sql.includes("a.type = 'drawing'")) {
         assert.deepEqual(params, ['SCHEME']);
         return { rows: drawingRows };

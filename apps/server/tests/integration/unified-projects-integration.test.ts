@@ -4,7 +4,7 @@ import test from 'node:test';
 import { projectTestPool } from '../helpers/project-fixtures.js';
 import { contractApp } from '../helpers/http-app.js';
 import type { Redis } from 'ioredis';
-import { createManualProject } from '../../src/modules/projects/service.js';
+import { createCustomProject } from '../../src/modules/projects/service.js';
 import {
   assignProject,
   followUpProject,
@@ -21,13 +21,13 @@ import {
   RECEIPT_EMAIL_DAILY_LIMIT_PER_RECIPIENT,
   releaseReceiptEmails,
 } from '../../src/modules/projects/receipt-emails.js';
-import { emptyRequirement } from '../../src/modules/selection/domain.js';
+import { emptyRequirement } from '../../src/modules/match/domain.js';
 import { registerClientProjectRoutes } from '../../src/http/client/projects/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
 import { registerAdminProjectRoutes } from '../../src/http/admin/projects/index.js';
-import { registerClientManualRequestRoutes } from '../../src/http/client/manual-requests/index.js';
+import { registerClientCustomRequestRoutes } from '../../src/http/client/custom-requests/index.js';
 import type { createStorage } from '../../src/infra/storage.js';
-import type { ManualInput } from '../../src/modules/projects/domain.js';
+import type { CustomRequestInput } from '../../src/modules/projects/domain.js';
 import type { QuotationInput } from '../../src/modules/projects/quotation.js';
 
 test(
@@ -51,7 +51,7 @@ test(
         id,
         Math.floor(Math.random() * 1e12),
       ]);
-    const input: ManualInput = {
+    const input: CustomRequestInput = {
       requestKey: randomUUID(),
       entryPoint: 'matching_results',
       originalDescription: '特殊尺寸，需要洽谈区',
@@ -62,7 +62,7 @@ test(
       customerType: 'individual',
       contact: { name: '验收客户', email: 'integration@example.com' },
     };
-    const results = await Promise.all([createManualProject(pool, user, input), createManualProject(pool, user, input)]);
+    const results = await Promise.all([createCustomProject(pool, user, input), createCustomProject(pool, user, input)]);
     const id = String(results[0]!.receipt.projectId);
     ids.push(id);
     assert.equal(results[1]!.receipt.projectId, id);
@@ -211,7 +211,7 @@ test(
     await app.register(async clientRoutes => {
       registerAuthentication(clientRoutes, pool, redis, 'client');
       await registerClientProjectRoutes(clientRoutes, pool, storage);
-      await registerClientManualRequestRoutes(clientRoutes, pool, redis);
+      await registerClientCustomRequestRoutes(clientRoutes, pool, redis);
     });
     await app.register(
       async adminRoutes => {
@@ -221,20 +221,20 @@ test(
       { prefix: '/admin' },
     );
     const headers = { authorization: 'Bearer test-token' };
-    const replay = await app.inject({ method: 'POST', url: '/manual-requests', headers, payload: input });
+    const replay = await app.inject({ method: 'POST', url: '/custom-requests', headers, payload: input });
     assert.equal(replay.statusCode, 200);
     assert.equal(replay.json().data.projectId, id);
     assert.equal(
       (
         await app.inject({
           method: 'POST',
-          url: '/manual-requests',
+          url: '/custom-requests',
           payload: { ...input, contact: { name: '访客', phone: '+86 138 0000 0000' } },
         })
       ).statusCode,
       400,
     );
-    const detail = await app.inject({ url: `/me/projects/${id}`, headers });
+    const detail = await app.inject({ url: `/projects/${id}`, headers });
     assert.equal(detail.statusCode, 200);
     const progress = detail.json().data.progress;
     // 时间线由事件推导：保存报价草稿不可见，改派显示为更换顾问，终态后重开单独成节点
@@ -249,14 +249,14 @@ test(
     assert.equal(progress.updatedAt, progress.timeline.at(-1).at);
     for (const field of ['assigneeAdminId', 'assigneeName', 'quotation', 'createdBy', 'objectKey', 'events', '内部备注', '接受方案与报价'])
       assert.ok(!detail.body.includes(field), `Public response leaked ${field}`);
-    const list = await app.inject({ url: '/me/projects', headers });
+    const list = await app.inject({ url: '/projects', headers });
     assert.equal(list.json().data.total, 1);
     assert.equal(list.json().data.items[0].projectId, id);
     assert.equal(list.json().data.items[0].progressUpdatedAt, progress.updatedAt);
-    assert.equal((await app.inject({ url: `/me/projects?customerUserId=${other}`, headers })).statusCode, 400);
+    assert.equal((await app.inject({ url: `/projects?customerUserId=${other}`, headers })).statusCode, 400);
     active = 'other';
-    assert.equal((await app.inject({ url: `/me/projects/${id}`, headers })).statusCode, 404);
-    assert.equal((await app.inject({ url: '/me/projects', headers })).json().data.total, 0);
+    assert.equal((await app.inject({ url: `/projects/${id}`, headers })).statusCode, 404);
+    assert.equal((await app.inject({ url: '/projects', headers })).json().data.total, 0);
     assert.equal((await app.inject({ url: `/admin/projects/${id}`, headers })).statusCode, 401);
     active = 'admin';
     const download = await app.inject({ url: `/admin/projects/${id}/quotation/download?revision=1`, headers });
@@ -291,7 +291,7 @@ test(
     assert.equal((await app.inject({ url: `/admin/projects/${id}`, headers })).statusCode, 403);
     active = 'client';
     assert.equal(
-      (await app.inject({ method: 'POST', url: '/manual-requests', headers, payload: { ...input, schemeCode: 'forbidden' } })).statusCode,
+      (await app.inject({ method: 'POST', url: '/custom-requests', headers, payload: { ...input, schemeCode: 'forbidden' } })).statusCode,
       400,
     );
     project = await getProject(pool, id);
@@ -318,7 +318,7 @@ test(
         id,
         Math.floor(Math.random() * 1e12),
       ]);
-    const input: ManualInput = {
+    const input: CustomRequestInput = {
       requestKey: randomUUID(),
       entryPoint: 'matching_results',
       originalDescription: '访客提交的特殊需求',
@@ -329,17 +329,17 @@ test(
       customerType: 'individual',
       contact: { name: '访客', email: 'Visitor@Example.com' },
     };
-    const results = await Promise.all([createManualProject(pool, null, input), createManualProject(pool, null, input)]);
+    const results = await Promise.all([createCustomProject(pool, null, input), createCustomProject(pool, null, input)]);
     const id = String(results[0]!.receipt.projectId);
     assert.equal(results[1]!.receipt.projectId, id);
     assert.equal(results.filter(result => !result.replayed).length, 1);
-    await assert.rejects(createManualProject(pool, null, { ...input, notes: '改动后重放' }), { reason: 'IDEMPOTENCY_CONFLICT' });
+    await assert.rejects(createCustomProject(pool, null, { ...input, notes: '改动后重放' }), { reason: 'IDEMPOTENCY_CONFLICT' });
     await assert.rejects(
-      createManualProject(pool, null, { ...input, requestKey: randomUUID(), contact: { name: '访客', phone: '+86 138 0000 0000' } }),
+      createCustomProject(pool, null, { ...input, requestKey: randomUUID(), contact: { name: '访客', phone: '+86 138 0000 0000' } }),
       { reason: 'CLAIM_EMAIL_REQUIRED' },
     );
     assert.equal((await getProject(pool, id)).customerUserId, null);
-    const sameKey = await createManualProject(pool, owner, input);
+    const sameKey = await createCustomProject(pool, owner, input);
     assert.notEqual(sameKey.receipt.projectId, id);
     assert.equal(sameKey.replayed, false);
     assert.deepEqual(await claimAnonymousProjects(pool, stranger, 'other@example.com'), []);
@@ -368,7 +368,7 @@ test(
       { projectId: sameKey.receipt.projectId, recipient: 'Visitor@Example.com', locale: 'zh', accountBound: true },
     ]);
     for (let n = 0; n < 4; n++)
-      await createManualProject(
+      await createCustomProject(
         pool,
         null,
         { ...input, requestKey: randomUUID(), contact: { name: '访客', email: 'VISITOR@example.com' } },

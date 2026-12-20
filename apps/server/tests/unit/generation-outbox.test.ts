@@ -26,13 +26,13 @@ function dispatcherFixture(kind: GenerationKind, status = 'pending', failure?: '
           durable = { ...working };
         } else if (sql === 'ROLLBACK') events.push('rollback');
         else if (sql.includes('SELECT o.job_id')) {
-          assert.match(sql, new RegExp(`FROM ${kind}_job_outbox o\\s+JOIN ${kind}_jobs j`));
+          assert.match(sql, new RegExp(`FROM scheme_${kind}_job_outbox o\\s+JOIN scheme_${kind}_jobs j`));
           assert.match(sql, /FOR UPDATE OF j, o SKIP LOCKED/);
           return { rows: durable.picked ? [] : [{ jobId: 'job-1', status: durable.status }] };
-        } else if (sql.includes(`UPDATE ${kind}_job_outbox`)) {
+        } else if (sql.includes(`UPDATE scheme_${kind}_job_outbox`)) {
           events.push('mark');
           working.picked = true;
-        } else if (sql.includes(`UPDATE ${kind}_jobs`)) {
+        } else if (sql.includes(`UPDATE scheme_${kind}_jobs`)) {
           if (working.status === 'pending') working.status = 'queued';
         } else throw new Error(`Unexpected query: ${sql}`);
         return { rows: [], rowCount: 1 };
@@ -102,10 +102,10 @@ test('terminal theme failure releases reserved credits in the same transaction',
     connect: async () => ({
       query: async (sql: string, params?: unknown[]) => {
         queries.push(sql);
-        if (sql.includes('SELECT user_id') && sql.includes('FROM theme_jobs') && !sql.includes('unit_credits'))
+        if (sql.includes('SELECT user_id') && sql.includes('FROM scheme_theme_jobs') && !sql.includes('unit_credits'))
           return { rows: [{ userId: 'user-1' }] };
         if (sql.includes('FROM users')) return { rows: [{ id: 'user-1' }] };
-        if (sql.includes('FOR UPDATE') && sql.includes('theme_jobs'))
+        if (sql.includes('FOR UPDATE') && sql.includes('scheme_theme_jobs'))
           return {
             rows: [
               {
@@ -120,7 +120,7 @@ test('terminal theme failure releases reserved credits in the same transaction',
               },
             ],
           };
-        if (sql.includes('UPDATE theme_jobs SET status = $1')) status = String(params?.[0]);
+        if (sql.includes('UPDATE scheme_theme_jobs SET status = $1')) status = String(params?.[0]);
         if (sql.includes('credit_transactions')) return { rows: [] };
         return { rows: [], rowCount: 1 };
       },
@@ -129,7 +129,7 @@ test('terminal theme failure releases reserved credits in the same transaction',
   } as unknown as pg.Pool;
   await settleThemeJob(database, 'job-1');
   assert.equal(queries[0], 'BEGIN');
-  assert.ok(queries.some(query => /UPDATE theme_jobs/.test(query)));
+  assert.ok(queries.some(query => /UPDATE scheme_theme_jobs/.test(query)));
   assert.ok(queries.some(query => /UPDATE credit_reservations/.test(query)));
   assert.equal(queries.at(-1), 'COMMIT');
 });

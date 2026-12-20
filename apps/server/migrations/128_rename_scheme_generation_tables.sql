@@ -1,0 +1,10 @@
+ALTER TABLE theme_jobs RENAME TO scheme_theme_jobs;
+ALTER TABLE theme_job_results RENAME TO scheme_theme_job_results;
+ALTER TABLE theme_job_generated_urls RENAME TO scheme_theme_job_generated_urls;
+ALTER TABLE theme_job_provider_attempts RENAME TO scheme_theme_job_provider_attempts;
+ALTER TABLE theme_job_outbox RENAME TO scheme_theme_job_outbox;
+ALTER TABLE theme_generation_settings RENAME TO scheme_theme_generation_settings;
+ALTER TABLE artwork_jobs RENAME TO scheme_artwork_jobs;
+ALTER TABLE artwork_job_results RENAME TO scheme_artwork_job_results;
+ALTER TABLE artwork_job_directions RENAME TO scheme_artwork_job_directions;
+ALTER TABLE artwork_job_outbox RENAME TO scheme_artwork_job_outbox;

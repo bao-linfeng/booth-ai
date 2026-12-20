@@ -1,0 +1,37 @@
+import type pg from 'pg';
+import type { createStorage } from '../../../infra/storage.js';
+import type { DesignLayout } from '../layouts/types.js';
+
+export type RenderStorage = Pick<ReturnType<typeof createStorage>, 'putBuffer' | 'deleteObject' | 'signDownload' | 'getBuffer'>;
+export type RenderConfig = {
+  blenderExecutable: string;
+  assetsDirectory: string;
+  bridgeUrl: string;
+  bridgeTokenFile: string;
+  enabled: boolean;
+};
+export type DesignModelJobStatus = 'pending' | 'queued' | 'running' | 'succeeded' | 'failed';
+export type DesignModelType = 'structure' | 'full';
+// Preserve the Blender payload and stored layout for exact reuse of earlier renders.
+export type RenderLayout = DesignLayout & {
+  structureOnly?: boolean;
+  cornerParts?: Record<string, string>;
+  connections?: unknown[];
+  surfaceOptions?: Record<string, unknown>;
+  previewFaces?: Record<string, string>;
+  artworkFiles?: Record<string, string>;
+};
+export type ModelJob = {
+  id: string;
+  userId: string;
+  designId: string;
+  layout: RenderLayout;
+  status: string;
+  modelType: DesignModelType;
+};
+
+export type ModelArtwork = { previewFaces: Record<string, string>; artworkFiles: Record<string, string> };
+export interface DesignRenderer {
+  prepare(client: pg.PoolClient, layout: RenderLayout, artwork: ModelArtwork): Promise<RenderLayout>;
+  render(pool: pg.Pool, storage: RenderStorage, config: RenderConfig, job: ModelJob, work: string): Promise<void>;
+}

@@ -1,12 +1,12 @@
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeGridProps } from '#/adapter/vxe-table';
-import type { Fs62RendererAsset } from '#/api/core/fs62-renderer-assets';
+import type { DesignRendererAsset } from '#/api/core/design/renderer-assets';
 
-import { listFs62RendererAssetsApi } from '#/api/core/fs62-renderer-assets';
+import { listDesignRendererAssetsApi } from '#/api/core/design/renderer-assets';
 
-export const categoryLabels: Record<Fs62RendererAsset['category'], string> = {
+export const categoryLabels: Record<DesignRendererAsset['category'], string> = {
   scene: '默认场景',
-  'parts-library': 'FS62 实体零件库',
+  'parts-library': '实体零件库',
   stl: 'STL 零件',
 };
 
@@ -21,7 +21,7 @@ export const createFormOptions = (): VbenFormProps => ({
         allowClear: true,
         options: [
           { label: '默认场景', value: 'scene' },
-          { label: 'FS62 实体零件库', value: 'parts-library' },
+          { label: '实体零件库', value: 'parts-library' },
           { label: 'STL 零件', value: 'stl' },
         ],
       },
@@ -30,8 +30,8 @@ export const createFormOptions = (): VbenFormProps => ({
 });
 
 export const createGridOptions = (
-  onLoaded?: (assets: Fs62RendererAsset[]) => void,
-): VxeGridProps<Fs62RendererAsset> => ({
+  onLoaded?: (assets: DesignRendererAsset[]) => void,
+): VxeGridProps<DesignRendererAsset> => ({
   showOverflow: 'tooltip' as const,
   height: 'auto',
   toolbarConfig: { custom: true, refresh: true, zoom: true },
@@ -44,12 +44,12 @@ export const createGridOptions = (
       slots: { default: 'category' },
     },
     { field: 'key', title: '资源标识', width: 240 },
-    { field: 'fileName', title: '文件名', minWidth: 180 },
+    { field: 'filename', title: '文件名', minWidth: 180 },
     {
-      field: 'sizeBytes',
+      field: 'byteSize',
       title: '大小',
       width: 110,
-      slots: { default: 'sizeBytes' },
+      slots: { default: 'byteSize' },
     },
     { field: 'updatedAt', title: '更新时间', width: 200 },
     {
@@ -67,9 +67,9 @@ export const createGridOptions = (
     ajax: {
       query: async (
         _,
-        formValues: { category?: Fs62RendererAsset['category'] } = {},
+        formValues: { category?: DesignRendererAsset['category'] } = {},
       ) => {
-        const all = await listFs62RendererAssetsApi();
+        const all = await listDesignRendererAssetsApi();
         onLoaded?.(all);
         const items = formValues.category
           ? all.filter((a) => a.category === formValues.category)

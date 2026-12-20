@@ -16,8 +16,8 @@ interface Distribution<K extends string> {
 const timeZone = 'Asia/Shanghai';
 const projectStatuses: ProjectStatus[] = ['pending', 'following', 'quoted', 'won', 'lost', 'closed'];
 const generationStatuses: GenerationStatusKey[] = ['succeeded', 'partially_succeeded', 'failed', 'processing'];
-const generationJobs = `(SELECT user_id,status::text AS status,created_at FROM theme_jobs
-  UNION ALL SELECT user_id,status::text AS status,created_at FROM artwork_jobs)`;
+const generationJobs = `(SELECT user_id,status::text AS status,created_at FROM scheme_theme_jobs
+  UNION ALL SELECT user_id,status::text AS status,created_at FROM scheme_artwork_jobs)`;
 
 interface Bounds {
   startAt: Date;
@@ -87,13 +87,13 @@ async function usersSection(pool: pg.Pool, bounds: Bounds) {
 
 async function searchesSection(pool: pg.Pool, bounds: Bounds) {
   const [overview, daily, funnel] = await Promise.all([
-    totals(pool, 'selection_searches', bounds.startAt),
-    dailyCounts(pool, 'selection_searches', bounds.startAt),
+    totals(pool, 'match_records', bounds.startAt),
+    dailyCounts(pool, 'match_records', bounds.startAt),
     pool
       .query<{ visitors: number; matchedVisitors: number }>(
         `SELECT count(DISTINCT visitor_id)::int AS visitors,
       count(DISTINCT visitor_id) FILTER (WHERE status='matched')::int AS "matchedVisitors"
-      FROM selection_searches WHERE created_at >= $1`,
+      FROM match_records WHERE created_at >= $1`,
         [bounds.startAt],
       )
       .then(result => result.rows[0]!),
@@ -171,8 +171,8 @@ export async function getDashboardAnalytics(pool: pg.Pool, permissions: string[]
   const bounds = await loadBounds(pool, days);
   const [users, searches, generations, projects] = await Promise.all([
     granted.has('users.read') ? usersSection(pool, bounds) : null,
-    granted.has('search-analytics.read') ? searchesSection(pool, bounds) : null,
-    granted.has('generation.read') ? generationsSection(pool, bounds) : null,
+    granted.has('match-analytics.read') ? searchesSection(pool, bounds) : null,
+    granted.has('scheme-generation-jobs.read') ? generationsSection(pool, bounds) : null,
     granted.has('projects.read') ? projectsSection(pool, bounds) : null,
   ]);
   const sections = { users, searches, generations, projects };

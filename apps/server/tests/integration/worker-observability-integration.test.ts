@@ -40,7 +40,7 @@ test(
       const project = (
         await pool.query<{ id: string }>(
           `INSERT INTO projects(request_no, source_type, customer_user_id, assignee_admin_id, request_snapshot)
-      VALUES($1, 'manual_request', $2, $3, '{}') RETURNING id`,
+      VALUES($1, 'custom_request', $2, $3, '{}') RETURNING id`,
           [`MR-${index}`, user, assignee],
         )
       ).rows[0]!.id;
@@ -106,23 +106,23 @@ test(
     await pool.query("INSERT INTO schemes(id, code, name) VALUES($1, 'OBS', 'Observability')", [scheme]);
     await pool.query("INSERT INTO scheme_assets(id, scheme_id, type, name) VALUES($1, $2, 'rendering', 'source')", [source, scheme]);
     await pool.query(
-      `INSERT INTO theme_jobs(id, user_id, scheme_code, source_asset_id, offer_id, request_key, input, requested_count, status, lease_token,
+      `INSERT INTO scheme_theme_jobs(id, user_id, scheme_code, source_asset_id, offer_id, request_key, input, requested_count, status, lease_token,
     lease_until, execution_deadline, request_id) VALUES($1, $2, 'OBS', $3, 'o', 'k', '{}', 1, 'running', $4, now() + interval '5 minutes', now() + interval '20 minutes', 'req-1')`,
       [job, user, source, lease],
     );
     await refreshGeneration(pool, { kind: 'theme', id: job }, lease, 'provider_submitting');
-    const started = (await pool.query('SELECT phase, phase_started_at FROM theme_jobs WHERE id = $1', [job])).rows[0];
+    const started = (await pool.query('SELECT phase, phase_started_at FROM scheme_theme_jobs WHERE id = $1', [job])).rows[0];
     assert.equal(started.phase, 'provider_submitting');
     assert.ok(started.phase_started_at);
     await refreshGeneration(pool, { kind: 'theme', id: job }, lease, 'provider_submitting');
     assert.deepEqual(
-      (await pool.query('SELECT phase_started_at FROM theme_jobs WHERE id = $1', [job])).rows[0].phase_started_at,
+      (await pool.query('SELECT phase_started_at FROM scheme_theme_jobs WHERE id = $1', [job])).rows[0].phase_started_at,
       started.phase_started_at,
       'refreshing the same phase keeps its start time',
     );
     await refreshGeneration(pool, { kind: 'theme', id: job }, lease, 'result_validating');
     assert.notDeepEqual(
-      (await pool.query('SELECT phase_started_at FROM theme_jobs WHERE id = $1', [job])).rows[0].phase_started_at,
+      (await pool.query('SELECT phase_started_at FROM scheme_theme_jobs WHERE id = $1', [job])).rows[0].phase_started_at,
       started.phase_started_at,
     );
     await assert.rejects(
@@ -131,9 +131,9 @@ test(
     );
 
     await pool.query("INSERT INTO credit_transactions(user_id, kind, amount) VALUES($1, 'recharge', 100)", [user]);
-    await pool.query('INSERT INTO credit_reservations(user_id, theme_job_id, reserved_amount) VALUES($1, $2, 10)', [user, job]);
-    await pool.query("UPDATE theme_jobs SET execution_deadline = now() - interval '1 minute' WHERE id = $1", [job]);
-    await pool.query('INSERT INTO theme_job_outbox(job_id) VALUES($1)', [job]);
+    await pool.query('INSERT INTO credit_reservations(user_id, scheme_theme_job_id, reserved_amount) VALUES($1, $2, 10)', [user, job]);
+    await pool.query("UPDATE scheme_theme_jobs SET execution_deadline = now() - interval '1 minute' WHERE id = $1", [job]);
+    await pool.query('INSERT INTO scheme_theme_job_outbox(job_id) VALUES($1)', [job]);
     const counts = { waiting: 1, active: 0, delayed: 0, failed: 0, prioritized: 0 };
     const metrics = await collectWorkerMetrics(pool, { theme: { getJobCounts: async () => counts } });
     assert.deepEqual(metrics.queues, { theme: counts });

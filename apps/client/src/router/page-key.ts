@@ -10,10 +10,10 @@ const identityQuery: Record<string, string[]> = {
   Editor: [],
   SchemeArtwork: ['themeJobId', 'projectId'],
   Artwork: ['projectId'],
-  SchemeDetail: ['searchId'],
-  SchemeTheme: ['searchId'],
+  SchemeDetail: ['matchId'],
+  SchemeTheme: ['matchId'],
   Theme: [],
-  SchemeQuote: ['themeJobId', 'artworkJobId', 'searchId'],
+  SchemeQuote: ['themeJobId', 'artworkJobId', 'matchId'],
 }
 
 export function pageKey(route: RouteLocationNormalizedLoaded): string | undefined {

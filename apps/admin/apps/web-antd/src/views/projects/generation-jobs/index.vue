@@ -5,7 +5,7 @@ import type {
   GenerationJobDetail,
   GenerationJobStatus,
   JobType,
-} from '#/api/core/generation-jobs';
+} from '#/api/core/scheme-generation-jobs';
 
 import { onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -28,7 +28,7 @@ import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   getGenerationJobApi,
   listGenerationJobsApi,
-} from '#/api/core/generation-jobs';
+} from '#/api/core/scheme-generation-jobs';
 
 const statusLabels: Record<GenerationJobStatus, string> = {
   pending: '排队中',
@@ -327,7 +327,7 @@ onMounted(() => {
         <Tooltip title="查看">
           <Button
             aria-label="查看"
-            v-access:code="['generation.detail']"
+            v-access:code="['scheme-generation-jobs.detail']"
             type="link"
             size="small"
             @click="openDetail((row as GenerationJob).id)"

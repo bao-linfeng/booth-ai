@@ -7,7 +7,7 @@ import cors from '@fastify/cors';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import type { createStorage } from '../../src/infra/storage.js';
-import { registerArtworkJobRoutes } from '../../src/http/client/artwork-jobs/index.js';
+import { registerArtworkJobRoutes } from '../../src/http/client/scheme-artwork-jobs/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
 
 const jobId = '00000000-0000-4000-8000-000000000001';
@@ -91,7 +91,7 @@ async function setup(options: { status?: string; subscribeError?: boolean; snaps
           ],
         };
       }
-      assert.ok(sql.includes('FROM artwork_jobs WHERE id=$1 AND user_id=$2'));
+      assert.ok(sql.includes('FROM scheme_artwork_jobs WHERE id=$1 AND user_id=$2'));
       return { rows: params[0] === jobId && params[1] === userId ? [{ id: jobId }] : [] };
     },
   } as unknown as pg.Pool;
@@ -103,7 +103,7 @@ async function setup(options: { status?: string; subscribeError?: boolean; snaps
   async function ticket() {
     const response = await app.inject({
       method: 'POST',
-      url: `/artwork-jobs/${jobId}/events-ticket`,
+      url: `/scheme-artwork-jobs/${jobId}/events-ticket`,
       headers: { authorization: 'Bearer owner' },
     });
     assert.equal(response.statusCode, 200, response.body);
@@ -133,7 +133,7 @@ test('artwork SSE closes at the next heartbeat after the owner logs out', { time
     await app.close();
   });
   const reader = (
-    await fetch(`${address}/artwork-jobs/${jobId}/events?ticket=${await ticket()}`, { signal: abort.signal })
+    await fetch(`${address}/scheme-artwork-jobs/${jobId}/events?ticket=${await ticket()}`, { signal: abort.signal })
   ).body!.getReader();
   await readUntil(reader, '"running"');
   t.mock.timers.tick(15_000);
@@ -146,16 +146,16 @@ test('artwork SSE closes at the next heartbeat after the owner logs out', { time
 test('artwork event tickets require ownership, reject invalid and mismatched tickets, and cannot be reused', { timeout: 5000 }, async t => {
   const { app, ticket, values } = await setup();
   t.after(() => app.close());
-  const url = `/artwork-jobs/${jobId}/events-ticket`;
+  const url = `/scheme-artwork-jobs/${jobId}/events-ticket`;
   assert.equal((await app.inject({ method: 'POST', url })).statusCode, 401);
   assert.equal((await app.inject({ method: 'POST', url, headers: { authorization: 'Bearer other' } })).statusCode, 404);
-  assert.equal((await app.inject({ method: 'POST', url: '/artwork-jobs/invalid/events-ticket' })).statusCode, 400);
-  assert.equal((await app.inject({ url: `/artwork-jobs/${jobId}/events?ticket=${randomUUID()}` })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'POST', url: '/scheme-artwork-jobs/invalid/events-ticket' })).statusCode, 400);
+  assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${jobId}/events?ticket=${randomUUID()}` })).statusCode, 401);
   const issued = await ticket();
   assert.deepEqual(JSON.parse(values.get(`artwork-events-ticket:${issued}`)!), { subject: jobId, userId, token: 'owner' });
-  assert.equal((await app.inject({ url: `/artwork-jobs/${otherJobId}/events?ticket=${issued}` })).statusCode, 401);
-  assert.equal((await app.inject({ url: `/artwork-jobs/${jobId}/events?ticket=${issued}` })).statusCode, 401);
-  assert.equal((await app.inject({ url: `/artwork-jobs/${jobId}/events` })).statusCode, 400);
+  assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${otherJobId}/events?ticket=${issued}` })).statusCode, 401);
+  assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${jobId}/events?ticket=${issued}` })).statusCode, 401);
+  assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${jobId}/events` })).statusCode, 400);
 });
 
 test('artwork SSE syncs completion missed before connecting, preserves CORS and cleans up on client close', { timeout: 5000 }, async t => {
@@ -166,7 +166,7 @@ test('artwork SSE syncs completion missed before connecting, preserves CORS and 
     await app.close();
   });
   const issued = await ticket();
-  const response = await fetch(`${address}/artwork-jobs/${jobId}/events?ticket=${issued}`, {
+  const response = await fetch(`${address}/scheme-artwork-jobs/${jobId}/events?ticket=${issued}`, {
     headers: { origin: 'http://localhost:5173' },
     signal: abort.signal,
   });
@@ -176,7 +176,7 @@ test('artwork SSE syncs completion missed before connecting, preserves CORS and 
   assert.equal(response.headers.get('x-accel-buffering'), 'no');
   const text = await readUntil(response.body!.getReader(), '"ready"');
   assert.match(text, /event: update\ndata: .*"succeeded"/);
-  assert.equal((await app.inject({ url: `/artwork-jobs/${jobId}/events?ticket=${issued}` })).statusCode, 401);
+  assert.equal((await app.inject({ url: `/scheme-artwork-jobs/${jobId}/events?ticket=${issued}` })).statusCode, 401);
   const released = once(subscriber, 'unsubscribed');
   abort.abort();
   await released;
@@ -191,7 +191,7 @@ test('artwork SSE forwards direction and settlement changes and closes when Redi
     abort.abort();
     await app.close();
   });
-  const response = await fetch(`${address}/artwork-jobs/${jobId}/events?ticket=${await ticket()}`, { signal: abort.signal });
+  const response = await fetch(`${address}/scheme-artwork-jobs/${jobId}/events?ticket=${await ticket()}`, { signal: abort.signal });
   const reader = response.body!.getReader();
   await readUntil(reader, '"running"');
   assert.equal(subscriber.disconnected, false);
@@ -212,7 +212,7 @@ test('artwork SSE forwards direction and settlement changes and closes when Redi
 test('artwork SSE subscription failure returns HTTP error and snapshot failure closes the stream', { timeout: 5000 }, async t => {
   const failed = await setup({ subscribeError: true });
   t.after(() => failed.app.close());
-  const response = await fetch(`${failed.address}/artwork-jobs/${jobId}/events?ticket=${await failed.ticket()}`);
+  const response = await fetch(`${failed.address}/scheme-artwork-jobs/${jobId}/events?ticket=${await failed.ticket()}`);
   assert.equal(response.status, 500);
   assert.notEqual(response.headers.get('content-type'), 'text/event-stream');
   assert.equal(failed.subscriber.released, true);
@@ -220,7 +220,7 @@ test('artwork SSE subscription failure returns HTTP error and snapshot failure c
   const broken = await setup({ snapshotError: true });
   t.after(() => broken.app.close());
   await assert.rejects(async () => {
-    const response = await fetch(`${broken.address}/artwork-jobs/${jobId}/events?ticket=${await broken.ticket()}`);
+    const response = await fetch(`${broken.address}/scheme-artwork-jobs/${jobId}/events?ticket=${await broken.ticket()}`);
     await response.text();
   });
   assert.equal(broken.subscriber.released, true);

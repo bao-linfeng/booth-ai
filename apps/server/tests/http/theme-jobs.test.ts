@@ -4,7 +4,7 @@ import test from 'node:test';
 import { contractApp } from '../helpers/http-app.js';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
-import { registerThemeModelRoutes } from '../../src/http/client/theme-jobs/index.js';
+import { registerThemeModelRoutes } from '../../src/http/client/scheme-theme-jobs/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
 import type { createStorage } from '../../src/infra/storage.js';
 import {
@@ -32,7 +32,7 @@ async function setup(query: Query) {
     if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
     if (sql.includes('session_version')) return { rows: [{ enabled: true, roles: [], sessionVersion: 1 }] };
     if (sql.includes('FROM ai_model_assignments'))
-      return { rows: [assignedRow('openai', 'theme', { id: 'theme-model', unitCredits: 10 })] };
+      return { rows: [assignedRow('openai', 'scheme_theme', { id: 'theme-model', unitCredits: 10 })] };
     if (sql.includes('FROM dictionaries d'))
       return {
         rows: [
@@ -50,12 +50,12 @@ async function setup(query: Query) {
           { id: 'style', label: '现代' },
         ],
       };
-    if (sql.includes('FROM theme_generation_settings')) return { rows: [themeSettingsRow] };
+    if (sql.includes('FROM scheme_theme_generation_settings')) return { rows: [themeSettingsRow] };
     if (sql.includes('FROM prompt_templates')) return { rows: [] };
-    if (sql.includes('FROM theme_jobs WHERE id = $1') && created) return { rows: [created] };
+    if (sql.includes('FROM scheme_theme_jobs WHERE id = $1') && created) return { rows: [created] };
     if (sql.includes('SELECT user_id AS "userId", reserved_amount')) return { rows: [] };
     const result = query(sql, params);
-    if (sql.includes('INSERT INTO theme_jobs')) created = { ...(result.rows[0] as Record<string, unknown>), userId };
+    if (sql.includes('INSERT INTO scheme_theme_jobs')) created = { ...(result.rows[0] as Record<string, unknown>), userId };
     return result;
   };
   const pool = {
@@ -93,14 +93,14 @@ const parameters: ThemeParameters = {
 };
 const headers = { authorization: `Bearer ${token}` };
 async function offerFor(app: Awaited<ReturnType<typeof setup>>['app'], input = parameters) {
-  const response = await app.inject({ method: 'POST', url: '/theme-offers', headers, payload: input });
+  const response = await app.inject({ method: 'POST', url: '/scheme-theme-offers', headers, payload: input });
   assert.equal(response.statusCode, 200, response.body);
   return response.json().data.offer as { id: string; cacheHit: boolean; maxCredits: number };
 }
 
 test('theme job details include ordered results with nullable fields normalized', async t => {
   const { app } = await setup(sql => {
-    if (sql.includes('FROM theme_jobs'))
+    if (sql.includes('FROM scheme_theme_jobs'))
       return {
         rows: [
           {
@@ -116,18 +116,18 @@ test('theme job details include ordered results with nullable fields normalized'
             selectionRevision: 0,
             unitCredits: 10,
             cacheHit: false,
-            searchId: null,
+            matchId: null,
             createdAt: new Date('2026-01-01T00:00:00Z'),
             updatedAt: new Date('2026-01-01T00:00:00Z'),
           },
         ],
       };
-    if (sql.includes('FROM theme_job_results'))
+    if (sql.includes('FROM scheme_theme_job_results'))
       return { rows: [{ id: resultId, ordinal: 0, objectKey: 'generated/image.png', width: null, height: 720 }] };
     throw new Error(`Unexpected query: ${sql}`);
   });
   t.after(() => app.close());
-  const response = await app.inject({ method: 'GET', url: `/theme-jobs/${jobId}`, headers: { authorization: `Bearer ${token}` } });
+  const response = await app.inject({ method: 'GET', url: `/scheme-theme-jobs/${jobId}`, headers: { authorization: `Bearer ${token}` } });
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json().data.results, [
     {
@@ -146,17 +146,17 @@ test('creating a theme job writes the outbox entry in the same transaction', asy
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
     if (sql.includes('availableBalance')) return { rows: [{ availableBalance: 100 }] };
     if (sql.includes('credit_reservations')) return { rows: [] };
-    if (sql.includes('FROM theme_jobs')) return { rows: [] };
-    if (sql.includes('INSERT INTO theme_jobs'))
+    if (sql.includes('FROM scheme_theme_jobs')) return { rows: [] };
+    if (sql.includes('INSERT INTO scheme_theme_jobs'))
       return { rows: [{ id: jobId, status: 'pending', cacheHit: false, requestedCount: 1, usableCount: 0, unitCredits: 10 }] };
-    if (sql.includes('INSERT INTO theme_job_outbox')) return { rows: [] };
+    if (sql.includes('INSERT INTO scheme_theme_job_outbox')) return { rows: [] };
     throw new Error(`Unexpected query: ${sql}`);
   });
   t.after(() => app.close());
   const offer = await offerFor(app);
   const response = await app.inject({
     method: 'POST',
-    url: '/theme-jobs',
+    url: '/scheme-theme-jobs',
     headers: { authorization: `Bearer ${token}` },
     payload: {
       requestKey: '00000000-0000-4000-8000-000000000004',
@@ -169,12 +169,12 @@ test('creating a theme job writes the outbox entry in the same transaction', asy
   });
   assert.equal(response.statusCode, 202);
   assert.equal(response.json().data.jobId, jobId);
-  assert.ok(statements.indexOf('BEGIN') < statements.findIndex(sql => sql.includes('INSERT INTO theme_jobs')));
+  assert.ok(statements.indexOf('BEGIN') < statements.findIndex(sql => sql.includes('INSERT INTO scheme_theme_jobs')));
   assert.ok(
-    statements.findIndex(sql => sql.includes('INSERT INTO theme_jobs')) <
-      statements.findIndex(sql => sql.includes('INSERT INTO theme_job_outbox')),
+    statements.findIndex(sql => sql.includes('INSERT INTO scheme_theme_jobs')) <
+      statements.findIndex(sql => sql.includes('INSERT INTO scheme_theme_job_outbox')),
   );
-  assert.ok(statements.findIndex(sql => sql.includes('INSERT INTO theme_job_outbox')) < statements.indexOf('COMMIT'));
+  assert.ok(statements.findIndex(sql => sql.includes('INSERT INTO scheme_theme_job_outbox')) < statements.indexOf('COMMIT'));
   assert.equal(response.json().data.cacheHit, false);
   assert.equal(response.json().data.credits.heldCredits, 10);
 });
@@ -184,8 +184,8 @@ test('theme offer pins the complete normalized brief and submission persists the
   const { app, offers } = await setup((sql, params) => {
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
     if (sql.includes('availableBalance')) return { rows: [{ availableBalance: 100 }] };
-    if (sql.includes('FROM theme_jobs')) return { rows: [] };
-    if (sql.includes('INSERT INTO theme_jobs')) {
+    if (sql.includes('FROM scheme_theme_jobs')) return { rows: [] };
+    if (sql.includes('INSERT INTO scheme_theme_jobs')) {
       savedSnapshot = JSON.parse(params?.[11] as string) as GenerationSnapshot;
       return { rows: [{ id: jobId, status: 'pending', cacheHit: false, requestedCount: 1, usableCount: 0, unitCredits: 10 }] };
     }
@@ -207,7 +207,7 @@ test('theme offer pins the complete normalized brief and submission persists the
   });
   const response = await app.inject({
     method: 'POST',
-    url: '/theme-jobs',
+    url: '/scheme-theme-jobs',
     headers,
     payload: { ...input, offerId: offer.id, requestKey: '00000000-0000-4000-8000-000000000004' },
   });
@@ -216,50 +216,55 @@ test('theme offer pins the complete normalized brief and submission persists the
 });
 
 test('theme offers and submissions persist the owning search and reject unrelated search context', async t => {
-  const searchId = '00000000-0000-4000-8000-000000000010';
+  const matchId = '00000000-0000-4000-8000-000000000010';
   const wrongSearchId = '00000000-0000-4000-8000-000000000011';
   const { app } = await setup((sql, params) => {
-    if (sql.includes('FROM selection_searches')) {
+    if (sql.includes('FROM match_records')) {
       assert.equal(params?.[1], userId);
       assert.equal(params?.[2], 'S-1');
-      return { rows: params?.[0] === searchId ? [{ exists: 1 }] : [] };
+      return { rows: params?.[0] === matchId ? [{ exists: 1 }] : [] };
     }
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
     if (sql.includes('availableBalance')) return { rows: [{ availableBalance: 100 }] };
-    if (sql.includes('FROM theme_jobs')) return { rows: [] };
-    if (sql.includes('INSERT INTO theme_jobs')) {
-      assert.ok(sql.includes('search_id'));
-      assert.equal(params?.[15], searchId);
+    if (sql.includes('FROM scheme_theme_jobs')) return { rows: [] };
+    if (sql.includes('INSERT INTO scheme_theme_jobs')) {
+      assert.ok(sql.includes('match_id'));
+      assert.equal(params?.[15], matchId);
       return { rows: [{ id: jobId, status: 'pending', cacheHit: false, requestedCount: 1, usableCount: 0, unitCredits: 10 }] };
     }
     if (sql.includes('INSERT INTO')) return { rows: [] };
     throw new Error(`Unexpected query: ${sql}`);
   });
   t.after(() => app.close());
-  const input = { ...parameters, searchId };
+  const input = { ...parameters, matchId };
   const offer = await offerFor(app, input);
   const body = { ...input, offerId: offer.id, requestKey: '00000000-0000-4000-8000-000000000004' };
-  const accepted = await app.inject({ method: 'POST', url: '/theme-jobs', headers, payload: body });
+  const accepted = await app.inject({ method: 'POST', url: '/scheme-theme-jobs', headers, payload: body });
   assert.equal(accepted.statusCode, 202, accepted.body);
-  const rejected = await app.inject({ method: 'POST', url: '/theme-offers', headers, payload: { ...input, searchId: wrongSearchId } });
+  const rejected = await app.inject({
+    method: 'POST',
+    url: '/scheme-theme-offers',
+    headers,
+    payload: { ...input, matchId: wrongSearchId },
+  });
   assert.equal(rejected.statusCode, 409);
-  const mismatched = await app.inject({ method: 'POST', url: '/theme-jobs', headers, payload: { ...body, searchId: undefined } });
+  const mismatched = await app.inject({ method: 'POST', url: '/scheme-theme-jobs', headers, payload: { ...body, matchId: undefined } });
   assert.equal(mismatched.statusCode, 409);
   assert.equal(mismatched.json().error.reason, 'OFFER_MISMATCH');
 });
 
 test('cache offer and submission reuse assets for free without an outbox or reservation', async t => {
   const { app, statements } = await setup((sql, params) => {
-    if (sql.includes('FROM theme_jobs j')) {
+    if (sql.includes('FROM scheme_theme_jobs j')) {
       assert.equal(params?.[0], userId);
       assert.equal(params?.[2], 1);
       return { rows: [{ id: 'cached-job' }] };
     }
-    if (sql.includes('FROM theme_jobs WHERE')) return { rows: [] };
+    if (sql.includes('FROM scheme_theme_jobs WHERE')) return { rows: [] };
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
-    if (sql.includes('INSERT INTO theme_jobs'))
+    if (sql.includes('INSERT INTO scheme_theme_jobs'))
       return { rows: [{ id: jobId, status: 'succeeded', cacheHit: true, requestedCount: 1, usableCount: 1, unitCredits: 10 }] };
-    if (sql.includes('INSERT INTO theme_job_results')) return { rows: [{ id: resultId }], rowCount: 1 };
+    if (sql.includes('INSERT INTO scheme_theme_job_results')) return { rows: [{ id: resultId }], rowCount: 1 };
     throw new Error(`Unexpected query: ${sql}`);
   });
   t.after(() => app.close());
@@ -268,7 +273,7 @@ test('cache offer and submission reuse assets for free without an outbox or rese
   assert.equal(offer.maxCredits, 0);
   const response = await app.inject({
     method: 'POST',
-    url: '/theme-jobs',
+    url: '/scheme-theme-jobs',
     headers,
     payload: { ...parameters, requestKey: '00000000-0000-4000-8000-000000000004', offerId: offer.id },
   });
@@ -283,19 +288,21 @@ test('cache offer and submission reuse assets for free without an outbox or rese
     chargedCredits: 0,
     releasedCredits: 0,
   });
-  assert.equal(response.headers.location, `/api/v1/client/theme-jobs/${jobId}`);
+  assert.equal(response.headers.location, `/api/v1/client/scheme-theme-jobs/${jobId}`);
   assert.ok(
-    !statements.some(sql => sql.includes('credit_reservations') || sql.includes('theme_job_outbox') || sql.includes('credit_transactions')),
+    !statements.some(
+      sql => sql.includes('credit_reservations') || sql.includes('scheme_theme_job_outbox') || sql.includes('credit_transactions'),
+    ),
   );
 });
 
 test('refresh bypasses the result cache and reserves the quoted credits', async t => {
   const { app, statements } = await setup(sql => {
-    if (sql.includes('FROM theme_jobs j')) throw new Error('refresh must not look up result cache');
-    if (sql.includes('FROM theme_jobs WHERE')) return { rows: [] };
+    if (sql.includes('FROM scheme_theme_jobs j')) throw new Error('refresh must not look up result cache');
+    if (sql.includes('FROM scheme_theme_jobs WHERE')) return { rows: [] };
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
     if (sql.includes('availableBalance')) return { rows: [{ availableBalance: 100 }] };
-    if (sql.includes('INSERT INTO theme_jobs'))
+    if (sql.includes('INSERT INTO scheme_theme_jobs'))
       return { rows: [{ id: jobId, status: 'pending', cacheHit: false, requestedCount: 1, usableCount: 0, unitCredits: 10 }] };
     if (sql.includes('INSERT INTO')) return { rows: [] };
     throw new Error(`Unexpected query: ${sql}`);
@@ -307,7 +314,7 @@ test('refresh bypasses the result cache and reserves the quoted credits', async 
   assert.equal(offer.maxCredits, 10);
   const response = await app.inject({
     method: 'POST',
-    url: '/theme-jobs',
+    url: '/scheme-theme-jobs',
     headers,
     payload: { ...input, offerId: offer.id, requestKey: '00000000-0000-4000-8000-000000000004' },
   });
@@ -317,14 +324,14 @@ test('refresh bypasses the result cache and reserves the quoted credits', async 
 
 test('idempotent cache replay works after offer expiry and preserves free billing', async t => {
   const { app, statements } = await setup(sql => {
-    if (sql.includes('FROM theme_jobs'))
+    if (sql.includes('FROM scheme_theme_jobs'))
       return { rows: [{ ...parameters, id: jobId, status: 'succeeded', cacheHit: true, usableCount: 1, unitCredits: 10 }] };
     throw new Error(`Unexpected query: ${sql}`);
   });
   t.after(() => app.close());
   const response = await app.inject({
     method: 'POST',
-    url: '/theme-jobs',
+    url: '/scheme-theme-jobs',
     headers,
     payload: { ...parameters, offerId: 'expired', requestKey: '00000000-0000-4000-8000-000000000004' },
   });
@@ -332,11 +339,11 @@ test('idempotent cache replay works after offer expiry and preserves free billin
   assert.equal(response.json().data.reusedRequest, true);
   assert.equal(response.json().data.cacheHit, true);
   assert.equal(response.json().data.credits.status, 'not_charged');
-  assert.equal(response.headers.location, `/api/v1/client/theme-jobs/${jobId}`);
+  assert.equal(response.headers.location, `/api/v1/client/scheme-theme-jobs/${jobId}`);
   assert.equal(statements.filter(sql => !sql.includes('session_version')).length, 1);
   const conflict = await app.inject({
     method: 'POST',
-    url: '/theme-jobs',
+    url: '/scheme-theme-jobs',
     headers,
     payload: {
       ...parameters,
@@ -350,13 +357,13 @@ test('idempotent cache replay works after offer expiry and preserves free billin
 
 test('theme submission reports an expired offer through the shared error contract without creating a task', async t => {
   const { app, statements } = await setup(sql => {
-    if (sql.includes('FROM theme_jobs WHERE')) return { rows: [] };
+    if (sql.includes('FROM scheme_theme_jobs WHERE')) return { rows: [] };
     throw new Error(`Unexpected query: ${sql}`);
   });
   t.after(() => app.close());
   const response = await app.inject({
     method: 'POST',
-    url: '/theme-jobs',
+    url: '/scheme-theme-jobs',
     headers,
     payload: { ...parameters, offerId: 'expired', requestKey: '00000000-0000-4000-8000-000000000004' },
   });
@@ -372,8 +379,8 @@ test('theme submission reports an expired offer through the shared error contrac
 test('a free offer becoming unavailable requires reconfirmation instead of charging', async t => {
   let cacheAvailable = true;
   const { app, statements } = await setup(sql => {
-    if (sql.includes('FROM theme_jobs j')) return { rows: cacheAvailable ? [{ id: 'cached-job' }] : [] };
-    if (sql.includes('FROM theme_jobs WHERE')) return { rows: [] };
+    if (sql.includes('FROM scheme_theme_jobs j')) return { rows: cacheAvailable ? [{ id: 'cached-job' }] : [] };
+    if (sql.includes('FROM scheme_theme_jobs WHERE')) return { rows: [] };
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -382,7 +389,7 @@ test('a free offer becoming unavailable requires reconfirmation instead of charg
   cacheAvailable = false;
   const response = await app.inject({
     method: 'POST',
-    url: '/theme-jobs',
+    url: '/scheme-theme-jobs',
     headers,
     payload: { ...parameters, offerId: offer.id, requestKey: '00000000-0000-4000-8000-000000000004' },
   });
@@ -393,7 +400,7 @@ test('a free offer becoming unavailable requires reconfirmation instead of charg
 
 test('cached job detail returns not_charged and fresh signed URLs', async t => {
   const { app } = await setup(sql => {
-    if (sql.includes('FROM theme_jobs'))
+    if (sql.includes('FROM scheme_theme_jobs'))
       return {
         rows: [
           {
@@ -409,18 +416,18 @@ test('cached job detail returns not_charged and fresh signed URLs', async t => {
             unitCredits: 10,
             selectedResultId: null,
             selectionRevision: 0,
-            searchId: null,
+            matchId: null,
             createdAt: new Date('2026-01-01T00:00:00Z'),
             updatedAt: new Date('2026-01-01T00:00:00Z'),
           },
         ],
       };
-    if (sql.includes('FROM theme_job_results'))
+    if (sql.includes('FROM scheme_theme_job_results'))
       return { rows: [{ id: resultId, ordinal: 1, objectKey: 'cached-result.png', width: null, height: null }] };
     throw new Error(`Unexpected query: ${sql}`);
   });
   t.after(() => app.close());
-  const response = await app.inject({ method: 'GET', url: `/theme-jobs/${jobId}`, headers });
+  const response = await app.inject({ method: 'GET', url: `/scheme-theme-jobs/${jobId}`, headers });
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().data.cacheHit, true);
   assert.equal(response.json().data.credits.chargedCredits, 0);
@@ -472,7 +479,7 @@ test('cache fingerprint normalizes input and isolates all generation dependencie
 
 test('selection validates result ownership and increments revision via CAS', async t => {
   const { app, statements } = await setup(sql => {
-    if (sql.includes('FROM theme_jobs'))
+    if (sql.includes('FROM scheme_theme_jobs'))
       return {
         rows: [
           {
@@ -484,14 +491,14 @@ test('selection validates result ownership and increments revision via CAS', asy
           },
         ],
       };
-    if (sql.includes('FROM theme_job_results')) return { rows: [{ id: resultId }] };
-    if (sql.includes('UPDATE theme_jobs')) return { rows: [{ selectionRevision: 1, updatedAt: '2026-01-02' }] };
+    if (sql.includes('FROM scheme_theme_job_results')) return { rows: [{ id: resultId }] };
+    if (sql.includes('UPDATE scheme_theme_jobs')) return { rows: [{ selectionRevision: 1, updatedAt: '2026-01-02' }] };
     throw new Error(`Unexpected query: ${sql}`);
   });
   t.after(() => app.close());
   const response = await app.inject({
     method: 'PUT',
-    url: `/theme-jobs/${jobId}/selection`,
+    url: `/scheme-theme-jobs/${jobId}/selection`,
     headers: { authorization: `Bearer ${token}` },
     payload: {
       resultId,

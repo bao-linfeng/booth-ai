@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Layout } from '#/api/core/fs62-designs';
+import type { Layout } from '#/api/core/design/records';
 
 import { Empty } from 'ant-design-vue';
 

@@ -20,6 +20,7 @@ export const REASON_MESSAGES: Record<string, string> = {
   PROVIDER_IN_USE: '供应商下仍有模型，请先删除模型',
   PURPOSE_UNSUPPORTED: '所选模型不能用于该用途',
   REVISION_CONFLICT: '配置已被他人修改，请刷新后重试',
+  DESIGN_PRODUCT_SYSTEM_UNSUPPORTED: '当前产品体系暂不支持三维建模和清单算量',
   FS62_BOM_RULES_INVALID: '弧形框外侧画面展开长不得小于内侧',
   FS62_RENDERER_UNAVAILABLE: '三维模型生成服务暂不可用，请稍后重试',
   FS62_RENDER_INTERRUPTED: '三维模型生成中断，请重新提交任务',
@@ -44,7 +45,7 @@ export const REASON_MESSAGES: Record<string, string> = {
   QUOTE_EVIDENCE_REQUIRED:
     '变更为已报价需填写发送依据：发送时间、发送渠道，外部报价还需填写编号或说明',
   SCHEME_RELINK_BLOCKED:
-    '只有未结束、还没有报价修订的人工需求可以重新关联方案，请刷新后查看',
+    '只有未结束、还没有报价修订的定制需求可以重新关联方案，请刷新后查看',
   SCHEME_UNAVAILABLE: '方案不存在或尚未就绪（需已发布、清单已核验且资产齐全）',
   // 文件上传
   FILE_REQUIRED: '请选择要上传的文件',

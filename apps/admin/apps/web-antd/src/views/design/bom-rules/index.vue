@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { VbenFormSchema } from '#/adapter/form';
 import type {
-  Fs62BomRuleSettings,
-  Fs62BomRuleVersion,
-  Fs62RuleScope,
-  Fs62SupplementalRule,
-} from '#/api/core/fs62-bom-rules';
+  DesignBomRuleSettings,
+  DesignBomRuleVersion,
+  DesignRuleScope,
+  DesignSupplementalRule,
+} from '#/api/core/design/bom-rules';
 
 import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 
@@ -31,18 +31,18 @@ import {
 import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
-  getFs62BomRulesApi,
-  updateFs62BomRulesApi,
-} from '#/api/core/fs62-bom-rules';
+  getDesignBomRulesApi,
+  updateDesignBomRulesApi,
+} from '#/api/core/design/bom-rules';
 
 import { parameters, scopeLabels } from './options';
 
-type RuleRow = Fs62SupplementalRule & { index: number };
+type RuleRow = DesignSupplementalRule & { index: number };
 
-const writePermission = 'fs62-bom-rules.write';
+const writePermission = 'design-bom-rules.write';
 const { hasAccessByCodes } = useAccess();
 const canEdit = computed(() => hasAccessByCodes([writePermission]));
-const current = shallowRef<Fs62BomRuleVersion>();
+const current = shallowRef<DesignBomRuleVersion>();
 const loading = ref(true);
 const loadFailed = ref(false);
 const saving = ref(false);
@@ -55,7 +55,7 @@ async function load() {
   loading.value = true;
   loadFailed.value = false;
   try {
-    current.value = await getFs62BomRulesApi();
+    current.value = await getDesignBomRulesApi();
   } catch {
     loadFailed.value = true;
   } finally {
@@ -112,12 +112,12 @@ watch(current, (value) => {
 });
 
 async function publish(
-  base: Fs62BomRuleVersion,
-  settings: Fs62BomRuleSettings,
+  base: DesignBomRuleVersion,
+  settings: DesignBomRuleSettings,
 ) {
   saving.value = true;
   try {
-    current.value = await updateFs62BomRulesApi(base.version, settings);
+    current.value = await updateDesignBomRulesApi(base.version, settings);
     message.success(`规则 v${current.value.version} 已生效`);
   } finally {
     saving.value = false;
@@ -197,7 +197,7 @@ const materialFields = ruleFields.slice(3).map((field): VbenFormSchema => ({
 }));
 
 const editor = shallowRef<{
-  base: Fs62BomRuleVersion;
+  base: DesignBomRuleVersion;
   mode: 'parameters' | 'rule';
   index?: number;
 }>();
@@ -217,8 +217,8 @@ const [RuleForm, formApi] = useVbenForm({
       }
     } else {
       const name = String(values.name).trim();
-      const per = values.per as Fs62RuleScope;
-      const rule: Fs62SupplementalRule =
+      const per = values.per as DesignRuleScope;
+      const rule: DesignSupplementalRule =
         values.kind === 'review'
           ? { kind: 'review', name, per }
           : {

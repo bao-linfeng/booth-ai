@@ -32,7 +32,7 @@ test('receipt email links guests to sign-in and account holders to the project, 
   assert.ok(guest.html.includes('&lt;b&gt;访客&lt;/b&gt;'));
   assert.ok(!guest.html.includes('<b>访客'));
   const member = renderReceiptEmail(
-    { ...email, accountBound: true, sourceType: 'manual_request', schemeCode: null, schemeName: null, exhibition: null },
+    { ...email, accountBound: true, sourceType: 'custom_request', schemeCode: null, schemeName: null, exhibition: null },
     'https://booth.example.test',
   );
   assert.ok(member.text.includes('https://booth.example.test/projects/project-1'));

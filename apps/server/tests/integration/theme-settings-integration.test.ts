@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { migrateTestSchema } from '../helpers/migrate-test-schema.js';
 import test from 'node:test';
 import pg from 'pg';
 import {
@@ -22,9 +22,7 @@ test(
       await adminPool.query(`DROP SCHEMA ${schema} CASCADE`);
       await adminPool.end();
     });
-    for (const name of ['002_auth', '022_audit_log', '083_theme_generation_settings']) {
-      await pool.query(await readFile(new URL(`../../migrations/${name}.sql`, import.meta.url), 'utf8'));
-    }
+    await migrateTestSchema(pool);
     const admin = randomUUID();
     await pool.query("INSERT INTO admins(id,external_user_id,username,roles) VALUES($1,1,'settings',ARRAY['ROLE_ADMIN'])", [admin]);
 
@@ -46,7 +44,7 @@ test(
       reason: 'REVISION_CONFLICT',
     });
     await assert.rejects(
-      pool.query("UPDATE theme_generation_settings SET background_mode = 'blur'"),
+      pool.query("UPDATE scheme_theme_generation_settings SET background_mode = 'blur'"),
       /theme_generation_settings_background_mode_check/,
     );
 
@@ -57,7 +55,7 @@ test(
       )
     ).rows;
     assert.equal(audit.length, 1);
-    assert.equal(audit[0]?.action, 'theme_generation_settings.update');
+    assert.equal(audit[0]?.action, 'scheme_theme_generation_settings.update');
     assert.equal(audit[0]?.detail.before.sendMask, true);
     assert.equal(audit[0]?.detail.after.sendMask, false);
     assert.equal((await getThemeGenerationSettings(pool)).revision, 2);

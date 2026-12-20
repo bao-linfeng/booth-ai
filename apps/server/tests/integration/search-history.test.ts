@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { migrateTestSchema } from '../helpers/migrate-test-schema.js';
 import test from 'node:test';
 import { contractApp } from '../helpers/http-app.js';
 import type { Redis } from 'ioredis';
 import pg from 'pg';
 import type { createStorage } from '../../src/infra/storage.js';
-import { registerClientSearchRoutes } from '../../src/http/client/searches/index.js';
+import { registerClientMatchHistoryRoutes } from '../../src/http/client/match/records/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
-import { listSearchJobs } from '../../src/modules/generation/search-jobs.js';
-import { listClientSearches, listSearches } from '../../src/modules/selection/analytics/queries.js';
+import { listMatchJobs } from '../../src/modules/generation/match-jobs.js';
+import { listClientMatchRecords, listMatchRecords } from '../../src/modules/match/analytics/queries.js';
 import { latestVersionKeys } from '../../src/modules/assets/queries.js';
 import { assertThemeSearch, themeRequestHash, type ThemeParameters } from '../../src/modules/generation/theme/service.js';
 
@@ -17,20 +18,20 @@ const storage = { signDownload: async (key: string) => `https://assets.example/$
 
 test('search history returns one inline theme and its artwork previews per search and scheme', async t => {
   const userId = randomUUID();
-  const searchId = randomUUID();
+  const matchId = randomUUID();
   const themeJobId = randomUUID();
   const artworkJobId = randomUUID();
   const pool = {
     query: async (sql: string, params: unknown[]) => {
       assert.equal(params[0], userId);
       if (sql.includes('session_version')) return { rows: [{ enabled: true, roles: [], sessionVersion: 1 }] };
-      if (sql.includes('FROM selection_searches')) assert.match(sql, /WHERE user_id = \$1/);
+      if (sql.includes('FROM match_records')) assert.match(sql, /WHERE user_id = \$1/);
       if (sql.includes('count(*)')) return { rows: [{ total: 1 }] };
-      if (sql.includes('FROM selection_searches'))
+      if (sql.includes('FROM match_records'))
         return {
           rows: [
             {
-              id: searchId,
+              id: matchId,
               status: 'matched',
               mode: 'filtered',
               inputText: '',
@@ -47,11 +48,11 @@ test('search history returns one inline theme and its artwork previews per searc
             },
           ],
         };
-      assert.deepEqual(params[1], [searchId]);
+      assert.deepEqual(params[1], [matchId]);
       return {
         rows: [
           {
-            searchId,
+            matchId,
             schemeCode: 'SCHEME-A',
             jobId: themeJobId,
             status: 'succeeded',
@@ -79,9 +80,9 @@ test('search history returns one inline theme and its artwork previews per searc
   const app = contractApp();
   registerAuthentication(app, pool, redis, 'client');
   t.after(() => app.close());
-  await registerClientSearchRoutes(app, pool, storage);
+  await registerClientMatchHistoryRoutes(app, pool, storage);
   const response = await app.inject({
-    url: '/me/searches',
+    url: '/match/records',
     headers: { authorization: 'Bearer test', 'x-visitor-id': 'v_another_browser_123456' },
   });
   assert.equal(response.statusCode, 200);
@@ -111,15 +112,15 @@ test('search history rejects missing or invalid visitor identity before querying
       assert.fail('Unauthenticated request queried the database');
     },
   } as unknown as pg.Pool;
-  await registerClientSearchRoutes(app, pool, storage);
+  await registerClientMatchHistoryRoutes(app, pool, storage);
   for (const visitorId of [undefined, 'short', 'invalid visitor id']) {
-    assert.equal((await app.inject({ url: '/me/searches', headers: visitorId ? { 'x-visitor-id': visitorId } : {} })).statusCode, 400);
+    assert.equal((await app.inject({ url: '/match/records', headers: visitorId ? { 'x-visitor-id': visitorId } : {} })).statusCode, 400);
   }
 });
 
 test('visitor search history uses browser identity and pagination without reading private generation records', async t => {
   const visitorId = 'v_browser_1234567890';
-  const searchId = randomUUID();
+  const matchId = randomUUID();
   const assetId = randomUUID();
   const pool = {
     query: async (sql: string, params: unknown[]) => {
@@ -127,7 +128,7 @@ test('visitor search history uses browser identity and pagination without readin
         assert.deepEqual(params, [[assetId]]);
         return { rows: [{ assetId, objectKey: 'original.png' }] };
       }
-      assert.match(sql, /FROM selection_searches/);
+      assert.match(sql, /FROM match_records/);
       // 访客查询必须包含 user_id IS NULL 以防止读取已登录用户的记录（B-08）
       assert.match(sql, /WHERE visitor_id = \$1 AND status = 'matched' AND user_id IS NULL/);
       if (sql.includes('count(*)')) {
@@ -138,7 +139,7 @@ test('visitor search history uses browser identity and pagination without readin
       return {
         rows: [
           {
-            id: searchId,
+            id: matchId,
             status: 'matched',
             mode: 'filtered',
             inputText: 'test',
@@ -162,15 +163,15 @@ test('visitor search history uses browser identity and pagination without readin
   const app = contractApp();
   t.after(() => app.close());
   registerAuthentication(app, pool, redis, 'client');
-  await registerClientSearchRoutes(app, pool, storage);
-  const response = await app.inject({ url: '/me/searches?page=2&pageSize=2', headers: { 'x-visitor-id': visitorId } });
+  await registerClientMatchHistoryRoutes(app, pool, storage);
+  const response = await app.inject({ url: '/match/records?page=2&pageSize=2', headers: { 'x-visitor-id': visitorId } });
   assert.equal(response.statusCode, 200);
   assert.equal(response.headers['cache-control'], 'private, no-store');
   const data = response.json().data;
   assert.equal(data.total, 3);
   assert.equal(data.page, 2);
   assert.equal(data.pageSize, 2);
-  assert.equal(data.items[0].id, searchId);
+  assert.equal(data.items[0].id, matchId);
   assert.equal(data.items[0].items[0].thumbnail, 'https://assets.example/original.png');
   assert.equal(data.items[0].items[0].preview, 'https://assets.example/original.png');
   assert.equal(data.items[0].items[0].theme, null);
@@ -187,9 +188,9 @@ test('search history does not downgrade an invalid session to browser identity',
   } as unknown as pg.Pool;
   const redis = { get: async () => null } as unknown as Redis;
   registerAuthentication(app, pool, redis, 'client');
-  await registerClientSearchRoutes(app, pool, storage);
+  await registerClientMatchHistoryRoutes(app, pool, storage);
   const response = await app.inject({
-    url: '/me/searches',
+    url: '/match/records',
     headers: { authorization: 'Bearer expired', 'x-visitor-id': 'v_browser_1234567890' },
   });
   assert.equal(response.statusCode, 401);
@@ -203,7 +204,7 @@ test('visitor query excludes records written under a logged-in user (B-08)', asy
     query: async (sql: string) => {
       capturedSqls.push(sql);
       if (sql.includes('count(*)')) return { rows: [{ total: 0 }] };
-      if (sql.includes('FROM selection_searches')) return { rows: [] };
+      if (sql.includes('FROM match_records')) return { rows: [] };
       return { rows: [] };
     },
   } as unknown as pg.Pool;
@@ -211,11 +212,11 @@ test('visitor query excludes records written under a logged-in user (B-08)', asy
   const app = contractApp();
   t.after(() => app.close());
   registerAuthentication(app, pool, redis, 'client');
-  await registerClientSearchRoutes(app, pool, storage);
-  const response = await app.inject({ url: '/me/searches', headers: { 'x-visitor-id': visitorId } });
+  await registerClientMatchHistoryRoutes(app, pool, storage);
+  const response = await app.inject({ url: '/match/records', headers: { 'x-visitor-id': visitorId } });
   assert.equal(response.statusCode, 200);
-  const searchSqls = capturedSqls.filter(sql => sql.includes('FROM selection_searches'));
-  assert.ok(searchSqls.length > 0, 'expected selection_searches queries');
+  const searchSqls = capturedSqls.filter(sql => sql.includes('FROM match_records'));
+  assert.ok(searchSqls.length > 0, 'expected match_records queries');
   for (const sql of searchSqls) {
     assert.match(sql, /AND user_id IS NULL/, `visitor query missing "AND user_id IS NULL": ${sql}`);
   }
@@ -227,7 +228,7 @@ test('empty search history does not query generation tables', async () => {
       assert.fail('Empty search list queried the database');
     },
   } as unknown as pg.Pool;
-  assert.equal((await listSearchJobs(pool, storage, randomUUID(), [])).size, 0);
+  assert.equal((await listMatchJobs(pool, storage, randomUUID(), [])).size, 0);
 });
 
 test('theme search association rejects wrong users and schemes and participates in request identity', async () => {
@@ -237,17 +238,17 @@ test('theme search association rejects wrong users and schemes and participates 
     input: { industryId: 'industry', styleId: 'style' },
     requestedCount: 1,
     cacheMode: 'reuse',
-    searchId: randomUUID(),
+    matchId: randomUUID(),
   };
   const userId = randomUUID();
   const pool = {
     query: async (_sql: string, params: unknown[]) => {
-      assert.deepEqual(params, [parameters.searchId, userId, parameters.schemeCode]);
+      assert.deepEqual(params, [parameters.matchId, userId, parameters.schemeCode]);
       return { rows: [] };
     },
   } as unknown as pg.Pool;
   await assert.rejects(assertThemeSearch(pool, userId, parameters), { statusCode: 409, reason: 'SEARCH_UNAVAILABLE' });
-  assert.notEqual(themeRequestHash(parameters), themeRequestHash({ ...parameters, searchId: randomUUID() }));
+  assert.notEqual(themeRequestHash(parameters), themeRequestHash({ ...parameters, matchId: randomUUID() }));
 });
 
 test(
@@ -263,11 +264,7 @@ test(
       await adminPool.query(`DROP SCHEMA ${schema} CASCADE`);
       await adminPool.end();
     });
-    for (const name of (await readdir(new URL('../../migrations/', import.meta.url)))
-      .filter(n => /^\d+_.+\.sql$/.test(n) && !n.startsWith('044_'))
-      .sort()) {
-      await pool.query(await readFile(new URL(`../../migrations/${name}`, import.meta.url), 'utf8'));
-    }
+    await migrateTestSchema(pool, { before: 124, defer: 44 });
     const user = randomUUID();
     const other = randomUUID();
     const scheme = randomUUID();
@@ -284,24 +281,6 @@ test(
        VALUES($1,$2,'test',$3,'filtered','matched','{}',$4,'test','test',0,$5)`,
         [id, attempt, user, JSON.stringify([{ code }]), `2026-10-01T0${index * 2 + 1}:00:00.000Z`],
       );
-    assert.equal(
-      (await listClientSearches(pool, { visitorId: 'test' }, { page: 1, pageSize: 1 })).total,
-      0,
-      'visitor query must not return records that have a user_id (B-08)',
-    );
-    assert.equal((await listClientSearches(pool, { visitorId: 'other-browser' }, { page: 1, pageSize: 20 })).total, 0);
-    assert.equal((await listClientSearches(pool, { userId: user }, { page: 1, pageSize: 20 })).total, 2);
-    assert.equal((await listClientSearches(pool, { userId: other }, { page: 1, pageSize: 20 })).total, 0);
-    // B-08 回归：纯访客记录（user_id IS NULL）可以被访客身份查到；带有 user_id 的记录即使 visitor_id 匹配也不可见
-    const visitorOnlySearch = randomUUID();
-    await pool.query(
-      `INSERT INTO selection_searches(id,attempt_id,visitor_id,user_id,mode,status,final_requirement,result_snapshot,rules_version,dictionary_version,duration_ms,created_at)
-       VALUES($1,$2,'test',NULL,'filtered','matched','{}',$3,'test','test',0,$4)`,
-      [visitorOnlySearch, attempt, JSON.stringify([{ code }]), '2026-10-01T09:00:00.000Z'],
-    );
-    const visitorResult = await listClientSearches(pool, { visitorId: 'test' }, { page: 1, pageSize: 20 });
-    assert.equal(visitorResult.total, 1, 'visitor query should return only records with user_id IS NULL');
-    assert.equal(visitorResult.data[0]?.id, visitorOnlySearch);
     async function asset(key: string) {
       const id = randomUUID();
       await pool.query("INSERT INTO scheme_assets(id,scheme_id,type,name) VALUES($1,$2,'rendering',$3)", [id, scheme, key]);
@@ -359,12 +338,33 @@ test(
       ]);
     }
     await pool.query(await readFile(new URL('../../migrations/044_theme_job_search.sql', import.meta.url), 'utf8'));
-    const associations = (await pool.query<{ id: string; searchId: string | null }>('SELECT id,search_id AS "searchId" FROM theme_jobs'))
-      .rows;
-    assert.equal(associations.find(job => job.id === first)?.searchId, searches[0]);
-    for (const id of [second, latest]) assert.equal(associations.find(job => job.id === id)?.searchId, searches[1]);
-    for (const id of [foreign, unassociated]) assert.equal(associations.find(job => job.id === id)?.searchId, null);
-    const jobs = await listSearchJobs(pool, storage, user, searches);
+    await migrateTestSchema(pool, { from: 124 });
+    assert.equal(
+      (await listClientMatchRecords(pool, { visitorId: 'test' }, { page: 1, pageSize: 1 })).total,
+      0,
+      'visitor query must not return records that have a user_id (B-08)',
+    );
+    assert.equal((await listClientMatchRecords(pool, { visitorId: 'other-browser' }, { page: 1, pageSize: 20 })).total, 0);
+    assert.equal((await listClientMatchRecords(pool, { userId: user }, { page: 1, pageSize: 20 })).total, 2);
+    assert.equal((await listClientMatchRecords(pool, { userId: other }, { page: 1, pageSize: 20 })).total, 0);
+    // B-08 回归：纯访客记录（user_id IS NULL）可以被访客身份查到；带有 user_id 的记录即使 visitor_id 匹配也不可见
+    const visitorOnlySearch = randomUUID();
+    await pool.query(
+      `INSERT INTO match_records(id,attempt_id,visitor_id,user_id,mode,status,final_requirement,result_snapshot,rules_version,dictionary_version,duration_ms,created_at)
+       VALUES($1,$2,'test',NULL,'filtered','matched','{}',$3,'test','test',0,$4)`,
+      [visitorOnlySearch, attempt, JSON.stringify([{ code }]), '2026-10-01T09:00:00.000Z'],
+    );
+    const visitorResult = await listClientMatchRecords(pool, { visitorId: 'test' }, { page: 1, pageSize: 20 });
+    assert.equal(visitorResult.total, 1, 'visitor query should return only records with user_id IS NULL');
+    assert.equal(visitorResult.data[0]?.id, visitorOnlySearch);
+
+    const associations = (
+      await pool.query<{ id: string; matchId: string | null }>('SELECT id,match_id AS "matchId" FROM scheme_theme_jobs')
+    ).rows;
+    assert.equal(associations.find(job => job.id === first)?.matchId, searches[0]);
+    for (const id of [second, latest]) assert.equal(associations.find(job => job.id === id)?.matchId, searches[1]);
+    for (const id of [foreign, unassociated]) assert.equal(associations.find(job => job.id === id)?.matchId, null);
+    const jobs = await listMatchJobs(pool, storage, user, searches);
     assert.equal(jobs.get(searches[0]!)?.get(code)?.theme.jobId, first);
     const generation = jobs.get(searches[1]!)?.get(code);
     assert.equal(generation?.theme.jobId, latest);
@@ -374,20 +374,20 @@ test(
       generation?.artwork?.views.map(view => view.direction),
       ['front', 'back', 'left', 'right'],
     );
-    assert.equal((await listSearchJobs(pool, storage, other, searches)).size, 0);
+    assert.equal((await listMatchJobs(pool, storage, other, searches)).size, 0);
     await assertThemeSearch(pool, user, {
       schemeCode: code,
-      searchId: searches[0],
+      matchId: searches[0],
       sourceAssetId: source.id,
       input: { industryId: 'test', styleId: 'test' },
       requestedCount: 1,
       cacheMode: 'reuse',
     });
-    await pool.query('UPDATE theme_jobs SET selection_revision=2 WHERE id=$1', [latest]);
-    assert.equal((await listSearchJobs(pool, storage, user, searches)).get(searches[1]!)?.get(code)?.artwork, null);
+    await pool.query('UPDATE scheme_theme_jobs SET selection_revision=2 WHERE id=$1', [latest]);
+    assert.equal((await listMatchJobs(pool, storage, user, searches)).get(searches[1]!)?.get(code)?.artwork, null);
 
     // 管理端按方案编号筛选：精确匹配结果中的编号，不做部分匹配
-    const searchCount = async (schemeCode: string) => (await listSearches(pool, { page: 1, pageSize: 20, schemeCode })).total;
+    const searchCount = async (schemeCode: string) => (await listMatchRecords(pool, { page: 1, pageSize: 20, schemeCode })).total;
     assert.equal(await searchCount(code), 3);
     assert.equal(await searchCount('SEARCH'), 0);
     assert.equal(await searchCount('OTHER'), 0);

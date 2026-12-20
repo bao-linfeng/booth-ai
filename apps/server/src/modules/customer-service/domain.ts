@@ -1,5 +1,5 @@
 import { domainError } from '../../lib/errors.js';
-import type { MessageLocale } from '../selection/messages/index.js';
+import type { MessageLocale } from '../match/messages/index.js';
 
 // 在线客服领域类型与 DTO 映射（设计：docs/一期功能拆分/在线客服模块详细设计.md，实施：在线客服模块开发计划.md §6）。
 
@@ -71,7 +71,7 @@ export interface SchemeSnapshot {
 export interface ProjectSnapshot {
   projectNo: string;
   schemeCode: string | null;
-  sourceType: 'quote_request' | 'manual_request';
+  sourceType: 'quote_request' | 'custom_request';
   status: string;
   customerType: 'individual' | 'company';
   countryCode: string;

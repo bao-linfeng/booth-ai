@@ -194,7 +194,7 @@ async function handleClaim(row: Project) {
         {{
           (row as Project).sourceType === 'quote_request'
             ? '报价申请'
-            : '人工需求'
+            : '定制需求'
         }}
       </template>
 

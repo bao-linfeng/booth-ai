@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { validateBoothPlanResult, validateConceptInput, type ConceptInput } from '../../src/modules/booth-design/service.js';
+import { validateBoothPlanResult } from '../../src/modules/design/layouts/service.js';
+import { validateConceptInput, type ConceptInput } from '../../src/modules/design/concepts/service.js';
 import {
   BOOTH_PLAN_SCHEMA,
   buildBoothConceptPrompt,
   buildBoothPlanPrompt,
   DEFAULT_BOOTH_PLAN_BODY,
-} from '../../src/modules/booth-design/prompt.js';
+} from '../../src/modules/design/concepts/prompt.js';
 
 const valid: ConceptInput = { area: 18, height: 2.5, round: 0, description: '耳机新品发布', width: 6, depth: 3 };
 

@@ -1,4 +1,4 @@
-import type { MessageLocale } from '../selection/messages/index.js';
+import type { MessageLocale } from '../match/messages/index.js';
 
 // 报价邮件文案；附件报价单的明细以 quotation-workbook 为准，正文只列摘要与客户可见条款，税费口径取值复用报价单文案
 export interface QuotationEmailMessages {

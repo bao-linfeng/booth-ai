@@ -47,7 +47,7 @@ async function updateDirection(
   await transaction(run.database, async client => {
     await lockRunningLease(client, creditJob(run), run.lease);
     await client.query(
-      'UPDATE artwork_job_directions SET status=$3,generated_url=$4,reason=$5,updated_at=now() WHERE job_id=$1 AND direction=$2',
+      'UPDATE scheme_artwork_job_directions SET status=$3,generated_url=$4,reason=$5,updated_at=now() WHERE job_id=$1 AND direction=$2',
       [run.jobId, direction, status, url, reason],
     );
   });
@@ -61,7 +61,7 @@ async function failDirection(run: ArtworkRun, direction: Direction, reason: stri
 /** 没有生成上下文快照的旧任务无法重放提示词与模型，未成功的方向直接判失败。 */
 async function failLegacyDirections(database: pg.Pool, jobId: string) {
   await database.query(
-    `UPDATE artwork_job_directions SET status='failed',reason='LEGACY_CONTEXT_UNAVAILABLE' WHERE job_id=$1 AND status<>'succeeded'`,
+    `UPDATE scheme_artwork_job_directions SET status='failed',reason='LEGACY_CONTEXT_UNAVAILABLE' WHERE job_id=$1 AND status<>'succeeded'`,
     [jobId],
   );
 }
@@ -72,7 +72,7 @@ function sharedInputs(run: ArtworkRun, snapshot: ArtworkSnapshot): SharedInputs 
   const grayscale = snapshot.options?.drawingGrayscale ?? true;
   return {
     model: memo(async () =>
-      (await activeAiModels(run.database, 'artwork', run.config.aiModelEncryptionKey)).find(
+      (await activeAiModels(run.database, 'scheme_artwork', run.config.aiModelEncryptionKey)).find(
         m => m.id === snapshot.model.id && m.revision === snapshot.model.revision,
       ),
     ),
@@ -133,7 +133,7 @@ async function generateDirectionUrl(
       deadline,
       onProviderRequest: async id => {
         providerRequestId = id;
-        await database.query('UPDATE artwork_job_directions SET provider_request_id=$3 WHERE job_id=$1 AND direction=$2', [
+        await database.query('UPDATE scheme_artwork_job_directions SET provider_request_id=$3 WHERE job_id=$1 AND direction=$2', [
           jobId,
           direction,
           id,
@@ -228,11 +228,11 @@ async function storeDirectionResult(
       ],
     );
     await client.query(
-      `INSERT INTO artwork_job_results(job_id,ordinal,asset_id,asset_version_id,direction,width,height) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      `INSERT INTO scheme_artwork_job_results(job_id,ordinal,asset_id,asset_version_id,direction,width,height) VALUES($1,$2,$3,$4,$5,$6,$7)`,
       [jobId, index + 1, assetId, versionId, direction, image.width, image.height],
     );
     await client.query(
-      "UPDATE artwork_job_directions SET status='succeeded',generated_url=NULL,reason=NULL,updated_at=now() WHERE job_id=$1 AND direction=$2",
+      "UPDATE scheme_artwork_job_directions SET status='succeeded',generated_url=NULL,reason=NULL,updated_at=now() WHERE job_id=$1 AND direction=$2",
       [jobId, direction],
     );
   });
@@ -248,7 +248,7 @@ async function processDirection(run: ArtworkRun, snapshot: ArtworkSnapshot, dire
   await refreshGeneration(database, creditJob(run), run.lease, GENERATING_PHASE);
   const state = (
     await database.query<{ status: string; url: string | null }>(
-      'SELECT status,generated_url AS url FROM artwork_job_directions WHERE job_id=$1 AND direction=$2',
+      'SELECT status,generated_url AS url FROM scheme_artwork_job_directions WHERE job_id=$1 AND direction=$2',
       [jobId, direction],
     )
   ).rows[0];

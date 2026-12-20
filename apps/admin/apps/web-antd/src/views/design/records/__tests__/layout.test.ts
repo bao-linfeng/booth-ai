@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { wallTransform } from '../layout';
 
-describe('工作台 FS62 设计墙体投影', () => {
+describe('工作台设计墙体投影', () => {
   it.each([
     [0, 100, 200],
     [90, 162, 200],

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type {
-  BoothConceptJob,
-  BoothConceptJobDetail,
-  BoothConceptJobStatus,
-} from '#/api/core/booth-concept-jobs';
+  DesignConceptJob,
+  DesignConceptJobDetail,
+  DesignConceptJobStatus,
+} from '#/api/core/design/concept-jobs';
 
 import { ref, watch } from 'vue';
 
@@ -23,11 +23,11 @@ import {
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
-  getBoothConceptJobDetailApi,
-  listBoothConceptJobsApi,
-} from '#/api/core/booth-concept-jobs';
+  getDesignConceptJobDetailApi,
+  listDesignConceptJobsApi,
+} from '#/api/core/design/concept-jobs';
 
-const statusLabels: Record<BoothConceptJobStatus, string> = {
+const statusLabels: Record<DesignConceptJobStatus, string> = {
   pending: '排队中',
   queued: '已入队',
   running: '执行中',
@@ -37,7 +37,7 @@ const statusLabels: Record<BoothConceptJobStatus, string> = {
   failed: '失败',
 };
 
-const statusColors: Record<BoothConceptJobStatus, string> = {
+const statusColors: Record<DesignConceptJobStatus, string> = {
   pending: 'default',
   queued: 'blue',
   running: 'processing',
@@ -58,7 +58,7 @@ const yesNoOptions = [
 ];
 
 type FormValues = {
-  status?: BoothConceptJobStatus;
+  status?: DesignConceptJobStatus;
   username?: string;
   hasDescription?: string;
   hasReference?: string;
@@ -174,7 +174,7 @@ const [Grid] = useVbenVxeGrid({
       autoLoad: true,
       ajax: {
         query: async (_params: unknown, formValues: FormValues = {}) => {
-          const all = await listBoothConceptJobsApi({ limit: 100 });
+          const all = await listDesignConceptJobsApi({ limit: 100 });
           const items = all.filter((job) => {
             if (formValues.status && job.status !== formValues.status)
               return false;
@@ -215,8 +215,8 @@ const [Grid] = useVbenVxeGrid({
 });
 
 const detailOpen = ref(false);
-const detail = ref<BoothConceptJob>();
-const fullDetail = ref<BoothConceptJobDetail>();
+const detail = ref<DesignConceptJob>();
+const fullDetail = ref<DesignConceptJobDetail>();
 const detailLoading = ref(false);
 
 watch(
@@ -230,12 +230,12 @@ watch(
   { flush: 'sync' },
 );
 
-async function openDetail(job: BoothConceptJob) {
+async function openDetail(job: DesignConceptJob) {
   detail.value = job;
   detailOpen.value = true;
   detailLoading.value = true;
   try {
-    fullDetail.value = await getBoothConceptJobDetailApi(job.jobId);
+    fullDetail.value = await getDesignConceptJobDetailApi(job.jobId);
   } finally {
     detailLoading.value = false;
   }
@@ -246,55 +246,56 @@ async function openDetail(job: BoothConceptJob) {
   <Page auto-content-height>
     <Grid>
       <template #jobId="{ row }">
-        <Tooltip :title="(row as BoothConceptJob).jobId">
-          {{ (row as BoothConceptJob).jobId.substring(0, 8) }}
+        <Tooltip :title="(row as DesignConceptJob).jobId">
+          {{ (row as DesignConceptJob).jobId.substring(0, 8) }}
         </Tooltip>
       </template>
       <template #username="{ row }">
-        <Tooltip :title="(row as BoothConceptJob).userId">
+        <Tooltip :title="(row as DesignConceptJob).userId">
           {{
-            (row as BoothConceptJob).nickname ??
-            (row as BoothConceptJob).username ??
-            (row as BoothConceptJob).userId.substring(0, 8)
+            (row as DesignConceptJob).nickname ??
+            (row as DesignConceptJob).username ??
+            (row as DesignConceptJob).userId.substring(0, 8)
           }}
         </Tooltip>
       </template>
       <template #area="{ row }">
-        {{ (row as BoothConceptJob).input.area }} m²
+        {{ (row as DesignConceptJob).input.area }} m²
       </template>
       <template #height="{ row }">
-        {{ (row as BoothConceptJob).input.height }} m
+        {{ (row as DesignConceptJob).input.height }} m
       </template>
       <template #charge="{ row }">
-        {{ (row as BoothConceptJob).usableCount }}/{{
-          (row as BoothConceptJob).requestedCount
+        {{ (row as DesignConceptJob).usableCount }}/{{
+          (row as DesignConceptJob).requestedCount
         }}
-        · {{ (row as BoothConceptJob).unitCredits ?? '—' }} 积分/张
+        · {{ (row as DesignConceptJob).unitCredits ?? '—' }} 积分/张
       </template>
       <template #creditIssue="{ row }">
-        <Tag v-if="(row as BoothConceptJob).creditIssue" color="red">异常</Tag>
+        <Tag v-if="(row as DesignConceptJob).creditIssue" color="red">异常</Tag>
         <Tag v-else color="success">正常</Tag>
       </template>
       <template #status="{ row }">
         <Tag
           :color="
             statusColors[
-              (row as BoothConceptJob).status as BoothConceptJobStatus
+              (row as DesignConceptJob).status as DesignConceptJobStatus
             ] ?? 'default'
           "
         >
           {{
             statusLabels[
-              (row as BoothConceptJob).status as BoothConceptJobStatus
-            ] ?? (row as BoothConceptJob).status
+              (row as DesignConceptJob).status as DesignConceptJobStatus
+            ] ?? (row as DesignConceptJob).status
           }}
         </Tag>
       </template>
       <template #createdAt="{ row }">
-        {{ formatDateTime((row as BoothConceptJob).createdAt) }}
+        {{ formatDateTime((row as DesignConceptJob).createdAt) }}
       </template>
       <template #action="{ row }">
         <RouterLink
+          v-if="$router.hasRoute('DesignRecords')"
           v-slot="{ href, navigate }"
           custom
           :to="{ name: 'DesignRecords', query: { conceptJobId: row.jobId } }"
@@ -302,7 +303,7 @@ async function openDetail(job: BoothConceptJob) {
           <Tooltip title="关联设计">
             <Button
               aria-label="关联设计"
-              v-access:code="['generation.read']"
+              v-access:code="['design-records.read']"
               type="link"
               size="small"
               :href="href"
@@ -315,10 +316,10 @@ async function openDetail(job: BoothConceptJob) {
         <Tooltip title="查看">
           <Button
             aria-label="查看"
-            v-access:code="['generation.detail']"
+            v-access:code="['design-concepts.detail']"
             type="link"
             size="small"
-            @click="openDetail(row as BoothConceptJob)"
+            @click="openDetail(row as DesignConceptJob)"
           >
             <span class="icon-[lucide--eye]" aria-hidden="true"></span>
           </Button>
@@ -405,12 +406,12 @@ async function openDetail(job: BoothConceptJob) {
           <DescriptionsItem label="状态">
             <Tag
               :color="
-                statusColors[detail.status as BoothConceptJobStatus] ??
+                statusColors[detail.status as DesignConceptJobStatus] ??
                 'default'
               "
             >
               {{
-                statusLabels[detail.status as BoothConceptJobStatus] ??
+                statusLabels[detail.status as DesignConceptJobStatus] ??
                 detail.status
               }}
             </Tag>

@@ -58,7 +58,7 @@ test(
               protocol,
               await seedAiModel(pool, {
                 protocol,
-                purpose: 'theme',
+                purpose: 'scheme_theme',
                 position: index + 1,
                 apiKey: 'secret-provider-key',
                 encryptionKey: key,
@@ -87,7 +87,7 @@ test(
       const id = randomUUID();
       await transaction(pool, async client => {
         await client.query(
-          `INSERT INTO theme_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,unit_credits,generation_snapshot)
+          `INSERT INTO scheme_theme_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,unit_credits,generation_snapshot)
         VALUES($1::uuid,$2,'RECOVERY',$3,'offer',$1::text,'{}',$4,3,$5)`,
           [
             id,
@@ -125,29 +125,34 @@ test(
       },
     };
     await assert.rejects(processThemeJob(pool, partial, config, failingStorage), /storage outage/);
-    assert.equal((await pool.query('SELECT id FROM theme_job_results WHERE job_id=$1', [partial])).rowCount, 1);
+    assert.equal((await pool.query('SELECT id FROM scheme_theme_job_results WHERE job_id=$1', [partial])).rowCount, 1);
     await processThemeJob(pool, partial, config, failingStorage, async () => {
       throw new Error('notification outage');
     });
     assert.equal(calls, 1);
     assert.equal(uploads, 3);
-    assert.equal((await pool.query('SELECT status FROM theme_jobs WHERE id=$1', [partial])).rows[0].status, 'partially_succeeded');
-    assert.deepEqual((await pool.query('SELECT amount FROM credit_transactions WHERE theme_job_id=$1', [partial])).rows, [{ amount: -6 }]);
-    assert.deepEqual((await pool.query('SELECT width,height FROM theme_job_results WHERE job_id=$1 ORDER BY ordinal', [partial])).rows, [
-      { width: 64, height: 64 },
-      { width: 64, height: 64 },
+    assert.equal((await pool.query('SELECT status FROM scheme_theme_jobs WHERE id=$1', [partial])).rows[0].status, 'partially_succeeded');
+    assert.deepEqual((await pool.query('SELECT amount FROM credit_transactions WHERE scheme_theme_job_id=$1', [partial])).rows, [
+      { amount: -6 },
     ]);
+    assert.deepEqual(
+      (await pool.query('SELECT width,height FROM scheme_theme_job_results WHERE job_id=$1 ORDER BY ordinal', [partial])).rows,
+      [
+        { width: 64, height: 64 },
+        { width: 64, height: 64 },
+      ],
+    );
 
     const uncertain = await seed(1);
     await pool.query(
-      `INSERT INTO theme_job_provider_attempts(id,job_id,provider,model,revision,status,model_id)
+      `INSERT INTO scheme_theme_job_provider_attempts(id,job_id,provider,model,revision,status,model_id)
     VALUES($1,$2,'openai','gpt-image-1.5',1,'submitting',$3)`,
       [randomUUID(), uncertain, models.openai],
     );
     await processThemeJob(pool, uncertain, config, storage);
     assert.equal(calls, 1);
     assert.equal(
-      (await pool.query('SELECT status,reason FROM theme_job_provider_attempts WHERE job_id=$1', [uncertain])).rows[0].reason,
+      (await pool.query('SELECT status,reason FROM scheme_theme_job_provider_attempts WHERE job_id=$1', [uncertain])).rows[0].reason,
       'PROVIDER_OUTCOME_UNKNOWN',
     );
 
@@ -187,11 +192,11 @@ test(
       /second upload failed/,
     );
     await pool.query(
-      "UPDATE theme_jobs SET execution_deadline=now()-interval '1 minute',lease_until=now()-interval '1 minute' WHERE id=$1",
+      "UPDATE scheme_theme_jobs SET execution_deadline=now()-interval '1 minute',lease_until=now()-interval '1 minute' WHERE id=$1",
       [expired],
     );
     const resumed = await seed(1);
-    await pool.query("UPDATE theme_jobs SET status='running',updated_at=now()-interval '16 minutes' WHERE id=$1", [resumed]);
+    await pool.query("UPDATE scheme_theme_jobs SET status='running',updated_at=now()-interval '16 minutes' WHERE id=$1", [resumed]);
     const requeued: string[] = [];
     const queue = {
       getJob: async (id: string) =>
@@ -210,10 +215,12 @@ test(
     await recoverGenerationJobs(pool, { theme: queue, artwork: queue, canvas_artwork: queue });
     assert.deepEqual(requeued, [resumed]);
     assert.equal(
-      (await pool.query('SELECT status,usable_count FROM theme_jobs WHERE id=$1', [expired])).rows[0].status,
+      (await pool.query('SELECT status,usable_count FROM scheme_theme_jobs WHERE id=$1', [expired])).rows[0].status,
       'partially_succeeded',
     );
-    assert.deepEqual((await pool.query('SELECT amount FROM credit_transactions WHERE theme_job_id=$1', [expired])).rows, [{ amount: -3 }]);
+    assert.deepEqual((await pool.query('SELECT amount FROM credit_transactions WHERE scheme_theme_job_id=$1', [expired])).rows, [
+      { amount: -3 },
+    ]);
 
     const gemini = await seed(2, 'gemini');
     let geminiCalls = 0;
@@ -226,9 +233,9 @@ test(
     await processThemeJob(pool, gemini, config, storage);
     assert.equal(geminiCalls, 2);
     assert.equal(
-      (await pool.query('SELECT status,usable_count FROM theme_jobs WHERE id=$1', [gemini])).rows[0].status,
+      (await pool.query('SELECT status,usable_count FROM scheme_theme_jobs WHERE id=$1', [gemini])).rows[0].status,
       'partially_succeeded',
     );
-    assert.equal((await pool.query('SELECT id FROM theme_job_generated_urls WHERE job_id=$1', [gemini])).rowCount, 1);
+    assert.equal((await pool.query('SELECT id FROM scheme_theme_job_generated_urls WHERE job_id=$1', [gemini])).rowCount, 1);
   },
 );

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { migrateTestSchema } from '../helpers/migrate-test-schema.js';
 import test from 'node:test';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -37,55 +37,40 @@ test(
       await admin.query(`DROP SCHEMA ${schema} CASCADE`);
       await admin.end();
     });
-    for (const migration of [
-      '002_auth',
-      '030_credits',
-      '031_theme_jobs',
-      '032_theme_job_results',
-      '038_credit_reservations_and_generated_urls',
-      '039_credit_idempotency',
-      '046_theme_outbox_reconciliation',
-      '048_theme_worker_lease',
-    ]) {
-      await database.query(await readFile(new URL(`../../migrations/${migration}.sql`, import.meta.url), 'utf8'));
-    }
-    await database.query('ALTER TABLE theme_jobs ADD COLUMN cache_hit boolean NOT NULL DEFAULT false');
-    await database.query('ALTER TABLE theme_jobs ADD COLUMN generation_snapshot jsonb');
-    await database.query(
-      'CREATE TABLE artwork_jobs (id uuid PRIMARY KEY, status text, updated_at timestamptz DEFAULT now(), lease_until timestamptz)',
-    );
-    await database.query(await readFile(new URL('../../migrations/049_generation_recovery.sql', import.meta.url), 'utf8'));
-    await database.query('CREATE TABLE canvas_artwork_jobs (LIKE artwork_jobs INCLUDING DEFAULTS)');
+    await migrateTestSchema(database);
     const userId = randomUUID();
     await database.query("INSERT INTO users(id, external_user_id, username) VALUES ($1, 1, 'outbox-test')", [userId]);
 
     async function seed(status = 'pending', outbox: 'unpicked' | 'picked' | 'missing' = 'unpicked', stale = false) {
       const id = randomUUID();
       await database.query(
-        `INSERT INTO theme_jobs(id, user_id, scheme_code, source_asset_id, offer_id, request_key, input, requested_count, status, updated_at)
+        `INSERT INTO scheme_theme_jobs(id, user_id, scheme_code, source_asset_id, offer_id, request_key, input, requested_count, status, updated_at)
        VALUES ($1::uuid, $2, 'S-1', $1::uuid, 'offer', $1::text, '{}', 1, $3, now() - $4::interval)`,
         [id, userId, status, stale ? '16 minutes' : '0 minutes'],
       );
       if (outbox !== 'missing')
-        await database.query('INSERT INTO theme_job_outbox(job_id, picked_at) VALUES ($1, CASE WHEN $2 THEN now() ELSE NULL END)', [
+        await database.query('INSERT INTO scheme_theme_job_outbox(job_id, picked_at) VALUES ($1, CASE WHEN $2 THEN now() ELSE NULL END)', [
           id,
           outbox === 'picked',
         ]);
-      await database.query('INSERT INTO credit_reservations(user_id, theme_job_id, reserved_amount) VALUES ($1, $2, 10)', [userId, id]);
+      await database.query('INSERT INTO credit_reservations(user_id, scheme_theme_job_id, reserved_amount) VALUES ($1, $2, 10)', [
+        userId,
+        id,
+      ]);
       return id;
     }
     async function state(id: string) {
       return (
         await database.query(
-          `SELECT j.status, o.picked_at, r.status AS reservation FROM theme_jobs j
-       LEFT JOIN theme_job_outbox o ON o.job_id = j.id
-       JOIN credit_reservations r ON r.theme_job_id = j.id WHERE j.id = $1`,
+          `SELECT j.status, o.picked_at, r.status AS reservation FROM scheme_theme_jobs j
+       LEFT JOIN scheme_theme_job_outbox o ON o.job_id = j.id
+       JOIN credit_reservations r ON r.scheme_theme_job_id = j.id WHERE j.id = $1`,
           [id],
         )
       ).rows[0] as { status: string; picked_at: Date | null; reservation: string };
     }
     async function reset() {
-      await database.query('DELETE FROM theme_jobs');
+      await database.query('DELETE FROM scheme_theme_jobs');
       await queue.obliterate({ force: true });
     }
 
@@ -115,12 +100,12 @@ test(
       const id = await seed();
       await database.query(`CREATE FUNCTION reject_publish() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'injected commit failure'; END $$;
-      CREATE CONSTRAINT TRIGGER reject_publish AFTER UPDATE ON theme_job_outbox
+      CREATE CONSTRAINT TRIGGER reject_publish AFTER UPDATE ON scheme_theme_job_outbox
       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_publish()`);
       await assert.rejects(dispatchGenerationOutbox(database, 'theme', queue), /injected commit failure/);
       assert.deepEqual(await state(id), { status: 'pending', picked_at: null, reservation: 'reserved' });
       assert.equal(await queue.getWaitingCount(), 1);
-      await database.query('DROP TRIGGER reject_publish ON theme_job_outbox');
+      await database.query('DROP TRIGGER reject_publish ON scheme_theme_job_outbox');
       await dispatchGenerationOutbox(database, 'theme', queue);
       assert.equal(await queue.getWaitingCount(), 1);
       assert.ok((await state(id)).picked_at);
@@ -144,7 +129,7 @@ test(
           if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
         }
         assert.equal(await queue.getWaitingCount(), stage === 'after-add' ? 1 : 0);
-        await database.query('SELECT id FROM theme_jobs WHERE id = $1 FOR UPDATE', [id]);
+        await database.query('SELECT id FROM scheme_theme_jobs WHERE id = $1 FOR UPDATE', [id]);
         await dispatchGenerationOutbox(database, 'theme', queue);
         assert.equal(await queue.getWaitingCount(), 1);
         assert.equal((await state(id)).status, 'queued');
@@ -177,7 +162,7 @@ test(
         try {
           await consumer.query('BEGIN');
           await consumer.query("SET LOCAL lock_timeout = '100ms'");
-          await assert.rejects(consumer.query("UPDATE theme_jobs SET status = 'running' WHERE id = $1", [id]), /lock timeout/);
+          await assert.rejects(consumer.query("UPDATE scheme_theme_jobs SET status = 'running' WHERE id = $1", [id]), /lock timeout/);
           await consumer.query('ROLLBACK');
         } finally {
           consumer.release();
@@ -261,7 +246,7 @@ test(
       assert.equal((await state(id)).reservation, 'released');
       for (const status of ['succeeded', 'partially_succeeded']) {
         const success = await seed(status, 'picked');
-        await database.query("UPDATE credit_reservations SET status = 'settled' WHERE theme_job_id = $1", [success]);
+        await database.query("UPDATE credit_reservations SET status = 'settled' WHERE scheme_theme_job_id = $1", [success]);
         await settleThemeJob(database, success);
         assert.equal((await state(success)).status, status);
         assert.equal((await state(success)).reservation, 'settled');

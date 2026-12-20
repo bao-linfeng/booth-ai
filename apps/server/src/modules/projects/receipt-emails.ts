@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { leasedOutbox } from '../../infra/leased-outbox.js';
 import { escapeHtml, fill } from '../../infra/mail-template.js';
 import { MAIL_RETRY_BACKOFF } from '../../infra/mailer.js';
-import type { MessageLocale } from '../selection/messages/index.js';
+import type { MessageLocale } from '../match/messages/index.js';
 import { receiptEmailMessages } from './receipt-email-messages.js';
 
 // 回执邮件是受理的副作用：发信失败不影响项目受理，Worker 崩溃于发送后、完成前时可能重复发送。
@@ -43,7 +43,7 @@ export interface ReceiptEmail {
   attempts: number;
   projectNo: string;
   requestNo: string;
-  sourceType: 'quote_request' | 'manual_request';
+  sourceType: 'quote_request' | 'custom_request';
   contactName: string;
   exhibition: { name: string; city: string; startDate: string; endDate: string } | null;
   schemeName: string | null;

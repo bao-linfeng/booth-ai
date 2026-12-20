@@ -1,4 +1,4 @@
-import type { Direction } from '@/services/api/artwork-jobs'
+import type { Direction } from '@/services/api/scheme-artwork-jobs'
 import type { ComposerTranslation } from 'vue-i18n'
 
 export function getDirectionLabels(t: ComposerTranslation): Record<Direction, string> {

@@ -89,9 +89,9 @@ async function mount({ manual = false, form = {}, description = '需要科技感
         return { code: 0, data: { schemeCode: 'SC-6030', schemeRevision: 1, bomRevision: 7, drawingRevision: 1, artworkRevision: 1, materialsStatus: { bom: 'available', drawings: 'available', artworks: 'available' } } }
       }
       if (path === '/api/v1/client/schemes/SC-6030') return { code: 0, data: { images: [] } }
-      if (themeJob && path === `/api/v1/client/theme-jobs/${themeJob.jobId}`) return { code: 0, data: structuredClone(themeJob) }
-      if (artworkJob && path === `/api/v1/client/artwork-jobs/${artworkJob.jobId}`) return { code: 0, data: structuredClone(artworkJob) }
-      assert.equal(path, manual ? '/api/v1/client/manual-requests' : '/api/v1/client/quote-requests')
+      if (themeJob && path === `/api/v1/client/scheme-theme-jobs/${themeJob.jobId}`) return { code: 0, data: structuredClone(themeJob) }
+      if (artworkJob && path === `/api/v1/client/scheme-artwork-jobs/${artworkJob.jobId}`) return { code: 0, data: structuredClone(artworkJob) }
+      assert.equal(path, manual ? '/api/v1/client/custom-requests' : '/api/v1/client/quote-requests')
       assert.equal(options.method, 'POST')
       if (respond) await respond(calls.filter(call => call.method === 'POST').length)
       return { code: 0, data: { projectId: 'project-1', projectNo: 'PJ-001', requestNo: 'REQ-001', status: 'pending', revision: 1 } }
@@ -193,7 +193,7 @@ async function selectDate(container, selector, value) {
 const selectionRequirement = { ...emptyRequirement(), lengthMm: 6000, widthMm: 3000, areaM2: 18, styleIds: ['modern-minimal'] }
 const selectionText = '6x3 现代简约展台，需要洽谈区'
 const selectionDifference = { field: 'maxHeightMm', requested: '4 m', actual: '4.5 m', reason: '高度略高于需求' }
-function selectionSession({ code = 'SC-6030', mode = 'filtered', searchId = 'search-1', stale = false } = {}) {
+function selectionSession({ code = 'SC-6030', mode = 'filtered', matchId = 'search-1', stale = false } = {}) {
   const item = { code, matchType: mode === 'random' ? 'random' : 'reference', images: [],
     specifications: { lengthMm: 6000, widthMm: 3000, heightMm: 4500, areaM2: 18, openingCount: 2, productSystemId: 'standard', productSystemLabel: '标准模块' },
     reasons: [], differences: mode === 'random' ? [] : [selectionDifference], pendingConfirmations: [], preferenceMisses: [] }
@@ -204,7 +204,7 @@ function selectionSession({ code = 'SC-6030', mode = 'filtered', searchId = 'sea
       counts: { direct: 0, reference: mode === 'random' ? 0 : 1, random: mode === 'random' ? 1 : 0, total: 1 },
       diagnostics: { reviewedPublished: 1, ready: 1, exclusions: { unverifiedChecklist: 0, incompleteAssets: 0, invalidData: 0, productSystem: 0, height: 0, tags: 0, dimensions: 0 } },
       reasons: [], suggestions: [], missingFields: [] },
-    attemptId: 'attempt-1', visitorId: getVisitorId(), parseId: null, searchId, imagesExpiresAt: 0, activeImageByCode: {} }
+    attemptId: 'attempt-1', visitorId: getVisitorId(), parseId: null, matchId, imagesExpiresAt: 0, activeImageByCode: {} }
 }
 test('manual: AI selection handoff pre-fills the description, pending questions and contact', async () => {
   sessionStorage.clear()
@@ -218,7 +218,7 @@ test('manual: AI selection handoff pre-fills the description, pending questions 
   } finally { await mounted.close() }
 })
 test('quote: AI selection context is shown and submitted with the original description and confirmed requirements', async () => {
-  const mounted = await mount({ selection: selectionSession(), query: '?entryPoint=scheme_detail&searchId=search-1' })
+  const mounted = await mount({ selection: selectionSession(), query: '?entryPoint=scheme_detail&matchId=search-1' })
   try {
     assert.match(mounted.container.textContent, /4 m → 4\.5 m：高度略高于需求/)
     await submit(mounted); assert.equal(posts(mounted).length, 1)
@@ -227,10 +227,10 @@ test('quote: AI selection context is shown and submitted with the original descr
   } finally { await mounted.close() }
 })
 for (const scenario of [
-  { name: 'stale requirements', selection: { stale: true }, query: '?searchId=search-1' },
-  { name: 'another search', selection: {}, query: '?searchId=search-old' },
-  { name: 'scheme outside the results', selection: { code: 'SC-9999' }, query: '?searchId=search-1' },
-  { name: 'inspiration results', selection: { mode: 'random' }, query: '?searchId=search-1' },
+  { name: 'stale requirements', selection: { stale: true }, query: '?matchId=search-1' },
+  { name: 'another search', selection: {}, query: '?matchId=search-old' },
+  { name: 'scheme outside the results', selection: { code: 'SC-9999' }, query: '?matchId=search-1' },
+  { name: 'inspiration results', selection: { mode: 'random' }, query: '?matchId=search-1' },
   { name: 'no AI selection session', query: '' },
   { name: 'route without the source search', selection: {}, query: '?entryPoint=scheme_detail' },
 ]) {
@@ -244,8 +244,8 @@ for (const scenario of [
     } finally { await mounted.close() }
   })
 }
-function themeJob(searchId) {
-  return { jobId: 'theme-1', schemeCode: 'SC-6030', searchId, status: 'succeeded', phase: null, requestedCount: 1, usableCount: 1,
+function themeJob(matchId) {
+  return { jobId: 'theme-1', schemeCode: 'SC-6030', matchId, status: 'succeeded', phase: null, requestedCount: 1, usableCount: 1,
     original: { assetId: 'asset-1', previewUrl: '/original.png' }, results: [{ resultId: 'result-1', previewUrl: '/result.png', width: 1600, height: 900 }],
     selection: { resultId: 'result-1', revision: 2 }, credits: { status: 'settled', reservedCredits: 1, chargedCredits: 1, releasedCredits: 0 }, failure: null, pollAfterMs: null }
 }
@@ -259,12 +259,12 @@ test('quote: theme result uses the requirements of the search recorded on the th
   } finally { await mounted.close() }
 })
 for (const scenario of [
-  { name: 'from another search of the same scheme', searchId: 'search-old', query: '?themeJobId=theme-1' },
-  { name: 'from another search even when the route names the current one', searchId: 'search-old', query: '?themeJobId=theme-1&searchId=search-1' },
-  { name: 'not created from AI selection', searchId: null, query: '?themeJobId=theme-1' },
+  { name: 'from another search of the same scheme', matchId: 'search-old', query: '?themeJobId=theme-1' },
+  { name: 'from another search even when the route names the current one', matchId: 'search-old', query: '?themeJobId=theme-1&matchId=search-1' },
+  { name: 'not created from AI selection', matchId: null, query: '?themeJobId=theme-1' },
 ]) {
   test(`quote: theme result ${scenario.name} does not attach the current selection requirements`, async () => {
-    const mounted = await mount({ selection: selectionSession(), themeJob: themeJob(scenario.searchId), query: scenario.query })
+    const mounted = await mount({ selection: selectionSession(), themeJob: themeJob(scenario.matchId), query: scenario.query })
     try {
       assert.doesNotMatch(mounted.container.textContent, /高度略高于需求/)
       await submit(mounted); assert.equal(posts(mounted).length, 1)
@@ -274,7 +274,7 @@ for (const scenario of [
   })
 }
 test('quote: a selection session owned by a previous visitor is discarded', async () => {
-  const mounted = await mount({ selection: { ...selectionSession(), visitorId: 'v_previous_visitor' }, query: '?entryPoint=scheme_detail&searchId=search-1' })
+  const mounted = await mount({ selection: { ...selectionSession(), visitorId: 'v_previous_visitor' }, query: '?entryPoint=scheme_detail&matchId=search-1' })
   try {
     assert.doesNotMatch(mounted.container.textContent, /高度略高于需求/)
     await submit(mounted); assert.equal(posts(mounted).length, 1)
@@ -534,7 +534,7 @@ test('quote: a failed context read offers an in-page retry and keeps the form', 
 })
 for (const scenario of [
   { name: 'an unavailable scheme', options: { context: () => { throw httpFailure(409, 'SCHEME_UNAVAILABLE') } }, message: /方案或选定效果已变化/ },
-  { name: 'a theme job that no longer exists', options: { query: '?themeJobId=theme-missing', failures: { '/api/v1/client/theme-jobs/theme-missing': httpFailure(404) } }, message: /主题结果不可用/ },
+  { name: 'a theme job that no longer exists', options: { query: '?themeJobId=theme-missing', failures: { '/api/v1/client/scheme-theme-jobs/theme-missing': httpFailure(404) } }, message: /主题结果不可用/ },
 ]) {
   test(`quote: ${scenario.name} shows its own reason without a pointless retry`, async () => {
     const mounted = await mount(scenario.options)

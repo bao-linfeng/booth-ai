@@ -1,3 +1,4 @@
+import { generationPrefix } from '../modules/generation/tables.js';
 import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import { transaction } from '../infra/database.js';
@@ -29,8 +30,8 @@ export async function dispatchGenerationOutbox(
 ): Promise<number> {
   const queued = await transaction(database, async client => {
     const pending = await client.query<{ jobId: string; status: string }>(
-      `SELECT o.job_id AS "jobId", j.status::text AS status FROM ${kind}_job_outbox o
-       JOIN ${kind}_jobs j ON j.id = o.job_id
+      `SELECT o.job_id AS "jobId", j.status::text AS status FROM ${generationPrefix[kind]}_job_outbox o
+       JOIN ${generationPrefix[kind]}_jobs j ON j.id = o.job_id
        WHERE o.picked_at IS NULL
        ORDER BY o.created_at
        LIMIT 10
@@ -42,8 +43,11 @@ export async function dispatchGenerationOutbox(
         await enqueueGenerationJob(queue, kind, jobId);
         dispatched.push(jobId);
       }
-      await client.query(`UPDATE ${kind}_job_outbox SET picked_at = now() WHERE job_id = $1`, [jobId]);
-      await client.query(`UPDATE ${kind}_jobs SET status = 'queued', updated_at = now() WHERE id = $1 AND status = 'pending'`, [jobId]);
+      await client.query(`UPDATE ${generationPrefix[kind]}_job_outbox SET picked_at = now() WHERE job_id = $1`, [jobId]);
+      await client.query(
+        `UPDATE ${generationPrefix[kind]}_jobs SET status = 'queued', updated_at = now() WHERE id = $1 AND status = 'pending'`,
+        [jobId],
+      );
     }
     return dispatched;
   });

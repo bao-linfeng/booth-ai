@@ -16,8 +16,8 @@ export async function submitThemeJob(
   input: ThemeSubmissionInput,
   requestId: string | null = null,
 ) {
-  const { requestKey, offerId, schemeCode, sourceAssetId, requestedCount, cacheMode = 'reuse', searchId } = input;
-  const parameters = { schemeCode, sourceAssetId, input: normalizeThemeInput(input.input), requestedCount, cacheMode, searchId };
+  const { requestKey, offerId, schemeCode, sourceAssetId, requestedCount, cacheMode = 'reuse', matchId } = input;
+  const parameters = { schemeCode, sourceAssetId, input: normalizeThemeInput(input.input), requestedCount, cacheMode, matchId };
   const replay = await replayThemeRequest(pool, userId, requestKey, parameters);
   if (replay) return replay;
   const offer = await loadThemeOffer(redis, offerId);

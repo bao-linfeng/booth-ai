@@ -7,7 +7,7 @@ import type { DiscoveredModel, ImageModelAdapter } from '../types.js';
 const MAX_REFERENCE_EDGE = 3072;
 const INLINE_REFERENCE_BYTES = 7 * 1024 * 1024;
 // 2048x1152 is strict 16:9 and clears the artwork quality gate; Qwen-Image takes `width*height`.
-const OUTPUT_SIZE = { theme: '2048*1152', artwork: '2048*1152', booth_concept: '2048*1152' } as const;
+const OUTPUT_SIZE = { scheme_theme: '2048*1152', scheme_artwork: '2048*1152', design_concept: '2048*1152' } as const;
 
 type QwenImageResponse = { output?: { choices?: { message?: { content?: { image?: string }[] } }[] } };
 
@@ -46,8 +46,10 @@ export const qwenImage: ImageModelAdapter = {
           model: model.model,
           input: { messages: [{ role: 'user', content: [...inputs, { text: prompt }] }] },
           parameters: {
-            n: Math.min(count, model.purpose === 'booth_concept' ? 1 : 4),
-            size: OUTPUT_SIZE[model.purpose === 'artwork' ? 'artwork' : model.purpose === 'booth_concept' ? 'booth_concept' : 'theme'],
+            n: Math.min(count, model.purpose === 'design_concept' ? 1 : 4),
+            size: OUTPUT_SIZE[
+              model.purpose === 'scheme_artwork' ? 'scheme_artwork' : model.purpose === 'design_concept' ? 'design_concept' : 'scheme_theme'
+            ],
             prompt_extend: false,
             watermark: false,
           },

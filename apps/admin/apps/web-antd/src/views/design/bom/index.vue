@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { Fs62BomFilters } from './options';
+import type { DesignBomFilters } from './options';
 
-import type { Fs62BomVersion } from '#/api/core/fs62-bom';
+import type { DesignBomVersion } from '#/api/core/design/bom';
 
 import { ref } from 'vue';
 
@@ -11,26 +11,26 @@ import { downloadFileFromBlob } from '@vben/utils';
 import { Button, message, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { downloadFs62BomVersionApi } from '#/api/core/fs62-bom';
+import { downloadDesignBomVersionApi } from '#/api/core/design/bom';
 
 import DesignDetailAction from '../DesignDetailAction.vue';
-import Fs62BomDetailModal from './components/Fs62BomDetailModal.vue';
+import DesignBomDetailModal from './components/DesignBomDetailModal.vue';
 import { formOptions, gridOptions } from './options';
 
-const [Grid] = useVbenVxeGrid<Fs62BomVersion, Fs62BomFilters>({
+const [Grid] = useVbenVxeGrid<DesignBomVersion, DesignBomFilters>({
   formOptions,
   gridOptions,
   tableTitle: '清单记录',
 });
 
-const detailModal = ref<InstanceType<typeof Fs62BomDetailModal>>();
+const detailModal = ref<InstanceType<typeof DesignBomDetailModal>>();
 const downloading = ref<string>();
 
-async function download(row: Fs62BomVersion) {
+async function download(row: DesignBomVersion) {
   if (downloading.value) return;
   downloading.value = row.id;
   try {
-    const blob = await downloadFs62BomVersionApi(row.id);
+    const blob = await downloadDesignBomVersionApi(row.id);
     if (blob.size === 0 || !blob.type.includes('spreadsheetml'))
       throw new Error('Invalid XLSX');
     const name = row.name.replaceAll(/[<>:"/\\|?*]/g, '_');
@@ -76,6 +76,6 @@ async function download(row: Fs62BomVersion) {
       </template>
     </Grid>
 
-    <Fs62BomDetailModal ref="detailModal" />
+    <DesignBomDetailModal ref="detailModal" />
   </Page>
 </template>

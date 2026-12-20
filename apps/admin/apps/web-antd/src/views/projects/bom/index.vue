@@ -478,7 +478,7 @@ defineExpose({ open });
             size="small"
             :disabled="bomLoading"
             @click="handleBomDownload"
-            v-access:code="['bom.download']"
+            v-access:code="['scheme-boms.download']"
           >
             导出客户清单
           </AButton>
@@ -489,7 +489,7 @@ defineExpose({ open });
             type="primary"
             ghost
             @click="openVerifyModal"
-            v-access:code="['bom.verify']"
+            v-access:code="['scheme-boms.verify']"
           >
             提交核验
           </AButton>
@@ -498,7 +498,7 @@ defineExpose({ open });
             :disabled="bomLoading || bomLocked"
             :loading="bomImporting"
             @click="handleBomImport"
-            v-access:code="['bom.import']"
+            v-access:code="['scheme-boms.import']"
           >
             导入 XLSX/XLSM
           </AButton>
@@ -588,7 +588,7 @@ defineExpose({ open });
             :disabled="!bomImportResult.canCommit || bomLoading || bomLocked"
             :loading="bomCommitting"
             @click="handleBomCommit"
-            v-access:code="['bom.import']"
+            v-access:code="['scheme-boms.import']"
           >
             {{ bomImportResult.canCommit ? '确认导入' : '存在错误，无法导入' }}
           </AButton>
@@ -662,7 +662,7 @@ defineExpose({ open });
                   size="small"
                   :disabled="bomLocked"
                   @click="startItemEdit(record.id)"
-                  v-access:code="['bom.update']"
+                  v-access:code="['scheme-boms.update']"
                 >
                   <span class="icon-[lucide--pencil]" aria-hidden="true"></span>
                 </AButton>
@@ -675,7 +675,7 @@ defineExpose({ open });
                   danger
                   :disabled="bomLocked"
                   @click="handleItemDelete(record.id)"
-                  v-access:code="['bom.delete-item']"
+                  v-access:code="['scheme-boms.delete-item']"
                 >
                   <span
                     class="icon-[lucide--trash-2]"

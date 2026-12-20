@@ -17,7 +17,7 @@ export function buildThemePrompt(input: ThemeInput, industryLabel: string, style
   const brandColors = input.brandColors?.join(', ') || '未指定';
   const brandKeywords = input.brandKeywords?.trim() || '未填写';
   const variables: Record<string, string> = { industryLabel, styleLabel, brandColors, brandKeywords };
-  const template = renderPrompt('theme', templateBody ?? DEFAULT_THEME_BODY, variables);
+  const template = renderPrompt('scheme_theme', templateBody ?? DEFAULT_THEME_BODY, variables);
 
   return [
     '你是一名展台品牌视觉设计师。请直接编辑所提供的原始展台效果图，生成符合以下用户需求的同视角主题效果图。',

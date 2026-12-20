@@ -159,7 +159,7 @@
     "dateRange": "{start} — {end}",
     "downloadArtworkZip": "материалы-четыре-стороны",
     "downloadBom": "краткий-список",
-    "productSystemFs62": "FS62",
+    "productSystemDesign": "FS62",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Ферменная система",
     "footerSlogan": "Выставочные пространства с 1986 года"
@@ -282,7 +282,7 @@
     "dimWidth": "Ширина {value} м",
     "dimMaxHeight": "Макс. высота {value} м",
     "dimOpening": "{count} выход(ов)",
-    "previewSystemFs62": "FS62 fabric frame",
+    "previewSystemDesign": "FS62 fabric frame",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Начальный экран",

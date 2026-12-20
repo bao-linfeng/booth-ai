@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
 import type {
-  SchemeSearchDetail,
-  SchemeSearchLlmAttempt,
-  SchemeSearchRecord,
-} from '#/api/core/scheme-searches';
+  MatchDetail,
+  MatchLlmAttempt,
+  MatchRecord,
+} from '#/api/core/match/records';
 
 import { onMounted, ref } from 'vue';
 
@@ -22,15 +22,15 @@ import {
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
-  getSchemeSearchDetailApi,
-  getSchemeSearchListApi,
-  getSchemeSearchVisitorsApi,
-} from '#/api/core/scheme-searches';
+  getMatchDetailApi,
+  getMatchListApi,
+  getMatchVisitorsApi,
+} from '#/api/core/match/records';
 import { getSchemeListApi, getSchemeOptionsApi } from '#/api/core/schemes';
 import { getUserListApi } from '#/api/core/user-manage';
 
 const detailOpen = ref(false);
-const detail = ref<SchemeSearchDetail>();
+const detail = ref<MatchDetail>();
 const detailLoading = ref(false);
 const diagnosticLabels: Record<string, string> = {
   unverifiedChecklist: '清单未核验',
@@ -48,7 +48,7 @@ const filterOptions = ref({
   visitors: [] as { label: string; value: string }[],
 });
 
-const [Grid, GridApi] = useVbenVxeGrid<SchemeSearchRecord>({
+const [Grid, GridApi] = useVbenVxeGrid<MatchRecord>({
   formOptions: {
     schema: [
       {
@@ -174,14 +174,14 @@ const [Grid, GridApi] = useVbenVxeGrid<SchemeSearchRecord>({
         query: async (
           { page }: { page: { currentPage: number; pageSize: number } },
           formValues: {
-            mode?: SchemeSearchRecord['mode'];
-            status?: SchemeSearchRecord['status'];
+            mode?: MatchRecord['mode'];
+            status?: MatchRecord['status'];
             visitorId?: string;
             userId?: string;
             schemeCode?: string;
           } = {},
         ) => {
-          const result = await getSchemeSearchListApi({
+          const result = await getMatchListApi({
             page: page.currentPage,
             pageSize: page.pageSize,
             mode: formValues.mode,
@@ -194,14 +194,14 @@ const [Grid, GridApi] = useVbenVxeGrid<SchemeSearchRecord>({
         },
       },
     },
-  } satisfies VxeTableGridOptions<SchemeSearchRecord>,
+  } satisfies VxeTableGridOptions<MatchRecord>,
 });
 
 async function loadFilterOptions() {
   const pageSize = 100;
   const [visitors, firstUsers, firstSchemes, schemeOptions] = await Promise.all(
     [
-      getSchemeSearchVisitorsApi(),
+      getMatchVisitorsApi(),
       getUserListApi({ page: 1, pageSize }),
       getSchemeListApi({ page: 1, pageSize }),
       getSchemeOptionsApi(),
@@ -272,31 +272,30 @@ async function openDetail(id: string) {
   detailLoading.value = true;
   detail.value = undefined;
   try {
-    detail.value = await getSchemeSearchDetailApi(id);
+    detail.value = await getMatchDetailApi(id);
   } finally {
     detailLoading.value = false;
   }
 }
 
-function statusColor(status: SchemeSearchRecord['status']) {
+function statusColor(status: MatchRecord['status']) {
   if (status === 'matched') return 'success';
   if (status === 'no_match') return 'error';
   return 'warning';
 }
 
-const attemptOutcomeLabels: Record<SchemeSearchLlmAttempt['outcome'], string> =
-  {
-    ok: '成功',
-    timeout: '超时',
-    provider_error: '供应商错误',
-    invalid_json: '输出不是 JSON',
-    invalid_structure: '输出结构不符',
-    invalid_evidence: '证据不在原文中',
-    invalid_value: '取值不合法',
-    invalid_requirement: '条件互相冲突',
-  };
+const attemptOutcomeLabels: Record<MatchLlmAttempt['outcome'], string> = {
+  ok: '成功',
+  timeout: '超时',
+  provider_error: '供应商错误',
+  invalid_json: '输出不是 JSON',
+  invalid_structure: '输出结构不符',
+  invalid_evidence: '证据不在原文中',
+  invalid_value: '取值不合法',
+  invalid_requirement: '条件互相冲突',
+};
 
-function attemptOutcome(attempt: SchemeSearchLlmAttempt): string {
+function attemptOutcome(attempt: MatchLlmAttempt): string {
   const label = attemptOutcomeLabels[attempt.outcome] ?? attempt.outcome;
   const extra = [
     attempt.httpStatus ? `HTTP ${attempt.httpStatus}` : '',
@@ -377,7 +376,7 @@ function requirementOptionLabel(value: unknown): string {
             type="link"
             size="small"
             aria-label="查看匹配详情"
-            v-access:code="['searches.detail']"
+            v-access:code="['match-records.detail']"
             @click="openDetail(row.id)"
           >
             <span class="icon-[lucide--eye]"></span>

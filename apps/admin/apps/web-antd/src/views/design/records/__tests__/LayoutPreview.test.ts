@@ -1,4 +1,4 @@
-import type { Layout } from '#/api/core/fs62-designs';
+import type { Layout } from '#/api/core/design/records';
 
 import { createApp, h, nextTick, shallowRef } from 'vue';
 

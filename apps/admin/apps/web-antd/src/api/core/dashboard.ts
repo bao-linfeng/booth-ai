@@ -50,7 +50,7 @@ export interface DashboardWorkspace {
       exhibitionName: null | string;
       projectId: string;
       projectNo: string;
-      sourceType: 'manual_request' | 'quote_request';
+      sourceType: 'custom_request' | 'quote_request';
     }[];
     total: number;
   };

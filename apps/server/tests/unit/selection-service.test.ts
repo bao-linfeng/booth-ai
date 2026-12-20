@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type pg from 'pg';
-import { emptyRequirement } from '../../src/modules/selection/domain.js';
+import { emptyRequirement } from '../../src/modules/match/domain.js';
 import {
   getSchemeCoverUrl,
-  getSelectionCatalog,
-  getSelectionScheme,
-  matchSelection,
-  parseSelection,
-} from '../../src/modules/selection/service.js';
+  getMatchCatalog,
+  getMatchScheme,
+  createMatchRecord,
+  parseMatchRequirement,
+} from '../../src/modules/match/service.js';
 
 const identity = { visitorId: 'visitor_for_selection_test', userId: 'user-1' };
 
@@ -17,9 +17,9 @@ function selectionPool() {
   const pool = {
     query: async (sql: string, params: unknown[] = []) => {
       calls.push({ sql, params });
-      if (sql.includes('INSERT INTO selection_attempts')) return { rows: [{ id: params[0] }] };
-      if (sql.includes('INSERT INTO selection_parses')) return { rows: [{ id: 'parse-1' }] };
-      if (sql.includes('INSERT INTO selection_searches')) return { rows: [{ id: 'search-1' }] };
+      if (sql.includes('INSERT INTO match_attempts')) return { rows: [{ id: params[0] }] };
+      if (sql.includes('INSERT INTO match_requirement_parses')) return { rows: [{ id: 'parse-1' }] };
+      if (sql.includes('INSERT INTO match_records')) return { rows: [{ id: 'search-1' }] };
       if (sql.includes('FROM dictionaries d JOIN dictionary_items'))
         return {
           rows: [
@@ -35,7 +35,7 @@ function selectionPool() {
 
 test('selection service parses without HTTP and records rule fallback with identity and dictionary version', async () => {
   const { pool, calls } = selectionPool();
-  const result = await parseSelection(
+  const result = await parseMatchRequirement(
     pool,
     { aiModelEncryptionKey: 'a'.repeat(64) },
     {
@@ -51,7 +51,7 @@ test('selection service parses without HTTP and records rule fallback with ident
   assert.equal(result.attemptId, 'attempt-1');
   assert.equal(result.parseId, 'parse-1');
   assert.equal(result.visitorId, identity.visitorId);
-  const recorded = calls.find(call => call.sql.includes('INSERT INTO selection_parses'));
+  const recorded = calls.find(call => call.sql.includes('INSERT INTO match_requirement_parses'));
   assert.ok(recorded);
   assert.deepEqual(recorded.params.slice(0, 4), ['attempt-1', identity.visitorId, identity.userId, '长6米，宽3米']);
   assert.equal(recorded.params[14], result.dictionaryVersion);
@@ -61,7 +61,7 @@ test('selection service parses without HTTP and records rule fallback with ident
 
 test('selection service records no-match diagnostics and links search to parse and identity', async () => {
   const { pool, calls } = selectionPool();
-  const result = await matchSelection(
+  const result = await createMatchRecord(
     pool,
     { signDownload: async () => 'signed' },
     {
@@ -74,9 +74,9 @@ test('selection service records no-match diagnostics and links search to parse a
     identity,
   );
   assert.equal(result.status, 'no_match');
-  assert.equal(result.searchId, 'search-1');
+  assert.equal(result.matchId, 'search-1');
   assert.equal(result.diagnostics.ready, 0);
-  const recorded = calls.find(call => call.sql.includes('INSERT INTO selection_searches'));
+  const recorded = calls.find(call => call.sql.includes('INSERT INTO match_records'));
   assert.ok(recorded);
   assert.deepEqual(recorded.params.slice(0, 7), [
     'attempt-1',
@@ -96,12 +96,12 @@ test('selection service replaces an attempt owned by another visitor instead of 
   const pool = {
     query: async (sql: string, params: unknown[] = []) => {
       calls.push({ sql, params });
-      if (sql.includes('INSERT INTO selection_attempts')) return { rows: params[0] === 'attempt-foreign' ? [] : [{ id: params[0] }] };
-      if (sql.includes('INSERT INTO selection_searches')) return { rows: [{ id: 'search-1' }] };
+      if (sql.includes('INSERT INTO match_attempts')) return { rows: params[0] === 'attempt-foreign' ? [] : [{ id: params[0] }] };
+      if (sql.includes('INSERT INTO match_records')) return { rows: [{ id: 'search-1' }] };
       return { rows: [] };
     },
   } as unknown as pg.Pool;
-  const result = await matchSelection(
+  const result = await createMatchRecord(
     pool,
     { signDownload: async () => 'signed' },
     {
@@ -114,13 +114,13 @@ test('selection service replaces an attempt owned by another visitor instead of 
     identity,
   );
   assert.notEqual(result.attemptId, 'attempt-foreign');
-  const inserts = calls.filter(call => call.sql.includes('INSERT INTO selection_attempts'));
+  const inserts = calls.filter(call => call.sql.includes('INSERT INTO match_attempts'));
   assert.equal(inserts.length, 2);
   assert.match(inserts[0]!.sql, /ON CONFLICT \(id\) DO NOTHING/);
-  const recorded = calls.find(call => call.sql.includes('INSERT INTO selection_searches'));
+  const recorded = calls.find(call => call.sql.includes('INSERT INTO match_records'));
   // 旧尝试的解析记录由 SQL 限定在新尝试内而被丢弃，见 selection-parse-attempts-integration
   assert.deepEqual(recorded?.params.slice(0, 2), [result.attemptId, 'parse-foreign']);
-  assert.match(recorded!.sql, /\(SELECT id FROM selection_parses WHERE id=\$2::uuid AND attempt_id=\$1\)/);
+  assert.match(recorded!.sql, /\(SELECT id FROM match_requirement_parses WHERE id=\$2::uuid AND attempt_id=\$1\)/);
 });
 
 test('selection dependency errors preserve HTTP status semantics and invisible schemes remain unavailable', async () => {
@@ -129,16 +129,16 @@ test('selection dependency errors preserve HTTP status semantics and invisible s
       throw new Error('database unavailable');
     },
   } as unknown as pg.Pool;
-  await assert.rejects(getSelectionCatalog(unavailable), { statusCode: 503 });
+  await assert.rejects(getMatchCatalog(unavailable), { statusCode: 503 });
   const expected = Object.assign(new Error('invalid input'), { statusCode: 422 });
   const rejected = {
     query: async () => {
       throw expected;
     },
   } as unknown as pg.Pool;
-  await assert.rejects(getSelectionCatalog(rejected), error => error === expected);
+  await assert.rejects(getMatchCatalog(rejected), error => error === expected);
   const { pool } = selectionPool();
-  await assert.rejects(getSelectionScheme(pool, { signDownload: async () => 'signed' }, 'HIDDEN'), { statusCode: 404 });
+  await assert.rejects(getMatchScheme(pool, { signDownload: async () => 'signed' }, 'HIDDEN'), { statusCode: 404 });
 });
 
 test('scheme cover signs the first rendering by order and hides schemes outside the public pool', async () => {

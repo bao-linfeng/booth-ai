@@ -142,7 +142,7 @@ const projectDetailSchema = {
     projectId: { type: 'string' },
     projectNo: { type: 'string' },
     requestNo: { type: 'string' },
-    sourceType: { type: 'string', enum: ['quote_request', 'manual_request'] },
+    sourceType: { type: 'string', enum: ['quote_request', 'custom_request'] },
     status: { type: 'string' },
     revision: { type: 'integer' },
     schemeCode: nullableString,
@@ -212,7 +212,7 @@ const projectListSchema = {
           projectId: { type: 'string' },
           projectNo: { type: 'string' },
           schemeCode: nullableString,
-          sourceType: { type: 'string', enum: ['quote_request', 'manual_request'] },
+          sourceType: { type: 'string', enum: ['quote_request', 'custom_request'] },
           exhibition: snapshotValue,
           status: { type: 'string' },
           createdAt: dateTime,
@@ -241,7 +241,7 @@ const bindReceiptSchema = {
 export async function registerClientProjectRoutes(app: FastifyInstance, pool: pg.Pool, storage: ReturnType<typeof createStorage>) {
   const routes = app.withTypeProvider<TypeProvider>();
   routes.put(
-    '/me/projects/:projectId/artworks',
+    '/projects/:projectId/artworks',
     {
       schema: {
         params: projectParams,
@@ -264,7 +264,7 @@ export async function registerClientProjectRoutes(app: FastifyInstance, pool: pg
     },
   );
   routes.get(
-    '/me/projects',
+    '/projects',
     {
       schema: {
         querystring: { type: 'object', additionalProperties: false, properties: queryProperties },
@@ -295,7 +295,7 @@ export async function registerClientProjectRoutes(app: FastifyInstance, pool: pg
     },
   );
   routes.get(
-    '/me/projects/:projectId',
+    '/projects/:projectId',
     { schema: { params: projectParams, response: { 200: successResponse(projectDetailSchema) } } },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');

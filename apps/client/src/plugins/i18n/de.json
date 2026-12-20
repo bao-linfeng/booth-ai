@@ -159,7 +159,7 @@
     "dateRange": "{start} bis {end}",
     "downloadArtworkZip": "vierseitige-grafiken",
     "downloadBom": "vereinfachte-liste",
-    "productSystemFs62": "FS62",
+    "productSystemDesign": "FS62",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Traversensystem",
     "footerSlogan": "Ausstellungsräume seit 1986"
@@ -282,7 +282,7 @@
     "dimWidth": "Breite {value} m",
     "dimMaxHeight": "Maximale Höhe {value} m",
     "dimOpening": "{count} offene Seiten",
-    "previewSystemFs62": "FS62 fabric frame",
+    "previewSystemDesign": "FS62 fabric frame",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Startansicht",

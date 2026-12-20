@@ -1,3 +1,4 @@
+import { generationPrefix } from './tables.js';
 import type pg from 'pg';
 import { transaction } from '../../infra/database.js';
 import { errorCode } from '../../infra/logger.js';
@@ -49,7 +50,7 @@ const issue = (reason: CreditIssueReason): Verdict => ({ reason, repaired: false
 
 // Persist the latest verdict so operators can see what automatic reconciliation could not repair; a clean pass clears it.
 async function recordCreditIssue(db: Pick<pg.Pool | pg.PoolClient, 'query'>, job: CreditJob, reason: CreditIssueReason | null) {
-  const table = job.kind === 'booth_concept' ? 'booth_concept_jobs' : `${job.kind}_jobs`;
+  const table = `${generationPrefix[job.kind]}_jobs`;
   await db.query(
     `UPDATE ${table} SET credit_issue = $2::text, credit_issue_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
     WHERE id = $1 AND credit_issue IS DISTINCT FROM $2::text`,
@@ -60,7 +61,7 @@ async function recordCreditIssue(db: Pick<pg.Pool | pg.PoolClient, 'query'>, job
 export async function reconcileJobCredits(database: pg.Pool): Promise<{ checked: number; repaired: number; issues: CreditIssue[] }> {
   const report = { checked: 0, repaired: 0, issues: [] as CreditIssue[] };
   for (const kind of ['theme', 'artwork', 'booth_concept', 'canvas_artwork'] as const) {
-    const table = kind === 'booth_concept' ? 'booth_concept_jobs' : `${kind}_jobs`;
+    const table = `${generationPrefix[kind]}_jobs`;
     const jobs = (
       await database.query<{ id: string }>(
         `SELECT id FROM ${table}
@@ -101,7 +102,7 @@ export async function reconcileJobCredits(database: pg.Pool): Promise<{ checked:
 async function reconcileLockedJob(client: pg.PoolClient, job: CreditJob): Promise<Verdict> {
   const current = await lockCreditJob(client, job);
   if (!current) return clean;
-  const table = job.kind === 'booth_concept' ? 'booth_concept_jobs' : `${job.kind}_jobs`;
+  const table = `${generationPrefix[job.kind]}_jobs`;
   await client.query(`UPDATE ${table} SET credit_checked_at = now() WHERE id = $1`, [job.id]);
   const ledger: LedgerState = {
     client,
@@ -144,10 +145,10 @@ async function reconcileCachedJob({ client, job, reservation, charge }: LedgerSt
  */
 async function reconcileSucceededJob({ client, job, current, reservation, charge }: LedgerState): Promise<Verdict> {
   if (current.usableCount === 0 && !charge) {
-    const resultsTable = job.kind === 'booth_concept' ? 'booth_concept_job_results' : `${job.kind}_job_results`;
+    const resultsTable = `${generationPrefix[job.kind]}_job_results`;
     const results = await client.query(`SELECT 1 FROM ${resultsTable} WHERE job_id = $1 LIMIT 1`, [job.id]);
     if (results.rows.length) return issue('TERMINAL_RESULT_MISMATCH');
-    const table = job.kind === 'booth_concept' ? 'booth_concept_jobs' : `${job.kind}_jobs`;
+    const table = `${generationPrefix[job.kind]}_jobs`;
     await client.query(
       `UPDATE ${table} SET status = 'failed', phase = NULL, lease_token = NULL,
       lease_until = NULL, updated_at = now()${job.kind === 'artwork' || job.kind === 'canvas_artwork' ? ", delivery_status = 'incomplete'" : ''} WHERE id = $1`,
@@ -155,14 +156,14 @@ async function reconcileSucceededJob({ client, job, current, reservation, charge
     );
     if (job.kind === 'artwork') {
       await client.query(
-        `UPDATE artwork_job_directions SET status = 'failed',
+        `UPDATE scheme_artwork_job_directions SET status = 'failed',
         reason = COALESCE(reason, 'PROCESSING_FAILED'), generated_url = NULL, updated_at = now() WHERE job_id = $1`,
         [job.id],
       );
     }
     if (job.kind === 'canvas_artwork') {
       await client.query(
-        `UPDATE canvas_artwork_job_directions SET status = 'failed',
+        `UPDATE design_background_job_directions SET status = 'failed',
         reason = COALESCE(reason, 'PROCESSING_FAILED'), generated_url = NULL, updated_at = now() WHERE job_id = $1`,
         [job.id],
       );

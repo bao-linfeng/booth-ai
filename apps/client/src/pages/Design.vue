@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PRODUCT_NAME, FRAME_WIDTH_MM } from '@/features/design/product-system'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowLeft, ChevronDown, ImageOff, ImagePlus, Loader2, PencilRuler, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
@@ -14,8 +15,8 @@ import ImageLightbox from '@/components/ImageLightbox.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAuthStore } from '@/stores/auth'
 import { editorPath } from '@/router/editor'
-import ArtworkTargetDialog from '@/features/fs62-layout/ArtworkTargetDialog.vue'
-import { generatedPlanKey } from '@/features/fs62-layout/design'
+import ArtworkTargetDialog from '@/features/design/ArtworkTargetDialog.vue'
+import { generatedPlanKey } from '@/features/design/design'
 import {
   getBoothDesignCapabilities,
   getConceptJob,
@@ -23,18 +24,20 @@ import {
   selectConceptResult,
   submitConceptJob,
   uploadConceptReference,
-  inferBoothPlan,
   watchConceptJob,
-  createCanvasArtworkOffer,
-  submitCanvasArtworkJob,
-  getCanvasArtworkJob,
-  listCanvasArtworkJobs,
-  type BoothPlan,
   type ConceptJob,
   type ConceptJobSSEEvent,
-  type CanvasArtworkJob,
-} from '@/services/api/booth-design'
+} from '@/services/api/design/concepts'
+import { inferBoothPlan, type BoothPlan } from '@/services/api/design/layouts'
+import {
+  createDesignBackgroundOffer,
+  submitDesignBackgroundJob,
+  getDesignBackgroundJob,
+  listDesignBackgroundJobs,
+  type DesignBackgroundJob,
+} from '@/services/api/design/backgrounds'
 
+const minSize = FRAME_WIDTH_MM / 1000
 const props = defineProps<{ historyTab?: 'concept' | 'art' }>()
 const { t } = useI18n()
 const router = useRouter()
@@ -101,9 +104,9 @@ const artMode = computed(() => props.historyTab === 'art' || (!props.historyTab 
 const targetJob = ref('')
 const historyError = ref('')
 const estimatedSize = ref(false)
-const canvasActiveJob = ref<CanvasArtworkJob | null>(null)
+const canvasActiveJob = ref<DesignBackgroundJob | null>(null)
 const canvasJobHistory = ref<{ jobId: string; status: string; deliveryStatus: string; createdAt: string; prompt?: string }[]>([])
-const canvasJobDetails = ref<Record<string, CanvasArtworkJob>>({})
+const canvasJobDetails = ref<Record<string, DesignBackgroundJob>>({})
 const expandedCanvasJobId = ref<string | null>(null)
 let canvasPollTimer: ReturnType<typeof setInterval> | undefined
 let canvasPolling = false
@@ -132,12 +135,12 @@ async function loadHistory() {
       return
     }
     if (!authStore.isLoggedIn) return
-    const { items } = await listCanvasArtworkJobs()
+    const { items } = await listDesignBackgroundJobs()
     if (disposed) return
     canvasJobHistory.value = items
     const running = items.find(j => ['pending', 'queued', 'running', 'settling'].includes(j.status))
     if (running) {
-      const job = await getCanvasArtworkJob(running.jobId)
+      const job = await getDesignBackgroundJob(running.jobId)
       if (disposed) return
       canvasActiveJob.value = job
       canvasJobDetails.value[job.jobId] = job
@@ -146,7 +149,7 @@ async function loadHistory() {
       if (!['succeeded', 'partially_succeeded', 'failed'].includes(job.status)) startCanvasPoll()
     }
   } catch {
-    historyError.value = t(artMode.value ? 'fs62Studio.canvasLoadError' : 'fs62Studio.conceptLoadError')
+    historyError.value = t(artMode.value ? 'designStudio.canvasLoadError' : 'designStudio.conceptLoadError')
   } finally {
     capabilitiesLoaded.value = true
   }
@@ -165,7 +168,7 @@ onBeforeUnmount(() => {
 function chooseFile(file: File) {
   const allowed = ['image/jpeg', 'image/png', 'image/webp']
   if (!allowed.includes(file.type) || file.size > 30 * 1024 * 1024) {
-    error.value = t('fs62Studio.conceptInvalidImage')
+    error.value = t('designStudio.conceptInvalidImage')
     return
   }
   reference.value = file
@@ -178,10 +181,10 @@ function chooseFile(file: File) {
 
 function referenceUploadError(failure: unknown) {
   const response = failure as { statusCode?: number; data?: { error?: { reason?: string } } } | null
-  if (response?.statusCode === 413) return t('fs62Studio.conceptInvalidImage')
-  if (response?.statusCode === 429) return t('fs62Studio.referenceRateLimited')
-  if (response?.data?.error?.reason === 'IMAGE_INVALID') return t('fs62Studio.referenceImageUnreadable')
-  return t('fs62Studio.conceptUploadError')
+  if (response?.statusCode === 413) return t('designStudio.conceptInvalidImage')
+  if (response?.statusCode === 429) return t('designStudio.referenceRateLimited')
+  if (response?.data?.error?.reason === 'IMAGE_INVALID') return t('designStudio.referenceImageUnreadable')
+  return t('designStudio.conceptUploadError')
 }
 
 async function uploadReference(file: File) {
@@ -234,7 +237,7 @@ async function generateConcepts() {
     focusResultsOnClose = conceptOpen.value
     conceptOpen.value = false
   } catch {
-    error.value = t('fs62Studio.conceptSubmitError')
+    error.value = t('designStudio.conceptSubmitError')
   } finally {
     submitting.value = false
   }
@@ -391,7 +394,7 @@ async function refreshActiveJob() {
       pollTimer = undefined
     }
   } catch {
-    if (!disposed && activeJob.value === job) conceptJobError.value = t('fs62Studio.conceptLoadError')
+    if (!disposed && activeJob.value === job) conceptJobError.value = t('designStudio.conceptLoadError')
   } finally {
     if (pollingJob === job) pollingJob = null
   }
@@ -419,14 +422,14 @@ async function chooseConcept(index: number) {
     estimatedSize.value = width == null || depth == null
     const inferredWidth = width ?? (depth
       ? jobArea / depth
-      : Math.min(24, jobArea / 0.992, Math.max(0.992, Math.sqrt(jobArea * 2))))
+      : Math.min(24, jobArea / minSize, Math.max(minSize, Math.sqrt(jobArea * 2))))
     const inferredDepth = depth ?? jobArea / inferredWidth
     referenceWidth.value = String(Number(inferredWidth.toFixed(3)))
     referenceDepth.value = String(Number(inferredDepth.toFixed(3)))
     referenceHeight.value = String(height)
     referenceOpen.value = true
   } catch {
-    conceptJobError.value = t('fs62Studio.conceptSelectionError')
+    conceptJobError.value = t('designStudio.conceptSelectionError')
   } finally {
     handingOffIndex.value = null
   }
@@ -457,7 +460,7 @@ async function chooseReferenceFiles(newFiles: File[]) {
   const allowed = ['image/jpeg', 'image/png', 'image/webp']
   const valid = newFiles.filter(f => allowed.includes(f.type) && f.size <= 30 * 1024 * 1024)
   if (valid.length < newFiles.length) {
-    planError.value = t('fs62Studio.conceptInvalidImage')
+    planError.value = t('designStudio.conceptInvalidImage')
     if (!valid.length) return
   }
   const deduped = valid.filter(f => !refFiles.value.some(e => e.name === f.name && e.size === f.size))
@@ -499,39 +502,39 @@ function removeReferenceFile(index: number) {
 
 function boothPlanErrorMessage(reason?: string) {
   const messages: Record<string, string> = {
-    BOOTH_PLAN_MODEL_UNAVAILABLE: 'fs62Studio.planModelUnavailable',
-    BOOTH_PLAN_PROVIDER_AUTH_FAILED: 'fs62Studio.planProviderAuthFailed',
-    BOOTH_PLAN_PROVIDER_REQUEST_REJECTED: 'fs62Studio.planProviderRequestRejected',
-    BOOTH_PLAN_PROVIDER_REQUEST_FAILED: 'fs62Studio.planProviderRequestFailed',
-    BOOTH_PLAN_PROVIDER_RATE_LIMITED: 'fs62Studio.planProviderRateLimited',
-    BOOTH_PLAN_PROVIDER_TIMEOUT: 'fs62Studio.planProviderTimeout',
-    BOOTH_PLAN_PROVIDER_UNAVAILABLE: 'fs62Studio.planProviderUnavailable',
-    BOOTH_PLAN_IMAGE_LOADING_FAILED: 'fs62Studio.planImageUnavailable',
-    BOOTH_PLAN_MODEL_PREPARATION_FAILED: 'fs62Studio.planInferenceError',
-    BOOTH_PLAN_VALIDATION_FAILED: 'fs62Studio.planResponseShapeInvalid',
-    BOOTH_PLAN_IMAGE_INVALID: 'fs62Studio.planImageInvalid',
-    BOOTH_PLAN_IMAGE_UNAVAILABLE: 'fs62Studio.planImageUnavailable',
-    BOOTH_PLAN_RESPONSE_NOT_JSON: 'fs62Studio.planResponseNotJson',
-    BOOTH_PLAN_RESPONSE_TOO_LARGE: 'fs62Studio.planResponseTooLarge',
-    BOOTH_PLAN_WALLS_INVALID: 'fs62Studio.planWallsInvalid',
-    BOOTH_PLAN_LAYOUT_INVALID: 'fs62Studio.planLayoutInvalid',
-    BOOTH_PLAN_SUMMARY_INVALID: 'fs62Studio.planSummaryInvalid',
-    BOOTH_PLAN_CHECKS_INVALID: 'fs62Studio.planChecksInvalid',
-    BOOTH_PLAN_ENTRANCE_INVALID: 'fs62Studio.planEntranceInvalid',
-    BOOTH_PLAN_RESPONSE_SHAPE_INVALID: 'fs62Studio.planResponseShapeInvalid',
-    BOOTH_PLAN_FIXTURES_INVALID: 'fs62Studio.planFixturesInvalid',
-    BOOTH_PLAN_STORAGE_ROOMS_INVALID: 'fs62Studio.planStorageRoomsInvalid',
-    BOOTH_PLAN_TOP_STRUCTURES_INVALID: 'fs62Studio.planTopStructuresInvalid',
-    BOOTH_PLAN_TOP_STRUCTURE_INVALID: 'fs62Studio.planTopStructureInvalid',
+    BOOTH_PLAN_MODEL_UNAVAILABLE: 'designStudio.planModelUnavailable',
+    BOOTH_PLAN_PROVIDER_AUTH_FAILED: 'designStudio.planProviderAuthFailed',
+    BOOTH_PLAN_PROVIDER_REQUEST_REJECTED: 'designStudio.planProviderRequestRejected',
+    BOOTH_PLAN_PROVIDER_REQUEST_FAILED: 'designStudio.planProviderRequestFailed',
+    BOOTH_PLAN_PROVIDER_RATE_LIMITED: 'designStudio.planProviderRateLimited',
+    BOOTH_PLAN_PROVIDER_TIMEOUT: 'designStudio.planProviderTimeout',
+    BOOTH_PLAN_PROVIDER_UNAVAILABLE: 'designStudio.planProviderUnavailable',
+    BOOTH_PLAN_IMAGE_LOADING_FAILED: 'designStudio.planImageUnavailable',
+    BOOTH_PLAN_MODEL_PREPARATION_FAILED: 'designStudio.planInferenceError',
+    BOOTH_PLAN_VALIDATION_FAILED: 'designStudio.planResponseShapeInvalid',
+    BOOTH_PLAN_IMAGE_INVALID: 'designStudio.planImageInvalid',
+    BOOTH_PLAN_IMAGE_UNAVAILABLE: 'designStudio.planImageUnavailable',
+    BOOTH_PLAN_RESPONSE_NOT_JSON: 'designStudio.planResponseNotJson',
+    BOOTH_PLAN_RESPONSE_TOO_LARGE: 'designStudio.planResponseTooLarge',
+    BOOTH_PLAN_WALLS_INVALID: 'designStudio.planWallsInvalid',
+    BOOTH_PLAN_LAYOUT_INVALID: 'designStudio.planLayoutInvalid',
+    BOOTH_PLAN_SUMMARY_INVALID: 'designStudio.planSummaryInvalid',
+    BOOTH_PLAN_CHECKS_INVALID: 'designStudio.planChecksInvalid',
+    BOOTH_PLAN_ENTRANCE_INVALID: 'designStudio.planEntranceInvalid',
+    BOOTH_PLAN_RESPONSE_SHAPE_INVALID: 'designStudio.planResponseShapeInvalid',
+    BOOTH_PLAN_FIXTURES_INVALID: 'designStudio.planFixturesInvalid',
+    BOOTH_PLAN_STORAGE_ROOMS_INVALID: 'designStudio.planStorageRoomsInvalid',
+    BOOTH_PLAN_TOP_STRUCTURES_INVALID: 'designStudio.planTopStructuresInvalid',
+    BOOTH_PLAN_TOP_STRUCTURE_INVALID: 'designStudio.planTopStructureInvalid',
   }
   const key = reason ? messages[reason] : undefined
-  return key ? t(key) : t('fs62Studio.planInferenceError')
+  return key ? t(key) : t('designStudio.planInferenceError')
 }
 
 async function generatePlan() {
   if (planBusy.value || !refAssetIds.value.length || refAssetIds.value.length !== refPreviews.value.length) return
   planBusy.value = true
-  planStage.value = t('fs62Studio.planLoadingImages')
+  planStage.value = t('designStudio.planLoadingImages')
   planError.value = ''
   planController = new AbortController()
   try {
@@ -544,7 +547,7 @@ async function generatePlan() {
     }, {
       signal: planController.signal,
       onProgress: stage => {
-        planStage.value = t(`fs62Studio.planStage.${stage}`)
+        planStage.value = t(`designStudio.planStage.${stage}`)
       },
     })
     const designId = crypto.randomUUID()
@@ -570,14 +573,14 @@ async function generatePlan() {
 }
 
 function jobStatusLabel(job: ConceptJob) {
-  if (isConceptInProgress(job)) return t('fs62Studio.conceptProgress', { ready: job.results.length, total: conceptIndexes.length })
-  if (job.status === 'failed') return t('fs62Studio.generationFailed')
-  return job.status === 'partially_succeeded' ? t('fs62Studio.partialResults') : t('fs62Studio.generationComplete')
+  if (isConceptInProgress(job)) return t('designStudio.conceptProgress', { ready: job.results.length, total: conceptIndexes.length })
+  if (job.status === 'failed') return t('designStudio.generationFailed')
+  return job.status === 'partially_succeeded' ? t('designStudio.partialResults') : t('designStudio.generationComplete')
 }
 
 function selectConceptButtonLabel(index: number) {
-  if (handingOffIndex.value === index) return t('fs62Studio.handoffLoading')
-  return activeJob.value?.selected?.index === index ? t('fs62Studio.selected') : t('fs62Studio.selectResult')
+  if (handingOffIndex.value === index) return t('designStudio.handoffLoading')
+  return activeJob.value?.selected?.index === index ? t('designStudio.selected') : t('designStudio.selectResult')
 }
 
 function ensureSignedIn() {
@@ -635,38 +638,38 @@ async function refreshCanvasJob() {
   if (!canvasActiveJob.value || canvasPolling) return
   canvasPolling = true
   try {
-    canvasActiveJob.value = await getCanvasArtworkJob(canvasActiveJob.value.jobId)
+    canvasActiveJob.value = await getDesignBackgroundJob(canvasActiveJob.value.jobId)
     canvasJobDetails.value[canvasActiveJob.value.jobId] = canvasActiveJob.value
     rememberCanvasJob(canvasActiveJob.value)
     if (['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)) {
       if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = undefined }
-      const { items } = await listCanvasArtworkJobs()
+      const { items } = await listDesignBackgroundJobs()
       canvasJobHistory.value = items
       if (canvasOpen.value && canvasPhase.value === 'generating') {
         canvasPhase.value = canvasActiveJob.value.status === 'failed' ? 'form' : 'results'
-        if (canvasActiveJob.value.status === 'failed') canvasError.value = t('fs62Studio.canvasFailed')
+        if (canvasActiveJob.value.status === 'failed') canvasError.value = t('designStudio.canvasFailed')
       }
     }
   } catch {
     if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = undefined }
-    historyError.value = t('fs62Studio.canvasLoadError')
+    historyError.value = t('designStudio.canvasLoadError')
   } finally {
     canvasPolling = false
   }
 }
 
-async function generateCanvasArtwork() {
+async function generateDesignBackground() {
   const prompt = canvasPrompt.value.trim()
   if (!prompt || canvasSubmitting.value || !capabilitiesLoaded.value) return
   canvasSubmitting.value = true
   canvasError.value = ''
   try {
-    const offerResult = await createCanvasArtworkOffer(prompt)
+    const offerResult = await createDesignBackgroundOffer(prompt)
     if (!offerResult.available) throw Object.assign(new Error(), { reason: 'MODEL_UNAVAILABLE' })
     canvasUnitCredits.value = offerResult.offer.unitCredits
     const requestKey = crypto.randomUUID()
-    const { jobId } = await submitCanvasArtworkJob(prompt, requestKey, offerResult.offer.id)
-    canvasActiveJob.value = await getCanvasArtworkJob(jobId)
+    const { jobId } = await submitDesignBackgroundJob(prompt, requestKey, offerResult.offer.id)
+    canvasActiveJob.value = await getDesignBackgroundJob(jobId)
     canvasJobDetails.value[jobId] = canvasActiveJob.value
     expandedCanvasJobId.value = jobId
     rememberCanvasJob(canvasActiveJob.value, new Date().toISOString())
@@ -680,8 +683,8 @@ async function generateCanvasArtwork() {
     const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
     const reason = e?.reason ?? e?.data?.error?.reason
     canvasError.value = reason === 'MODEL_UNAVAILABLE'
-      ? t('fs62Studio.canvasUnavailable')
-      : t('fs62Studio.canvasSubmitError')
+      ? t('designStudio.canvasUnavailable')
+      : t('designStudio.canvasSubmitError')
   } finally {
     canvasSubmitting.value = false
   }
@@ -693,21 +696,21 @@ function useCanvas(jobId: string) {
 
 function canvasDirectionLabel(direction: string) {
   const map: Record<string, string> = {
-    front: t('fs62Studio.canvasDirectionFront'),
-    back: t('fs62Studio.canvasDirectionBack'),
-    left: t('fs62Studio.canvasDirectionLeft'),
-    right: t('fs62Studio.canvasDirectionRight'),
+    front: t('designStudio.canvasDirectionFront'),
+    back: t('designStudio.canvasDirectionBack'),
+    left: t('designStudio.canvasDirectionLeft'),
+    right: t('designStudio.canvasDirectionRight'),
   }
   return map[direction] ?? direction
 }
 
 function canvasStatusLabel(status: string) {
-  if (['pending', 'queued', 'running', 'settling'].includes(status)) return t('fs62Studio.canvasGenerating')
-  if (status === 'failed') return t('fs62Studio.canvasFailed')
-  return status === 'partially_succeeded' ? t('fs62Studio.canvasPartialResults') : t('fs62Studio.canvasSucceeded')
+  if (['pending', 'queued', 'running', 'settling'].includes(status)) return t('designStudio.canvasGenerating')
+  if (status === 'failed') return t('designStudio.canvasFailed')
+  return status === 'partially_succeeded' ? t('designStudio.canvasPartialResults') : t('designStudio.canvasSucceeded')
 }
 
-function rememberCanvasJob(job: CanvasArtworkJob, createdAt?: string) {
+function rememberCanvasJob(job: DesignBackgroundJob, createdAt?: string) {
   const existing = canvasJobHistory.value.find(item => item.jobId === job.jobId)
   canvasJobHistory.value = [
     {
@@ -729,173 +732,173 @@ async function toggleCanvasJob(jobId: string) {
   expandedCanvasJobId.value = jobId
   canvasError.value = ''
   try {
-    canvasJobDetails.value[jobId] = await getCanvasArtworkJob(jobId)
+    canvasJobDetails.value[jobId] = await getDesignBackgroundJob(jobId)
   } catch {
-    canvasError.value = t('fs62Studio.canvasLoadError')
+    canvasError.value = t('designStudio.canvasLoadError')
   }
 }
 </script>
 
 <template>
   <component :is="historyTab ? 'div' : MainLayout">
-    <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="{ 'fs62-page': !historyTab }">
-      <RouterLink v-if="!historyTab" class="fs62-back" to="/">
+    <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="{ 'design-page': !historyTab }">
+      <RouterLink v-if="!historyTab" class="design-back" to="/">
         <ArrowLeft class="size-4" aria-hidden="true" />
-        {{ t('fs62Studio.back') }}
+        {{ t('designStudio.back') }}
       </RouterLink>
 
-      <header v-if="!historyTab" class="fs62-header">
+      <header v-if="!historyTab" class="design-header">
         <div>
-          <p class="fs62-kicker">{{ t('fs62Studio.system') }}</p>
-          <h1>{{ t(artMode ? 'fs62Studio.canvasTitle' : 'fs62Studio.heading') }}</h1>
-          <p class="fs62-intro">{{ t(artMode ? 'fs62Studio.canvasDialogDescription' : 'fs62Studio.intro') }}</p>
+          <p class="design-kicker">{{ t('designStudio.system') }}</p>
+          <h1>{{ t(artMode ? 'designStudio.canvasTitle' : 'designStudio.heading') }}</h1>
+          <p class="design-intro">{{ t(artMode ? 'designStudio.canvasDialogDescription' : 'designStudio.intro') }}</p>
         </div>
-        <div class="fs62-stamp" aria-label="FS62 Studio">FS<span>62</span></div>
+        <div class="design-stamp" :aria-label="PRODUCT_NAME + ' Studio'">{{ PRODUCT_NAME.slice(0, 2) }}<span>{{ PRODUCT_NAME.slice(2) }}</span></div>
       </header>
 
-      <Button v-if="artMode && !historyTab" @click="openCanvasDialog">{{ t('fs62Studio.canvasAction') }}<Wand2 class="size-4" /></Button>
-      <section v-if="!historyTab && !artMode" class="fs62-options" :aria-label="t('fs62Studio.heading')">
-        <article class="fs62-option fs62-option--reference">
-          <div class="fs62-option__icon"><ImagePlus class="size-5" aria-hidden="true" /></div>
-          <p class="fs62-option__eyebrow">{{ t('fs62Studio.referenceEyebrow') }}</p>
-          <h2>{{ t('fs62Studio.referenceTitle') }}</h2>
-          <p>{{ t('fs62Studio.referenceDescription') }}</p>
-          <ul><li>{{ t('fs62Studio.referenceFeatureOne') }}</li><li>{{ t('fs62Studio.referenceFeatureTwo') }}</li></ul>
-          <Button class="fs62-option__button" @click="openReferenceDialog">{{ t('fs62Studio.referenceAction') }}<Ruler class="size-4" aria-hidden="true" /></Button>
+      <Button v-if="artMode && !historyTab" @click="openCanvasDialog">{{ t('designStudio.canvasAction') }}<Wand2 class="size-4" /></Button>
+      <section v-if="!historyTab && !artMode" class="design-options" :aria-label="t('designStudio.heading')">
+        <article class="design-option design-option--reference">
+          <div class="design-option__icon"><ImagePlus class="size-5" aria-hidden="true" /></div>
+          <p class="design-option__eyebrow">{{ t('designStudio.referenceEyebrow') }}</p>
+          <h2>{{ t('designStudio.referenceTitle') }}</h2>
+          <p>{{ t('designStudio.referenceDescription') }}</p>
+          <ul><li>{{ t('designStudio.referenceFeatureOne') }}</li><li>{{ t('designStudio.referenceFeatureTwo') }}</li></ul>
+          <Button class="design-option__button" @click="openReferenceDialog">{{ t('designStudio.referenceAction') }}<Ruler class="size-4" aria-hidden="true" /></Button>
         </article>
 
-        <article class="fs62-option fs62-option--concept">
-          <div class="fs62-option__icon"><Sparkles class="size-5" aria-hidden="true" /></div>
-          <p class="fs62-option__eyebrow">{{ t('fs62Studio.conceptEyebrow') }}</p>
-          <h2>{{ t('fs62Studio.conceptTitle') }}</h2>
-          <p>{{ t('fs62Studio.conceptDescription') }}</p>
-          <ul><li>{{ t('fs62Studio.conceptFeatureOne') }}</li><li>{{ t('fs62Studio.conceptFeatureTwo') }}</li></ul>
-          <Button class="fs62-option__button" :disabled="!capabilitiesLoaded" @click="openConceptDialog">
-            {{ t('fs62Studio.conceptAction') }}<Sparkles class="size-4" aria-hidden="true" />
+        <article class="design-option design-option--concept">
+          <div class="design-option__icon"><Sparkles class="size-5" aria-hidden="true" /></div>
+          <p class="design-option__eyebrow">{{ t('designStudio.conceptEyebrow') }}</p>
+          <h2>{{ t('designStudio.conceptTitle') }}</h2>
+          <p>{{ t('designStudio.conceptDescription') }}</p>
+          <ul><li>{{ t('designStudio.conceptFeatureOne') }}</li><li>{{ t('designStudio.conceptFeatureTwo') }}</li></ul>
+          <Button class="design-option__button" :disabled="!capabilitiesLoaded" @click="openConceptDialog">
+            {{ t('designStudio.conceptAction') }}<Sparkles class="size-4" aria-hidden="true" />
           </Button>
         </article>
 
-        <article class="fs62-option fs62-option--blank">
-          <div class="fs62-option__icon"><PencilRuler class="size-5" aria-hidden="true" /></div>
-          <p class="fs62-option__eyebrow">{{ t('fs62Studio.blankEyebrow') }}</p>
-          <h2>{{ t('fs62Studio.blankTitle') }}</h2>
-          <p>{{ t('fs62Studio.blankDescription') }}</p>
-          <ul><li>{{ t('fs62Studio.blankFeatureOne') }}</li><li>{{ t('fs62Studio.blankFeatureTwo') }}</li></ul>
-          <Button as-child class="fs62-option__button">
+        <article class="design-option design-option--blank">
+          <div class="design-option__icon"><PencilRuler class="size-5" aria-hidden="true" /></div>
+          <p class="design-option__eyebrow">{{ t('designStudio.blankEyebrow') }}</p>
+          <h2>{{ t('designStudio.blankTitle') }}</h2>
+          <p>{{ t('designStudio.blankDescription') }}</p>
+          <ul><li>{{ t('designStudio.blankFeatureOne') }}</li><li>{{ t('designStudio.blankFeatureTwo') }}</li></ul>
+          <Button as-child class="design-option__button">
             <RouterLink to="/editor/new?view=layout&fresh=1&blank=1">
-              {{ t('fs62Studio.blankAction') }}<PencilRuler class="size-4" aria-hidden="true" />
+              {{ t('designStudio.blankAction') }}<PencilRuler class="size-4" aria-hidden="true" />
             </RouterLink>
           </Button>
         </article>
       </section>
 
       <Dialog v-model:open="conceptOpen">
-        <DialogContent class="fs62-dialog" @close-auto-focus="onConceptDialogClose">
+        <DialogContent class="design-dialog" @close-auto-focus="onConceptDialogClose">
           <DialogHeader>
-            <DialogTitle>{{ t('fs62Studio.dialogTitle') }}</DialogTitle>
-            <DialogDescription>{{ t('fs62Studio.dialogDescription') }}</DialogDescription>
+            <DialogTitle>{{ t('designStudio.dialogTitle') }}</DialogTitle>
+            <DialogDescription>{{ t('designStudio.dialogDescription') }}</DialogDescription>
           </DialogHeader>
-          <form class="fs62-form" @submit.prevent="generateConcepts">
-            <div class="fs62-fields fs62-fields--two">
-              <label>{{ t('fs62Studio.areaLabel') }}<Input v-model="area" type="number" min="1" max="576" step="0.001" required /></label>
-              <label>{{ t('fs62Studio.heightLabel') }}<Input v-model="height" type="number" min="0.511" max="6" step="0.001" required /></label>
+          <form class="design-form" @submit.prevent="generateConcepts">
+            <div class="design-fields design-fields--two">
+              <label>{{ t('designStudio.areaLabel') }}<Input v-model="area" type="number" min="1" max="576" step="0.001" required /></label>
+              <label>{{ t('designStudio.heightLabel') }}<Input v-model="height" type="number" min="0.511" max="6" step="0.001" required /></label>
             </div>
-            <label class="fs62-field">{{ t('fs62Studio.descriptionLabel') }}
-              <Textarea v-model="description" maxlength="300" rows="3" :placeholder="t('fs62Studio.descriptionPlaceholder')" />
+            <label class="design-field">{{ t('designStudio.descriptionLabel') }}
+              <Textarea v-model="description" maxlength="300" rows="3" :placeholder="t('designStudio.descriptionPlaceholder')" />
               <small>{{ description.length }}/300</small>
             </label>
-            <label class="fs62-field">{{ t('fs62Studio.conceptReferenceLabel') }}
-              <FileUpload :key="reference ? 'selected' : 'empty'" accept="image/jpeg,image/png,image/webp" :max-files="1" :disabled="uploadBusy" :label="t('fs62Studio.uploadReference')" :hint="t('fs62Studio.referenceHint')" @select="(files) => chooseFile(files[0]!)" />
+            <label class="design-field">{{ t('designStudio.conceptReferenceLabel') }}
+              <FileUpload :key="reference ? 'selected' : 'empty'" accept="image/jpeg,image/png,image/webp" :max-files="1" :disabled="uploadBusy" :label="t('designStudio.uploadReference')" :hint="t('designStudio.referenceHint')" @select="(files) => chooseFile(files[0]!)" />
             </label>
-            <div v-if="referenceUrl" class="fs62-reference-preview">
-              <img :src="referenceUrl" :alt="t('fs62Studio.referencePreviewAlt')" />
+            <div v-if="referenceUrl" class="design-reference-preview">
+              <img :src="referenceUrl" :alt="t('designStudio.referencePreviewAlt')" />
               <span>{{ reference?.name }}</span>
-              <Button type="button" variant="ghost" size="icon" :disabled="uploadBusy" :aria-label="t('fs62Studio.removeReference')" @click="clearReference"><X class="size-4" /></Button>
+              <Button type="button" variant="ghost" size="icon" :disabled="uploadBusy" :aria-label="t('designStudio.removeReference')" @click="clearReference"><X class="size-4" /></Button>
             </div>
-            <details class="fs62-dimensions">
-              <summary><ChevronDown class="fs62-dimensions__icon" aria-hidden="true" />{{ t('fs62Studio.dimensionsOptional') }}</summary>
-              <div class="fs62-fields fs62-fields--two">
-                <label>{{ t('fs62Studio.widthLabel') }}<Input v-model="width" type="number" min="0.992" max="24" step="0.001" /></label>
-                <label>{{ t('fs62Studio.depthLabel') }}<Input v-model="depth" type="number" min="0.992" max="24" step="0.001" /></label>
+            <details class="design-dimensions">
+              <summary><ChevronDown class="design-dimensions__icon" aria-hidden="true" />{{ t('designStudio.dimensionsOptional') }}</summary>
+              <div class="design-fields design-fields--two">
+                <label>{{ t('designStudio.widthLabel') }}<Input v-model="width" type="number" :min="minSize" max="24" step="0.001" /></label>
+                <label>{{ t('designStudio.depthLabel') }}<Input v-model="depth" type="number" :min="minSize" max="24" step="0.001" /></label>
               </div>
             </details>
-            <p v-if="unitCredits !== null" class="fs62-unavailable">{{ t('fs62Studio.creditPrice', { unit: unitCredits, total: unitCredits * 3 }) }}</p>
-            <p v-if="capabilitiesLoaded && !liveGenerationAvailable" class="fs62-unavailable" role="status">{{ t('fs62Studio.conceptLiveUnavailable') }}</p>
-            <p v-if="error" class="fs62-error" role="alert">{{ error }}</p>
-            <div class="fs62-dialog-footer">
+            <p v-if="unitCredits !== null" class="design-unavailable">{{ t('designStudio.creditPrice', { unit: unitCredits, total: unitCredits * 3 }) }}</p>
+            <p v-if="capabilitiesLoaded && !liveGenerationAvailable" class="design-unavailable" role="status">{{ t('designStudio.conceptLiveUnavailable') }}</p>
+            <p v-if="error" class="design-error" role="alert">{{ error }}</p>
+            <div class="design-dialog-footer">
               <Button type="button" variant="outline" @click="conceptOpen = false">{{ t('common.close') }}</Button>
-              <Button type="submit" :disabled="!capabilitiesLoaded || !liveGenerationAvailable || uploadBusy || submitting">{{ submitting ? t('fs62Studio.generating') : t('fs62Studio.generate') }}<Sparkles class="size-4" aria-hidden="true" /></Button>
+              <Button type="submit" :disabled="!capabilitiesLoaded || !liveGenerationAvailable || uploadBusy || submitting">{{ submitting ? t('designStudio.generating') : t('designStudio.generate') }}<Sparkles class="size-4" aria-hidden="true" /></Button>
             </div>
           </form>
         </DialogContent>
       </Dialog>
 
       <Dialog v-model:open="referenceOpen">
-        <DialogContent class="fs62-dialog fs62-dialog--results">
+        <DialogContent class="design-dialog design-dialog--results">
           <DialogHeader>
-            <DialogTitle>{{ t('fs62Studio.referenceDialogTitle') }}</DialogTitle>
-            <DialogDescription>{{ t('fs62Studio.referenceDialogDescription') }}</DialogDescription>
+            <DialogTitle>{{ t('designStudio.referenceDialogTitle') }}</DialogTitle>
+            <DialogDescription>{{ t('designStudio.referenceDialogDescription') }}</DialogDescription>
           </DialogHeader>
-          <form class="fs62-form" @submit.prevent="generatePlan">
-            <label class="fs62-field">{{ t('fs62Studio.referenceLabel') }}
-              <FileUpload multiple :max-files="6" accept="image/jpeg,image/png,image/webp" :disabled="referenceUploadBusy || planBusy" :label="t('fs62Studio.uploadReference')" :hint="t('fs62Studio.referenceHint')" @select="chooseReferenceFiles" />
+          <form class="design-form" @submit.prevent="generatePlan">
+            <label class="design-field">{{ t('designStudio.referenceLabel') }}
+              <FileUpload multiple :max-files="6" accept="image/jpeg,image/png,image/webp" :disabled="referenceUploadBusy || planBusy" :label="t('designStudio.uploadReference')" :hint="t('designStudio.referenceHint')" @select="chooseReferenceFiles" />
             </label>
-            <div v-if="refPreviews.length" class="fs62-reference-grid">
-              <div v-for="(preview, i) in refPreviews" :key="preview" class="fs62-reference-thumb">
-                <img :src="preview" :alt="t('fs62Studio.referencePreviewAlt')" />
-                <Button type="button" variant="secondary" size="icon" :disabled="referenceUploadBusy || planBusy" class="fs62-reference-thumb__remove" :aria-label="t('fs62Studio.removeReference')" @click="removeReferenceFile(i)"><X class="size-3" /></Button>
+            <div v-if="refPreviews.length" class="design-reference-grid">
+              <div v-for="(preview, i) in refPreviews" :key="preview" class="design-reference-thumb">
+                <img :src="preview" :alt="t('designStudio.referencePreviewAlt')" />
+                <Button type="button" variant="secondary" size="icon" :disabled="referenceUploadBusy || planBusy" class="design-reference-thumb__remove" :aria-label="t('designStudio.removeReference')" @click="removeReferenceFile(i)"><X class="size-3" /></Button>
               </div>
             </div>
-            <details open class="fs62-dimensions">
-              <summary><ChevronDown class="fs62-dimensions__icon" aria-hidden="true" />{{ t('fs62Studio.confirmDimensions') }}</summary>
-              <p v-if="estimatedSize" class="text-sm text-muted-foreground">{{ t('fs62Studio.areaEstimated') }}</p>
-              <div class="fs62-fields fs62-fields--two">
-                <label>{{ t('fs62Studio.widthLabel') }}<Input v-model="referenceWidth" type="number" min="0.992" max="24" step="0.001" required /></label>
-                <label>{{ t('fs62Studio.depthLabel') }}<Input v-model="referenceDepth" type="number" min="0.992" max="24" step="0.001" required /></label>
-                <label>{{ t('fs62Studio.heightLabel') }}<Input v-model="referenceHeight" type="number" min="0.511" max="6" step="0.001" required /></label>
-                <label>{{ t('fs62Studio.storageCornerLabel') }}
+            <details open class="design-dimensions">
+              <summary><ChevronDown class="design-dimensions__icon" aria-hidden="true" />{{ t('designStudio.confirmDimensions') }}</summary>
+              <p v-if="estimatedSize" class="text-sm text-muted-foreground">{{ t('designStudio.areaEstimated') }}</p>
+              <div class="design-fields design-fields--two">
+                <label>{{ t('designStudio.widthLabel') }}<Input v-model="referenceWidth" type="number" :min="minSize" max="24" step="0.001" required /></label>
+                <label>{{ t('designStudio.depthLabel') }}<Input v-model="referenceDepth" type="number" :min="minSize" max="24" step="0.001" required /></label>
+                <label>{{ t('designStudio.heightLabel') }}<Input v-model="referenceHeight" type="number" min="0.511" max="6" step="0.001" required /></label>
+                <label>{{ t('designStudio.storageCornerLabel') }}
                   <Select v-model="storageCorner">
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="auto">{{ t('fs62Studio.storageCornerAuto') }}</SelectItem>
-                      <SelectItem value="rear-left">{{ t('fs62Studio.storageRearLeft') }}</SelectItem>
-                      <SelectItem value="rear-right">{{ t('fs62Studio.storageRearRight') }}</SelectItem>
-                      <SelectItem value="front-left">{{ t('fs62Studio.storageFrontLeft') }}</SelectItem>
-                      <SelectItem value="front-right">{{ t('fs62Studio.storageFrontRight') }}</SelectItem>
+                      <SelectItem value="auto">{{ t('designStudio.storageCornerAuto') }}</SelectItem>
+                      <SelectItem value="rear-left">{{ t('designStudio.storageRearLeft') }}</SelectItem>
+                      <SelectItem value="rear-right">{{ t('designStudio.storageRearRight') }}</SelectItem>
+                      <SelectItem value="front-left">{{ t('designStudio.storageFrontLeft') }}</SelectItem>
+                      <SelectItem value="front-right">{{ t('designStudio.storageFrontRight') }}</SelectItem>
                     </SelectContent>
                   </Select>
                 </label>
               </div>
             </details>
-            <p v-if="planError" class="fs62-error" role="alert">{{ planError }}</p>
-            <p v-if="planBusy" class="fs62-unavailable" role="status">{{ planStage }}</p>
-            <div class="fs62-dialog-footer">
+            <p v-if="planError" class="design-error" role="alert">{{ planError }}</p>
+            <p v-if="planBusy" class="design-unavailable" role="status">{{ planStage }}</p>
+            <div class="design-dialog-footer">
               <Button type="button" variant="outline" @click="referenceOpen = false">{{ t('common.close') }}</Button>
-              <p v-if="capabilitiesLoaded && !planGenerationAvailable" class="fs62-unavailable">{{ t('fs62Studio.planModelUnavailable') }}</p>
+              <p v-if="capabilitiesLoaded && !planGenerationAvailable" class="design-unavailable">{{ t('designStudio.planModelUnavailable') }}</p>
               <Button type="submit" :disabled="!planGenerationAvailable || referenceUploadBusy || planBusy || !refAssetIds.length || refAssetIds.length !== refPreviews.length">
-                {{ planBusy ? t('fs62Studio.planGenerating') : t('fs62Studio.generatePlan') }}<Ruler class="size-4" aria-hidden="true" />
+                {{ planBusy ? t('designStudio.planGenerating') : t('designStudio.generatePlan') }}<Ruler class="size-4" aria-hidden="true" />
               </Button>
             </div>
           </form>
-          <section v-if="boothPlan" class="fs62-plan-result">
-            <h3>{{ t('fs62Studio.planResultTitle') }}</h3>
+          <section v-if="boothPlan" class="design-plan-result">
+            <h3>{{ t('designStudio.planResultTitle') }}</h3>
             <p>{{ boothPlan.summary }}</p>
-            <svg class="fs62-plan-canvas" viewBox="0 0 1000 1000" role="img" :aria-label="t('fs62Studio.planResultTitle')">
-              <rect x="0" y="0" width="1000" height="1000" class="fs62-plan-floor" />
-              <rect v-for="(part, index) in boothPlan.walls" :key="`wall-${index}`" :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="fs62-plan-wall" />
-              <rect v-for="(part, index) in boothPlan.storageRooms" :key="`storage-${index}`" :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="fs62-plan-storage" />
+            <svg class="design-plan-canvas" viewBox="0 0 1000 1000" role="img" :aria-label="t('designStudio.planResultTitle')">
+              <rect x="0" y="0" width="1000" height="1000" class="design-plan-floor" />
+              <rect v-for="(part, index) in boothPlan.walls" :key="`wall-${index}`" :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="design-plan-wall" />
+              <rect v-for="(part, index) in boothPlan.storageRooms" :key="`storage-${index}`" :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="design-plan-storage" />
               <g v-for="(part, index) in boothPlan.fixtures" :key="`fixture-${index}`">
-                <rect :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="fs62-plan-fixture" />
+                <rect :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="design-plan-fixture" />
                 <text :x="part.x + part.width / 2" :y="1000 - part.y - part.depth / 2" text-anchor="middle" dominant-baseline="middle">{{ part.name }}</text>
               </g>
             </svg>
             <details v-for="group in [
-              { key: 'walls', title: t('fs62Studio.planWalls'), parts: boothPlan.walls },
-              { key: 'fixtures', title: t('fs62Studio.planFixtures'), parts: boothPlan.fixtures },
-              { key: 'storageRooms', title: t('fs62Studio.planStorage'), parts: boothPlan.storageRooms },
-            ]" :key="group.key" class="fs62-plan-edit-group">
+              { key: 'walls', title: t('designStudio.planWalls'), parts: boothPlan.walls },
+              { key: 'fixtures', title: t('designStudio.planFixtures'), parts: boothPlan.fixtures },
+              { key: 'storageRooms', title: t('designStudio.planStorage'), parts: boothPlan.storageRooms },
+            ]" :key="group.key" class="design-plan-edit-group">
               <summary>{{ group.title }} · {{ group.parts.length }}</summary>
-              <div v-for="(part, index) in group.parts" :key="`${group.key}-${index}`" class="fs62-plan-edit-row">
+              <div v-for="(part, index) in group.parts" :key="`${group.key}-${index}`" class="design-plan-edit-row">
                 <strong>{{ part.name }}</strong>
                 <label>X<Input v-model.number="part.x" type="number" min="0" max="1000" step="1" /></label>
                 <label>Y<Input v-model.number="part.y" type="number" min="0" max="1000" step="1" /></label>
@@ -909,15 +912,15 @@ async function toggleCanvasJob(jobId: string) {
       </Dialog>
 
       <div v-if="historyError" class="mt-4 flex flex-wrap items-center gap-3">
-        <p role="alert" class="fs62-error">{{ historyError }}</p>
+        <p role="alert" class="design-error">{{ historyError }}</p>
         <Button variant="outline" @click="loadHistory">{{ t('common.retry') }}</Button>
       </div>
-      <p v-else-if="!capabilitiesLoaded && (historyTab || artMode)" role="status">{{ t('fs62Studio.historyLoading') }}</p>
-      <p v-else-if="(historyTab || artMode) && !(artMode ? canvasJobHistory.length : recentJobs.length)" class="mt-6 text-muted-foreground">{{ t('fs62Studio.historyEmpty') }}</p>
+      <p v-else-if="!capabilitiesLoaded && (historyTab || artMode)" role="status">{{ t('designStudio.historyLoading') }}</p>
+      <p v-else-if="(historyTab || artMode) && !(artMode ? canvasJobHistory.length : recentJobs.length)" class="mt-6 text-muted-foreground">{{ t('designStudio.historyEmpty') }}</p>
 
-      <section v-if="recentJobs.length && !artMode" class="fs62-history">
-        <h2 v-if="!historyTab">{{ t('fs62Studio.historyTitle') }}</h2>
-        <div class="fs62-history__list">
+      <section v-if="recentJobs.length && !artMode" class="design-history">
+        <h2 v-if="!historyTab">{{ t('designStudio.historyTitle') }}</h2>
+        <div class="design-history__list">
           <ExpandableTaskItem
             v-for="job in recentJobs"
             :key="job.jobId"
@@ -929,39 +932,39 @@ async function toggleCanvasJob(jobId: string) {
             @toggle="openHistoryJob(job)"
           >
             <template v-if="activeJob?.jobId === job.jobId">
-              <div class="fs62-task-results">
-                <div class="fs62-task-results__heading">
-                  <h3>{{ t('fs62Studio.resultsHeading') }}</h3>
-                  <span v-if="conceptInProgress">{{ t('fs62Studio.generatingDetail') }}</span>
-                  <span v-else-if="activeJob.status !== 'failed'">{{ t('fs62Studio.dialogResultsDesc') }}</span>
+              <div class="design-task-results">
+                <div class="design-task-results__heading">
+                  <h3>{{ t('designStudio.resultsHeading') }}</h3>
+                  <span v-if="conceptInProgress">{{ t('designStudio.generatingDetail') }}</span>
+                  <span v-else-if="activeJob.status !== 'failed'">{{ t('designStudio.dialogResultsDesc') }}</span>
                 </div>
-                <div :key="activeJob.jobId" class="fs62-results__grid">
-                  <article v-for="{ index, result, direction } in conceptSlots" :key="index" class="fs62-result" :class="{ 'fs62-result--selected': activeJob.selected?.index === index }">
-                    <h4 class="fs62-result__label">{{ t('fs62Studio.conceptNumber', { number: index + 1 }) }}</h4>
-                    <button v-if="result" class="fs62-result__image" type="button" :aria-label="t('fs62Studio.enlargeConceptNumber', { number: index + 1 })" @click="selectedImage = result.imageUrl">
+                <div :key="activeJob.jobId" class="design-results__grid">
+                  <article v-for="{ index, result, direction } in conceptSlots" :key="index" class="design-result" :class="{ 'design-result--selected': activeJob.selected?.index === index }">
+                    <h4 class="design-result__label">{{ t('designStudio.conceptNumber', { number: index + 1 }) }}</h4>
+                    <button v-if="result" class="design-result__image" type="button" :aria-label="t('designStudio.enlargeConceptNumber', { number: index + 1 })" @click="selectedImage = result.imageUrl">
                       <img
                         :src="loadedConceptImages[index] ?? result.imageUrl"
-                        :alt="t('fs62Studio.resultAlt', { number: index + 1, theme: result.theme })"
+                        :alt="t('designStudio.resultAlt', { number: index + 1, theme: result.theme })"
                         @load="loadedConceptImages[index] = ($event.currentTarget as HTMLImageElement).getAttribute('src') ?? undefined"
                         @error="delete loadedConceptImages[index]"
                       />
-                      <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+                      <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('designStudio.enlargeResult') }}</span>
                     </button>
-                    <div v-else class="fs62-result__placeholder">
+                    <div v-else class="design-result__placeholder">
                       <Loader2 v-if="isConceptDirectionLoading(direction)" class="size-6 motion-safe:animate-spin" aria-hidden="true" />
                       <ImageOff v-else class="size-6" aria-hidden="true" />
                     </div>
-                    <div class="fs62-result__footer">
+                    <div class="design-result__footer">
                       <Button v-if="result" size="sm" :variant="activeJob.selected?.index === index ? 'secondary' : 'default'" :disabled="conceptInProgress || handingOffIndex !== null" @click="chooseConcept(index)">
                         {{ selectConceptButtonLabel(index) }}
                       </Button>
-                      <span v-else>{{ direction?.status === 'failed' ? t('fs62Studio.conceptDirectionFailed') : isConceptDirectionLoading(direction) ? t('fs62Studio.generating') : t('fs62Studio.conceptNotGenerated') }}</span>
+                      <span v-else>{{ direction?.status === 'failed' ? t('designStudio.conceptDirectionFailed') : isConceptDirectionLoading(direction) ? t('designStudio.generating') : t('designStudio.conceptNotGenerated') }}</span>
                     </div>
                   </article>
                 </div>
-                <p v-if="conceptJobError" class="fs62-error mt-4" role="alert">{{ conceptJobError }}</p>
-                <div v-if="!conceptInProgress" class="fs62-dialog-footer mt-4">
-                  <Button variant="outline" @click="refillConceptJob(activeJob!)">{{ t('fs62Studio.dialogRetry') }}</Button>
+                <p v-if="conceptJobError" class="design-error mt-4" role="alert">{{ conceptJobError }}</p>
+                <div v-if="!conceptInProgress" class="design-dialog-footer mt-4">
+                  <Button variant="outline" @click="refillConceptJob(activeJob!)">{{ t('designStudio.dialogRetry') }}</Button>
                 </div>
               </div>
             </template>
@@ -971,46 +974,46 @@ async function toggleCanvasJob(jobId: string) {
 
       <!-- Canvas Artwork Dialog -->
       <Dialog v-model:open="canvasOpen">
-        <DialogContent class="fs62-dialog fs62-dialog--results">
+        <DialogContent class="design-dialog design-dialog--results">
           <DialogHeader>
-            <DialogTitle>{{ t('fs62Studio.canvasDialogTitle') }}</DialogTitle>
-            <DialogDescription>{{ t('fs62Studio.canvasDialogDescription') }}</DialogDescription>
+            <DialogTitle>{{ t('designStudio.canvasDialogTitle') }}</DialogTitle>
+            <DialogDescription>{{ t('designStudio.canvasDialogDescription') }}</DialogDescription>
           </DialogHeader>
-          <form v-if="canvasPhase === 'form'" class="fs62-form" @submit.prevent="generateCanvasArtwork">
-            <label class="fs62-field">{{ t('fs62Studio.canvasPromptLabel') }}
-              <Textarea v-model="canvasPrompt" maxlength="500" rows="4" :placeholder="t('fs62Studio.canvasPromptPlaceholder')" required />
+          <form v-if="canvasPhase === 'form'" class="design-form" @submit.prevent="generateDesignBackground">
+            <label class="design-field">{{ t('designStudio.canvasPromptLabel') }}
+              <Textarea v-model="canvasPrompt" maxlength="500" rows="4" :placeholder="t('designStudio.canvasPromptPlaceholder')" required />
               <small>{{ canvasPrompt.length }}/500</small>
             </label>
-            <p v-if="canvasUnitCredits !== null" class="fs62-unavailable">{{ t('fs62Studio.canvasCreditPrice', { unit: canvasUnitCredits, total: (canvasUnitCredits ?? 0) * 4 }) }}</p>
-            <p v-if="canvasError" class="fs62-error" role="alert">{{ canvasError }}</p>
-            <div class="fs62-dialog-footer">
+            <p v-if="canvasUnitCredits !== null" class="design-unavailable">{{ t('designStudio.canvasCreditPrice', { unit: canvasUnitCredits, total: (canvasUnitCredits ?? 0) * 4 }) }}</p>
+            <p v-if="canvasError" class="design-error" role="alert">{{ canvasError }}</p>
+            <div class="design-dialog-footer">
               <Button type="button" variant="outline" @click="canvasOpen = false">{{ t('common.close') }}</Button>
               <Button type="submit" :disabled="!canvasPrompt.trim() || canvasSubmitting || !capabilitiesLoaded">
-                {{ canvasSubmitting ? t('fs62Studio.canvasGenerating') : t('fs62Studio.canvasGenerate') }}
+                {{ canvasSubmitting ? t('designStudio.canvasGenerating') : t('designStudio.canvasGenerate') }}
                 <Wand2 class="size-4" aria-hidden="true" />
               </Button>
             </div>
           </form>
           <div v-else-if="canvasPhase === 'results' && canvasActiveJob">
-            <div class="fs62-canvas-grid">
-              <div v-for="dir in canvasActiveJob.directions" :key="dir.direction" class="fs62-canvas-direction">
-                <div class="fs62-canvas-direction__label">
+            <div class="design-canvas-grid">
+              <div v-for="dir in canvasActiveJob.directions" :key="dir.direction" class="design-canvas-direction">
+                <div class="design-canvas-direction__label">
                   <span>{{ canvasDirectionLabel(dir.direction) }}</span>
                 </div>
-                <div v-if="dir.previewUrl" class="fs62-canvas-direction__image">
-                  <button type="button" @click="selectedImage = dir.previewUrl ?? null" class="fs62-result__image">
+                <div v-if="dir.previewUrl" class="design-canvas-direction__image">
+                  <button type="button" @click="selectedImage = dir.previewUrl ?? null" class="design-result__image">
                     <img :src="dir.previewUrl" :alt="canvasDirectionLabel(dir.direction)" />
-                    <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+                    <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('designStudio.enlargeResult') }}</span>
                   </button>
                 </div>
-                <div v-else class="fs62-canvas-direction__placeholder">
-                  <p class="text-xs text-muted-foreground">{{ dir.reason ?? t('fs62Studio.canvasGenerating') }}</p>
+                <div v-else class="design-canvas-direction__placeholder">
+                  <p class="text-xs text-muted-foreground">{{ dir.reason ?? t('designStudio.canvasGenerating') }}</p>
                 </div>
               </div>
             </div>
-            <p v-if="canvasError" class="fs62-error mt-2" role="alert">{{ canvasError }}</p>
-            <div class="fs62-dialog-footer mt-4">
-              <Button variant="outline" @click="canvasPhase = 'form'; canvasError = ''">{{ t('fs62Studio.dialogRetry') }}</Button>
+            <p v-if="canvasError" class="design-error mt-2" role="alert">{{ canvasError }}</p>
+            <div class="design-dialog-footer mt-4">
+              <Button variant="outline" @click="canvasPhase = 'form'; canvasError = ''">{{ t('designStudio.dialogRetry') }}</Button>
               <Button v-if="canvasActiveJob.directions.some(item => item.previewUrl)" @click="useCanvas(canvasActiveJob.jobId)">{{ t('aiWorkbench.applyArtwork') }}</Button>
             </div>
           </div>
@@ -1018,13 +1021,13 @@ async function toggleCanvasJob(jobId: string) {
       </Dialog>
 
       <!-- Canvas Artwork History -->
-      <section v-if="canvasJobHistory.length && artMode" class="fs62-history fs62-canvas-history">
-        <h2 v-if="!historyTab">{{ t('fs62Studio.canvasHistoryTitle') }}</h2>
-        <div class="fs62-history__list">
+      <section v-if="canvasJobHistory.length && artMode" class="design-history design-canvas-history">
+        <h2 v-if="!historyTab">{{ t('designStudio.canvasHistoryTitle') }}</h2>
+        <div class="design-history__list">
           <ExpandableTaskItem
             v-for="job in canvasJobHistory"
             :key="job.jobId"
-            :title="job.prompt || t('fs62Studio.canvasTitle')"
+            :title="job.prompt || t('designStudio.canvasTitle')"
             :details="new Date(job.createdAt).toLocaleString()"
             :status="canvasStatusLabel(job.status)"
             :expanded="expandedCanvasJobId === job.jobId"
@@ -1032,44 +1035,44 @@ async function toggleCanvasJob(jobId: string) {
             @toggle="toggleCanvasJob(job.jobId)"
           >
             <template v-if="canvasJobDetails[job.jobId]">
-              <div class="fs62-canvas-grid">
-                <div v-for="dir in canvasJobDetails[job.jobId]?.directions" :key="dir.direction" class="fs62-canvas-direction">
-                  <div class="fs62-canvas-direction__label">
+              <div class="design-canvas-grid">
+                <div v-for="dir in canvasJobDetails[job.jobId]?.directions" :key="dir.direction" class="design-canvas-direction">
+                  <div class="design-canvas-direction__label">
                     <span>{{ canvasDirectionLabel(dir.direction) }}</span>
-                    <span v-if="!dir.previewUrl && dir.status !== 'failed'" class="fs62-canvas-direction__status">{{ t('fs62Studio.canvasGenerating') }}</span>
+                    <span v-if="!dir.previewUrl && dir.status !== 'failed'" class="design-canvas-direction__status">{{ t('designStudio.canvasGenerating') }}</span>
                   </div>
-                  <div v-if="dir.previewUrl" class="fs62-canvas-direction__image">
-                    <button type="button" @click="selectedImage = dir.previewUrl ?? null" class="fs62-result__image">
+                  <div v-if="dir.previewUrl" class="design-canvas-direction__image">
+                    <button type="button" @click="selectedImage = dir.previewUrl ?? null" class="design-result__image">
                       <img :src="dir.previewUrl" :alt="canvasDirectionLabel(dir.direction)" />
-                      <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('fs62Studio.enlargeResult') }}</span>
+                      <span><ZoomIn class="size-4" aria-hidden="true" />{{ t('designStudio.enlargeResult') }}</span>
                     </button>
                   </div>
-                  <div v-else-if="dir.status === 'failed'" class="fs62-canvas-direction__placeholder">
-                    <p class="text-xs text-muted-foreground">{{ dir.reason ?? t('fs62Studio.canvasFailed') }}</p>
+                  <div v-else-if="dir.status === 'failed'" class="design-canvas-direction__placeholder">
+                    <p class="text-xs text-muted-foreground">{{ dir.reason ?? t('designStudio.canvasFailed') }}</p>
                   </div>
-                  <div v-else class="fs62-canvas-direction__placeholder fs62-canvas-direction__placeholder--loading">
+                  <div v-else class="design-canvas-direction__placeholder design-canvas-direction__placeholder--loading">
                     <Loader2 class="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
                   </div>
                 </div>
               </div>
-              <p v-if="canvasError" class="fs62-error mt-2" role="alert">{{ canvasError }}</p>
+              <p v-if="canvasError" class="design-error mt-2" role="alert">{{ canvasError }}</p>
               <div
                 v-if="['succeeded', 'partially_succeeded', 'failed'].includes(canvasJobDetails[job.jobId]?.status ?? '') || canvasJobDetails[job.jobId]?.directions.some(item => item.previewUrl)"
-                class="fs62-dialog-footer mt-4"
+                class="design-dialog-footer mt-4"
               >
                 <Button
                   v-if="['succeeded', 'partially_succeeded', 'failed'].includes(canvasJobDetails[job.jobId]?.status ?? '')"
                   variant="outline"
                   @click="refillCanvasJob(job.jobId)"
-                >{{ t('fs62Studio.dialogRetry') }}</Button>
+                >{{ t('designStudio.dialogRetry') }}</Button>
                 <Button
                   v-if="canvasJobDetails[job.jobId]?.directions.some(item => item.previewUrl)"
                   @click="useCanvas(job.jobId)"
                 >{{ t('aiWorkbench.applyArtwork') }}</Button>
               </div>
             </template>
-            <p v-else-if="canvasError" role="alert" class="fs62-error">{{ canvasError }}</p>
-            <p v-else class="fs62-task-loading" role="status">{{ t('fs62Studio.canvasGenerating') }}</p>
+            <p v-else-if="canvasError" role="alert" class="design-error">{{ canvasError }}</p>
+            <p v-else class="design-task-loading" role="status">{{ t('designStudio.canvasGenerating') }}</p>
           </ExpandableTaskItem>
         </div>
       </section>
@@ -1077,7 +1080,7 @@ async function toggleCanvasJob(jobId: string) {
       <ImageLightbox
         :open="Boolean(selectedImage)"
         :src="selectedImage ?? undefined"
-        :title="t('fs62Studio.resultsHeading')"
+        :title="t('designStudio.resultsHeading')"
         @update:open="(open) => { if (!open) selectedImage = null }"
       />
 
@@ -1087,92 +1090,92 @@ async function toggleCanvasJob(jobId: string) {
 </template>
 
 <style scoped>
-.fs62-page { width: min(100% - 2rem, 1120px); margin: 0 auto; padding: 2rem 0 4rem; }
-.fs62-back { display: inline-flex; align-items: center; gap: .5rem; color: hsl(var(--muted-foreground)); font-size: .85rem; text-decoration: none; }
-.fs62-back:hover { color: hsl(var(--foreground)); }
-.fs62-header { display: flex; align-items: center; justify-content: space-between; gap: 2rem; margin: 3.25rem 0 2.5rem; }
-.fs62-kicker { margin: 0 0 .8rem; color: hsl(var(--primary)); font-size: .7rem; font-weight: 700; letter-spacing: .18em; }
-.fs62-header h1 { margin: 0; color: hsl(var(--foreground)); font-size: clamp(2.2rem, 5vw, 3.5rem); font-weight: 600; letter-spacing: -.05em; line-height: 1.08; }
-.fs62-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.8; }
-.fs62-stamp { display: grid; width: 112px; height: 112px; flex: 0 0 auto; place-content: center; border: 1px solid hsl(var(--primary) / .3); border-radius: 50%; color: hsl(var(--primary)); font-size: 1.4rem; font-weight: 800; letter-spacing: -.08em; transform: rotate(-12deg); }
-.fs62-stamp span { font-size: 2rem; line-height: .9; }
-.fs62-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
-.fs62-option { display: flex; min-height: 380px; flex-direction: column; padding: clamp(1.4rem, 3vw, 2rem); border: 1px solid hsl(var(--border)); border-radius: 1rem; background: hsl(var(--card)); }
-.fs62-option--reference { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / .06)); }
-.fs62-option--concept { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--accent) / .44)); }
-.fs62-option--blank { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--secondary) / .5)); }
-.fs62-option__icon { display: grid; width: 2.6rem; height: 2.6rem; place-items: center; border-radius: .75rem; background: hsl(var(--primary) / .1); color: hsl(var(--primary)); }
-.fs62-option__eyebrow { margin: 1.8rem 0 .55rem; color: hsl(var(--muted-foreground)); font-size: .65rem; font-weight: 700; letter-spacing: .16em; }
-.fs62-option h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.55rem; font-weight: 600; letter-spacing: -.035em; }
-.fs62-option > p:not(.fs62-option__eyebrow) { margin: .75rem 0 0; color: hsl(var(--muted-foreground)); font-size: .9rem; line-height: 1.75; }
-.fs62-option ul { display: grid; gap: .55rem; margin: 1.2rem 0 1.5rem; padding-inline-start: 1.1rem; color: hsl(var(--muted-foreground)); font-size: .82rem; }
-.fs62-option__button { justify-content: space-between; width: 100%; margin-top: auto; }
-.fs62-dialog { max-width: 720px; max-height: min(92vh, 900px); overflow-y: auto; }
-.fs62-dialog--results { max-width: 860px; }
-.fs62-form { display: grid; gap: 1rem; }
-.fs62-fields { display: grid; gap: .7rem; }
-.fs62-fields--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.fs62-fields label,.fs62-field { display: grid; gap: .45rem; color: hsl(var(--foreground)); font-size: .82rem; font-weight: 600; }
-.fs62-fields :deep(input),.fs62-field :deep(textarea) { background: hsl(var(--background)); font-weight: 400; }
-.fs62-field :deep(textarea) { min-height: 6.25rem; resize: vertical; line-height: 1.55; }
-.fs62-field small { justify-self: end; color: hsl(var(--muted-foreground)); font-weight: 400; }.fs62-reference-preview { display: flex; align-items: center; gap: .7rem; padding: .5rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .78rem; }
-.fs62-reference-preview img { width: 54px; height: 48px; border-radius: .35rem; object-fit: cover; }
-.fs62-reference-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
-.fs62-reference-thumb { position: relative; }
-.fs62-reference-thumb img { display: block; width: 100%; aspect-ratio: 4 / 3; border: 1px solid hsl(var(--border)); border-radius: .5rem; object-fit: cover; }
-.fs62-reference-thumb__remove { position: absolute !important; top: .3rem; right: .3rem; width: 1.5rem !important; height: 1.5rem !important; padding: 0 !important; opacity: .85; }.fs62-plan-result { display: grid; gap: .8rem; margin-top: 1rem; }
-.fs62-plan-result h3,.fs62-plan-result p { margin: 0; }
-.fs62-plan-canvas { width: min(100%, 620px); max-height: 65vh; margin: 0 auto; border: 1px solid hsl(var(--border)); background: hsl(var(--muted)); }
-.fs62-plan-floor { fill: hsl(var(--background)); stroke: hsl(var(--border)); stroke-width: 6; }
-.fs62-plan-wall { fill: hsl(var(--foreground)); }
-.fs62-plan-storage { fill: hsl(var(--primary) / .22); stroke: hsl(var(--primary)); stroke-width: 4; }
-.fs62-plan-fixture { fill: hsl(var(--accent)); stroke: hsl(var(--primary)); stroke-width: 3; }
-.fs62-plan-canvas text { fill: hsl(var(--foreground)); font-size: 24px; }
-.fs62-plan-edit-group { border: 1px solid hsl(var(--border)); border-radius: .6rem; padding: .65rem; }
-.fs62-plan-edit-group summary { cursor: pointer; color: hsl(var(--foreground)); font-size: .8rem; font-weight: 600; }
-.fs62-plan-edit-row { display: grid; grid-template-columns: minmax(5rem, 1.5fr) repeat(4, minmax(3.5rem, 1fr)); gap: .45rem; align-items: center; margin-top: .55rem; }
-.fs62-plan-edit-row strong { overflow: hidden; color: hsl(var(--muted-foreground)); font-size: .75rem; text-overflow: ellipsis; }
-.fs62-plan-edit-row label { display: grid; gap: .2rem; color: hsl(var(--muted-foreground)); font-size: .65rem; }
-.fs62-plan-edit-row :deep(input) { height: 2rem; padding-inline: .35rem; font-size: .75rem; }
-.fs62-reference-preview span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fs62-dimensions { padding: .8rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--foreground)); font-size: .8rem; }
-.fs62-dimensions summary { display: flex; align-items: center; gap: .35rem; cursor: pointer; list-style: none; }
-.fs62-dimensions summary::-webkit-details-marker { display: none; }
-.fs62-dimensions__icon { width: 1rem; height: 1rem; flex: 0 0 auto; transition: transform .2s ease; }
-.fs62-dimensions[open] .fs62-dimensions__icon { transform: rotate(180deg); }
-.fs62-dimensions .fs62-fields { margin-top: .7rem; }
-.fs62-unavailable { margin: 0; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .8rem; }
-.fs62-error { margin: 0; color: hsl(var(--destructive)); font-size: .8rem; }
-.fs62-dialog-footer { display: flex; justify-content: flex-end; gap: .6rem; }
-.fs62-results,.fs62-history { margin-top: 2rem; }
-.fs62-results__heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
-.fs62-results__heading--concept { align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; }
-.fs62-results__heading h2,.fs62-history h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.5rem; font-weight: 600; }
-.fs62-job-status { color: hsl(var(--muted-foreground)); font-size: .82rem; }
-.fs62-history__list { display: grid; gap: .55rem; margin-top: 1rem; }
-.fs62-canvas-history { margin-top: 2rem; }
-.fs62-task-loading { margin: 0; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .85rem; }
-.fs62-task-results { display: grid; gap: 1rem; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); }
-.fs62-task-results__heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; }
-.fs62-task-results__heading h3 { margin: 0; color: hsl(var(--foreground)); font-size: 1.1rem; font-weight: 600; }
-.fs62-task-results__heading span { color: hsl(var(--muted-foreground)); font-size: .8rem; }
-.fs62-results__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); align-items: start; gap: .8rem; }
-.fs62-result { min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
-.fs62-result--selected { border-color: hsl(var(--primary)); }
-.fs62-result__label { margin: 0; padding: .65rem .85rem; color: hsl(var(--foreground)); font-size: .875rem; font-weight: 600; }
-.fs62-result__placeholder { display: grid; place-items: center; aspect-ratio: 16/10; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); }
-.fs62-result__image { position: relative; display: block; width: 100%; aspect-ratio: 16/10; overflow: hidden; border: 0; background: hsl(var(--muted)); padding: 0; cursor: zoom-in; }
-.fs62-result__image img { width: 100%; height: 100%; object-fit: cover; }
-.fs62-result__image > span { position: absolute; right: .6rem; bottom: .6rem; display: flex; align-items: center; gap: .35rem; border-radius: 999px; background: hsl(var(--background) / .9); padding: .35rem .6rem; color: hsl(var(--foreground)); font-size: .7rem; }
-.fs62-result > .fs62-result__image:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
-.fs62-result__footer { display: flex; min-height: 3.5rem; align-items: center; justify-content: flex-end; padding: .625rem .85rem; color: hsl(var(--muted-foreground)); font-size: .875rem; }
-.fs62-canvas-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.fs62-canvas-direction { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
-.fs62-canvas-direction__label { display: flex; align-items: center; justify-content: space-between; padding: .5rem .75rem; border-bottom: 1px solid hsl(var(--border)); font-size: .78rem; font-weight: 600; }
-.fs62-canvas-direction__status { font-size: .7rem; font-weight: 400; color: hsl(var(--muted-foreground)); }
-.fs62-canvas-direction__image { display: block; }
-.fs62-canvas-direction__placeholder { display: flex; align-items: center; justify-content: center; aspect-ratio: 16/10; padding: 1rem; background: hsl(var(--muted)); }
-@media (max-width: 700px) { .fs62-options { grid-template-columns: 1fr; } .fs62-header { align-items: flex-start; } .fs62-stamp { width: 76px; height: 76px; font-size: 1rem; } .fs62-stamp span { font-size: 1.45rem; } .fs62-option { min-height: 340px; } }
-@media (max-width: 700px) { .fs62-canvas-grid { grid-template-columns: 1fr; } }
-@media (max-width: 520px) { .fs62-fields--two { grid-template-columns: 1fr; } }
+.design-page { width: min(100% - 2rem, 1120px); margin: 0 auto; padding: 2rem 0 4rem; }
+.design-back { display: inline-flex; align-items: center; gap: .5rem; color: hsl(var(--muted-foreground)); font-size: .85rem; text-decoration: none; }
+.design-back:hover { color: hsl(var(--foreground)); }
+.design-header { display: flex; align-items: center; justify-content: space-between; gap: 2rem; margin: 3.25rem 0 2.5rem; }
+.design-kicker { margin: 0 0 .8rem; color: hsl(var(--primary)); font-size: .7rem; font-weight: 700; letter-spacing: .18em; }
+.design-header h1 { margin: 0; color: hsl(var(--foreground)); font-size: clamp(2.2rem, 5vw, 3.5rem); font-weight: 600; letter-spacing: -.05em; line-height: 1.08; }
+.design-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.8; }
+.design-stamp { display: grid; width: 112px; height: 112px; flex: 0 0 auto; place-content: center; border: 1px solid hsl(var(--primary) / .3); border-radius: 50%; color: hsl(var(--primary)); font-size: 1.4rem; font-weight: 800; letter-spacing: -.08em; transform: rotate(-12deg); }
+.design-stamp span { font-size: 2rem; line-height: .9; }
+.design-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.design-option { display: flex; min-height: 380px; flex-direction: column; padding: clamp(1.4rem, 3vw, 2rem); border: 1px solid hsl(var(--border)); border-radius: 1rem; background: hsl(var(--card)); }
+.design-option--reference { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / .06)); }
+.design-option--concept { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--accent) / .44)); }
+.design-option--blank { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--secondary) / .5)); }
+.design-option__icon { display: grid; width: 2.6rem; height: 2.6rem; place-items: center; border-radius: .75rem; background: hsl(var(--primary) / .1); color: hsl(var(--primary)); }
+.design-option__eyebrow { margin: 1.8rem 0 .55rem; color: hsl(var(--muted-foreground)); font-size: .65rem; font-weight: 700; letter-spacing: .16em; }
+.design-option h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.55rem; font-weight: 600; letter-spacing: -.035em; }
+.design-option > p:not(.design-option__eyebrow) { margin: .75rem 0 0; color: hsl(var(--muted-foreground)); font-size: .9rem; line-height: 1.75; }
+.design-option ul { display: grid; gap: .55rem; margin: 1.2rem 0 1.5rem; padding-inline-start: 1.1rem; color: hsl(var(--muted-foreground)); font-size: .82rem; }
+.design-option__button { justify-content: space-between; width: 100%; margin-top: auto; }
+.design-dialog { max-width: 720px; max-height: min(92vh, 900px); overflow-y: auto; }
+.design-dialog--results { max-width: 860px; }
+.design-form { display: grid; gap: 1rem; }
+.design-fields { display: grid; gap: .7rem; }
+.design-fields--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.design-fields label,.design-field { display: grid; gap: .45rem; color: hsl(var(--foreground)); font-size: .82rem; font-weight: 600; }
+.design-fields :deep(input),.design-field :deep(textarea) { background: hsl(var(--background)); font-weight: 400; }
+.design-field :deep(textarea) { min-height: 6.25rem; resize: vertical; line-height: 1.55; }
+.design-field small { justify-self: end; color: hsl(var(--muted-foreground)); font-weight: 400; }.design-reference-preview { display: flex; align-items: center; gap: .7rem; padding: .5rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .78rem; }
+.design-reference-preview img { width: 54px; height: 48px; border-radius: .35rem; object-fit: cover; }
+.design-reference-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.design-reference-thumb { position: relative; }
+.design-reference-thumb img { display: block; width: 100%; aspect-ratio: 4 / 3; border: 1px solid hsl(var(--border)); border-radius: .5rem; object-fit: cover; }
+.design-reference-thumb__remove { position: absolute !important; top: .3rem; right: .3rem; width: 1.5rem !important; height: 1.5rem !important; padding: 0 !important; opacity: .85; }.design-plan-result { display: grid; gap: .8rem; margin-top: 1rem; }
+.design-plan-result h3,.design-plan-result p { margin: 0; }
+.design-plan-canvas { width: min(100%, 620px); max-height: 65vh; margin: 0 auto; border: 1px solid hsl(var(--border)); background: hsl(var(--muted)); }
+.design-plan-floor { fill: hsl(var(--background)); stroke: hsl(var(--border)); stroke-width: 6; }
+.design-plan-wall { fill: hsl(var(--foreground)); }
+.design-plan-storage { fill: hsl(var(--primary) / .22); stroke: hsl(var(--primary)); stroke-width: 4; }
+.design-plan-fixture { fill: hsl(var(--accent)); stroke: hsl(var(--primary)); stroke-width: 3; }
+.design-plan-canvas text { fill: hsl(var(--foreground)); font-size: 24px; }
+.design-plan-edit-group { border: 1px solid hsl(var(--border)); border-radius: .6rem; padding: .65rem; }
+.design-plan-edit-group summary { cursor: pointer; color: hsl(var(--foreground)); font-size: .8rem; font-weight: 600; }
+.design-plan-edit-row { display: grid; grid-template-columns: minmax(5rem, 1.5fr) repeat(4, minmax(3.5rem, 1fr)); gap: .45rem; align-items: center; margin-top: .55rem; }
+.design-plan-edit-row strong { overflow: hidden; color: hsl(var(--muted-foreground)); font-size: .75rem; text-overflow: ellipsis; }
+.design-plan-edit-row label { display: grid; gap: .2rem; color: hsl(var(--muted-foreground)); font-size: .65rem; }
+.design-plan-edit-row :deep(input) { height: 2rem; padding-inline: .35rem; font-size: .75rem; }
+.design-reference-preview span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.design-dimensions { padding: .8rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--foreground)); font-size: .8rem; }
+.design-dimensions summary { display: flex; align-items: center; gap: .35rem; cursor: pointer; list-style: none; }
+.design-dimensions summary::-webkit-details-marker { display: none; }
+.design-dimensions__icon { width: 1rem; height: 1rem; flex: 0 0 auto; transition: transform .2s ease; }
+.design-dimensions[open] .design-dimensions__icon { transform: rotate(180deg); }
+.design-dimensions .design-fields { margin-top: .7rem; }
+.design-unavailable { margin: 0; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .8rem; }
+.design-error { margin: 0; color: hsl(var(--destructive)); font-size: .8rem; }
+.design-dialog-footer { display: flex; justify-content: flex-end; gap: .6rem; }
+.design-results,.design-history { margin-top: 2rem; }
+.design-results__heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.design-results__heading--concept { align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; }
+.design-results__heading h2,.design-history h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.5rem; font-weight: 600; }
+.design-job-status { color: hsl(var(--muted-foreground)); font-size: .82rem; }
+.design-history__list { display: grid; gap: .55rem; margin-top: 1rem; }
+.design-canvas-history { margin-top: 2rem; }
+.design-task-loading { margin: 0; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .85rem; }
+.design-task-results { display: grid; gap: 1rem; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); }
+.design-task-results__heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; }
+.design-task-results__heading h3 { margin: 0; color: hsl(var(--foreground)); font-size: 1.1rem; font-weight: 600; }
+.design-task-results__heading span { color: hsl(var(--muted-foreground)); font-size: .8rem; }
+.design-results__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); align-items: start; gap: .8rem; }
+.design-result { min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
+.design-result--selected { border-color: hsl(var(--primary)); }
+.design-result__label { margin: 0; padding: .65rem .85rem; color: hsl(var(--foreground)); font-size: .875rem; font-weight: 600; }
+.design-result__placeholder { display: grid; place-items: center; aspect-ratio: 16/10; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); }
+.design-result__image { position: relative; display: block; width: 100%; aspect-ratio: 16/10; overflow: hidden; border: 0; background: hsl(var(--muted)); padding: 0; cursor: zoom-in; }
+.design-result__image img { width: 100%; height: 100%; object-fit: cover; }
+.design-result__image > span { position: absolute; right: .6rem; bottom: .6rem; display: flex; align-items: center; gap: .35rem; border-radius: 999px; background: hsl(var(--background) / .9); padding: .35rem .6rem; color: hsl(var(--foreground)); font-size: .7rem; }
+.design-result > .design-result__image:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+.design-result__footer { display: flex; min-height: 3.5rem; align-items: center; justify-content: flex-end; padding: .625rem .85rem; color: hsl(var(--muted-foreground)); font-size: .875rem; }
+.design-canvas-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.design-canvas-direction { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
+.design-canvas-direction__label { display: flex; align-items: center; justify-content: space-between; padding: .5rem .75rem; border-bottom: 1px solid hsl(var(--border)); font-size: .78rem; font-weight: 600; }
+.design-canvas-direction__status { font-size: .7rem; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.design-canvas-direction__image { display: block; }
+.design-canvas-direction__placeholder { display: flex; align-items: center; justify-content: center; aspect-ratio: 16/10; padding: 1rem; background: hsl(var(--muted)); }
+@media (max-width: 700px) { .design-options { grid-template-columns: 1fr; } .design-header { align-items: flex-start; } .design-stamp { width: 76px; height: 76px; font-size: 1rem; } .design-stamp span { font-size: 1.45rem; } .design-option { min-height: 340px; } }
+@media (max-width: 700px) { .design-canvas-grid { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .design-fields--two { grid-template-columns: 1fr; } }
 </style>

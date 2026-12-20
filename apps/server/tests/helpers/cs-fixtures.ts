@@ -100,7 +100,7 @@ export async function seedThemeJob(pool: pg.Pool, userId: string, schemeCode: st
   const jobId = randomUUID();
   const results = Array.from({ length: 2 }, () => ({ resultId: randomUUID(), objectKey: `cs-tests/theme/${randomUUID()}.png` }));
   await pool.query(
-    `INSERT INTO theme_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status,selected_result_id,selection_revision)
+    `INSERT INTO scheme_theme_jobs(id,user_id,scheme_code,source_asset_id,offer_id,request_key,input,requested_count,status,selected_result_id,selection_revision)
     VALUES($1,$2,$3,$4,'test',$5,'{}',2,$6,$7,1)`,
     [jobId, userId, schemeCode, randomUUID(), randomUUID(), status, results[0]!.resultId],
   );
@@ -118,7 +118,7 @@ export async function seedThemeJob(pool: pg.Pool, userId: string, schemeCode: st
         [assetId, result.objectKey],
       )
     ).rows[0]!.id;
-    await pool.query('INSERT INTO theme_job_results(id,job_id,ordinal,asset_id,asset_version_id) VALUES($1,$2,$3,$4,$5)', [
+    await pool.query('INSERT INTO scheme_theme_job_results(id,job_id,ordinal,asset_id,asset_version_id) VALUES($1,$2,$3,$4,$5)', [
       result.resultId,
       jobId,
       index + 1,

@@ -23,14 +23,14 @@ export interface ClientBomResponse {
 
 export async function getClientBom(schemeCode: string): Promise<ClientBomResponse> {
   const response = await apiFetch<{ code: number; data: ClientBomResponse }>(
-    `/api/v1/client/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials`,
+    `/api/v1/client/schemes/${encodeURIComponent(schemeCode)}/bom`,
   )
   return response.data
 }
 
 export async function downloadClientBom(schemeCode: string, revision: number): Promise<Blob> {
   const response = await apiFetch.raw<Blob, 'blob'>(
-    `/api/v1/client/schemes/${encodeURIComponent(schemeCode)}/bill-of-materials/download`,
+    `/api/v1/client/schemes/${encodeURIComponent(schemeCode)}/bom/download`,
     { query: { revision }, responseType: 'blob', timeout: 120000, retry: 0 },
   )
   const contentType = response.headers.get('content-type') ?? ''

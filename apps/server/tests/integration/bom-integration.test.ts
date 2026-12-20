@@ -3,14 +3,10 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
 import { addAssetVersion } from '../../src/modules/assets/service.js';
-import {
-  assertImportBaseline,
-  createBomImport,
-  createOrReplaceBomFromImport,
-} from '../../src/modules/schemes/bill-of-materials/imports.js';
-import { deleteBom, deleteBomItem, updateBomItems } from '../../src/modules/schemes/bill-of-materials/items.js';
-import { getBom, listBoms } from '../../src/modules/schemes/bill-of-materials/repository.js';
-import { submitBomVerification } from '../../src/modules/schemes/bill-of-materials/verification.js';
+import { assertImportBaseline, createBomImport, createOrReplaceBomFromImport } from '../../src/modules/schemes/bom/imports.js';
+import { deleteBom, deleteBomItem, updateBomItems } from '../../src/modules/schemes/bom/items.js';
+import { getBom, listBoms } from '../../src/modules/schemes/bom/repository.js';
+import { submitBomVerification } from '../../src/modules/schemes/bom/verification.js';
 
 test(
   'BOM transactions preserve baseline, idempotency, measurement kinds and publication state',
@@ -65,7 +61,7 @@ test(
     const original = await createOrReplaceBomFromImport(pool, adminId, code, imported.id, 0);
     assert.deepEqual([original.revision, original.itemCount, original.unpublished], [1, 2, true]);
     const audit = await pool.query<{ change_reason: string }>(
-      "SELECT change_reason FROM bom_change_logs WHERE action='import' AND after_revision=1 AND bom_id=(SELECT id FROM scheme_boms WHERE scheme_id=$1)",
+      "SELECT change_reason FROM scheme_bom_change_logs WHERE action='import' AND after_revision=1 AND bom_id=(SELECT id FROM scheme_boms WHERE scheme_id=$1)",
       [scheme],
     );
     assert.equal(audit.rows[0]?.change_reason, '导入方案清单');
@@ -86,7 +82,7 @@ test(
     assert.deepEqual(await createOrReplaceBomFromImport(pool, adminId, code, imported.id, 0), original);
     await assert.rejects(createOrReplaceBomFromImport(pool, adminId, code, imported.id, 1), { reason: 'IDEMPOTENCY_CONFLICT' });
     const legacy = await createImport('legacy-hash', 1);
-    await pool.query('UPDATE bom_imports SET mapping_revision=5 WHERE id=$1', [legacy.id]);
+    await pool.query('UPDATE scheme_bom_imports SET mapping_revision=5 WHERE id=$1', [legacy.id]);
     await assert.rejects(createOrReplaceBomFromImport(pool, adminId, code, legacy.id, 1), { reason: 'IMPORT_NOT_READY' });
     const stale = await createImport('hash2', 1);
     bom = await updateBomItems(
@@ -135,7 +131,7 @@ test(
     assert.equal(first.status, 'verified');
     assert.equal((await getBom(pool, code))?.schemeId, scheme);
     const stored = await pool.query<{ checks: object; modelAssetId: string | null; notes: string | null }>(
-      `SELECT checks,model_asset_id AS "modelAssetId",notes FROM bom_verifications WHERE id=$1`,
+      `SELECT checks,model_asset_id AS "modelAssetId",notes FROM scheme_bom_verifications WHERE id=$1`,
       [first.verificationId],
     );
     assert.deepEqual(stored.rows[0], { checks: {}, modelAssetId: null, notes: null });
@@ -285,7 +281,7 @@ test(
       'draft',
     );
     assert.equal((await listBoms(pool, { code: secondCode, page: 1, pageSize: 20 })).total, 0);
-    for (const table of ['scheme_bom_items', 'bom_verifications', 'bom_change_logs']) {
+    for (const table of ['scheme_bom_items', 'scheme_bom_verifications', 'scheme_bom_change_logs']) {
       assert.equal(
         (await pool.query<{ count: string }>(`SELECT count(*)::text AS count FROM ${table} WHERE bom_id=$1`, [beforeDelete.id])).rows[0]
           ?.count,

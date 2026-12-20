@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { CanvasTemplate } from '#/api/core/canvas-templates';
+import type { CanvasTemplate } from '#/api/core/design/canvas-templates';
 
 import { ref } from 'vue';
 
@@ -8,7 +8,7 @@ import { Page } from '@vben/common-ui';
 import { Button, message, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { updateCanvasTemplateApi } from '#/api/core/canvas-templates';
+import { updateCanvasTemplateApi } from '#/api/core/design/canvas-templates';
 
 import CanvasTemplateFormModal from './components/CanvasTemplateFormModal.vue';
 import { createFormOptions, createGridOptions } from './options';
@@ -50,7 +50,7 @@ function onReload() {
     <Grid>
       <template #toolbar-actions>
         <Button
-          v-access:code="['canvas-templates.create']"
+          v-access:code="['design-canvas-templates.create']"
           type="primary"
           @click="handleCreate"
         >
@@ -83,7 +83,7 @@ function onReload() {
       <template #action="{ row }">
         <Tooltip title="编辑">
           <Button
-            v-access:code="['canvas-templates.update']"
+            v-access:code="['design-canvas-templates.update']"
             type="link"
             size="small"
             @click="handleEdit(row as CanvasTemplate)"
@@ -95,8 +95,8 @@ function onReload() {
           <Button
             v-access:code="[
               row.enabled
-                ? 'canvas-templates.disable'
-                : 'canvas-templates.enable',
+                ? 'design-canvas-templates.disable'
+                : 'design-canvas-templates.enable',
             ]"
             type="link"
             size="small"

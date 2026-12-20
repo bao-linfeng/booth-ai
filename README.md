@@ -20,7 +20,7 @@ AI 驱动的展台方案选型与询价交接平台，面向参展商提供公�
 
 - **可靠异步任务链路**：生成任务与 Outbox 在同一事务写入，Worker 轮询分发到 BullMQ；确定性 jobId 去重、租约（lease）+ 心跳防重复执行、失败恢复与对账任务兜底，调用 AI / 外部服务时不持有数据库锁。
 - **积分账本**：生成前预占、成功结算、失败释放，带幂等键与数据库约束保证余额与流水一致，并有对账与问题单（generation credit issues）机制。
-- **多供应商 AI 适配层**：统一协议抽象（文本解析 / 图像生成 / 翻译），按用途（`selection_parse`、`theme`、`artwork`、`cs_translation`）分配模型、主备切换与积分定价；供应商凭据以 AES-256-GCM 加密存储，提示词模板可在后台版本化维护与预览。
+- **多供应商 AI 适配层**：统一协议抽象（文本解析 / 图像生成 / 翻译），按用途（`match_parse`、`scheme_theme`、`scheme_artwork`、`design_concept`、`design_layout`、`design_background`、`cs_translation`）分配模型、主备切换与积分定价；供应商凭据以 AES-256-GCM 加密存储，提示词模板可在后台版本化维护与预览。
 - **自研在线客服**：访客 / 登录用户携带方案或项目上下文发起咨询，公共队列 + 坐席抢接 / 转接；基于 Redis Pub/Sub + SSE 的实时推送（一次性 ticket 鉴权、心跳复核会话与权限、断线降级轮询）；AI 双向翻译、离线留言邮件、回复提醒、6 个月消息保留策略与坐席失效巡检。
 - **类型安全的 API 契约**：路由基于 JSON Schema + `json-schema-to-ts` Type Provider 同时生成请求 / 响应类型与 OpenAPI；自研响应守卫比对序列化前后数据，测试环境直接暴露 schema 漂移，生产环境自动兜底；统一错误契约（`code` / `reason` / `details`），前端按 `reason` 映射提示。
 - **细粒度权限**：同步外部 SSO 角色，在本地配置页面与操作权限（多角色取并集），菜单、路由、按钮与服务端接口逐请求统一校验；客户端与管理端会话隔离、会话版本号支持强制失效。
@@ -168,7 +168,7 @@ pnpm dev:antd
 
 登录依赖灵通外部用户系统，后端地址通过 `EXTERNAL_API_URL` 配置。管理员的页面和操作权限来自本地角色授权，多角色权限取并集，包含 `ROLE_ADMIN` 在内的角色均按保存的权限执行。
 
-真实 AI 调用需在后台「AI 模型配置」中配置供应商凭据、启用模型并分配用途：`selection_parse`（需求解析）、`theme`（主题调整）、`artwork`（四面素材）、`cs_translation`（客服消息翻译）。支持 OpenAI 及兼容协议、Gemini 图像协议、阿里云百炼 Qwen-Image / 万相 2.7 图像协议、火山方舟 Seedream 图像协议；各协议支持的用途以 `GET /api/v1/admin/ai-protocols` 为准。用途配置包含主备顺序与生成积分费用，提示词模板在后台单独管理。
+真实 AI 调用需在后台「AI 模型配置」中配置供应商凭据、启用模型并分配用途：`match_parse`（需求解析）、`scheme_theme`（主题调整）、`scheme_artwork`（四面素材）、`design_concept`（概念图）、`design_layout`（参考图识图）、`design_background`（背景图）、`cs_translation`（客服消息翻译）。支持 OpenAI 及兼容协议、Gemini 图像协议、阿里云百炼 Qwen-Image / 万相 2.7 图像协议、火山方舟 Seedream 图像协议；各协议支持的用途以 `GET /api/v1/admin/ai-protocols` 为准。用途配置包含主备顺序与生成积分费用，提示词模板在后台单独管理。
 
 同一配置模块还提供主题生成的蒙版、合成与背景设置，以及四向图生成的报馆图参考方向、灰度与方向并发数设置；具体生效时机以接口说明为准。邮件功能另需配置 SMTP 与邮件链接使用的 `CLIENT_PUBLIC_URL`，未配置 `SMTP_HOST` 时邮件保留在 Outbox，等待配置后投递。
 
@@ -194,19 +194,20 @@ pnpm dev:antd
 | --- | --- | --- |
 | 认证 | `POST /auth/login`、`POST /auth/sync`、`POST /auth/logout`；`GET /me` | 登录、外部 token 同步、登出与当前用户 |
 | 积分 | `GET /credits/balance`；`POST /credits/sign-in` | 余额与每日签到 |
-| 智选 | `GET /catalog/options`；`POST /requirements/parse`、`POST /scheme-matches` | 公共选项、需求解析与方案匹配 |
+| 智选 | `GET /catalog/options`；`POST /match/requirements/parse`、`POST /match/records`、`GET /match/records` | 公共选项、需求解析与方案匹配 |
+| 展台设计 | `/design/records`、`/design/concept-jobs`、`/design/background-jobs`、`/design/canvas-templates`、`/design/model-jobs`、`/design/renderings`、`/design/bom` | 设计保存与恢复、生成、预览与清单导出 |
 | 方案 | `GET /schemes/:code` | 当前公开方案详情 |
-| 清单 | `GET /schemes/:code/bill-of-materials`、`GET /schemes/:code/bill-of-materials/download` | 已核验清单与指定 revision 的 Excel 导出 |
+| 清单 | `GET /schemes/:code/bom`、`GET /schemes/:code/bom/download` | 已核验清单与指定 revision 的 Excel 导出 |
 | 报馆图 / 平面素材 | `GET /schemes/:code/drawings`、`GET /schemes/:code/artworks`；两者均有 `/download` 与 `/:assetId/download` | 资料列表、指定 revision 的 ZIP 打包、单文件下载链接 |
 | 模型文件 | `GET /schemes/:code/model/download` | 模型下载链接 |
-| 主题生成 | `GET /theme-models`；`POST /theme-offers`、`POST /theme-jobs`；`GET /theme-jobs/:jobId` | 模型列表、费用确认、提交任务与查询结果 |
-| 主题选择 | `PUT /theme-jobs/:jobId/selection` | 按 expectedRevision 选定结果 |
-| 主题事件 | `POST /theme-jobs/:jobId/events-ticket`；`GET /theme-jobs/:jobId/events` | 一次性事件票据与 SSE 进度 |
-| 四面素材 | `POST /artwork-offers`、`POST /artwork-jobs`；`GET /artwork-jobs`、`GET /artwork-jobs/:jobId` | 费用确认、提交任务、历史任务与详情 |
-| 素材事件 / 下载 | `POST /artwork-jobs/:jobId/events-ticket`；`GET /artwork-jobs/:jobId/events`、`GET /artwork-jobs/:jobId/download`、`GET /artwork-jobs/:jobId/assets/:assetId/download` | SSE、ZIP 与 PNG 下载 |
-| 询价 / 人工需求 | `GET /schemes/:code/quote-context`；`POST /quote-requests`、`POST /manual-requests` | 询价上下文与需求提交 |
-| 我的记录 | `GET /me/searches`、`GET /me/projects`、`GET /me/projects/:projectId` | 检索历史与项目查询 |
-| 项目素材 | `PUT /me/projects/:projectId/artworks` | 将本人生成的四面素材绑定项目 |
+| 主题生成 | `GET /scheme-theme-models`；`POST /scheme-theme-offers`、`POST /scheme-theme-jobs`；`GET /scheme-theme-jobs/:themeJobId` | 模型列表、费用确认、提交任务与查询结果 |
+| 主题选择 | `PUT /scheme-theme-jobs/:themeJobId/selection` | 按 expectedRevision 选定结果 |
+| 主题事件 | `POST /scheme-theme-jobs/:themeJobId/events-ticket`；`GET /scheme-theme-jobs/:themeJobId/events` | 一次性事件票据与 SSE 进度 |
+| 四面素材 | `POST /scheme-artwork-offers`、`POST /scheme-artwork-jobs`；`GET /scheme-artwork-jobs`、`GET /scheme-artwork-jobs/:artworkJobId` | 费用确认、提交任务、历史任务与详情 |
+| 素材事件 / 下载 | `POST /scheme-artwork-jobs/:artworkJobId/events-ticket`；`GET /scheme-artwork-jobs/:artworkJobId/events`、`GET /scheme-artwork-jobs/:artworkJobId/download`、`GET /scheme-artwork-jobs/:artworkJobId/assets/:assetId/download` | SSE、ZIP 与 PNG 下载 |
+| 询价 / 人工需求 | `GET /schemes/:code/quote-context`；`POST /quote-requests`、`POST /custom-requests` | 询价上下文与需求提交 |
+| 我的记录 | `GET /me/searches`、`GET /projects`、`GET /projects/:projectId` | 检索历史与项目查询 |
+| 项目素材 | `PUT /projects/:projectId/artworks` | 将本人生成的四面素材绑定项目 |
 | 在线客服 | `/customer-service` 下：`POST /visitors`、`POST /visitors/merge`；`POST /conversations`、`GET /conversations/current`、`GET /messages`；`POST /conversations/:conversationId/messages`、`/read`、`/events-ticket`；`GET /conversations/:conversationId/events`；`GET /contexts/:contextId/theme-cover` | 访客身份签发与合并（HttpOnly Cookie）、会话、消息、已读与 SSE |
 
 ### 管理端接口
@@ -224,16 +225,16 @@ pnpm dev:antd
 | 方案导入 | `POST /scheme-imports`、`POST /scheme-imports/:importId/commit` | Excel 导入预览与确认 |
 | 审核发布 | `GET /schemes/:code/readiness`；`POST /schemes/:code/reviews`、`POST /schemes/:code/publish`、`POST /schemes/:code/unpublish` | 就绪检查、审核、发布与下架 |
 | 资源 | `GET /assets`；`GET /schemes/:code/assets`、`POST /schemes/:code/assets`；`PATCH /schemes/:code/assets/:assetId`、`DELETE /schemes/:code/assets/:assetId`；`POST /schemes/:code/assets/:assetId/versions`、`GET /schemes/:code/assets/:assetId/download` | 按资源类型授权的资产维护与版本管理 |
-| 清单 | `GET /bill-of-materials`；`/schemes/:code/bill-of-materials` 下的读取、导入及确认、条目维护、核验、删除与下载接口 | 简化清单完整生命周期 |
-| 检索运营 | `GET /scheme-searches`、`GET /scheme-searches/:id`、`GET /scheme-searches/visitors`、`GET /scheme-searches/statistics` | 检索查询、访客与统计 |
-| 生成任务 | `GET /generation-jobs`、`GET /generation-jobs/:jobId` | 主题 / 四面素材任务及结果 |
+| 清单 | `GET /scheme-boms`；`/schemes/:code/bom` 下的读取、导入及确认、条目维护、核验、删除与下载接口 | 简化清单完整生命周期 |
+| 检索运营 | `GET /match/records`、`GET /match/records/:matchId`、`GET /match/visitors`、`GET /match/analytics` | 检索查询、访客与统计 |
+| 生成任务 | `GET /scheme-generation-jobs`、`GET /scheme-generation-jobs/:jobId` | 主题 / 四面素材任务及结果 |
 | 项目 | `GET /project-assignees`、`GET /projects`、`GET /projects/:projectId`、`GET /projects/:projectId/events`；`PUT /projects/:projectId/assignee`、`POST /projects/:projectId/follow-ups`、`PUT /projects/:projectId/scheme` | 承接、改派、跟进与方案关联 |
 | 项目分配 | `GET /project-assignment-config`、`PUT /project-assignment-config` | 默认承接人配置；未配置或失效时新需求进入待分配池 |
 | 报价 / 项目附件 | `GET /projects/:projectId/quotation`、`GET /projects/:projectId/quotation/revisions`、`PUT /projects/:projectId/quotation`、`GET /projects/:projectId/quotation/download`、`GET /projects/:projectId/assets/:versionId/download` | 报价版本与历史、保存及可选邮件发送、Excel 导出与项目资料下载链接 |
 | 通知 | `GET /project-notifications`、`GET /project-notifications/:id`；`POST /project-notifications/:id/read`、`POST /project-notifications/read-all` | 收件箱、详情与已读管理 |
 | 在线客服 | `/customer-service` 下：`GET /conversations`、`GET /conversations/:conversationId`（含 `/messages`）；`POST /conversations/:conversationId/claim`、`/release`、`/transfer`、`/close`、`/messages`、`/read`；`GET /agents`、`PUT /presence`；`POST /events-ticket`、`GET /events`；`GET /settings`、`PUT /settings` | 工作台会话流转、坐席在线状态、SSE 与客服设置（按 `customer-service.*` 权限） |
 | AI 配置 | `GET /ai-protocols`；供应商 `/ai-providers`、模型 `/ai-models` 的维护接口；`GET /ai-model-assignments`、`PUT /ai-model-assignments/:purpose` | 协议能力、供应商与模型、用途主备及积分配置 |
-| 生成设置 | `GET /theme-generation-settings`、`PUT /theme-generation-settings`；`GET /artwork-generation-settings`、`PUT /artwork-generation-settings` | 主题蒙版 / 合成 / 背景与四向图参考 / 并发设置 |
+| 生成设置 | `GET /scheme-theme-generation-settings`、`PUT /scheme-theme-generation-settings`；`GET /scheme-artwork-generation-settings`、`PUT /scheme-artwork-generation-settings` | 主题蒙版 / 合成 / 背景与四向图参考 / 并发设置 |
 | 提示词 | `GET /prompt-templates/definitions`、`POST /prompt-templates/preview`；`GET /prompt-templates`、`POST /prompt-templates`、`GET /prompt-templates/:id`、`PATCH /prompt-templates/:id` | 变量定义、预览、模板维护与启停 |
 | 系统数据 | `/dictionaries` 及条目维护接口；`GET /audit-logs` | 多语言字典、别名与审计查询 |
 

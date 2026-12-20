@@ -41,7 +41,7 @@ test('recovery applies the matrix to theme and artwork alike and isolates per-jo
       sql.push(text);
       return {
         rows: candidates[
-          text.includes('FROM theme_jobs') ? 'theme' : text.includes('FROM canvas_artwork_jobs') ? 'canvas_artwork' : 'artwork'
+          text.includes('FROM scheme_theme_jobs') ? 'theme' : text.includes('FROM design_background_jobs') ? 'canvas_artwork' : 'artwork'
         ],
       };
     },

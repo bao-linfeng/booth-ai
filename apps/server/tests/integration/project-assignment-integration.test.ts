@@ -14,11 +14,11 @@ import {
   saveAssignmentConfig,
   saveQuotation,
 } from '../../src/modules/projects/admin-service.js';
-import { createManualProject } from '../../src/modules/projects/service.js';
+import { createCustomProject } from '../../src/modules/projects/service.js';
 import { getProject, listProjects } from '../../src/modules/projects/repository.js';
 import { listNotificationInbox, markAllNotificationsRead, markNotificationRead } from '../../src/modules/projects/notification-inbox.js';
-import { emptyRequirement } from '../../src/modules/selection/domain.js';
-import type { ManualInput } from '../../src/modules/projects/domain.js';
+import { emptyRequirement } from '../../src/modules/match/domain.js';
+import type { CustomRequestInput } from '../../src/modules/projects/domain.js';
 import { routePermissions } from '../helpers/admin-route-policies.js';
 import type { createStorage } from '../../src/infra/storage.js';
 
@@ -52,7 +52,7 @@ test(
       await pool.query('INSERT INTO admins(id,external_user_id,username,roles) VALUES($1,$2,$1::uuid::text,$3)', [id, index + 1, [role]]);
     }
     await pool.query('INSERT INTO users(id,external_user_id,username) VALUES($1,1,$1::uuid::text)', [user]);
-    const input: ManualInput = {
+    const input: CustomRequestInput = {
       requestKey: randomUUID(),
       entryPoint: 'matching_results',
       originalDescription: '需人工确认',
@@ -72,7 +72,7 @@ test(
         )
       ).rows[0];
     const pooled = async (poolReason: string) => {
-      const created = await createManualProject(pool, user, { ...input, requestKey: randomUUID() });
+      const created = await createCustomProject(pool, user, { ...input, requestKey: randomUUID() });
       const id = String(created.receipt.projectId);
       const project = await getProject(pool, id);
       assert.deepEqual([project.assigneeAdminId, project.assigneeName, project.assigneeStatus], [null, null, 'unassigned']);
@@ -93,7 +93,7 @@ test(
     const config = await saveAssignmentConfig(pool, actor, { defaultAssigneeAdminId: target, expectedRevision: 0 });
     assert.equal(config.status, 'active');
     assert.equal(config.revision, 1);
-    const assigned = await createManualProject(pool, user, input);
+    const assigned = await createCustomProject(pool, user, input);
     const id = String(assigned.receipt.projectId);
     assert.equal((await getProject(pool, id)).assigneeAdminId, target);
     assert.deepEqual(await accepted(id), { payload: { assigneeAdminId: target, revision: 1 }, audience: 'all' });
@@ -104,7 +104,7 @@ test(
     assert.equal(retained.assigneeAdminId, target);
     assert.equal(retained.assigneeStatus, 'disabled');
     assert.equal(retained.revision, 1);
-    assert.deepEqual((await createManualProject(pool, user, input)).receipt, assigned.receipt);
+    assert.deepEqual((await createCustomProject(pool, user, input)).receipt, assigned.receipt);
     const disabled = await pooled('disabled');
     await assert.rejects(
       followUpProject(pool, id, target, {
@@ -326,16 +326,16 @@ test(
     // 清空默认承接人后客户端照常提交，不再出现"暂停受理"
     const submitted = await app.inject({
       method: 'POST',
-      url: '/api/v1/client/manual-requests',
+      url: '/api/v1/client/custom-requests',
       headers,
       payload: { ...input, requestKey: randomUUID() },
     });
     assert.equal(submitted.statusCode, 201);
     assert.equal((await getProject(pool, submitted.json().data.projectId)).assigneeAdminId, null);
-    const replay = await app.inject({ method: 'POST', url: '/api/v1/client/manual-requests', headers, payload: input });
+    const replay = await app.inject({ method: 'POST', url: '/api/v1/client/custom-requests', headers, payload: input });
     assert.equal(replay.statusCode, 200);
     assert.equal(replay.json().data.projectId, id);
-    const publicProject = await app.inject({ url: `/api/v1/client/me/projects/${revoked}`, headers });
+    const publicProject = await app.inject({ url: `/api/v1/client/projects/${revoked}`, headers });
     assert.equal(publicProject.statusCode, 200);
     assert.ok(!publicProject.body.includes('assignee'));
   },
@@ -356,7 +356,7 @@ test(
       );
     }
     await pool.query('INSERT INTO users(id,external_user_id,username) VALUES($1,1,$1::uuid::text)', [user]);
-    const created = await createManualProject(pool, user, {
+    const created = await createCustomProject(pool, user, {
       requestKey: randomUUID(),
       entryPoint: 'matching_results',
       originalDescription: '需人工确认',

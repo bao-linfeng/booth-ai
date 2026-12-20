@@ -8,9 +8,9 @@ const projectsPage = () => import('@/pages/Projects.vue')
 export const routes: RouteRecordRaw[] = [
   { path: '/', name: 'Home', component: () => import('@/pages/Home.vue'), meta: { section: 'design', titleKey: 'titles.aiWorkbench' } },
   { path: '/match', name: 'Match', component: () => import('@/pages/Match.vue'), meta: { section: 'design', titleKey: 'titles.aiSelection' } },
-  { path: '/design', name: 'Design', component: designPage, meta: { section: 'design', titleKey: 'titles.fs62Studio' } },
+  { path: '/design', name: 'Design', component: designPage, meta: { section: 'design', titleKey: 'titles.designStudio' } },
   { path: '/background', name: 'Background', component: designPage, meta: { section: 'design', titleKey: 'titles.background' } },
-  { path: '/editor/:designId', name: 'Editor', component: () => import('@/pages/Editor.vue'), meta: { section: 'design', titleKey: 'titles.fs62Workbench' } },
+  { path: '/editor/:designId', name: 'Editor', component: () => import('@/pages/Editor.vue'), meta: { section: 'design', titleKey: 'titles.designWorkbench' } },
   { path: '/custom-request', name: 'CustomRequest', component: () => import('@/pages/CustomRequest.vue'), meta: { section: 'design', titleKey: 'titles.manualRequest' } },
   { path: '/schemes/:code', name: 'SchemeDetail', component: () => import('@/pages/SchemeDetail.vue'), meta: { section: 'design', titleKey: 'titles.schemeDetail' } },
   { path: '/schemes/:code/theme', name: 'SchemeTheme', component: () => import('@/pages/SchemeTheme.vue'), meta: { section: 'design', titleKey: 'titles.schemeTheme' } },

@@ -14,7 +14,7 @@ import MainLayout from '@/layouts/MainLayout.vue'
 import { cn } from '@/lib/utils'
 import { useAsyncJob } from '@/composables/useAsyncJob'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
-import { createThemeJobEventsTicket, getThemeJob, openThemeJobEvents, saveThemeSelection, type ThemeJob } from '@/services/api/theme-jobs'
+import { createThemeJobEventsTicket, getThemeJob, openThemeJobEvents, saveThemeSelection, type ThemeJob } from '@/services/api/scheme-theme-jobs'
 import { failureReasonText, phaseText as getPhaseText, getThemeJobStatusLabels } from '@/features/theme-jobs/labels'
 import { useSchemeCustomerService } from '@/features/customer-service/useCustomerServiceContext'
 
@@ -151,8 +151,8 @@ useSchemeCustomerService(() => jobData.value?.schemeCode ? {
 function continueWithSelection(destination: 'quote' | 'artwork') {
   if (!canContinue.value || !jobData.value) return
   // 带上任务来源检索：询价页只采用这一次检索的需求，避免同一方案在其他检索中的条件被串入
-  const searchId = jobData.value.searchId
-  void router.push({ path: `/schemes/${encodeURIComponent(jobData.value.schemeCode)}/${destination}`, query: { themeJobId: jobId, ...(searchId ? { searchId } : {}) } })
+  const matchId = jobData.value.matchId
+  void router.push({ path: `/schemes/${encodeURIComponent(jobData.value.schemeCode)}/${destination}`, query: { themeJobId: jobId, ...(matchId ? { matchId } : {}) } })
 }
 
 const statusText = computed(() => {
@@ -248,10 +248,10 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
             </div>
             <div class="flex flex-wrap justify-center gap-4 pt-4">
               <Button variant="outline" as-child>
-                <RouterLink :to="{ path: `/schemes/${encodeURIComponent(jobData.schemeCode)}`, query: jobData.searchId ? { searchId: jobData.searchId } : {} }">{{ t('themeJob.useOriginal') }}</RouterLink>
+                <RouterLink :to="{ path: `/schemes/${encodeURIComponent(jobData.schemeCode)}`, query: jobData.matchId ? { matchId: jobData.matchId } : {} }">{{ t('themeJob.useOriginal') }}</RouterLink>
               </Button>
               <Button v-if="jobData.failure?.retryable" as-child>
-                <RouterLink :to="{ path: `/schemes/${encodeURIComponent(jobData.schemeCode)}/theme`, query: jobData.searchId ? { searchId: jobData.searchId } : {} }">{{ t('themeJob.regenerate') }}</RouterLink>
+                <RouterLink :to="{ path: `/schemes/${encodeURIComponent(jobData.schemeCode)}/theme`, query: jobData.matchId ? { matchId: jobData.matchId } : {} }">{{ t('themeJob.regenerate') }}</RouterLink>
               </Button>
             </div>
           </CardContent>
@@ -341,7 +341,7 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
                 <p class="text-sm leading-relaxed text-muted-foreground">{{ t('themeJob.artworkNote') }}</p>
               </div>
               <Button variant="ghost" class="h-auto min-h-10 w-full whitespace-normal" as-child>
-                <RouterLink :to="{ path: `/schemes/${encodeURIComponent(jobData.schemeCode)}`, query: jobData.searchId ? { searchId: jobData.searchId } : {} }">{{ t('themeJob.continueOriginal') }}</RouterLink>
+                <RouterLink :to="{ path: `/schemes/${encodeURIComponent(jobData.schemeCode)}`, query: jobData.matchId ? { matchId: jobData.matchId } : {} }">{{ t('themeJob.continueOriginal') }}</RouterLink>
               </Button>
             </aside>
           </div>

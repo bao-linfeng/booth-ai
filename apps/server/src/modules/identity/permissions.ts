@@ -40,7 +40,7 @@ export const permissionGroups = [
     ],
   },
   {
-    key: 'searches',
+    key: 'match-records',
     label: '匹配记录',
     routes: ['MatchRecords'],
     actions: [
@@ -48,7 +48,7 @@ export const permissionGroups = [
       ['detail', '查看匹配详情'],
     ],
   },
-  { key: 'search-analytics', label: '匹配统计', routes: ['MatchAnalytics'], actions: [['read', '查看匹配统计']] },
+  { key: 'match-analytics', label: '匹配统计', routes: ['MatchAnalytics'], actions: [['read', '查看匹配统计']] },
   {
     key: 'schemes',
     label: '方案库',
@@ -142,7 +142,7 @@ export const permissionGroups = [
     ],
   },
   {
-    key: 'bom',
+    key: 'scheme-boms',
     label: '清单管理',
     routes: ['BillOfMaterialsManagement'],
     actions: [
@@ -170,20 +170,48 @@ export const permissionGroups = [
     ],
   },
   {
-    key: 'generation',
-    label: '生成任务',
-    routes: [
-      'GenerationJobs',
-      'DesignConcepts',
-      'DesignLayouts',
-      'DesignBackgrounds',
-      'DesignStructures',
-      'DesignModelJobs',
-      'DesignRecords',
-    ],
+    key: 'scheme-generation-jobs',
+    label: '方案生成任务',
+    routes: ['GenerationJobs'],
     actions: [
-      ['read', '查看生成任务'],
-      ['detail', '查看任务详情'],
+      ['read', '查看方案生成任务列表'],
+      ['detail', '查看方案生成任务详情'],
+    ],
+  },
+  {
+    key: 'design-records',
+    label: '设计记录',
+    routes: ['DesignRecords', 'DesignLayouts'],
+    actions: [
+      ['read', '查看设计记录列表'],
+      ['detail', '查看设计记录详情'],
+    ],
+  },
+  {
+    key: 'design-concepts',
+    label: '概念图',
+    routes: ['DesignConcepts'],
+    actions: [
+      ['read', '查看概念图列表'],
+      ['detail', '查看概念图详情'],
+    ],
+  },
+  {
+    key: 'design-backgrounds',
+    label: '背景图',
+    routes: ['DesignBackgrounds'],
+    actions: [
+      ['read', '查看背景图列表'],
+      ['detail', '查看背景图详情'],
+    ],
+  },
+  {
+    key: 'design-model-jobs',
+    label: '三维模型任务',
+    routes: ['DesignStructures', 'DesignModelJobs'],
+    actions: [
+      ['read', '查看三维模型任务列表'],
+      ['detail', '查看三维模型任务详情'],
     ],
   },
   {
@@ -251,7 +279,7 @@ export const permissionGroups = [
     ],
   },
   {
-    key: 'canvas-templates',
+    key: 'design-canvas-templates',
     label: '官方画面模板',
     routes: ['DesignCanvasTemplates'],
     actions: [
@@ -262,9 +290,9 @@ export const permissionGroups = [
       ['disable', '停用模板'],
     ],
   },
-  { key: 'fs62-bom', label: '设计清单', routes: ['DesignBom'], actions: [['read', '查看与下载设计清单']] },
+  { key: 'design-bom', label: '设计清单', routes: ['DesignBom'], actions: [['read', '查看与下载设计清单']] },
   {
-    key: 'fs62-bom-rules',
+    key: 'design-bom-rules',
     label: '算量规则',
     routes: ['DesignBomRules'],
     actions: [
@@ -273,7 +301,7 @@ export const permissionGroups = [
     ],
   },
   {
-    key: 'fixture-models',
+    key: 'design-fixtures',
     label: '展具资源',
     routes: ['DesignFixtures'],
     actions: [
@@ -286,7 +314,7 @@ export const permissionGroups = [
     ],
   },
   {
-    key: 'fs62-renderer-assets',
+    key: 'design-renderer-assets',
     label: '渲染资源',
     routes: ['DesignRendererAssets'],
     actions: [
@@ -307,9 +335,9 @@ export type PermissionCode = PermissionGroup extends infer G
   : never;
 
 const moduleDependencies: Record<string, string[]> = {
-  bom: ['schemes.read', 'dictionaries.read'],
+  'scheme-boms': ['schemes.read', 'dictionaries.read'],
   credits: ['users.read'],
-  searches: ['users.read', 'schemes.read'],
+  'match-records': ['users.read', 'schemes.read'],
   prompts: ['schemes.read'],
 };
 const actionDependencies: Record<string, string[]> = {
@@ -352,7 +380,7 @@ export function accessSummary(permissions: string[]) {
     if (item.kind === 'route' && granted.has(item.code)) item.routes.forEach(route => routeNames.add(route));
   }
   if (granted.has('schemes.read') && granted.has('schemes.create')) routeNames.add('SchemeCreate');
-  if (granted.has('generation.read') && granted.has('generation.detail')) routeNames.add('DesignDetail');
+  if (granted.has('design-records.read') && granted.has('design-records.detail')) routeNames.add('DesignDetail');
   const homePath = granted.has('dashboard.read')
     ? '/dashboard/analytics'
     : granted.has('workspace.read')

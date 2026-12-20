@@ -20,7 +20,7 @@ export type ThemeOfferInput = {
   input?: ThemeInput;
   requestedCount?: number;
   cacheMode?: 'reuse' | 'refresh';
-  searchId?: string;
+  matchId?: string;
 };
 
 type ThemeOfferQuote = {
@@ -43,7 +43,7 @@ export class ThemeOfferExpiredError extends Error {
 }
 
 export async function listThemeModels(pool: pg.Pool) {
-  const models = await assignedAiModels(pool, 'theme');
+  const models = await assignedAiModels(pool, 'scheme_theme');
   return models.map(({ id, model, unitCredits, revision }) => ({ id, model, unitCredits, revision }));
 }
 
@@ -61,7 +61,7 @@ async function loadDictionaryOptions(pool: pg.Pool) {
 }
 
 export async function createThemeOffer(pool: pg.Pool, redis: Pick<Redis, 'set'>, userId: string, request: ThemeOfferInput) {
-  const available = (await assignedAiModels(pool, 'theme')).length > 0;
+  const available = (await assignedAiModels(pool, 'scheme_theme')).length > 0;
   const blockedReasons = available ? [] : ['MODEL_UNAVAILABLE'];
   const { industries, styles } = await loadDictionaryOptions(pool);
   const supportedCombinations = industries.flatMap(ind => styles.map(sty => ({ industryId: ind.id, styleId: sty.id })));
@@ -76,7 +76,7 @@ export async function createThemeOffer(pool: pg.Pool, redis: Pick<Redis, 'set'>,
       input: normalizeThemeInput(input),
       requestedCount,
       cacheMode: request.cacheMode ?? 'reuse',
-      searchId: request.searchId,
+      matchId: request.matchId,
     };
     await assertThemeSearch(pool, userId, parameters);
     const snapshot = await loadGenerationSnapshot(pool, parameters);

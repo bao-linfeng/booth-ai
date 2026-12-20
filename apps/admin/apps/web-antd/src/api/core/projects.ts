@@ -88,7 +88,7 @@ export interface Project {
   projectId: string;
   projectNo: string;
   requestNo: string;
-  sourceType: 'manual_request' | 'quote_request';
+  sourceType: 'custom_request' | 'quote_request';
   customerUserId: null | string;
   /** 待分配项目为 null */
   assigneeAdminId: null | string;

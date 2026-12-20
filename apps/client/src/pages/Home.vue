@@ -2,7 +2,7 @@
 import { ArrowUpRight, Box, Image, Sparkles } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import MainLayout from '@/layouts/MainLayout.vue'
-import DesignCollection from '@/features/fs62-layout/DesignCollection.vue'
+import DesignCollection from '@/features/design/DesignCollection.vue'
 import { Button } from '@/components/ui/button'
 
 const { t } = useI18n()
@@ -18,14 +18,14 @@ const workspaces = [
     action: 'aiWorkbench.selectionAction',
   },
   {
-    title: 'aiWorkbench.fs62Title',
-    eyebrow: 'aiWorkbench.fs62Eyebrow',
-    description: 'aiWorkbench.fs62Description',
-    detail: 'aiWorkbench.fs62Detail',
+    title: 'aiWorkbench.designTitle',
+    eyebrow: 'aiWorkbench.designEyebrow',
+    description: 'aiWorkbench.designDescription',
+    detail: 'aiWorkbench.designDetail',
     icon: Box,
     href: '/design',
     accent: 'workbench-card--blue',
-    action: 'aiWorkbench.fs62Action',
+    action: 'aiWorkbench.designAction',
   },
   {
     title: 'aiWorkbench.visualTitle',

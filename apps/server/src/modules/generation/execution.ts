@@ -1,3 +1,4 @@
+import { generationPrefix } from './tables.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { CreditJob } from '../credits/service.js';
@@ -13,7 +14,7 @@ export class GenerationInterruptedError extends Error {
 }
 
 function jobTable(job: CreditJob) {
-  return job.kind === 'booth_concept' ? 'booth_concept_jobs' : `${job.kind}_jobs`;
+  return `${generationPrefix[job.kind]}_jobs`;
 }
 
 /** Checkpoint before starting a new provider call; a call already in flight is always allowed to finish. */

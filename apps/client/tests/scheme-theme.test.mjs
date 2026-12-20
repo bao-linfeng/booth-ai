@@ -57,7 +57,7 @@ const { writeSelectionSession } = await server.ssrLoadModule('/src/features/sele
 const { emptyRequirement } = await server.ssrLoadModule('/src/features/selection/types.ts')
 const { getVisitorId } = await server.ssrLoadModule('/src/lib/visitor-id.ts')
 
-const endpoints = { scheme: '/api/v1/client/schemes/SC-6030', catalog: '/api/v1/client/catalog/options', models: '/api/v1/client/theme-models', offer: '/api/v1/client/theme-offers', job: '/api/v1/client/theme-jobs' }
+const endpoints = { scheme: '/api/v1/client/schemes/SC-6030', catalog: '/api/v1/client/catalog/options', models: '/api/v1/client/scheme-theme-models', offer: '/api/v1/client/scheme-theme-offers', job: '/api/v1/client/scheme-theme-jobs' }
 const detail = {
   code: 'SC-6030',
   images: ['front', 'side'].map((assetId, order) => ({ assetId, thumbnailUrl: `https://assets.example/${assetId}-thumb.webp`, previewUrl: `https://assets.example/${assetId}-preview.webp`, originalUrl: `https://assets.example/${assetId}.png`, order, width: 1600, height: 1200 })),
@@ -66,7 +66,7 @@ const catalog = {
   industries: [{ id: 'industry-tech', label: '科技' }, { id: 'industry-energy', label: '能源' }],
   styles: [{ id: 'style-modern', label: '现代' }, { id: 'style-natural', label: '自然' }],
 }
-const initialParameters = { schemeCode: detail.code, sourceAssetId: 'front', input: { industryId: 'industry-tech', styleId: 'style-modern', brandColors: [], brandKeywords: '' }, requestedCount: 1, cacheMode: 'reuse', searchId: 'search-42' }
+const initialParameters = { schemeCode: detail.code, sourceAssetId: 'front', input: { industryId: 'industry-tech', styleId: 'style-modern', brandColors: [], brandKeywords: '' }, requestedCount: 1, cacheMode: 'reuse', matchId: 'search-42' }
 const offer = (id = 'offer-1', count = 1, unitCredits = 17) => ({
   available: true, blockedReasons: [],
   limits: { maxBrandColors: 3, maxKeywordCharacters: 200, allowedCounts: [1, 2, 3, 4] },
@@ -82,7 +82,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
-async function mount({ path = '/schemes/SC-6030/theme?searchId=search-42', loggedIn = true, handlers = {}, waitForOffer = true, user = null, keepStorage = false } = {}) {
+async function mount({ path = '/schemes/SC-6030/theme?matchId=search-42', loggedIn = true, handlers = {}, waitForOffer = true, user = null, keepStorage = false } = {}) {
   if (!keepStorage) sessionStorage.clear()
   const calls = []
   const defaults = {
@@ -398,7 +398,7 @@ test('Escape closes confirmation, restores the primary action focus, and reopeni
   } finally { await mounted.close() }
 })
 
-test('confirmation count and credits match submission exactly, keeps searchId, prevents double creation and navigates on success', async () => {
+test('confirmation count and credits match submission exactly, keeps matchId, prevents double creation and navigates on success', async () => {
   const created = deferred()
   const mounted = await mount({ handlers: { [endpoints.job]: () => created.promise } })
   try {
@@ -487,9 +487,9 @@ for (const reason of ['OFFER_EXPIRED', 'OFFER_STALE']) {
   })
 }
 
-function selectionSession(searchId, requirement) {
+function selectionSession(matchId, requirement) {
   writeSelectionSession({ requirement: { ...emptyRequirement(), ...requirement }, text: '', state: 'idle', snapshot: '', parseResult: null, parsedText: null,
-    parsedRequirement: null, liveMatchData: null, attemptId: 'attempt-1', visitorId: getVisitorId(), parseId: null, searchId, imagesExpiresAt: 0, activeImageByCode: {} })
+    parsedRequirement: null, liveMatchData: null, attemptId: 'attempt-1', visitorId: getVisitorId(), parseId: null, matchId, imagesExpiresAt: 0, activeImageByCode: {} })
 }
 
 test('industry and style default to those confirmed in the same AI selection search', async () => {
@@ -501,13 +501,13 @@ test('industry and style default to those confirmed in the same AI selection sea
 })
 
 test('the view selected on the scheme detail is the default source image; an unknown view falls back to the first image', async () => {
-  let mounted = await mount({ path: '/schemes/SC-6030/theme?searchId=search-42&image=side' })
+  let mounted = await mount({ path: '/schemes/SC-6030/theme?matchId=search-42&image=side' })
   try {
     assert.equal(callsTo(mounted, endpoints.offer)[0].body.sourceAssetId, 'side')
     const back = [...mounted.container.querySelectorAll('a')].find(el => new URL(el.href).pathname === '/schemes/SC-6030')
     assert.equal(new URL(back.href).searchParams.get('image'), 'side')
   } finally { await mounted.close() }
-  mounted = await mount({ path: '/schemes/SC-6030/theme?searchId=search-42&image=removed' })
+  mounted = await mount({ path: '/schemes/SC-6030/theme?matchId=search-42&image=removed' })
   try {
     assert.deepEqual(callsTo(mounted, endpoints.offer)[0].body, initialParameters)
   } finally { await mounted.close() }
@@ -575,7 +575,7 @@ test('unauthenticated login preserves the complete redirect and makes no offer/m
     button(mounted.container, '登录以继续').click()
     await settle()
     assert.equal(mounted.router.currentRoute.value.path, '/login')
-    assert.equal(mounted.router.currentRoute.value.query.redirect, '/schemes/SC-6030/theme?searchId=search-42')
+    assert.equal(mounted.router.currentRoute.value.query.redirect, '/schemes/SC-6030/theme?matchId=search-42')
     await debounce()
     assert.deepEqual(mounted.calls.map(call => call.path).sort(), [endpoints.scheme, endpoints.catalog].sort())
   } finally { await mounted.close() }

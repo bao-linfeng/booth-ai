@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type {
-  Fs62ModelJob,
-  Fs62ModelJobStatus,
-} from '#/api/core/fs62-model-jobs';
+  DesignModelJob,
+  DesignModelJobStatus,
+  DesignModelType,
+} from '#/api/core/design/model-jobs';
 
 import { ref } from 'vue';
 
@@ -22,22 +23,22 @@ import {
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
-  getFs62ModelJobApi,
-  listFs62ModelJobsApi,
-} from '#/api/core/fs62-model-jobs';
+  getDesignModelJobApi,
+  listDesignModelJobsApi,
+} from '#/api/core/design/model-jobs';
 
-import Fs62ModelViewer from './components/Fs62ModelViewer.vue';
+import DesignModelViewer from './components/DesignModelViewer.vue';
 
-const props = defineProps<{ structureOnly?: boolean }>();
+const props = defineProps<{ modelType?: DesignModelType }>();
 
-const labels: Record<Fs62ModelJobStatus, string> = {
+const labels: Record<DesignModelJobStatus, string> = {
   pending: '待处理',
   queued: '排队中',
   running: '生成中',
   succeeded: '成功',
   failed: '失败',
 };
-const colors: Record<Fs62ModelJobStatus, string> = {
+const colors: Record<DesignModelJobStatus, string> = {
   pending: 'default',
   queued: 'blue',
   running: 'processing',
@@ -48,7 +49,7 @@ const statusOptions = Object.entries(labels).map(([value, label]) => ({
   value,
   label,
 }));
-const [Grid] = useVbenVxeGrid<Fs62ModelJob>({
+const [Grid] = useVbenVxeGrid<DesignModelJob>({
   formOptions: {
     schema: [
       {
@@ -59,7 +60,7 @@ const [Grid] = useVbenVxeGrid<Fs62ModelJob>({
       },
       {
         component: 'Input',
-        fieldName: 'jobId',
+        fieldName: 'modelJobId',
         label: '任务 ID',
         componentProps: { allowClear: true, placeholder: '请输入任务 ID' },
       },
@@ -90,12 +91,12 @@ const [Grid] = useVbenVxeGrid<Fs62ModelJob>({
         slots: { default: 'design' },
       },
       {
-        field: 'structureOnly',
+        field: 'modelType',
         title: '模型类型',
         width: 100,
-        formatter: ({ row }: { row: Fs62ModelJob }) =>
-          row.structureOnly ? '结构模型' : '完整模型',
-        visible: !props.structureOnly,
+        formatter: ({ row }: { row: DesignModelJob }) =>
+          row.modelType === 'structure' ? '结构模型' : '完整模型',
+        visible: !props.modelType,
       },
       { field: 'username', title: '用户名', minWidth: 130 },
       {
@@ -126,19 +127,19 @@ const [Grid] = useVbenVxeGrid<Fs62ModelJob>({
           { page }: { page: { currentPage: number; pageSize: number } },
           values: {
             designId?: string;
-            jobId?: string;
-            status?: Fs62ModelJobStatus;
+            modelJobId?: string;
+            status?: DesignModelJobStatus;
             username?: string;
           } = {},
         ) =>
-          listFs62ModelJobsApi({
+          listDesignModelJobsApi({
             page: page.currentPage,
             pageSize: page.pageSize,
             username: values.username?.trim() || undefined,
-            jobId: values.jobId?.trim() || undefined,
+            modelJobId: values.modelJobId?.trim() || undefined,
             designId: values.designId?.trim() || undefined,
             status: values.status,
-            structureOnly: props.structureOnly || undefined,
+            modelType: props.modelType,
           }),
       },
     },
@@ -146,11 +147,13 @@ const [Grid] = useVbenVxeGrid<Fs62ModelJob>({
 });
 const open = ref(false);
 const busy = ref(false);
-const detail = ref<Fs62ModelJob>();
+const detail = ref<DesignModelJob>();
 let detailRequestId = 0;
 
-function actionLabel(row: Fs62ModelJob) {
-  return props.structureOnly && row.status === 'succeeded' ? '预览' : '查看';
+function actionLabel(row: DesignModelJob) {
+  return props.modelType === 'structure' && row.status === 'succeeded'
+    ? '预览'
+    : '查看';
 }
 
 async function show(id: string) {
@@ -159,7 +162,7 @@ async function show(id: string) {
   busy.value = true;
   detail.value = undefined;
   try {
-    const result = await getFs62ModelJobApi(id);
+    const result = await getDesignModelJobApi(id);
     if (current === detailRequestId) {
       detail.value = result;
     }
@@ -177,7 +180,7 @@ async function show(id: string) {
       <template #design="{ row }">
         <RouterLink
           v-if="$router.hasRoute('DesignDetail')"
-          v-access:code="['generation.detail']"
+          v-access:code="['design-records.detail']"
           :to="{ name: 'DesignDetail', params: { designId: row.designId } }"
         >
           查看设计
@@ -185,15 +188,15 @@ async function show(id: string) {
         {{ row.designId }}
       </template>
       <template #status="{ row }">
-        <Tag :color="colors[row.status as Fs62ModelJobStatus]">
-          {{ labels[row.status as Fs62ModelJobStatus] }}
+        <Tag :color="colors[row.status as DesignModelJobStatus]">
+          {{ labels[row.status as DesignModelJobStatus] }}
         </Tag>
       </template>
       <template #action="{ row }">
         <Tooltip :title="actionLabel(row)">
           <Button
             :aria-label="actionLabel(row)"
-            v-access:code="['generation.detail']"
+            v-access:code="['design-model-jobs.detail']"
             type="link"
             size="small"
             @click="show(row.id)"
@@ -206,7 +209,7 @@ async function show(id: string) {
     <Drawer
       v-model:open="open"
       destroy-on-close
-      :title="props.structureOnly ? '结构预览' : '三维模型任务'"
+      :title="props.modelType === 'structure' ? '结构预览' : '三维模型任务'"
       width="680"
     >
       <Spin :spinning="busy">
@@ -216,7 +219,7 @@ async function show(id: string) {
             {{ detail.designId }}
           </DescriptionsItem>
           <DescriptionsItem label="模型类型">
-            {{ detail.structureOnly ? '结构模型' : '完整模型' }}
+            {{ detail.modelType === 'structure' ? '结构模型' : '完整模型' }}
           </DescriptionsItem>
           <DescriptionsItem label="状态">
             <Tag :color="colors[detail.status]">
@@ -237,7 +240,9 @@ async function show(id: string) {
         <div v-if="open && detail?.modelUrl" class="mt-4 space-y-2">
           <div class="flex items-center justify-between">
             <span class="text-sm font-medium">
-              {{ detail.structureOnly ? '结构预览' : '三维模型预览' }}
+              {{
+                detail.modelType === 'structure' ? '结构预览' : '三维模型预览'
+              }}
             </span>
             <Button
               type="primary"
@@ -248,7 +253,7 @@ async function show(id: string) {
               下载 GLB
             </Button>
           </div>
-          <Fs62ModelViewer :src="detail.modelUrl" />
+          <DesignModelViewer :src="detail.modelUrl" />
         </div>
         <div v-if="detail?.previews" class="mt-4 grid grid-cols-2 gap-3">
           <Image

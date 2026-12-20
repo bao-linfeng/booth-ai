@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import ExcelJS from 'exceljs';
-import { calculateFs62Bom, type Fs62Layout } from '../../src/modules/booth-design/bom.js';
-import { fs62BomWorkbook } from '../../src/modules/booth-design/bom-workbook.js';
+import { calculateFs62Bom } from '../../src/modules/design/product-systems/fs62/bom.js';
+import type { DesignLayout } from '../../src/modules/design/layouts/types.js';
+import { designBomWorkbook } from '../../src/modules/design/bom/bom-workbook.js';
 
 // FS62-Demo-Handoff/05_测试验收/20261208_本包实测/输入平面.json
-const sample: Fs62Layout = {
+const sample: DesignLayout = {
   width: 6000,
   depth: 3000,
   height: 2495,
@@ -75,7 +76,7 @@ test('counts column caps, aligned column hardware and door height; arbitrary wal
 
 test('Excel contains the saved revision, usage positions, the exact material rows and review notes', async () => {
   const bom = calculateFs62Bom(sample);
-  const bytes = await fs62BomWorkbook('回归方案', sample, bom, { revision: 2, designId: 'test-design' });
+  const bytes = await designBomWorkbook('回归方案', sample, bom, { revision: 2, designId: 'test-design' });
   const parsed = new ExcelJS.Workbook();
   await parsed.xlsx.read(Readable.from([bytes]));
   const sheet = parsed.getWorksheet('方案清单');
@@ -100,7 +101,7 @@ test('Excel contains the saved revision, usage positions, the exact material row
 });
 
 test('counts AC0017 only where a raised side frame meets a real host seam and pitch', () => {
-  const layout: Fs62Layout = {
+  const layout: DesignLayout = {
     ...sample,
     height: 3472 + 15,
     fixtures: [],

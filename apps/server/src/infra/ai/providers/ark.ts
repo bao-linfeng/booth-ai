@@ -8,7 +8,7 @@ const MAX_REFERENCE_EDGE = 4096;
 const INLINE_REFERENCE_BYTES = 10 * 1024 * 1024;
 // Strict 16:9 at 3,686,400 px: the only size inside every Seedream range (5.0 pro/flash cap 4,624,220 px,
 // 5.0 lite and 4.5 require at least 3,686,400 px) and above the artwork quality gate.
-const OUTPUT_SIZE = { theme: '2560x1440', artwork: '2560x1440', booth_concept: '2560x1440' } as const;
+const OUTPUT_SIZE = { scheme_theme: '2560x1440', scheme_artwork: '2560x1440', design_concept: '2560x1440' } as const;
 
 type ArkImageResponse = { data?: { b64_json?: string; output_format?: string; error?: { code?: string } }[] };
 
@@ -44,7 +44,9 @@ export const arkImage: ImageModelAdapter = {
           model: model.model,
           prompt,
           ...(inputs.length ? { image: inputs.length > 1 ? inputs : inputs[0] } : {}),
-          size: OUTPUT_SIZE[model.purpose === 'artwork' ? 'artwork' : model.purpose === 'booth_concept' ? 'booth_concept' : 'theme'],
+          size: OUTPUT_SIZE[
+            model.purpose === 'scheme_artwork' ? 'scheme_artwork' : model.purpose === 'design_concept' ? 'design_concept' : 'scheme_theme'
+          ],
           response_format: 'b64_json',
           watermark: false,
           stream: false,

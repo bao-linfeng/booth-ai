@@ -1,8 +1,8 @@
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeGridProps } from '#/adapter/vxe-table';
-import type { FixtureModel } from '#/api/core/fixture-models';
+import type { FixtureModel } from '#/api/core/design/fixtures';
 
-import { listFixtureModelsApi } from '#/api/core/fixture-models';
+import { listFixtureModelsApi } from '#/api/core/design/fixtures';
 
 const kindLabels: Record<string, string> = {
   counter: '接待台',

@@ -70,7 +70,7 @@ test('context snapshots contain exactly the whitelisted fields', () => {
   const project = projectSnapshot({
     projectNo: 'PJ-00000001',
     schemeCode: null,
-    sourceType: 'manual_request',
+    sourceType: 'custom_request',
     status: 'pending',
     customerType: 'company',
     countryCode: 'DE',

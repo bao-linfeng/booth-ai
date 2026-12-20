@@ -18,7 +18,7 @@ export interface CreditTransaction {
   operatorId: null | string;
   operatorName: null | string;
   /** 消费流水关联的生成任务；签到、充值为 null。 */
-  jobType: 'artwork' | 'theme' | 'booth_concept' | null;
+  jobType: 'artwork' | 'booth_concept' | 'canvas_artwork' | 'theme' | null;
   jobId: null | string;
   createdAt: string;
 }
@@ -75,6 +75,8 @@ export async function getSignInConfigApi(): Promise<SignInConfig> {
   return requestClient.get('/v1/admin/credits/sign-in-config');
 }
 
-export async function updateSignInConfigApi(body: SignInConfig): Promise<SignInConfig> {
+export async function updateSignInConfigApi(
+  body: SignInConfig,
+): Promise<SignInConfig> {
   return requestClient.put('/v1/admin/credits/sign-in-config', body);
 }

@@ -100,7 +100,7 @@ defineExpose({ open });
           {{ detail.assigneeName ?? '待分配' }}
         </DescriptionsItem>
         <DescriptionsItem label="来源">
-          {{ detail.sourceType === 'quote_request' ? '报价申请' : '人工需求' }}
+          {{ detail.sourceType === 'quote_request' ? '报价申请' : '定制需求' }}
         </DescriptionsItem>
         <DescriptionsItem label="企业">
           {{ detail.company ?? '—' }}

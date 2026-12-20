@@ -1,7 +1,7 @@
 import { computed, onUnmounted, ref } from 'vue'
 import { randomUuid } from '@/lib/random-uuid'
 import { getVisitorId } from '@/lib/visitor-id'
-import { matchSchemes, parseRequirement } from '@/services/api/selection'
+import { matchSchemes, parseRequirement } from '@/services/api/match/requirements'
 import { emptyRequirement, type MatchResponse, type ParseResponse, type Requirement, type SelectionState } from './types'
 import { selectionSnapshot, type PersistedSelection, type SelectionSessionInput } from './session'
 import { useSchemeImages } from './useSchemeImages'
@@ -46,8 +46,8 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
   const matchData = ref<MatchResponse | null>(null)
   const attemptId = ref<string>(randomUuid())
   const parseId = ref<string>()
-  const searchId = ref<string>()
-  // attemptId/parseId/searchId 所属访客：访客 ID 轮换（退出、令牌失效、其他标签页换号）后不能再沿用这些 ID
+  const matchId = ref<string>()
+  // attemptId/parseId/matchId 所属访客：访客 ID 轮换（退出、令牌失效、其他标签页换号）后不能再沿用这些 ID
   const ownerVisitorId = ref(getVisitorId())
   const confirmedClarifications = ref<Record<number, string>>({})
   const interruptedRequest = ref(false)
@@ -110,7 +110,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
     if (ownerVisitorId.value === visitorId) return
     attemptId.value = randomUuid()
     parseId.value = undefined
-    searchId.value = undefined
+    matchId.value = undefined
     ownerVisitorId.value = visitorId
   }
 
@@ -120,7 +120,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
     attemptId.value = randomUuid()
     ownerVisitorId.value = getVisitorId()
     parseId.value = undefined
-    searchId.value = undefined
+    matchId.value = undefined
     requirement.value = emptyRequirement()
     text.value = ''
     parsedText.value = null
@@ -173,7 +173,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
       matchData.value = data
       images.markFresh()
       attemptId.value = data.attemptId ?? attemptId.value
-      searchId.value = data.searchId
+      matchId.value = data.matchId
       state.value = data.status === 'matched' ? 'results' : data.status === 'no_match' ? 'empty' : 'needs_clarification'
       takeSnapshot()
     } catch (error) {
@@ -222,7 +222,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
       attemptId: attemptId.value,
       visitorId: ownerVisitorId.value,
       parseId: parseId.value ?? null,
-      searchId: searchId.value ?? null,
+      matchId: matchId.value ?? null,
       imagesExpiresAt: images.imagesExpiresAt.value,
       activeImageByCode: images.activeImageByCode.value,
       confirmedClarifications: confirmedClarifications.value,
@@ -243,7 +243,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
     attemptId.value = value.attemptId
     ownerVisitorId.value = value.visitorId
     parseId.value = value.parseId ?? undefined
-    searchId.value = value.searchId ?? undefined
+    matchId.value = value.matchId ?? undefined
     images.restore(value.imagesExpiresAt, value.activeImageByCode)
     void images.refreshExpired()
   }
@@ -251,7 +251,7 @@ export function useSelectionFlow(options: { enabled: () => boolean }) {
   onUnmounted(() => { requestSequence++ })
 
   return {
-    requirement, text, state, snapshot, parseResult, parsedText, parsedRequirement, matchData, searchId, interruptedRequest,
+    requirement, text, state, snapshot, parseResult, parsedText, parsedRequirement, matchData, matchId, interruptedRequest,
     activeImageByCode: images.activeImageByCode,
     busy, stale, items, clarifications, textChangedSinceParse, unresolvedClarifications, readyToConfirm,
     takeSnapshot, confirmClarification, clearText, clear, submit, reparse, confirm, toSession, restore,
