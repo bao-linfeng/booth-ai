@@ -164,9 +164,21 @@ test('over-height fixture blocks entry to artwork design and explains how to rec
   assert.ok(root.textContent.includes('请更换符合限高的展具型号或提高场馆限高，再进入画面设计。'))
 })
 
+function createCanvasPointer(t, coordinates = (clientX, clientY) => ({ clientX, clientY })) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  return (target, type, x, y) => {
+    // Vue timestamps the event during SVG capture and skips target listeners
+    // attached in the same millisecond, including newly rendered handles.
+    t.mock.timers.tick(1)
+    target.dispatchEvent(new window.PointerEvent(type, { bubbles: true, pointerId: 1, ...coordinates(x, y) }))
+  }
+}
+
 test('top arches move along the wall and resize in stock modules without crossing the booth boundary', async t => {
   const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
   const { default: PlanCanvas } = await server.ssrLoadModule('/src/features/design/DesignPlanCanvas.vue')
+  const scale = 820 / 6000
+  const pointer = createCanvasPointer(t, (x, y) => ({ clientX: 90 + x * scale, clientY: 85 + y * scale }))
   const wall = ref({
     id: 'right-wall', name: '右侧墙', kind: 'wall', x: 5938, y: 24,
     width: 62, depth: 2976, angle: 90,
@@ -190,10 +202,6 @@ test('top arches move along the wall and resize in stock modules without crossin
   svg.createSVGPoint = () => ({ matrixTransform() { return this } })
   svg.setPointerCapture = () => {}
   svg.hasPointerCapture = () => false
-  const scale = 820 / 6000
-  const pointer = (target, type, x, y) => target.dispatchEvent(new window.PointerEvent(type, {
-    bubbles: true, pointerId: 1, clientX: 90 + x * scale, clientY: 85 + y * scale,
-  }))
   const arch = root.querySelector('[aria-label="右侧墙顶部造型 1"]')
   pointer(arch, 'pointerdown', 5500, 248)
   pointer(svg, 'pointermove', 4500, 748)
@@ -229,6 +237,7 @@ test('clicking a plan entity renders its selection highlight and marks pointer f
     id: 'fixture-1', name: '中央产品展示台', kind: 'fixture', x: 1000, y: 1000,
     width: 1200, depth: 560, movable: true,
   }
+  const pointer = createCanvasPointer(t)
   const selectedId = ref(null)
   const root = document.createElement('div')
   document.body.append(root)
@@ -249,7 +258,7 @@ test('clicking a plan entity renders its selection highlight and marks pointer f
 
   assert.equal(root.querySelector('.design-plan-entity__selection'), null)
   const entityGroup = root.querySelector('.design-plan-entity')
-  entityGroup.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: 200, clientY: 200 }))
+  pointer(entityGroup, 'pointerdown', 200, 200)
   await nextTick()
 
   assert.equal(selectedId.value, 'fixture-1')

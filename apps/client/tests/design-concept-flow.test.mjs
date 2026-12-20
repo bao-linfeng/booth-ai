@@ -249,6 +249,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     await nextTick()
     assert.equal(taskTrigger.getAttribute('aria-expanded'), 'false')
     assert.equal(taskPanel.style.display, 'none')
+    assert.equal(taskTrigger.parentElement.querySelectorAll('img[loading="lazy"]').length, 2)
     taskTrigger.click()
     await settle()
     assert.equal(taskTrigger.getAttribute('aria-expanded'), 'true')

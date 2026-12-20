@@ -942,7 +942,7 @@ async function toggleCanvasJob(jobId: string) {
             :content-id="`concept-task-${job.jobId}`"
             @toggle="openHistoryJob(job)"
           >
-            <template v-if="historyTab" #preview>
+            <template #preview>
               <HistoryPreviews
                 :images="job.results.map(result => ({
                   src: result.imageUrl,
@@ -1054,7 +1054,7 @@ async function toggleCanvasJob(jobId: string) {
             :content-id="`canvas-task-${job.jobId}`"
             @toggle="toggleCanvasJob(job.jobId)"
           >
-            <template v-if="historyTab && ['succeeded', 'partially_succeeded'].includes(job.status)" #preview>
+            <template v-if="['succeeded', 'partially_succeeded'].includes(job.status)" #preview>
               <p v-if="previewErrors.has(job.jobId)" class="design-error px-4 pb-4">{{ t('designStudio.canvasLoadError') }}</p>
               <HistoryPreviews
                 v-else
