@@ -176,8 +176,6 @@
     "confirmSelection": "Confirm selection",
     "selectionSaved": "Concept selected.",
     "handoffLoading": "Preparing dimensions…",
-    "handoffOpened": "Opening local FS62 Studio with the concept image and booth dimensions.",
-    "handoffPopupBlocked": "The browser blocked the new window. Allow the local FS62 Studio window, then retry.",
     "conceptSelectionError": "Unable to save concept selection. Please retry.",
     "generating": "Generating…",
     "generatingDetail": "Preview concepts as they appear. You can select one to continue designing once the job is complete.",

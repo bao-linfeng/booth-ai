@@ -176,8 +176,6 @@
     "confirmSelection": "确认选择",
     "selectionSaved": "方案已选择。",
     "handoffLoading": "正在准备设计参数…",
-    "handoffOpened": "正在打开本机 FS62 Studio，并载入概念图与尺寸。",
-    "handoffPopupBlocked": "浏览器阻止了新窗口，请允许打开本机 FS62 Studio 后重试。",
     "conceptSelectionError": "保存概念选择失败，请重试。",
     "generating": "生成中…",
     "generatingDetail": "概念图生成后即可放大查看，任务结束后可选择方案继续设计。",
