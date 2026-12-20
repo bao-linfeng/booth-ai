@@ -160,7 +160,7 @@
     "dateRange": "{start} bis {end}",
     "downloadArtworkZip": "vierseitige-grafiken",
     "downloadBom": "vereinfachte-liste",
-    "productSystemDesign": "FS62",
+    "productSystemDesign": "Textilrahmen-Messestand",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Traversensystem",
     "footerSlogan": "Ausstellungsräume seit 1986"
@@ -283,7 +283,7 @@
     "dimWidth": "Breite {value} m",
     "dimMaxHeight": "Maximale Höhe {value} m",
     "dimOpening": "{count} offene Seiten",
-    "previewSystemDesign": "FS62 fabric frame",
+    "previewSystemDesign": "Textilrahmen-Messestand",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Startansicht",

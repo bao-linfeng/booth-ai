@@ -160,7 +160,7 @@
     "dateRange": "من {start} إلى {end}",
     "downloadArtworkZip": "مواد-الجهات-الأربع",
     "downloadBom": "قائمة-مختصرة",
-    "productSystemDesign": "FS62",
+    "productSystemDesign": "جناح بإطار قماشي",
     "productSystemFs80": "FS80",
     "productSystemTruss": "نظام الجمالون",
     "footerSlogan": "مساحات للمعارض منذ 1986"
@@ -283,7 +283,7 @@
     "dimWidth": "العرض {value} m",
     "dimMaxHeight": "الارتفاع الأقصى {value} m",
     "dimOpening": "{count} جهات مفتوحة",
-    "previewSystemDesign": "FS62 fabric frame",
+    "previewSystemDesign": "جناح بإطار قماشي",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "العرض الأولي",

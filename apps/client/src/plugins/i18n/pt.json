@@ -142,7 +142,7 @@
     "dateRange": "{start} a {end}",
     "downloadArtworkZip": "artes-quatro-lados",
     "downloadBom": "lista-simplificada",
-    "productSystemDesign": "FS62",
+    "productSystemDesign": "Estande com estrutura de tecido",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Sistema de treliça",
     "footerSlogan": "Espaços expositivos desde 1986"
@@ -265,7 +265,7 @@
     "dimWidth": "Largura {value} m",
     "dimMaxHeight": "Altura máxima {value} m",
     "dimOpening": "{count} lados abertos",
-    "previewSystemDesign": "FS62 fabric frame",
+    "previewSystemDesign": "Estande com estrutura de tecido",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Visão inicial",

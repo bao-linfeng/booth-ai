@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { PRODUCT_NAME } from './product-system'
 import { RotateCcw } from 'lucide-vue-next'
 
 defineOptions({ inheritAttrs: false })
@@ -10,12 +9,12 @@ const emit = defineEmits<{ reset: [] }>()
 <template>
   <div class="wb-framework-view" v-bind="$attrs">
     <div class="wb-framework-toolbar">
-      <div><strong>{{ PRODUCT_NAME }} 结构预览</strong><span>拖动旋转 · 滚轮缩放 · Home 重置</span></div>
+      <div><strong>结构预览</strong><span>拖动旋转 · 滚轮缩放 · Home 重置</span></div>
       <button class="wb-reset-view" type="button" :disabled="!ready" @click="emit('reset')"><RotateCcw class="size-3.5" aria-hidden="true" /> 重置视角</button>
     </div>
     <div class="wb-framework-canvas-wrap"><slot /></div>
     <div v-if="ready" class="wb-framework-help">
-      <span><i class="wb-key wb-key--frame" aria-hidden="true" />{{ PRODUCT_NAME }} 实体直框与立柱</span>
+      <span><i class="wb-key wb-key--frame" aria-hidden="true" />实体直框与立柱</span>
       <span><i class="wb-key wb-key--connector" aria-hidden="true" />按物料规则生成的连接件</span>
     </div>
   </div>

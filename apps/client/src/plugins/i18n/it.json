@@ -160,7 +160,7 @@
     "dateRange": "{start}–{end}",
     "downloadArtworkZip": "grafiche-quattro-lati",
     "downloadBom": "elenco-semplificato",
-    "productSystemDesign": "FS62",
+    "productSystemDesign": "Stand con telaio in tessuto",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Sistema a traliccio",
     "footerSlogan": "Spazi espositivi dal 1986"
@@ -283,7 +283,7 @@
     "dimWidth": "Larg. {value} m",
     "dimMaxHeight": "Alt. max {value} m",
     "dimOpening": "{count} apertura/e",
-    "previewSystemDesign": "FS62 fabric frame",
+    "previewSystemDesign": "Stand con telaio in tessuto",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Vista iniziale",

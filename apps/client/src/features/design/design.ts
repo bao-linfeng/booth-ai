@@ -2,7 +2,7 @@ import { computed, inject, onScopeDispose, provide, reactive, ref, watch, type I
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { getDesign, saveDesign, type DesignDraft } from '@/services/api/design/records'
-import { PRODUCT_NAME, templateEntities, toBomLayout, type TemplateLayout } from './product-system'
+import { templateEntities, toBomLayout, type TemplateLayout } from './product-system'
 
 // 热更新后异步布局页可能加载另一份模块，父子组件仍需使用同一个注入键。
 const designKey: InjectionKey<ReturnType<typeof provideDesign>> = Symbol.for('booth-ai:design')
@@ -147,7 +147,7 @@ export function provideDesign() {
     if (brief.theme || brief.decor) result.brief = brief
     return result
   }
-  const name = () => (session.draft.brief.theme.trim() || session.draft.artwork?.brand?.trim() || `${PRODUCT_NAME} 布局方案`).slice(0, 80)
+  const name = () => (session.draft.brief.theme.trim() || session.draft.artwork?.brand?.trim() || '展台布局方案').slice(0, 80)
   let queue = Promise.resolve()
   function sync() {
     cache()

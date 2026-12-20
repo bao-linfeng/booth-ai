@@ -160,7 +160,7 @@
     "dateRange": "{start} a {end}",
     "downloadArtworkZip": "artes-cuatro-lados",
     "downloadBom": "lista-simplificada",
-    "productSystemDesign": "FS62",
+    "productSystemDesign": "Stand con marco textil",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Sistema de truss",
     "footerSlogan": "Espacios expositivos desde 1986"
@@ -283,7 +283,7 @@
     "dimWidth": "Ancho {value} m",
     "dimMaxHeight": "Alt. máx. {value} m",
     "dimOpening": "{count} apertura(s)",
-    "previewSystemDesign": "FS62 fabric frame",
+    "previewSystemDesign": "Stand con marco textil",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Vista inicial",

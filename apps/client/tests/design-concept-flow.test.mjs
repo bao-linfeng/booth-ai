@@ -216,7 +216,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     failNextRead = true
     mock.timers.tick(2000)
     await settle()
-    assert.match(find(results, '[role="alert"]').textContent, /暂时无法加载 FS62 概念任务/)
+    assert.match(find(results, '[role="alert"]').textContent, /暂时无法加载展台设计任务/)
     assert.deepEqual(imageUrls(), [null, second.imageUrl, null])
 
     job = { ...job, status: 'partially_succeeded', results: [refreshedSecond, first], completedAt: '2026-01-01T00:00:08.000Z' }

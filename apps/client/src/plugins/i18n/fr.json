@@ -160,7 +160,7 @@
     "dateRange": "{start} au {end}",
     "downloadArtworkZip": "visuels-quatre-faces",
     "downloadBom": "liste-simplifiée",
-    "productSystemDesign": "FS62",
+    "productSystemDesign": "Stand à cadre textile",
     "productSystemFs80": "FS80",
     "productSystemTruss": "Structure en treillis",
     "footerSlogan": "L’espace d’exposition depuis 1986"
@@ -283,7 +283,7 @@
     "dimWidth": "Larg. {value} m",
     "dimMaxHeight": "Haut. max {value} m",
     "dimOpening": "{count} ouverture(s)",
-    "previewSystemDesign": "FS62 fabric frame",
+    "previewSystemDesign": "Stand à cadre textile",
     "previewSystemFs80": "FS80 fabric frame",
     "previewSystemTruss": "Truss system",
     "previewStateIdle": "Vue initiale",

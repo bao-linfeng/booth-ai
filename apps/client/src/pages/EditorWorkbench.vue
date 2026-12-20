@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PRODUCT_NAME, FRAME_WIDTH_MM, FRAME_THICKNESS_MM, templateEntities, artworkDirection, outOfBoundsArchWalls, productSystemError, TOTAL_HEIGHT_MM, FRAME_HEIGHT_MM } from '@/features/design/product-system'
+import { FRAME_WIDTH_MM, FRAME_THICKNESS_MM, templateEntities, artworkDirection, outOfBoundsArchWalls, productSystemError, TOTAL_HEIGHT_MM, FRAME_HEIGHT_MM } from '@/features/design/product-system'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Download, LayoutPanelLeft } from 'lucide-vue-next'
@@ -122,7 +122,7 @@ async function downloadCurrentView() {
 function showRenderError(error: unknown) {
   renderBusy.value = false
   renderStatus.value = ''
-  renderError.value = productSystemError(error) ?? (error instanceof Error ? error.message : `渲染失败，请确认 ${PRODUCT_NAME} 本机工作台已启动。`)
+  renderError.value = productSystemError(error) ?? (error instanceof Error ? error.message : '渲染失败，请确认本机展台设计工作台已启动。')
 }
 
 const renderWatcher = useAsyncJob({
@@ -378,7 +378,7 @@ const structureWatcher = useAsyncJob({
   ...modelJobEvents,
   onData(job) {
     if (modelJobEvents.isPending(job)) return
-    if (job.status === 'failed') return showStructureError(new Error(job.errorMessage || `${PRODUCT_NAME} 实体框架生成失败。`))
+    if (job.status === 'failed') return showStructureError(new Error(job.errorMessage || '实体框架生成失败。'))
     if (!job.modelUrl) return showStructureError(new Error('未找到生成的框架模型。'))
     structureJob.value = job
     structureModelBusy.value = false
@@ -795,7 +795,7 @@ onUnmounted(() => {
             <DesignModelViewer v-if="structureModelUrl" ref="frameworkViewerRef" :src="structureModelUrl" :show-controls="false" />
             <div v-else class="wb-framework-status">
               <p v-if="structureModelError" role="alert">{{ structureModelError }}</p>
-              <p v-else role="status">{{ structureHint || (structureModelBusy ? `正在使用 ${PRODUCT_NAME} 实体零件组装框架模型…` : '正在准备结构模型…') }}</p>
+              <p v-else role="status">{{ structureHint || (structureModelBusy ? '正在使用实体零件组装框架模型…' : '正在准备结构模型…') }}</p>
               <Button v-if="structureModelError" variant="outline" size="sm" @click="structureRetry++">重试</Button>
             </div>
           </DesignWorkbenchFrameworkView>

@@ -11,7 +11,6 @@ export type ViewTab = typeof VIEW_TABS[number]['id']
 </script>
 
 <script setup lang="ts">
-import { PRODUCT_NAME } from './product-system'
 import { Check, LoaderCircle, Save } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { useDesign } from './design'
@@ -32,7 +31,7 @@ const { config } = session.draft
     <div class="min-w-0">
       <h1 class="my-1 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ name() }}</h1>
       <p class="text-sm text-muted-foreground">
-        {{ PRODUCT_NAME }} 标准展台 · {{ config.width }} × {{ config.depth }} m · {{ Number((config.width * config.depth).toFixed(2)) }} ㎡ ·
+        标准展台 · {{ config.width }} × {{ config.depth }} m · {{ Number((config.width * config.depth).toFixed(2)) }} ㎡ ·
         <span role="status">{{ saving ? '保存中…' : synced ? (revision ? '已保存 · v' + revision : '已同步') : '未同步' }}</span>
       </p>
     </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PRODUCT_NAME, FRAME_WIDTH_MM } from '@/features/design/product-system'
+import { FRAME_WIDTH_MM } from '@/features/design/product-system'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronDown, ImageOff, ImagePlus, Loader2, PencilRuler, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
@@ -739,12 +739,8 @@ async function toggleCanvasJob(jobId: string) {
     <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="{ 'design-page': !historyTab }">
 
       <header v-if="!historyTab" class="design-header">
-        <div>
-          <p class="design-kicker">{{ t('designStudio.system') }}</p>
-          <h1>{{ t(artMode ? 'designStudio.canvasTitle' : 'designStudio.heading') }}</h1>
-          <p class="design-intro">{{ t(artMode ? 'designStudio.canvasDialogDescription' : 'designStudio.intro') }}</p>
-        </div>
-        <div class="design-stamp" :aria-label="PRODUCT_NAME + ' Studio'">{{ PRODUCT_NAME.slice(0, 2) }}<span>{{ PRODUCT_NAME.slice(2) }}</span></div>
+        <h1>{{ t(artMode ? 'designStudio.canvasTitle' : 'designStudio.heading') }}</h1>
+        <p class="design-intro">{{ t(artMode ? 'designStudio.canvasDialogDescription' : 'designStudio.intro') }}</p>
       </header>
 
       <Button v-if="artMode && !historyTab" @click="openCanvasDialog">{{ t('designStudio.canvasAction') }}<Wand2 class="size-4" /></Button>
@@ -1082,12 +1078,9 @@ async function toggleCanvasJob(jobId: string) {
 
 <style scoped>
 .design-page { width: min(100% - 2rem, 1120px); margin: 0 auto; padding: 2rem 0 4rem; }
-.design-header { display: flex; align-items: center; justify-content: space-between; gap: 2rem; margin: 0 0 2.5rem; }
-.design-kicker { margin: 0 0 .8rem; color: hsl(var(--primary)); font-size: .7rem; font-weight: 700; letter-spacing: .18em; }
+.design-header { margin: 0 0 2.5rem; }
 .design-header h1 { margin: 0; color: hsl(var(--foreground)); font-size: clamp(2.2rem, 5vw, 3.5rem); font-weight: 600; letter-spacing: -.05em; line-height: 1.08; }
 .design-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.8; }
-.design-stamp { display: grid; width: 112px; height: 112px; flex: 0 0 auto; place-content: center; border: 1px solid hsl(var(--primary) / .3); border-radius: 50%; color: hsl(var(--primary)); font-size: 1.4rem; font-weight: 800; letter-spacing: -.08em; transform: rotate(-12deg); }
-.design-stamp span { font-size: 2rem; line-height: .9; }
 .design-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .design-option { display: flex; min-height: 380px; flex-direction: column; padding: clamp(1.4rem, 3vw, 2rem); border: 1px solid hsl(var(--border)); border-radius: 1rem; background: hsl(var(--card)); }
 .design-option--reference { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / .06)); }
@@ -1164,7 +1157,7 @@ async function toggleCanvasJob(jobId: string) {
 .design-canvas-direction__status { font-size: .7rem; font-weight: 400; color: hsl(var(--muted-foreground)); }
 .design-canvas-direction__image { display: block; }
 .design-canvas-direction__placeholder { display: flex; align-items: center; justify-content: center; aspect-ratio: 16/10; padding: 1rem; background: hsl(var(--muted)); }
-@media (max-width: 700px) { .design-options { grid-template-columns: 1fr; } .design-header { align-items: flex-start; } .design-stamp { width: 76px; height: 76px; font-size: 1rem; } .design-stamp span { font-size: 1.45rem; } .design-option { min-height: 340px; } }
+@media (max-width: 700px) { .design-options { grid-template-columns: 1fr; } .design-option { min-height: 340px; } }
 @media (max-width: 700px) { .design-canvas-grid { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .design-fields--two { grid-template-columns: 1fr; } }
 </style>

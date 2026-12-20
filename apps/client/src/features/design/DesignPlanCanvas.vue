@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { LayoutArch, LayoutEntity } from './types'
-import { PRODUCT_NAME, ARCH_MODULE_MM, ARCH_OFFSET_STEP_MM, archFits, archFrame, archReachOptions } from './product-system'
+import { ARCH_MODULE_MM, ARCH_OFFSET_STEP_MM, archFits, archFrame, archReachOptions } from './product-system'
 import { positionIsClear, resolveEntityPosition, WALL_SNAP_MM } from './placement-geometry'
 
 const props = withDefaults(defineProps<{
@@ -270,7 +270,7 @@ function moveSelected(event: KeyboardEvent) {
     viewBox="0 0 1000 600"
     role="group"
     tabindex="0"
-    :aria-label="PRODUCT_NAME + ' 展台平面布局'"
+    aria-label="展台平面布局"
     @pointerdown.capture="pointerFocused = true"
     @focusout="handleFocusOut"
     @keydown.tab="pointerFocused = false"
