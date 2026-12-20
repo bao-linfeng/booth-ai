@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
 import ExpandableTaskItem from '@/components/ExpandableTaskItem.vue'
+import HistoryPreviews from '@/features/design/HistoryPreviews.vue'
 import { Button } from '@/components/ui/button'
 import { FileUpload } from '@/components/ui/file-upload'
 import { Input } from '@/components/ui/input'
@@ -719,6 +720,29 @@ function rememberCanvasJob(job: DesignBackgroundJob, createdAt?: string) {
   ].slice(0, 30)
 }
 
+const canvasRequests = new Map<string, Promise<void>>()
+const previewErrors = ref(new Set<string>())
+
+function loadCanvasDetails(jobId: string) {
+  const pending = canvasRequests.get(jobId)
+  if (pending) return pending
+  const request = getDesignBackgroundJob(jobId).then(job => {
+    if (!disposed) canvasJobDetails.value[jobId] = job
+    previewErrors.value.delete(jobId)
+  }).finally(() => canvasRequests.delete(jobId))
+  canvasRequests.set(jobId, request)
+  return request
+}
+
+async function loadCanvasPreview(jobId: string) {
+  if (canvasJobDetails.value[jobId]) return
+  try {
+    await loadCanvasDetails(jobId)
+  } catch {
+    previewErrors.value.add(jobId)
+  }
+}
+
 async function toggleCanvasJob(jobId: string) {
   if (expandedCanvasJobId.value === jobId) {
     expandedCanvasJobId.value = null
@@ -727,7 +751,7 @@ async function toggleCanvasJob(jobId: string) {
   expandedCanvasJobId.value = jobId
   canvasError.value = ''
   try {
-    canvasJobDetails.value[jobId] = await getDesignBackgroundJob(jobId)
+    await loadCanvasDetails(jobId)
   } catch {
     canvasError.value = t('designStudio.canvasLoadError')
   }
@@ -918,6 +942,15 @@ async function toggleCanvasJob(jobId: string) {
             :content-id="`concept-task-${job.jobId}`"
             @toggle="openHistoryJob(job)"
           >
+            <template v-if="historyTab" #preview>
+              <HistoryPreviews
+                :images="job.results.map(result => ({
+                  src: result.imageUrl,
+                  label: t('designStudio.conceptNumber', { number: result.index + 1 }),
+                }))"
+                @preview="selectedImage = $event"
+              />
+            </template>
             <template v-if="activeJob?.jobId === job.jobId">
               <div class="design-task-results">
                 <div class="design-task-results__heading">
@@ -1021,7 +1054,19 @@ async function toggleCanvasJob(jobId: string) {
             :content-id="`canvas-task-${job.jobId}`"
             @toggle="toggleCanvasJob(job.jobId)"
           >
-            <template v-if="canvasJobDetails[job.jobId]">
+            <template v-if="historyTab && ['succeeded', 'partially_succeeded'].includes(job.status)" #preview>
+              <p v-if="previewErrors.has(job.jobId)" class="design-error px-4 pb-4">{{ t('designStudio.canvasLoadError') }}</p>
+              <HistoryPreviews
+                v-else
+                background
+                :images="canvasJobDetails[job.jobId]?.directions.flatMap(dir => dir.previewUrl
+                  ? [{ src: dir.previewUrl, label: canvasDirectionLabel(dir.direction) }]
+                  : [])"
+                @load="loadCanvasPreview(job.jobId)"
+                @preview="selectedImage = $event"
+              />
+            </template>
+            <template v-if="expandedCanvasJobId === job.jobId && canvasJobDetails[job.jobId]">
               <div class="design-canvas-grid">
                 <div v-for="dir in canvasJobDetails[job.jobId]?.directions" :key="dir.direction" class="design-canvas-direction">
                   <div class="design-canvas-direction__label">

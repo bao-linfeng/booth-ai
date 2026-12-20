@@ -476,6 +476,8 @@ test('background history lets users explicitly target a new, local or saved desi
   try {
     await settle()
     assertNoNode(container.querySelector('.design-options'))
+    assert.equal(find(container, '.design-canvas-history button[aria-expanded]').getAttribute('aria-expanded'), 'false')
+    assert.equal(find(container, '.design-canvas-history img').getAttribute('src'), '/art.png')
     find(container, '.design-canvas-history button[aria-expanded]').click()
     await settle()
     const taskContent = find(container, '#canvas-task-background')
