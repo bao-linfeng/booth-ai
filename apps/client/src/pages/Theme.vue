@@ -3,7 +3,7 @@ import { useReturnLink } from '@/router/return-link'
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, Loader2, CheckCircle2, CircleAlert, ImageIcon } from 'lucide-vue-next'
+import { ArrowRight, Loader2, CheckCircle2, CircleAlert, ImageIcon } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -170,12 +170,6 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
   <MainLayout>
     <main id="main-content" class="studio-page">
       <header class="studio-header">
-        <Button v-if="back.label" variant="ghost" class="-ml-3" as-child>
-          <RouterLink :to="back.to"><ArrowLeft class="mr-2 size-4" />{{ back.label }}</RouterLink>
-        </Button>
-        <Button v-else variant="ghost" class="-ml-3" @click="router.back()">
-          <ArrowLeft class="mr-2 size-4" />{{ t('themeJob.back') }}
-        </Button>
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="min-w-0 space-y-2">
             <p v-if="jobData" class="break-all text-sm text-muted-foreground">{{ t('themeJob.schemeLabel') }} {{ jobData.schemeCode }}</p>

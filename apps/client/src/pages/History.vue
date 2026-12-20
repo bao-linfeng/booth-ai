@@ -2,7 +2,6 @@
 import { computed, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import MainLayout from '@/layouts/MainLayout.vue'
 import HistoryNav from '@/components/HistoryNav.vue'
@@ -24,9 +23,6 @@ const tab = computed(() => {
     <main id="main-content" class="studio-page">
       <header class="flex flex-wrap items-center justify-between gap-4">
         <div class="space-y-2">
-          <RouterLink class="inline-flex items-center gap-2 text-sm text-primary" to="/">
-            <ArrowLeft class="size-4" />{{ t('designStudio.back') }}
-          </RouterLink>
           <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
         </div>
         <Button as-child>

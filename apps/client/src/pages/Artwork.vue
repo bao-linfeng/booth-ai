@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { useReturnLink } from '@/router/return-link'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight, CheckCircle2, Download, Loader2, RefreshCw } from 'lucide-vue-next'
+import { ArrowRight, CheckCircle2, Download, Loader2, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -20,7 +19,6 @@ import { randomUuid } from '@/lib/random-uuid'
 import { cn } from '@/lib/utils'
 
 const route = useRoute()
-const back = useReturnLink('/match')
 const router = useRouter()
 const { t } = useI18n()
 const directionLabels = computed(() => getDirectionLabels(t))
@@ -227,11 +225,9 @@ onUnmounted(() => { destroyed = true; epoch++; asyncJob.stop() })
 </script>
 
 <template>
-  <MainLayout><main id="main-content" class="studio-page">
+  <MainLayout :breadcrumb-context="{ themeJobId: context?.themeJobId }"><main id="main-content" class="studio-page">
     <header class="flex flex-wrap items-center justify-between gap-4 border-b pb-6">
       <div><p class="studio-eyebrow mb-3">{{ t('artworkJob.pageTitle') }}</p><h1 class="studio-title">{{ t('artworkJob.pageHeading') }}</h1><p class="mt-3 text-sm text-muted-foreground">{{ t('artworkJob.pageDesc') }}</p></div>
-      <Button v-if="back.label" variant="outline" as-child><RouterLink :to="back.to"><ArrowLeft class="mr-2 size-4" />{{ back.label }}</RouterLink></Button>
-      <Button v-else-if="context" variant="outline" as-child><RouterLink :to="`/themes/${context.themeJobId}`"><ArrowLeft class="mr-2 size-4" />{{ t('artworkJob.backToTheme') }}</RouterLink></Button>
     </header>
     <Card v-if="!auth.isLoggedIn"><CardContent class="space-y-4 p-8"><p>{{ t('artworkJob.loginPrompt') }}</p><Button @click="login">{{ t('artworkJob.loginAndReturn') }}</Button></CardContent></Card>
     <div v-else-if="loading" role="status" class="flex items-center gap-3 py-16"><Loader2 class="size-6 animate-spin text-primary" />{{ t('artworkJob.workspaceLoading') }}</div>

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, FileText, Loader2 } from 'lucide-vue-next'
+import { FileText, Loader2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
@@ -68,7 +68,6 @@ async function newRequest() { receipt.value = null; pending.value = null; pendin
 
 <template>
   <MainLayout><main id="main-content" class="studio-page">
-    <Button variant="ghost" as-child><RouterLink :to="manual ? '/match' : `/schemes/${encodeURIComponent(code)}`"><ArrowLeft class="mr-2 size-4" />{{ manual ? t('quoteRequest.backToSelection') : t('quoteRequest.backToScheme') }}</RouterLink></Button>
     <RequestReceipt v-if="receipt" :receipt="receipt" :logged-in="auth.isLoggedIn" :guest-email="form.email.trim()" :artwork-fixed="!!artworkJobId" @login="login" @new-request="newRequest" />
     <template v-else>
       <p v-if="unconfirmedGuestSubmission" role="status" class="rounded-md border border-warning/40 p-4 text-sm">{{ t('quoteRequest.guestSubmissionUnconfirmed') }}<RouterLink to="/projects" class="ml-1 font-medium text-primary underline">{{ t('quoteRequest.viewProjects') }}</RouterLink></p>

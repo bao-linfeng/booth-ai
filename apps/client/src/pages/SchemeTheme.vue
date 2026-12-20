@@ -3,7 +3,7 @@ import { computed, nextTick, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { appLocale } from '@/plugins/i18n'
-import { ArrowLeft, ArrowUpRight, Loader2, Sparkles, X, Plus, Palette } from 'lucide-vue-next'
+import { ArrowUpRight, Loader2, Sparkles, X, Plus, Palette } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -33,7 +33,6 @@ const { balance, loading: loadingCredits, fetchBalance } = useCredits()
 const isLoggedIn = computed(() => authStore.isLoggedIn)
 const schemeCode = route.params.code as string
 const matchId = typeof route.query.matchId === 'string' ? route.query.matchId : undefined
-const detailPath = computed(() => `/schemes/${encodeURIComponent(schemeCode)}`)
 
 const schemeData = ref<SchemeDetail | null>(null)
 const loadingScheme = ref(true)
@@ -307,12 +306,9 @@ function setDialogOpen(open: boolean) {
 </script>
 
 <template>
-  <MainLayout>
+  <MainLayout :breadcrumb-context="{ image: selectedAssetId }">
     <main id="main-content" class="studio-page">
       <header class="studio-header">
-        <Button as-child variant="ghost" class="-ml-3">
-          <RouterLink :to="{ path: detailPath, query: { ...(matchId ? { matchId } : {}), ...(selectedAssetId ? { image: selectedAssetId } : {}) } }"><ArrowLeft class="mr-2 size-4" />{{ t('schemeTheme.backToScheme') }}</RouterLink>
-        </Button>
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div class="min-w-0 flex-1 basis-64 space-y-2">
             <p class="break-words text-xs tracking-widest text-muted-foreground">{{ t('schemeTheme.pageTitle') }} {{ schemeCode }}</p>

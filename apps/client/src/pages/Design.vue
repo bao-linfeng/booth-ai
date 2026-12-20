@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { PRODUCT_NAME, FRAME_WIDTH_MM } from '@/features/design/product-system'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, ChevronDown, ImageOff, ImagePlus, Loader2, PencilRuler, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
+import { ChevronDown, ImageOff, ImagePlus, Loader2, PencilRuler, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
@@ -737,10 +737,6 @@ async function toggleCanvasJob(jobId: string) {
 <template>
   <component :is="historyTab ? 'div' : MainLayout">
     <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="{ 'design-page': !historyTab }">
-      <RouterLink v-if="!historyTab" class="design-back" to="/">
-        <ArrowLeft class="size-4" aria-hidden="true" />
-        {{ t('designStudio.back') }}
-      </RouterLink>
 
       <header v-if="!historyTab" class="design-header">
         <div>
@@ -1086,9 +1082,7 @@ async function toggleCanvasJob(jobId: string) {
 
 <style scoped>
 .design-page { width: min(100% - 2rem, 1120px); margin: 0 auto; padding: 2rem 0 4rem; }
-.design-back { display: inline-flex; align-items: center; gap: .5rem; color: hsl(var(--muted-foreground)); font-size: .85rem; text-decoration: none; }
-.design-back:hover { color: hsl(var(--foreground)); }
-.design-header { display: flex; align-items: center; justify-content: space-between; gap: 2rem; margin: 3.25rem 0 2.5rem; }
+.design-header { display: flex; align-items: center; justify-content: space-between; gap: 2rem; margin: 0 0 2.5rem; }
 .design-kicker { margin: 0 0 .8rem; color: hsl(var(--primary)); font-size: .7rem; font-weight: 700; letter-spacing: .18em; }
 .design-header h1 { margin: 0; color: hsl(var(--foreground)); font-size: clamp(2.2rem, 5vw, 3.5rem); font-weight: 600; letter-spacing: -.05em; line-height: 1.08; }
 .design-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.8; }

@@ -2,7 +2,7 @@
 import { computed, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { appLocale } from '@/plugins/i18n'
-import { ArrowLeft, Search, ArrowRight, Image, Loader2, Palette, PanelsTopLeft, ChevronDown } from 'lucide-vue-next'
+import { Search, ArrowRight, Image, Loader2, Palette, PanelsTopLeft, ChevronDown } from 'lucide-vue-next'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -74,9 +74,6 @@ onMounted(() => load())
     <main id="main-content" class="studio-page">
       <header class="flex flex-wrap items-center justify-between gap-4">
         <div class="space-y-2">
-          <RouterLink class="inline-flex items-center gap-2 text-sm text-primary" to="/">
-            <ArrowLeft class="size-4" />{{ t('designStudio.back') }}
-          </RouterLink>
           <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
           <p class="text-sm text-muted-foreground">{{ t('searches.pageNote') }}</p>
         </div>

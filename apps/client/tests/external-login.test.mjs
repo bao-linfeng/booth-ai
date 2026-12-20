@@ -53,6 +53,7 @@ beforeEach(() => {
 })
 
 const { routes } = await server.ssrLoadModule('/src/router/routes.ts')
+const { breadcrumbs } = await server.ssrLoadModule('/src/router/breadcrumbs.ts')
 const { pageKey } = await server.ssrLoadModule('/src/router/page-key.ts')
 
 async function navigate(url) {
@@ -153,4 +154,38 @@ test('editor identity follows the design, while design and background have disti
   assert.equal(await key('/editor/a?view=layout'), await key('/editor/a?view=art'))
   assert.notEqual(await key('/editor/a'), await key('/editor/b'))
   assert.notEqual(await key('/design'), await key('/background'))
+})
+
+
+test('breadcrumbs follow client navigation across primary pages, tools and record categories', async () => {
+  for (const url of ['/', '/history', '/history/designs', '/projects', '/profile', '/login']) {
+    assert.deepEqual(breadcrumbs(await navigate(url)), [], url)
+  }
+  for (const [url, links] of Object.entries({
+    '/match': ['/'], '/design': ['/'], '/background': ['/'], '/editor/new': ['/', '/design'],
+    '/custom-request': ['/', '/match'], '/schemes/A': ['/', '/match'],
+    '/themes/1': ['/', '/match'], '/artworks/1': ['/', '/match'],
+    '/history/matches': ['/history'], '/history/concepts': ['/history'], '/history/backgrounds': ['/history'],
+    '/projects/1': ['/projects'],
+  })) {
+    const route = await navigate(url)
+    const items = breadcrumbs(route)
+    assert.deepEqual(items.slice(0, -1).map(item => item.to), links, url)
+    assert.deepEqual(items.at(-1), { titleKey: route.meta.titleKey }, url)
+  }
+})
+
+test('scheme breadcrumbs preserve detail context and omit task-specific parameters', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  const paths = (url, context) => breadcrumbs(router.resolve(url), context).slice(0, -1).map(item => router.resolve(item.to).fullPath)
+  assert.deepEqual(paths('/editor/1?from=designs'), ['/history/designs'])
+  assert.deepEqual(paths('/schemes/A?from=matches'), ['/history', '/history/matches'])
+  assert.deepEqual(paths('/artworks/2?projectId=p'), ['/projects', '/projects/p'])
+  assert.deepEqual(paths('/artworks/2', { themeJobId: 't' }), ['/', '/match', '/themes/t'])
+  assert.deepEqual(paths('/schemes/A/theme?image=i', { image: 'new' }), ['/', '/match', '/schemes/A?image=new'])
+  for (const step of ['theme', 'artwork', 'quote']) {
+    const route = router.resolve('/schemes/A%2FB/' + step + '?matchId=m&image=i&themeJobId=1')
+    assert.deepEqual(breadcrumbs(route).map(item => item.to && router.resolve(item.to).fullPath),
+      ['/', '/match', '/schemes/A%2FB?matchId=m&image=i', undefined])
+  }
 })

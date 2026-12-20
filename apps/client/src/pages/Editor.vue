@@ -4,12 +4,13 @@ import { editorPath } from '@/router/editor'
 import { useReturnLink } from '@/router/return-link'
 import { provideDesign } from '@/features/design/design'
 import { useAuthStore } from '@/stores/auth'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 
 const route = useRoute()
 const auth = useAuthStore()
 const owner = auth.currentUser?.id
-const { session, load, ready, error } = provideDesign()
+const { session, load, ready, error, cache } = provideDesign()
+onBeforeRouteLeave(() => { if (ready.value && auth.currentUser?.id === owner) cache() })
 const router = useRouter()
 const back = useReturnLink('/')
 const id = route.params.designId

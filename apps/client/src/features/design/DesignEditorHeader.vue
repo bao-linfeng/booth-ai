@@ -12,15 +12,13 @@ export type ViewTab = typeof VIEW_TABS[number]['id']
 
 <script setup lang="ts">
 import { PRODUCT_NAME } from './product-system'
-import { ArrowLeft, Check, LoaderCircle, Save } from 'lucide-vue-next'
+import { Check, LoaderCircle, Save } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { useReturnLink } from '@/router/return-link'
 import { useDesign } from './design'
 
 defineProps<{ active: ViewTab; saving: boolean; saveSuccess: boolean; revision?: number }>()
 defineEmits<{ select: [view: ViewTab]; save: [] }>()
-const { session, name, synced, cache } = useDesign()
-const back = useReturnLink('/')
+const { session, name, synced } = useDesign()
 const groups = [
   { label: '设计编辑', tabs: VIEW_TABS.slice(0, 2) },
   { label: '效果查看', tabs: VIEW_TABS.slice(2, 4) },
@@ -32,9 +30,6 @@ const { config } = session.draft
 <template>
   <header class="mb-4 flex flex-wrap items-end justify-between gap-4">
     <div class="min-w-0">
-      <RouterLink :to="back.to" class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" @click="cache()">
-        <ArrowLeft class="size-4" aria-hidden="true" /> {{ back.label || '返回展台设计' }}
-      </RouterLink>
       <h1 class="my-1 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ name() }}</h1>
       <p class="text-sm text-muted-foreground">
         {{ PRODUCT_NAME }} 标准展台 · {{ config.width }} × {{ config.depth }} m · {{ Number((config.width * config.depth).toFixed(2)) }} ㎡ ·

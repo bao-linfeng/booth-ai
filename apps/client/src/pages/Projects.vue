@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { appLocale } from '@/plugins/i18n'
-import { ArrowLeft, ArrowRight, BriefcaseBusiness, Loader2, MessageCircle } from 'lucide-vue-next'
+import { ArrowRight, BriefcaseBusiness, Loader2, MessageCircle } from 'lucide-vue-next'
 import { useProjectCustomerService } from '@/features/customer-service/useCustomerServiceContext'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { Badge } from '@/components/ui/badge'
@@ -135,9 +135,6 @@ onBeforeUnmount(() => { loadSeq++ })
           <h1 class="studio-title">{{ route.params.projectId ? t('projects.detailTitle') : t('projects.listTitle') }}</h1>
           <p class="text-sm text-muted-foreground">{{ t('projects.pageDesc') }}</p>
         </div>
-        <Button variant="outline" as-child>
-          <RouterLink :to="route.params.projectId ? '/projects' : '/'"><ArrowLeft class="mr-2 size-4" />{{ route.params.projectId ? t('projects.backToList') : t('designStudio.back') }}</RouterLink>
-        </Button>
       </header>
 
       <Card v-if="!auth.isLoggedIn">

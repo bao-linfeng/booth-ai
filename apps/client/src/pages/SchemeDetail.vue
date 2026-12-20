@@ -5,7 +5,6 @@ import { useI18n } from 'vue-i18n';
 import { useResizeObserver } from "@vueuse/core";
 import { useRoute } from "vue-router";
 import {
-  ArrowLeft,
   FileText,
   Image,
   Box,
@@ -331,9 +330,6 @@ onMounted(() => {
   <MainLayout>
     <main id="main-content" :style="{ '--scheme-actions-height': `${shortcutHeight}px` }" class="studio-page pb-[calc(var(--scheme-actions-height)+1.5rem)] md:pb-[calc(var(--scheme-actions-height)+1.5rem)] lg:pb-12">
       <header class="studio-header">
-        <Button as-child variant="ghost" class="-ml-3">
-          <RouterLink :to="back.to"><ArrowLeft class="mr-2 size-4" aria-hidden="true" />{{ back.label || t('schemeDetail.backToSelection') }}</RouterLink>
-        </Button>
         <div v-if="item" class="space-y-3">
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
             <span class="break-all font-mono">{{ t('schemeDetail.schemeCode') }} {{ item.code }}</span>

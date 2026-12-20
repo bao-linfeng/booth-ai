@@ -3,7 +3,7 @@ import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { appLocale } from '@/plugins/i18n'
-import { ArrowLeft, ArrowRight, Sparkles, ShieldCheck, Pencil, MessageCircle, Search, LoaderCircle, CircleAlert, ArrowUpRight, RotateCcw } from 'lucide-vue-next'
+import { ArrowRight, Sparkles, ShieldCheck, Pencil, MessageCircle, Search, LoaderCircle, CircleAlert, ArrowUpRight, RotateCcw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -231,9 +231,6 @@ onMounted(() => {
 <template>
   <MainLayout>
     <main id="main-content" class="studio-page !space-y-6 !py-6 md:!py-8">
-      <RouterLink class="inline-flex items-center gap-2 text-sm text-primary" to="/">
-        <ArrowLeft class="size-4" />{{ t('designStudio.back') }}
-      </RouterLink>
       <section class="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
         <div class="space-y-2">
           <p class="flex items-center gap-3 text-xs font-medium text-muted-foreground"><span class="h-px w-8 bg-primary" />{{ t('selection.pageTitle') }}</p>
