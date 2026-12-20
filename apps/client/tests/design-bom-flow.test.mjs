@@ -24,7 +24,7 @@ const server = await createServer({
     name: 'design-bom-flow', enforce: 'pre',
     resolveId(id) {
       if (id === 'virtual:app') return '\0app'
-      if (id.endsWith('/layouts/MainLayout.vue')) return '\0layout'
+      if (id.endsWith('/components/navbar/MainNavigation.vue')) return '\0layout'
       if (id.endsWith('/lib/api-client')) return '\0api'
       if (id.endsWith('/stores/auth')) return '\0auth'
       if (id === '@/components/ui/button') return '\0button'
@@ -288,7 +288,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/', component: { render: () => null } },
-    { path: '/editor/:designId', name: 'Editor', component: Editor },
+    { path: '/editor/:designId', name: 'Editor', component: Editor, meta: { section: 'design', titleKey: 'titles.designWorkbench' } },
   ] })
   const requests = []
   const saves = []
@@ -354,7 +354,8 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.equal(router.currentRoute.value.path, `/editor/${designId}`)
   assert.equal(router.currentRoute.value.query.view, 'bom')
   assert.equal(router.currentRoute.value.query.from, 'designs')
-  assert.equal(root.querySelector('.design-layout-page header a')?.getAttribute('href'), '/history/designs')
+  assert.equal(root.querySelector('nav[aria-label="面包屑导航"] a')?.getAttribute('href'), '/history/designs')
+  assert.equal(root.querySelectorAll('.design-layout-page header a').length, 0)
   assert.equal(router.currentRoute.value.query.layoutView, 'bom')
   assert.equal(router.currentRoute.value.params.designId, designId)
   assert.ok(!root.textContent.includes('待核对项目'))

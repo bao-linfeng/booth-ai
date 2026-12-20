@@ -28,7 +28,7 @@ const server = await createServer({
     resolveId(id) {
       const path = id.replaceAll('\\', '/').replace(/\.ts$/, '')
       if (id === 'virtual:test-vue') return '\0test-vue'
-      if (path.endsWith('/features/selection/SelectionShell.vue') || path.endsWith('/layouts/MainLayout.vue')) return '\0test-shell'
+      if (path.endsWith('/features/selection/SelectionShell.vue') || path.endsWith('/components/navbar/MainNavigation.vue')) return '\0test-shell'
       if (path.endsWith('/lib/api-client')) return '\0test-api'
       if (path.endsWith('/stores/auth')) return '\0test-auth'
       if (path.endsWith('/composables/useCredits')) return '\0test-credits'
@@ -105,7 +105,11 @@ async function mount({ path = '/schemes/SC-6030/theme?matchId=search-42', logged
   }
   const container = document.createElement('div')
   document.body.append(container)
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/schemes/:code/theme', '/match/preview/schemes/:code/theme', '/:pathMatch(.*)*'].map(path => ({ path, component: { render: () => null } })) })
+  const { routes } = await server.ssrLoadModule('/src/router/routes.ts')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: routes.map(record => record.redirect ? record : { ...record, component: { render: () => null } }),
+  })
   await router.push(path)
   await router.isReady()
   const app = createApp({ render: () => h(SchemeTheme) })
@@ -504,7 +508,8 @@ test('the view selected on the scheme detail is the default source image; an unk
   let mounted = await mount({ path: '/schemes/SC-6030/theme?matchId=search-42&image=side' })
   try {
     assert.equal(callsTo(mounted, endpoints.offer)[0].body.sourceAssetId, 'side')
-    const back = [...mounted.container.querySelectorAll('a')].find(el => new URL(el.href).pathname === '/schemes/SC-6030')
+    assert.equal([...mounted.container.querySelectorAll('main header a')].some(el => new URL(el.href).pathname === '/schemes/SC-6030'), false)
+    const back = [...mounted.container.querySelectorAll('nav[aria-label="面包屑导航"] a')].find(el => new URL(el.href).pathname === '/schemes/SC-6030')
     assert.equal(new URL(back.href).searchParams.get('image'), 'side')
   } finally { await mounted.close() }
   mounted = await mount({ path: '/schemes/SC-6030/theme?matchId=search-42&image=removed' })
