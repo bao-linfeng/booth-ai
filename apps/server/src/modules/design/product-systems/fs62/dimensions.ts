@@ -1,6 +1,6 @@
 // Millimetres. Keep the request schema and the calculator's input types in sync.
 export const fs62Dimensions = {
-  angles: [0, 45, 60, 90, -45, -60, -90],
+  angles: [0, 45, 60, 90, 135, 180, 225, 270, 315, -45, -60, -90],
   archSpans: [496, 992],
   doorHeights: [1984, 2418, 2480, 2976],
   minimumPanelHeight: 496,

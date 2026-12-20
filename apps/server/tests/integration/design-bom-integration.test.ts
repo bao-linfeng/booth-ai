@@ -399,6 +399,14 @@ test(
     assert.equal(changedVisualJob.statusCode, 200, changedVisualJob.body);
     assert.notEqual(changedVisualJob.json().data.id, visualJob.json().data.id);
     const preview = await app.inject({ method: 'POST', url: `${client}/preview`, payload: { layout } });
+    const rotated = {
+      ...layout,
+      walls: [{ ...layout.walls[0], angle: 135 }],
+      doors: [{ name: '门', x: 2000, y: 0, height: 2480, angle: 225 }],
+      fixtures: [{ name: '展具', x: 4000, y: 0, width: 1200, depth: 560, angle: 315 }],
+    };
+    const rotatedPreview = await app.inject({ method: 'POST', url: `${client}/preview`, payload: { layout: rotated } });
+    assert.equal(rotatedPreview.statusCode, 200, rotatedPreview.body);
     assert.equal(preview.statusCode, 200, preview.body);
     const savedPreview = await app.inject({ method: 'POST', url: `${client}/preview`, headers, payload: { designId, layout } });
     assert.equal(savedPreview.statusCode, 200, savedPreview.body);

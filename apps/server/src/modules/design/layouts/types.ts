@@ -34,6 +34,7 @@ export type DesignLayout = {
     y: number;
     width: number;
     depth: number;
+    angle?: Wall['angle'];
     height?: number;
     sku?: string;
     modelId?: string;

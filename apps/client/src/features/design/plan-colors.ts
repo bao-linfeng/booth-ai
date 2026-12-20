@@ -9,6 +9,6 @@ export function wallTone(thickness: number, bare = false) {
 export function planTone(entity: LayoutEntity) {
   if (entity.kind === 'fixture') return entity.fixtureKind ?? 'other'
   if (entity.kind !== 'wall') return entity.kind
-  const vertical = Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90
+  const vertical = Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) % 180 === 90
   return wallTone(vertical ? entity.width : entity.depth, entity.bare)
 }

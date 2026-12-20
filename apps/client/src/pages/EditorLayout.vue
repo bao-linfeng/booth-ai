@@ -139,6 +139,22 @@ function addTopArch(wallId: string, arch: LayoutArch) {
   wall.arches = [...(wall.arches ?? []), arch]
   selectArch({ wallId: wall.id, index: wall.arches.length - 1 })
 }
+const lastRotation = ref<LayoutEntity | null>(null)
+function applyRotation(next: LayoutEntity) {
+  if (selected.value?.id !== next.id) return
+  const before = { ...selected.value }
+  updateSelected(next)
+  lastRotation.value = before
+}
+function undoRotation() {
+  const before = lastRotation.value
+  if (!before) return
+  const entity = entities.value.find(item => item.id === before.id)
+  if (entity) Object.assign(entity, before, { angle: before.angle })
+  lastRotation.value = null
+}
+watch(entities, () => { lastRotation.value = null }, { deep: true, flush: 'sync' })
+
 function updateEntity({ id, x, y }: { id: string; x: number; y: number }) {
   if (selectedId.value === id) updateSelected({ x, y })
 }
@@ -238,10 +254,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', deleteSelectedByKeyb
            <header class="design-layout-panel-head"><h2>方案预览</h2><span>{{ view === 'bom' ? '物料清单' : '点击构件查看属性 · 可拖动顶部造型' }}</span></header>
           <DesignBomPanel v-if="view === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
           <div v-else class="design-layout-board">
-              <DesignPlanCanvas :width-mm="config.width * 1000" :depth-mm="config.depth * 1000" :entities="entities" :selected-id="selectedId" :selected-arch="selectedArch" :entrance="entrance" :zoom="zoom" @select="selectEntity" @select-arch="selectArch" @update-arch="updateArch" @move="updateEntity" @resize-wall="resizeWall" />
+              <DesignPlanCanvas :width-mm="config.width * 1000" :depth-mm="config.depth * 1000" :entities="entities" :selected-id="selectedId" :selected-arch="selectedArch" :entrance="entrance" :zoom="zoom" @select="selectEntity" @select-arch="selectArch" @update-arch="updateArch" @move="updateEntity" @resize-wall="resizeWall" @rotate="applyRotation" />
           </div>
           <div class="design-layout-toolbar"><span>{{ infoLine }}</span><span class="design-layout-toolbar-actions"><button v-if="view === 'plan'" type="button" class="design-bom-link" @click="showView('bom')">查看物料清单</button><span v-if="view === 'plan'" class="design-layout-zoom"><button type="button" aria-label="缩小" @click="zoom = Math.max(.8, zoom - .1)"><ZoomOut class="size-4" /></button><b>{{ Math.round(zoom * 100) }}%</b><button type="button" aria-label="放大" @click="zoom = Math.min(1.3, zoom + .1)"><ZoomIn class="size-4" /></button></span></span></div>
-          <footer v-if="view === 'plan'" class="design-layout-foot"><span>布局编辑器</span><span>拖动展具调整位置 · 点击墙体或立柱查看接头</span><span>撤销</span></footer>
+          <footer v-if="view === 'plan'" class="design-layout-foot"><span>布局编辑器</span><span>拖动展具调整位置 · 点击墙体或立柱查看接头</span><button type="button" :disabled="!lastRotation" @click="undoRotation">撤销旋转</button></footer>
         </section>
 
         <DesignLayoutControls

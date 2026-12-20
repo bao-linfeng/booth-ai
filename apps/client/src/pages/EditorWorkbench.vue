@@ -342,7 +342,7 @@ const artworkFaces = computed(() => entities.value.filter(entity => entity.kind 
 const faceSpec = computed(() => {
   const face = artworkFaces.value.find(entity => entity.id === artworkFaceId.value)
   if (!face) return '—'
-  return `${Math.abs(face.angle ?? 0) === 90 ? face.depth : face.width} × ${FRAME_HEIGHT_MM} mm`
+  return `${Math.abs(face.angle ?? 0) % 180 === 90 ? face.depth : face.width} × ${FRAME_HEIGHT_MM} mm`
 })
 watch(artworkFaces, faces => {
   if (!faces.some(face => face.id === artworkFaceId.value)) artworkFaceId.value = faces[0]?.id ?? ''

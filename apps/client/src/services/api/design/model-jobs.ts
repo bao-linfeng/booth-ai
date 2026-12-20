@@ -1,3 +1,4 @@
+import { footprint } from '@/features/design/placement-geometry'
 import type { LayoutEntity, LayoutBrief } from '@/features/design/types'
 import { PRODUCT_NAME, FRAME_HEIGHT_MM, TOTAL_HEIGHT_MM, inwardArchSide, wallFrame } from '@/features/design/product-system'
 import { apiFetch } from '@/lib/api-client'
@@ -44,7 +45,7 @@ export function buildDesignRenderPayload(input: {
     if (entity.kind === 'wall' || entity.kind === 'door') {
       const vertical = Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90
       if (entity.kind === 'door') {
-        doors.push({ name: entity.name, x: Math.round(entity.x), y: Math.round(input.depth * 1000 - entity.y - entity.depth), angle: entity.angle ?? (vertical ? 90 : 0), height: entity.height ?? FRAME_HEIGHT_MM })
+        doors.push({ name: entity.name, x: Math.round(entity.x), y: Math.floor(depth - entity.y - footprint(entity).depth + 1e-7), angle: entity.angle ?? (vertical ? 90 : 0), height: entity.height ?? FRAME_HEIGHT_MM })
         continue
       }
       const { angle, length, thickness } = wallFrame(entity, depth)
@@ -52,7 +53,7 @@ export function buildDesignRenderPayload(input: {
         id: entity.id,
         name: entity.name,
         x: Math.round(entity.x),
-        y: Math.round(input.depth * 1000 - entity.y - entity.depth),
+        y: Math.floor(depth - entity.y - footprint(entity).depth + 1e-7),
         length,
         thickness,
         angle,
@@ -62,7 +63,7 @@ export function buildDesignRenderPayload(input: {
       }
       walls.push(wall)
     } else if (entity.kind === 'column') {
-      columns.push({ name: entity.name, x: Math.round(entity.x), y: Math.round(input.depth * 1000 - entity.y - entity.depth), angle: entity.angle ?? 0,
+      columns.push({ name: entity.name, x: Math.round(entity.x), y: Math.floor(depth - entity.y - footprint(entity).depth + 1e-7), angle: entity.angle ?? 0,
         ...(input.modelType === 'structure' && entity.height !== undefined ? { height: entity.height } : {}),
       })
     } else {
@@ -70,7 +71,7 @@ export function buildDesignRenderPayload(input: {
         name: entity.name,
         kind: entity.fixtureKind ?? 'other',
         x: Math.round(entity.x),
-        y: Math.round(input.depth * 1000 - entity.y - entity.depth),
+        y: Math.floor(depth - entity.y - footprint(entity).depth + 1e-7),
         width: Math.round(entity.width),
         depth: Math.round(entity.depth),
         angle: entity.angle ?? 0,

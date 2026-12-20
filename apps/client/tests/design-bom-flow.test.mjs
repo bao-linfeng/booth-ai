@@ -174,6 +174,111 @@ function createCanvasPointer(t, coordinates = (clientX, clientY) => ({ clientX, 
   }
 }
 
+test('plan rotation snaps on drag, commits once, cancels and steps all three kinds', async t => {
+  const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
+  const { default: Canvas } = await server.ssrLoadModule('/src/features/design/DesignPlanCanvas.vue')
+  const pointer = createCanvasPointer(t)
+  const item = ref(null)
+  const rotations = []
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(Canvas, {
+    widthMm: 6000, depthMm: 3000, entities: [item.value], selectedId: 'item', entrance: 'bottom',
+    onRotate: next => { rotations.push(next.angle); item.value = next },
+  }) })
+  t.after(() => { app.unmount(); root.remove() })
+  item.value = { id: 'item', name: '门', kind: 'door', x: 2504, y: 1469, width: 992, depth: 62, angle: 0 }
+  app.mount(root)
+  const svg = root.querySelector('svg')
+  svg.getScreenCTM = () => ({ inverse: () => ({}) })
+  svg.createSVGPoint = () => ({ matrixTransform() { return this } })
+  svg.setPointerCapture = () => {}
+  svg.hasPointerCapture = () => false
+  for (const kind of ['door', 'wall', 'fixture']) {
+    item.value = { ...item.value, kind, width: 992, depth: 62, x: 2504, y: 1469, angle: 0 }
+    await nextTick()
+    rotations.length = 0
+    const handle = root.querySelector('.design-plan-rotate')
+    pointer(handle, 'pointerdown', 600, 290)
+    pointer(svg, 'pointermove', 580, 350)
+    await nextTick()
+    assert.match(root.querySelector('.design-plan-entity').getAttribute('transform'), /rotate\(45\)/)
+    pointer(svg, 'pointercancel', 580, 350)
+    assert.deepEqual(rotations, [])
+    pointer(handle, 'pointerdown', 600, 290)
+    pointer(svg, 'pointermove', 580, 350)
+    pointer(svg, 'pointermove', 505, 390)
+    pointer(svg, 'pointerup', 505, 390)
+    await nextTick()
+    assert.deepEqual(rotations, [90])
+    assert.equal(item.value.width, kind === 'wall' ? 62 : 992)
+    pointer(handle, 'pointerdown', 500, 390)
+    pointer(svg, 'pointerup', 500, 390)
+    assert.deepEqual(rotations, [90, 135])
+    assert.equal(item.value.width, 992)
+  }
+})
+
+test('wall end handles resize independently at every 45 degree step without rotating or snapping to distant walls', async t => {
+  const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
+  const { default: Canvas } = await server.ssrLoadModule('/src/features/design/DesignPlanCanvas.vue')
+  const { footprint, rotateEntity } = await server.ssrLoadModule('/src/features/design/placement-geometry.ts')
+  const pointer = createCanvasPointer(t)
+  const initial = { id: 'wall', name: '墙', kind: 'wall', x: 2504, y: 1469, width: 992, depth: 62, angle: 0 }
+  const wall = ref(initial)
+  const rear = { ...initial, id: 'rear', y: 2800 }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(Canvas, {
+    widthMm: 6000, depthMm: 3000, entities: [wall.value, rear], selectedId: 'wall', entrance: 'bottom',
+    onResizeWall: patch => Object.assign(wall.value, patch),
+    onRotate: () => assert.fail('resize triggered rotation'),
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  const svg = root.querySelector('svg')
+  svg.getScreenCTM = () => ({ inverse: () => ({}) })
+  svg.createSVGPoint = () => ({ matrixTransform() { return this } })
+  svg.setPointerCapture = () => {}
+  svg.hasPointerCapture = () => false
+  for (let angle = 0; angle < 360; angle += 45) {
+    for (const side of [-1, 1]) {
+      wall.value = rotateEntity(initial, angle, 6000, 3000)
+      await nextTick()
+      const ends = root.querySelectorAll('.design-plan-wall-resize')
+      assert.equal(ends.length, 2)
+      const dx = side * Math.cos(angle * Math.PI / 180)
+      const dy = side * Math.sin(angle * Math.PI / 180)
+      const before = footprint(wall.value)
+      const step = 496 * 820 / 6000
+      pointer(ends[side === -1 ? 0 : 1], 'pointerdown', 500 + dx * step, 290 + dy * step)
+      pointer(svg, 'pointermove', 500 + dx * step * 2, 290 + dy * step * 2)
+      await nextTick()
+      assert.equal(Math.max(wall.value.width, wall.value.depth), 1488)
+      const after = footprint(wall.value)
+      assert.ok(Math.abs(after.cx - before.cx - dx * 248) <= 0.51)
+      assert.ok(Math.abs(after.cy - before.cy + dy * 248) <= 0.51)
+      pointer(svg, 'pointermove', 500, 290)
+      pointer(svg, 'pointerup', 500, 290)
+      assert.equal(Math.max(wall.value.width, wall.value.depth), 496)
+      assert.equal(wall.value.angle, angle)
+    }
+  }
+})
+
+test('diagonal walls use their actual outline for collisions and stay inside the booth', async () => {
+  const { entitiesOverlap, rotateEntity, footprint } = await server.ssrLoadModule('/src/features/design/placement-geometry.ts')
+  const wall = { id: 'a', kind: 'wall', x: 0, y: 0, width: 992, depth: 62 }
+  const diagonal = rotateEntity(wall, 45, 1000, 1000)
+  const bounds = footprint(diagonal)
+  assert.equal(diagonal.y, 0)
+  assert.ok(diagonal.x + bounds.width <= 1000)
+  const box = { kind: 'fixture', x: diagonal.x, y: 0, width: 100, depth: 100 }
+  assert.equal(entitiesOverlap(diagonal, box), false)
+  assert.equal(entitiesOverlap(diagonal, { ...box, x: bounds.cx, y: bounds.cy }), true)
+  assert.equal(rotateEntity(wall, 45, 1000, 500), null)
+})
+
 test('top arches move along the wall and resize in stock modules without crossing the booth boundary', async t => {
   const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
   const { default: PlanCanvas } = await server.ssrLoadModule('/src/features/design/DesignPlanCanvas.vue')

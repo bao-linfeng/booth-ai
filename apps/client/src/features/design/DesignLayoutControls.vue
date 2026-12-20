@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { planAngle, rotateEntity, positionIsClear } from './placement-geometry'
 import { planTone, wallTone } from './plan-colors'
 import { computed, ref, watch } from 'vue'
 import { Plus, Trash2 } from 'lucide-vue-next'
@@ -72,7 +73,14 @@ const fixtureModules = [
   { name: '展柜', fixtureKind: 'display' }, { name: '接待台', fixtureKind: 'counter' },
   { name: '洽谈桌椅', fixtureKind: 'meeting' }, { name: '通用家具', fixtureKind: 'other' },
 ] as const
-const selectedAngle = computed(() => Math.abs(props.selected?.angle ?? (props.selected && props.selected.width < props.selected.depth ? 90 : 0)))
+const selectedAngle = computed(() => props.selected ? Math.abs(planAngle(props.selected)) % 180 : 0)
+const rotatedWall = computed(() => {
+  const wall = props.selected
+  if (wall?.kind !== 'wall') return null
+  const next = rotateEntity(wall, planAngle(wall) + 90, widthMm.value, depthMm.value)
+  return next && positionIsClear(next, next.x, next.y, props.entities)
+    && !outOfBoundsArchWalls([next], widthMm.value, depthMm.value).length ? next : null
+})
 const widthMm = computed(() => Math.round(props.width * 1000))
 const depthMm = computed(() => Math.round(props.depth * 1000))
 const wallLength = computed(() => (selectedAngle.value === 90 ? props.selected?.depth : props.selected?.width) ?? 0)
@@ -362,7 +370,7 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
               <p v-else class="design-control-hint">默认示意方块，可自由调整宽度和深度。</p>
             </template>
           </div>
-          <Button v-if="selected.kind === 'wall'" type="button" variant="outline" class="design-outline-button mt-2" @click="emit('updateSelected', { angle: selectedAngle === 90 ? 0 : 90, width: selected.depth, depth: selected.width })">旋转墙体 90°</Button>
+          <Button v-if="selected.kind === 'wall'" type="button" variant="outline" class="design-outline-button mt-2" :disabled="!rotatedWall" @click="rotatedWall && emit('updateSelected', rotatedWall)">旋转墙体 90°</Button>
           <Accordion v-if="selected.kind === 'wall'" v-model="openArches" type="single" collapsible class="design-arches-accordion">
             <AccordionItem value="arches" class="design-arches-item">
               <AccordionTrigger class="design-arches-trigger">单端拱带（{{ selected.arches?.length ?? 0 }}）</AccordionTrigger>

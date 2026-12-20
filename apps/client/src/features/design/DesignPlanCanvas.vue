@@ -3,7 +3,7 @@ import { planTone } from './plan-colors'
 import { computed, ref } from 'vue'
 import type { LayoutArch, LayoutEntity } from './types'
 import { ARCH_MODULE_MM, ARCH_OFFSET_STEP_MM, archFits, archFrame, archReachOptions } from './product-system'
-import { positionIsClear, resolveEntityPosition, WALL_SNAP_MM } from './placement-geometry'
+import { footprint, planAngle, rotateEntity, verticalWall, positionIsClear, resolveEntityPosition } from './placement-geometry'
 
 const props = withDefaults(defineProps<{
   widthMm: number
@@ -18,6 +18,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   select: [id: string]
   move: [payload: { id: string; x: number; y: number }]
+  rotate: [entity: LayoutEntity]
   resizeWall: [payload: { id: string; x: number; y: number; width: number; depth: number }]
   selectArch: [payload: { wallId: string; index: number }]
   updateArch: [payload: { wallId: string; index: number; patch: { offset?: number; span?: number; reach?: number } }]
@@ -38,15 +39,87 @@ const gridY = computed(() => Array.from({ length: Math.floor(props.depthMm / 500
 const dragging = ref<{ id: string; dx: number; dy: number } | null>(null)
 const pointerFocused = ref(false)
 const archGesture = ref<{ wallId: string; index: number; field: 'offset' | 'span' | 'reach'; x: number; y: number; initial: number; pointerId: number } | null>(null)
-const resizingWall = ref<{ id: string; vertical: boolean; fixed: number; thickness: number } | null>(null)
+const resizingWall = ref<{
+  initial: LayoutEntity; pointerId: number; dx: number; dy: number; start: { x: number; y: number }
+} | null>(null)
 const entranceLabel = computed(() => props.entrance === 'top' ? '↓ 主入口' : props.entrance === 'left' ? '→ 主入口' : props.entrance === 'right' ? '← 主入口' : '↑ 主入口')
 
 function xToScreen(value: number) { return board.value.x + value * board.value.scale }
 function yToScreen(value: number) { return board.value.y + (props.depthMm - value) * board.value.scale }
-function entityY(entity: LayoutEntity) { return board.value.y + (props.depthMm - entity.y - entity.depth) * board.value.scale }
+const rotation = ref<{ entity: LayoutEntity; pointer: number; start: number; x: number; y: number; dragged: boolean } | null>(null)
+const preview = ref<LayoutEntity | null>(null)
+const rotationError = ref('')
+const visibleEntities = computed(() => props.entities.map(item => preview.value?.id === item.id ? preview.value : item))
+const selected = computed(() => visibleEntities.value.find(item => item.id === props.selectedId && item.kind !== 'column' && !props.selectedArch))
+
+function entityTransform(entity: LayoutEntity) {
+  const { cx, cy, angle } = footprint(entity)
+  return `translate(${xToScreen(cx)}, ${yToScreen(cy)}) rotate(${entity.kind === 'wall' && angle % 180 === 0 ? 0 : angle}) translate(${-entity.width * board.value.scale / 2}, ${-entityHeight(entity) / 2})`
+}
+
+const handle = computed(() => {
+  const entity = selected.value
+  if (!entity) return null
+  const { cx, cy } = footprint(entity)
+  const angle = planAngle(entity)
+  const wall = entity.kind === 'wall'
+  const length = verticalWall(entity) ? entity.depth : entity.width
+  const thickness = verticalWall(entity) ? entity.width : entity.depth
+  const radius = (wall ? thickness : length) * board.value.scale / 2
+  const normal = (angle - 90) * Math.PI / 180
+  const towardCenter = (props.widthMm / 2 - cx) * Math.cos(normal) - (props.depthMm / 2 - cy) * Math.sin(normal)
+  const direction = wall ? angle + (towardCenter < 0 ? 90 : -90) : angle
+  const center = `translate(${xToScreen(cx)}, ${yToScreen(cy)})`
+  return {
+    angle, radius, direction, transform: `${center} rotate(${direction})`,
+    ends: wall ? {
+      transform: `${center} rotate(${angle})`,
+      offset: length * board.value.scale / 2,
+      cursor: ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][((angle % 180 + 180) % 180) / 45],
+    } : null,
+  }
+})
+
+function bearing(entity: LayoutEntity, point: { x: number; y: number }) {
+  const { cx, cy } = footprint(entity)
+  return Math.atan2(cy - point.y, point.x - cx) * 180 / Math.PI
+}
+
+function startRotation(event: PointerEvent) {
+  const entity = selected.value
+  const point = pointerToMm(event)
+  if (!entity || !point || event.button !== 0 || rotation.value || dragging.value || resizingWall.value || archGesture.value) return
+  rotationError.value = ''
+  rotation.value = { entity, pointer: event.pointerId, start: bearing(entity, point), x: event.clientX, y: event.clientY, dragged: false }
+  const svg = (event.currentTarget as SVGElement).ownerSVGElement
+  svg?.setPointerCapture(event.pointerId)
+  event.preventDefault()
+}
+
+function previewAngle(entity: LayoutEntity, degrees: number) {
+  const next = rotateEntity(entity, degrees, props.widthMm, props.depthMm)
+  const valid = next && positionIsClear(next, next.x, next.y, props.entities)
+    && (next.arches ?? []).every(arch => archFits(next, arch, props.widthMm, props.depthMm))
+  rotationError.value = valid ? '' : '旋转后超出展位或与其他构件重叠，请调整位置'
+  preview.value = valid ? next : null
+}
+
+function commitRotation() {
+  if (preview.value && preview.value.angle !== props.entities.find(item => item.id === preview.value?.id)?.angle) {
+    emit('rotate', preview.value)
+  }
+  preview.value = null
+}
+
+function rotateStep() {
+  if (!selected.value) return
+  previewAngle(selected.value, planAngle(selected.value) + 45)
+  commitRotation()
+}
+
 function entityHeight(entity: LayoutEntity) { return entity.depth * board.value.scale }
 
-const canvasArches = computed(() => props.entities.flatMap(wall => (wall.arches ?? []).map((arch, index) => {
+const canvasArches = computed(() => visibleEntities.value.flatMap(wall => (wall.arches ?? []).map((arch, index) => {
   const frame = archFrame(wall, arch, props.widthMm, props.depthMm)
   const mount = frame.mount(arch.offset)
   return {
@@ -54,8 +127,8 @@ const canvasArches = computed(() => props.entities.flatMap(wall => (wall.arches 
     transform: `translate(${xToScreen(mount.x)}, ${board.value.y + mount.y * board.value.scale}) rotate(${frame.angle}) scale(1, ${frame.side})`,
     span: arch.span * board.value.scale,
     reach: arch.reach * board.value.scale,
-    vertical: Math.abs(frame.angle) === 90,
-    diagonal: frame.angle !== 0 && Math.abs(frame.angle) !== 90,
+    vertical: Math.abs(frame.angle) % 180 === 90,
+    diagonal: frame.angle % 90 !== 0,
     selected: props.selectedArch?.wallId === wall.id && props.selectedArch.index === index,
   }
 })))
@@ -76,6 +149,7 @@ function pointerToMm(event: PointerEvent) {
 }
 
 function startDrag(entity: LayoutEntity, event: PointerEvent) {
+  rotationError.value = ''
   emit('select', entity.id)
   const target = event.currentTarget as SVGElement
   const svg = target.ownerSVGElement
@@ -89,6 +163,14 @@ function startDrag(entity: LayoutEntity, event: PointerEvent) {
 }
 
 function moveEntity(event: PointerEvent) {
+  const gesture = rotation.value
+  if (gesture) {
+    if (gesture.pointer !== event.pointerId) return
+    if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 4) gesture.dragged = true
+    const point = pointerToMm(event)
+    if (gesture.dragged && point) previewAngle(gesture.entity, planAngle(gesture.entity) + bearing(gesture.entity, point) - gesture.start)
+    return
+  }
   if (archGesture.value) {
     updateArchGesture(event)
     return
@@ -102,10 +184,10 @@ function moveEntity(event: PointerEvent) {
   if (!entity) return
   const point = pointerToMm(event)
   if (!point) return
-  const x = Math.max(0, Math.min(props.widthMm - entity.width, point.x - dragging.value.dx))
-  const y = Math.max(0, Math.min(props.depthMm - entity.depth, point.y - dragging.value.dy))
-  const snappedX = Math.max(0, Math.min(props.widthMm - entity.width, Math.round(x / 10) * 10))
-  const snappedY = Math.max(0, Math.min(props.depthMm - entity.depth, Math.round(y / 10) * 10))
+  const x = point.x - dragging.value.dx
+  const y = point.y - dragging.value.dy
+  const snappedX = Math.round(x / 10) * 10
+  const snappedY = Math.round(y / 10) * 10
   const resolved = resolveEntityPosition(entity, snappedX, snappedY, props.entities, props.widthMm, props.depthMm)
   emit('move', { id: entity.id, ...resolved })
 }
@@ -153,81 +235,65 @@ function updateArchGesture(event: PointerEvent) {
   }
 }
 
-function startResizeWall(entity: LayoutEntity, event: PointerEvent) {
-  if (entity.kind !== 'wall') return
-  emit('select', entity.id)
-  const point = pointerToMm(event)
-  if (!point) return
-  const vertical = Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90
+function startResizeWall(side: number, event: PointerEvent) {
+  const entity = selected.value
+  const start = pointerToMm(event)
+  if (!entity || entity.kind !== 'wall' || !start || event.button !== 0 || rotation.value || dragging.value || archGesture.value || resizingWall.value) return
+  rotationError.value = ''
+  const radians = planAngle(entity) * Math.PI / 180
   resizingWall.value = {
-    id: entity.id,
-    vertical,
-    fixed: vertical ? entity.y : entity.x,
-    thickness: vertical ? entity.width : entity.depth,
+    initial: { ...entity }, pointerId: event.pointerId, start,
+    dx: side * Math.cos(radians), dy: -side * Math.sin(radians),
   }
   const svg = (event.currentTarget as SVGElement).ownerSVGElement
   svg?.setPointerCapture(event.pointerId)
   event.preventDefault()
-  event.stopPropagation()
 }
 
 function resizeWall(event: PointerEvent) {
   const resize = resizingWall.value
-  if (!resize) return
-  const entity = props.entities.find(item => item.id === resize.id)
+  if (!resize || event.pointerId !== resize.pointerId) return
   const point = pointerToMm(event)
-  if (!entity || !point) return
-
-  const limit = resize.vertical ? props.depthMm : props.widthMm
-  const rawLength = Math.abs((resize.vertical ? point.y : point.x) - resize.fixed)
-  const maxLength = Math.floor((limit - resize.fixed) / WALL_MODULE_MM) * WALL_MODULE_MM
-  const requiredLength = Math.max(WALL_MODULE_MM, ...(entity.arches ?? []).map(arch => arch.offset + arch.span))
-  const minLength = Math.ceil(requiredLength / WALL_MODULE_MM) * WALL_MODULE_MM
-  if (maxLength < minLength) return
-  let length = Math.min(maxLength, Math.max(minLength, Math.round(rawLength / WALL_MODULE_MM) * WALL_MODULE_MM))
-  const endpoint = resize.vertical
-    ? { x: entity.x + resize.thickness / 2, y: resize.fixed + length }
-    : { x: resize.fixed + length, y: entity.y + resize.thickness / 2 }
-
-  let closestSnap: { distance: number; length: number } | null = null
-  for (const other of props.entities) {
-    if (other.kind !== 'wall' || other.id === entity.id) continue
-    const target = {
-      x: Math.max(other.x, Math.min(other.x + other.width, endpoint.x)),
-      y: Math.max(other.y, Math.min(other.y + other.depth, endpoint.y)),
-    }
-    const candidateLength = Math.round(Math.abs((resize.vertical ? target.y : target.x) - resize.fixed) / WALL_MODULE_MM) * WALL_MODULE_MM
-    if (candidateLength < minLength || candidateLength > maxLength) continue
-    const candidate = resize.vertical
-      ? { x: endpoint.x, y: resize.fixed + candidateLength }
-      : { x: resize.fixed + candidateLength, y: endpoint.y }
-    const distance = Math.hypot(target.x - candidate.x, target.y - candidate.y)
-    if (distance <= WALL_SNAP_MM && (!closestSnap || distance < closestSnap.distance)) {
-      closestSnap = { distance, length: candidateLength }
-    }
+  if (!point) return
+  const { initial, start, dx, dy } = resize
+  const vertical = verticalWall(initial)
+  const original = vertical ? initial.depth : initial.width
+  const delta = (point.x - start.x) * dx + (point.y - start.y) * dy
+  const required = Math.max(WALL_MODULE_MM, ...(initial.arches ?? []).map(arch => arch.offset + arch.span))
+  const minLength = Math.ceil(required / WALL_MODULE_MM) * WALL_MODULE_MM
+  const requested = Math.min(original + delta, Math.hypot(props.widthMm, props.depthMm))
+  const snapped = Math.max(minLength, Math.round(requested / WALL_MODULE_MM) * WALL_MODULE_MM)
+  const { cx, cy } = footprint(initial)
+  // Move the center by half the change to keep the opposite endpoint fixed.
+  // A fast drag can pass the floor edge or another object in one pointer event.
+  for (let length = snapped; length >= minLength; length -= WALL_MODULE_MM) {
+    const width = vertical ? initial.width : length
+    const depth = vertical ? length : initial.depth
+    const candidate = { ...initial, width, depth }
+    const bounds = footprint(candidate)
+    const shift = (length - original) / 2
+    const x = Math.round(cx + shift * dx - bounds.width / 2)
+    const y = Math.round(cy + shift * dy - bounds.depth / 2)
+    if (x < 0 || y < 0 || x + bounds.width > props.widthMm || y + bounds.depth > props.depthMm
+      || !positionIsClear(candidate, x, y, props.entities)) continue
+    emit('resizeWall', { id: initial.id, x, y, width, depth })
+    return
   }
-  if (closestSnap) length = closestSnap.length
-
-  const candidate = {
-    ...entity,
-    x: resize.vertical ? entity.x : resize.fixed,
-    y: resize.vertical ? resize.fixed : entity.y,
-    width: resize.vertical ? resize.thickness : length,
-    depth: resize.vertical ? length : resize.thickness,
-  }
-  if (!positionIsClear(candidate, candidate.x, candidate.y, props.entities)) return
-
-  emit('resizeWall', {
-    id: entity.id,
-    x: resize.vertical ? entity.x : resize.fixed,
-    y: resize.vertical ? resize.fixed : entity.y,
-    width: resize.vertical ? resize.thickness : length,
-    depth: resize.vertical ? length : resize.thickness,
-  })
 }
 
 function endDrag(event: PointerEvent) {
+  if (resizingWall.value && resizingWall.value.pointerId !== event.pointerId) return
   if (archGesture.value && archGesture.value.pointerId !== event.pointerId) return
+  const gesture = rotation.value
+  if (gesture) {
+    if (gesture.pointer !== event.pointerId) return
+    if (event.type === 'pointerup') {
+      if (gesture.dragged) commitRotation()
+      else rotateStep()
+    }
+    preview.value = null
+    rotation.value = null
+  }
   dragging.value = null
   archGesture.value = null
   resizingWall.value = null
@@ -256,10 +322,8 @@ function moveSelected(event: KeyboardEvent) {
   if (!direction) return
   event.preventDefault()
   const step = event.shiftKey ? 1 : 10
-  const x = Math.max(0, Math.min(props.widthMm - entity.width, entity.x + direction[0] * step))
-  const y = Math.max(0, Math.min(props.depthMm - entity.depth, entity.y + direction[1] * step))
-  const gridX = Math.max(0, Math.min(props.widthMm - entity.width, Math.round(x / 10) * 10))
-  const gridY = Math.max(0, Math.min(props.depthMm - entity.depth, Math.round(y / 10) * 10))
+  const gridX = entity.x + direction[0] * step
+  const gridY = entity.y + direction[1] * step
   const resolved = resolveEntityPosition(entity, gridX, gridY, props.entities, props.widthMm, props.depthMm)
   emit('move', { id: entity.id, ...resolved })
 }
@@ -298,11 +362,11 @@ function moveSelected(event: KeyboardEvent) {
     </g>
     <g class="design-plan-entities">
       <g
-        v-for="entity in entities"
+        v-for="entity in visibleEntities"
         :key="entity.id"
         :data-plan-tone="planTone(entity)"
         :class="['design-plan-entity', `design-plan-entity--${entity.kind}`, selectedId === entity.id && 'is-selected', entity.unconfirmed && 'is-unconfirmed']"
-        :transform="`translate(${xToScreen(entity.x)}, ${entityY(entity)})`"
+        :transform="entityTransform(entity)"
         @pointerdown.stop="startDrag(entity, $event)"
       >
         <rect class="design-plan-entity__body" :width="entity.width * board.scale" :height="entityHeight(entity)" />
@@ -320,18 +384,9 @@ function moveSelected(event: KeyboardEvent) {
           :height="entityHeight(entity) + 5"
           rx="3"
         />
-        <rect
-          v-if="selectedId === entity.id && !selectedArch && entity.kind === 'wall'"
-          :class="['design-plan-wall-resize', Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90 ? 'is-vertical' : 'is-horizontal']"
-          :x="(Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90 ? entity.width * board.scale / 2 - 7 : entity.width * board.scale - 7)"
-          :y="(Math.abs(entity.angle ?? (entity.width < entity.depth ? 90 : 0)) === 90 ? -7 : entityHeight(entity) / 2 - 7)"
-          width="14"
-          height="14"
-          rx="3"
-          @pointerdown.stop="startResizeWall(entity, $event)"
-        />
         <text
           v-if="entity.kind === 'fixture' || entity.kind === 'door'"
+          :transform="`rotate(${-footprint(entity).angle} ${entity.width * board.scale / 2} ${entityHeight(entity) / 2})`"
           :x="entity.width * board.scale / 2"
           :y="entityHeight(entity) / 2"
           text-anchor="middle"
@@ -365,12 +420,38 @@ function moveSelected(event: KeyboardEvent) {
       <text :x="board.x - 50" :y="board.y + board.height / 2 - 3" text-anchor="middle">进深</text>
       <text class="value" :x="board.x - 50" :y="board.y + board.height / 2 + 12" text-anchor="middle">{{ depthMm }} <tspan>mm</tspan></text>
     </g>
+    <g v-if="handle?.ends" :transform="handle.ends.transform">
+      <g v-for="side in [-1, 1]" :key="side" :transform="`translate(${side * handle.ends.offset}, 0)`"
+        :style="{ cursor: handle.ends.cursor }" @pointerdown.stop="startResizeWall(side, $event)">
+        <title>拖动此端调整墙长，另一端固定</title>
+        <rect x="-12" y="-12" width="24" height="24" fill="transparent" />
+        <rect class="design-plan-wall-resize" x="-7" y="-7" width="14" height="14" rx="3" />
+      </g>
+    </g>
+    <g v-if="handle" :transform="handle.transform" class="design-plan-rotation">
+      <line :x1="handle.radius + 4" :x2="handle.radius + 32" />
+      <g :transform="`translate(${handle.radius + 32},0) rotate(${-handle.direction})`"
+        class="design-plan-rotate" role="button" tabindex="0" aria-label="顺时针旋转 45°"
+        @pointerdown.stop="startRotation" @keydown.enter.stop.prevent="rotateStep" @keydown.space.stop.prevent="rotateStep">
+        <title>点击顺时针旋转 45°，或拖动旋转</title>
+        <circle r="19" fill="transparent" stroke="none" />
+        <circle r="13" class="design-plan-rotate-disc" />
+        <path d="M6 -2 A6.4 6.4 0 1 0 6 2 M6 -7 V-2 H1" fill="none" stroke-linejoin="round" stroke-linecap="round" />
+      </g>
+    </g>
+    <text v-if="handle" x="970" y="580" text-anchor="end" class="design-plan-note">{{ rotationError || `${handle.angle}° · ${handle.ends ? '拖动两端方块调整墙长 · ' : ''}点击或拖动旋转（45° / 步）` }}</text>
     <text class="design-plan-entrance" :x="board.x + board.width / 2" :y="board.y + board.height + 39" text-anchor="middle">{{ entranceLabel }}</text>
     <text class="design-plan-note" x="26" y="580">{{ selectedArch ? '拖动造型沿墙移动（62 mm / 步） · 拖动手柄调整尺寸（496 mm / 步）' : '500 mm / 格 · 墙长按 496 mm 模数 · 点击顶部造型可选中' }}</text>
   </svg>
 </template>
 
 <style scoped>
+.design-plan-rotation { stroke: hsl(var(--primary)); stroke-width: 2.4; }
+.design-plan-rotation line { pointer-events: none; }
+.design-plan-rotate { cursor: grab; }
+.design-plan-rotate:active { cursor: grabbing; }
+.design-plan-rotate-disc { fill: hsl(var(--background)); }
+.design-plan-rotate:hover .design-plan-rotate-disc { fill: hsl(var(--accent)); }
 .design-plan-arch { fill: hsl(var(--primary) / .12); stroke: hsl(var(--primary) / .7); stroke-dasharray: 5 3; }
 .design-plan-arch-group { cursor: grab; }
 .design-plan-arch-group:active { cursor: grabbing; }
@@ -405,8 +486,6 @@ function moveSelected(event: KeyboardEvent) {
 .design-plan-entity .design-plan-review-label text { fill: hsl(var(--destructive-foreground)); font-size: 11px; font-weight: 700; }
 .design-plan-entity__selection { fill: none; stroke: hsl(var(--primary)); stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .design-plan-wall-resize { fill: hsl(var(--primary)); stroke: hsl(var(--background)); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.design-plan-wall-resize.is-horizontal { cursor: ew-resize; }
-.design-plan-wall-resize.is-vertical { cursor: ns-resize; }
 .design-plan-dimension line { stroke: hsl(162 18% 56%); stroke-width: 1.2; }
 .design-plan-dimension rect { fill: hsl(var(--card)); stroke: hsl(var(--border)); stroke-width: 1; }
 .design-plan-dimension text { fill: hsl(164 17% 36%); font-size: 11px; }

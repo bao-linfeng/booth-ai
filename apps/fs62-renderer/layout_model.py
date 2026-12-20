@@ -7,7 +7,7 @@ from itertools import combinations
 from fixture_catalog import KINDS, load_fixture_models
 
 UNIT = 496
-WALL_ANGLES = (0, 45, 60, 90, -45, -60, -90)
+WALL_ANGLES = (0, 45, 60, 90, 135, 180, 225, 270, 315, -45, -60, -90)
 DECK = 15
 # Width and height are nominal product dimensions. The imported mesh includes the hardware.
 DOOR_HEIGHTS = {f'FS62-992x{height}M': height for height in (1984, 2418, 2480, 2976)}
@@ -580,7 +580,7 @@ def validate_layout(source):
         legacy = 'angle' not in wall
         angle = wall.get('angle', {'x':0,'y':90}.get(axis) if isinstance(axis,str) else None)
         if type(angle) is not int or angle not in WALL_ANGLES:
-            raise ValueError(f'第 {i} 道墙的角度可选择 0° 或正反向的 45°、60°、90°。')
+            raise ValueError(f'第 {i} 道墙的角度须为 0° 到 315° 的 45° 倍数，或 60°、-45°、-60°、-90°。')
         x = position(wall.get('x'),f'第 {i} 道墙的横向位置',width)
         y = position(wall.get('y'),f'第 {i} 道墙的纵向位置',depth)
         length = integer(wall.get('length'), f'第 {i} 道墙的长度', UNIT, math.floor(math.hypot(width,depth)))
@@ -599,7 +599,7 @@ def validate_layout(source):
         kind = wall.get('kind')
         item = {
             'id':f'w{i}', 'name':name[:32] if isinstance(name, str) and name.strip() else f'墙体 {i}',
-            'x':x, 'y':y, 'length':length, 'thickness':thickness, 'angle':angle, 'axis':'y' if abs(angle)==90 else 'x', 'finish':finish,
+            'x':x, 'y':y, 'length':length, 'thickness':thickness, 'angle':angle, 'axis':'y' if angle%180==90 else 'x', 'finish':finish,
             'kind':kind if kind in ('tower','portal') else 'wall',
         }
         if corner_mode=='posts':

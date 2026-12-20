@@ -1,6 +1,6 @@
 import { apiFetch } from '@/lib/api-client'
 
-interface Located { name: string; x: number; y: number }
+interface Located { angle?: number; name: string; x: number; y: number }
 
 export interface DesignBomLayout {
   width: number

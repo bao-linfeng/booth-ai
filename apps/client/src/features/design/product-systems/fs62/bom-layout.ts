@@ -1,3 +1,4 @@
+import { footprint } from '../../placement-geometry'
 import type { DesignBomLayout } from '@/services/api/design/bom'
 import type { LayoutEntity } from '../../types'
 
@@ -50,14 +51,14 @@ export function toBomLayout(config: TemplateLayout, entities: LayoutEntity[], ch
   for (const entity of entities) {
     const { id, kind, x, y, width, depth, height, bare, sku, fixtureKind } = entity
     const name = entity.name.trim().slice(0, 80) || '未命名模块'
-    const location = { name, x, y: layout.depth - y - depth }
+    const location = { name, x, y: Math.floor(layout.depth - y - footprint(entity).depth + 1e-7), angle: entity.angle }
     if (entity.unconfirmed) {
       layout.checks?.push(`「${name}」为识别投影，结构、型号或净尺寸待核，未计入物料。`)
       continue
     }
     if (kind === 'wall') {
       const angle = entity.angle ?? (width < depth ? 90 : 0)
-      const vertical = Math.abs(angle) === 90
+      const vertical = Math.abs(angle) % 180 === 90
       layout.walls.push({ ...location, id, length: Math.round(vertical ? depth : width), thickness: Math.round(vertical ? width : depth), angle, height, bare, arches: entity.arches })
     } else if (kind === 'column') {
       if (width === 62 && depth === 62) layout.columns.push({ ...location, height, angle: entity.angle })

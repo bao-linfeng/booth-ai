@@ -14,14 +14,15 @@ function direction(wall: Record<string, unknown>, layout: DesignLayout) {
   const width = Number(wall.width),
     depth = Number(wall.depth);
   const angle = typeof wall.angle === 'number' ? wall.angle : width < depth ? 90 : 0;
-  const vertical = Math.abs(angle) === 90;
+  const vertical = Math.abs(angle) % 180 === 90;
   const radians = (angle * Math.PI) / 180;
   const nx = -Math.sin(radians),
     ny = vertical ? 0 : Math.cos(radians);
   const length = Math.max(496, Math.floor((vertical ? depth : width) / 496) * 496);
   const thickness = Math.round(vertical ? width : depth);
   const x = Math.round(Number(wall.x)) - Math.min(0, ny * length) - Math.min(0, nx * thickness);
-  const y = Math.round(layout.depth - Number(wall.y) - depth) - Math.min(0, -nx * length) - Math.min(0, ny * thickness);
+  const footprintDepth = Math.abs(nx) * (vertical ? depth : width) + Math.abs(ny) * (vertical ? width : depth);
+  const y = Math.round(layout.depth - Number(wall.y) - footprintDepth) - Math.min(0, -nx * length) - Math.min(0, ny * thickness);
   const outward = (layout.width / 2 - x) * nx + (layout.depth / 2 - y) * ny >= thickness / 2 ? -1 : 1;
   return Math.abs(nx) > Math.abs(ny) ? (nx * outward > 0 ? 'right' : 'left') : ny * outward > 0 ? 'front' : 'back';
 }

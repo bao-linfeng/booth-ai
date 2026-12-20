@@ -1,3 +1,4 @@
+import { footprint } from '../../placement-geometry'
 import type { LayoutArch, LayoutEntity } from '../../types'
 
 export const ARCH_MODULE_MM = 496
@@ -7,14 +8,14 @@ type Point = { x: number; y: number }
 
 export function wallFrame(wall: LayoutEntity, depth: number) {
   const angle = wall.angle ?? (wall.width < wall.depth ? 90 : 0)
-  const vertical = Math.abs(angle) === 90
+  const vertical = Math.abs(angle) % 180 === 90
   const length = Math.max(ARCH_MODULE_MM, Math.floor((vertical ? wall.depth : wall.width) / ARCH_MODULE_MM) * ARCH_MODULE_MM)
   const thickness = Math.round(vertical ? wall.width : wall.depth)
   const radians = angle * Math.PI / 180
-  const along = { x: angle === 0 ? 1 : vertical ? 0 : Math.cos(radians), y: vertical ? Math.sign(angle) : Math.sin(radians) }
+  const along = { x: angle === 0 ? 1 : vertical ? 0 : Math.cos(radians), y: vertical ? Math.sign(Math.sin(radians)) : Math.sin(radians) }
   const normal = { x: -along.y, y: along.x }
   const x = Math.round(wall.x) - Math.min(0, along.x * length) - Math.min(0, normal.x * thickness)
-  const y = Math.round(depth - wall.y - wall.depth) - Math.min(0, along.y * length) - Math.min(0, normal.y * thickness)
+  const y = Math.floor(depth - wall.y - footprint(wall).depth + 1e-7) - Math.min(0, along.y * length) - Math.min(0, normal.y * thickness)
   return { angle, length, thickness, along, normal, x, y }
 }
 
