@@ -20,11 +20,13 @@ import DesignWorkbenchFrameworkView from '@/features/design/DesignWorkbenchFrame
 import DesignModelViewer from '@/features/design/DesignModelViewer.vue'
 import { useDesign } from '@/features/design/design'
 import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/design/types'
+import { useAsyncJob } from '@/composables/useAsyncJob'
+import { backgroundJobEvents, modelJobEvents } from '@/services/api/design/job-events'
 import { useDesignBom } from '@/features/design/useDesignBom'
 import { useAuthStore } from '@/stores/auth'
 import { fetchCanvasTemplates } from '@/services/api/design/canvas-templates'
 import { createDesignBackgroundOffer, getDesignBackgroundJob, submitDesignBackgroundJob, type DesignBackgroundJob } from '@/services/api/design/backgrounds'
-import { buildDesignRenderPayload, downloadDesignGlb, downloadDesignRender, designSourceHash, getDesignModelJob, getLatestDesignModelJob, submitDesignModelJob, type DesignModelJob, type DesignRenderView } from '@/services/api/design/model-jobs'
+import { buildDesignRenderPayload, downloadDesignGlb, downloadDesignRender, designSourceHash, getLatestDesignModelJob, submitDesignModelJob, type DesignModelJob, type DesignRenderView } from '@/services/api/design/model-jobs'
 import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fixtures'
 
 import { DEFAULT_STYLES, paintArtwork, type StyleValue } from '../../../../packages/fs62-artwork'
@@ -64,8 +66,6 @@ const artworkError = ref('')
 const artworkUploadBusy = reactive({ logo: false, product: false, face: false })
 const canvasActiveJob = ref<DesignBackgroundJob | null>(null)
 const canvasPhase = ref<'idle' | 'generating' | 'done' | 'failed'>('idle')
-let canvasPollTimer: ReturnType<typeof setInterval> | null = null
-let canvasPolling = false
 let disposed = false
 const renderBusy = ref(false)
 const renderError = ref('')
@@ -119,7 +119,33 @@ async function downloadCurrentView() {
   }
 }
 
-let renderPollTimer: ReturnType<typeof setTimeout> | null = null
+function showRenderError(error: unknown) {
+  renderBusy.value = false
+  renderStatus.value = ''
+  renderError.value = productSystemError(error) ?? (error instanceof Error ? error.message : `渲染失败，请确认 ${PRODUCT_NAME} 本机工作台已启动。`)
+}
+
+const renderWatcher = useAsyncJob({
+  ...modelJobEvents,
+  onData(job) {
+    modelJob.value = job
+    renderError.value = ''
+    if (modelJobEvents.isPending(job)) return
+    if (job.status === 'failed' || !job.modelUrl || !job.previews) {
+      showRenderError(new Error(job.errorMessage || '三维模型生成失败，请检查服务配置后重试。'))
+      return
+    }
+    renderJob.value = job
+    if (renderBusy.value) renderCamera.value = 'right'
+    renderStatus.value = renderBusy.value ? '三维模型和三个视角效果图已生成并保存。' : '已恢复当前版本的三维模型和效果图。'
+    renderBusy.value = false
+  },
+  onError(error, initial) {
+    if (initial) showRenderError(error)
+    else renderError.value = '三维模型状态同步中断，正在重试。'
+  },
+})
+
 let renderRequest = 0
 const fixtureModels = ref<DesignFixture[]>([])
 const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
@@ -133,6 +159,7 @@ const renderViews: { id: DesignRenderView; label: string }[] = [
 async function restoreRenderPreview() {
   const owner = auth.currentUser?.id
   if (!owner || renderBusy.value) return
+  renderWatcher.stop()
   const request = ++renderRequest
   const designId = session.id
   try {
@@ -144,9 +171,7 @@ async function restoreRenderPreview() {
       renderJob.value = savedModel
       if (savedModel.status === 'pending' || savedModel.status === 'queued' || savedModel.status === 'running') {
         renderStatus.value = '当前版本的三维模型和效果图仍在生成中。'
-        renderPollTimer = setTimeout(() => {
-          if (request === renderRequest) void restoreRenderPreview()
-        }, 2500)
+        renderWatcher.startWithData(savedModel.id, savedModel)
       } else if (savedModel.status === 'succeeded') {
         renderStatus.value = '已恢复当前版本的三维模型和效果图。'
       }
@@ -178,6 +203,7 @@ async function generateRender() {
   renderError.value = ''
   renderStatus.value = '正在准备当前方案…'
   modelJob.value = null
+  renderWatcher.stop()
   const request = ++renderRequest
   try {
     if (artConfig.source === 'ai' && session.backgroundJobId && canvasPhase.value !== 'done') {
@@ -212,32 +238,11 @@ async function generateRender() {
     const sourceHash = await designSourceHash(designSource.value)
     if (request !== renderRequest) return
     const jobId = await submitDesignModelJob(designId, payload, sourceHash)
-    while (request === renderRequest) {
-      await new Promise<void>(resolve => {
-        renderPollTimer = setTimeout(resolve, 1200)
-      })
-      if (request !== renderRequest) return
-      const job = await getDesignModelJob(jobId)
-      if (request !== renderRequest) return
-      modelJob.value = job
-      if (job.status === 'failed') throw new Error(job.errorMessage || '三维模型生成失败，请检查服务配置后重试。')
-      if (job.status === 'succeeded' && job.modelUrl && job.previews) {
-        renderJob.value = job
-        renderCamera.value = 'right'
-        renderStatus.value = '三维模型和三个视角效果图已生成并保存。'
-        return
-      }
-    }
+    if (request === renderRequest) await renderWatcher.start(jobId)
   } catch (error) {
     if (request === renderRequest) {
       await switchView('visual')
-      renderError.value = productSystemError(error) ?? (error instanceof Error ? error.message : `渲染失败，请确认 ${PRODUCT_NAME} 本机工作台已启动。`)
-      renderStatus.value = ''
-    }
-  } finally {
-    if (request === renderRequest) {
-      renderBusy.value = false
-      renderPollTimer = null
+      if (request === renderRequest) showRenderError(error)
     }
   }
 }
@@ -260,34 +265,29 @@ async function loadCanvasTemplates() {
   }
 }
 
-function startCanvasPoll() {
-  if (disposed) return
-  if (canvasPollTimer) clearInterval(canvasPollTimer)
-  canvasPollTimer = setInterval(() => void refreshCanvasJob(), 2500)
-}
-
-async function refreshCanvasJob() {
-  if (!canvasActiveJob.value || canvasPolling) return
-  canvasPolling = true
-  try {
-    canvasActiveJob.value = await getDesignBackgroundJob(canvasActiveJob.value.jobId)
-    if (['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)) {
-      if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = null }
-      if (canvasActiveJob.value.status === 'failed') {
-        canvasPhase.value = 'failed'
-        canvasError.value = '画面生成失败，请修改提示词后重试。'
-      } else {
-        canvasPhase.value = 'done'
-      }
-    }
-  } catch {
-    if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = null }
+function applyBackgroundJob(job: DesignBackgroundJob) {
+  canvasActiveJob.value = job
+  canvasError.value = ''
+  if (job.status === 'failed') {
     canvasPhase.value = 'failed'
-    canvasError.value = '画面状态加载失败，请刷新后重试。'
-  } finally {
-    canvasPolling = false
+    canvasError.value = '画面生成失败，请修改提示词后重试。'
+  } else {
+    canvasPhase.value = backgroundJobEvents.isPending(job) ? 'generating' : 'done'
   }
 }
+
+const canvasWatcher = useAsyncJob({
+  ...backgroundJobEvents,
+  onData: applyBackgroundJob,
+  onError(_error, initial) {
+    if (!initial) {
+      canvasError.value = '画面状态同步中断，正在重试。'
+      return
+    }
+    canvasPhase.value = 'failed'
+    canvasError.value = '画面状态加载失败，请刷新后重试。'
+  },
+})
 
 async function generateDesignBackground() {
   const prompt = canvasPrompt.value.trim()
@@ -302,17 +302,9 @@ async function generateDesignBackground() {
     const { jobId } = await submitDesignBackgroundJob(prompt, requestKey, offerResult.offer.id)
     session.backgroundJobId = jobId
     void sync().catch(() => {})
-    canvasActiveJob.value = await getDesignBackgroundJob(jobId)
-    const terminal = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)
-    if (terminal && canvasActiveJob.value.status === 'failed') {
-      canvasPhase.value = 'failed'
-      canvasError.value = '画面生成失败，请修改提示词后重试。'
-    } else if (terminal) {
-      canvasPhase.value = 'done'
-    } else {
-      canvasPhase.value = 'generating'
-      startCanvasPoll()
-    }
+    canvasWatcher.stop()
+    canvasPhase.value = 'generating'
+    await canvasWatcher.start(jobId)
   } catch (err) {
     const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
     const reason = e?.reason ?? e?.data?.error?.reason
@@ -338,6 +330,7 @@ const designSource = computed(() => ({
   backgroundJobId: artConfig.source === 'ai' ? session.backgroundJobId : null,
 }))
 watch(designSource, () => {
+  renderWatcher.stop()
   ++renderRequest
   renderBusy.value = false
   renderStatus.value = ''
@@ -373,6 +366,29 @@ const structureHint = computed(() => {
   const invalidWalls = outOfBoundsArchWalls(structureEntities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
   return invalidWalls.length ? `${invalidWalls.map(wall => wall.name).join('、')}上的顶部造型超出展位边界，请先调整布局。` : ''
 })
+function showStructureError(error: unknown) {
+  const response = error as { data?: { error?: { reason?: string } } }
+  structureModelError.value = productSystemError(error) ?? (response?.data?.error?.reason === 'FS62_RENDERER_UNAVAILABLE'
+    ? '实体框架渲染服务暂不可用。'
+    : response?.data ? '无法生成实体框架，请检查布局后重试。' : error instanceof Error ? error.message : '无法加载实体框架。')
+  structureModelBusy.value = false
+}
+
+const structureWatcher = useAsyncJob({
+  ...modelJobEvents,
+  onData(job) {
+    if (modelJobEvents.isPending(job)) return
+    if (job.status === 'failed') return showStructureError(new Error(job.errorMessage || `${PRODUCT_NAME} 实体框架生成失败。`))
+    if (!job.modelUrl) return showStructureError(new Error('未找到生成的框架模型。'))
+    structureJob.value = job
+    structureModelBusy.value = false
+    structureModelError.value = ''
+  },
+  onError(error, initial) {
+    if (initial) showStructureError(error)
+  },
+})
+
 watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, structureHint, structureRetry],
   ([view, ready, owner, , hint], _, onCleanup) => {
     structureJob.value = null
@@ -386,21 +402,9 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     onCleanup(() => {
       cancelled = true
       clearTimeout(timer)
+      structureWatcher.stop()
     })
     structureModelBusy.value = true
-
-    async function poll(jobId: string) {
-      const job = await getDesignModelJob(jobId)
-      if (cancelled) return
-      if (job.status === 'failed') throw new Error(job.errorMessage || `${PRODUCT_NAME} 实体框架生成失败。`)
-      if (job.status === 'succeeded') {
-        if (!job.modelUrl) throw new Error('未找到生成的框架模型。')
-        structureJob.value = job
-        structureModelBusy.value = false
-        return
-      }
-      timer = setTimeout(() => void poll(jobId).catch(showError), 1200)
-    }
 
     async function generateStructureModel() {
       try {
@@ -410,19 +414,10 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
         await sync()
         if (cancelled) return
         const jobId = await submitDesignModelJob(designId, payload, sourceHash, 'structure')
-        if (!cancelled) await poll(jobId)
+        if (!cancelled) await structureWatcher.start(jobId)
       } catch (error) {
-        showError(error)
+        if (!cancelled) showStructureError(error)
       }
-    }
-
-    function showError(error: unknown) {
-      if (cancelled) return
-      const response = error as { data?: { error?: { reason?: string } } }
-      structureModelError.value = productSystemError(error) ?? (response?.data?.error?.reason === 'FS62_RENDERER_UNAVAILABLE'
-        ? '实体框架渲染服务暂不可用。'
-        : response?.data ? '无法生成实体框架，请检查布局后重试。' : error instanceof Error ? error.message : '无法加载实体框架。')
-      structureModelBusy.value = false
     }
 
     timer = setTimeout(() => void generateStructureModel(), 250)
@@ -702,10 +697,8 @@ onMounted(() => {
           session.backgroundJobId = job.jobId
           await router.replace({ query: editorQuery(route.query, 'art') })
         }
-        canvasActiveJob.value = job
-        if (job.status === 'failed') canvasPhase.value = 'failed'
-        else if (['succeeded', 'partially_succeeded'].includes(job.status)) canvasPhase.value = 'done'
-        else { canvasPhase.value = 'generating'; startCanvasPoll() }
+        applyBackgroundJob(job)
+        canvasWatcher.startWithData(job.jobId, job)
         if (selected) void sync().catch(() => {})
       } catch { canvasError.value = '无法载入画面，请刷新后重试。' }
     }
@@ -731,8 +724,6 @@ onMounted(() => {
 onUnmounted(() => {
   disposed = true
   resizeObs?.disconnect()
-  if (canvasPollTimer) clearInterval(canvasPollTimer)
-  if (renderPollTimer) clearTimeout(renderPollTimer)
   renderRequest++
 })
 </script>

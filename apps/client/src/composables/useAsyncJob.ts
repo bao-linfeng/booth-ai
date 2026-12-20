@@ -1,8 +1,8 @@
 import { onUnmounted } from 'vue'
 
-// SSE can stall silently (connection never reaches the API, proxy keeps a dead upstream open), so pending jobs are
-// also re-fetched on this slower cadence; SSE remains the fast path.
-export const FALLBACK_POLL_MS = 10_000
+// 订阅后服务端先补发 update，此后每 15 秒发 ping。仅在首条消息或心跳超时时重新读取并订阅。
+const REPLAY_TIMEOUT_MS = 10_000
+const HEARTBEAT_TIMEOUT_MS = 45_000
 
 interface AsyncJobOptions<T> {
   fetch: (id: string) => Promise<T>
@@ -19,7 +19,7 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
   let generation = 0
   let events: EventSource | undefined
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
-  let fallbackTimer: ReturnType<typeof setTimeout> | undefined
+  let silenceTimer: ReturnType<typeof setTimeout> | undefined
   let connectingGeneration: number | undefined
   let fetchingGeneration: number | undefined
   let refreshRequestedGeneration: number | undefined
@@ -28,6 +28,8 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
   let disposed = false
 
   function closeEvents() {
+    clearTimeout(silenceTimer)
+    silenceTimer = undefined
     events?.close()
     events = undefined
   }
@@ -35,19 +37,6 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
   function cancelReconnect() {
     if (reconnectTimer) clearTimeout(reconnectTimer)
     reconnectTimer = undefined
-  }
-
-  function cancelFallback() {
-    if (fallbackTimer) clearTimeout(fallbackTimer)
-    fallbackTimer = undefined
-  }
-
-  function scheduleFallback(version: number, id: string) {
-    cancelFallback()
-    fallbackTimer = setTimeout(() => {
-      fallbackTimer = undefined
-      if (isCurrent(version, id)) void refresh()
-    }, FALLBACK_POLL_MS)
   }
 
   function stop() {
@@ -59,7 +48,6 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
     refreshWaiters = []
     closeEvents()
     cancelReconnect()
-    cancelFallback()
   }
 
   function isCurrent(version: number, id: string) {
@@ -67,9 +55,9 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
   }
 
   function scheduleReconnect(version: number, id: string, delay: number) {
+    if (!isCurrent(version, id) || !pending) return
     closeEvents()
     cancelReconnect()
-    if (!isCurrent(version, id)) return
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
       void refresh()
@@ -81,11 +69,32 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
     connectingGeneration = version
     try {
       const ticket = await options.createEventsTicket(id)
-      if (!isCurrent(version, id)) return
-      events = options.openEvents(id, ticket, () => { void refresh() }, () => {
-        scheduleReconnect(version, id, 3000)
+      if (!isCurrent(version, id) || !pending) return
+      const active = () => isCurrent(version, id) && events === source && pending
+      function watchSilence(delay: number) {
+        clearTimeout(silenceTimer)
+        silenceTimer = setTimeout(() => {
+          if (!active()) return
+          closeEvents()
+          void refresh()
+        }, delay)
+      }
+      let replayed = false
+      const source = options.openEvents(id, ticket, () => {
+        if (!active()) return
+        replayed = true
+        watchSilence(HEARTBEAT_TIMEOUT_MS)
+        void refresh()
+      }, () => {
+        if (active()) scheduleReconnect(version, id, 3000)
       })
+      events = source
+      source.addEventListener('ping', () => {
+        if (active() && replayed) watchSilence(HEARTBEAT_TIMEOUT_MS)
+      })
+      watchSilence(REPLAY_TIMEOUT_MS)
     } catch (error) {
+      if (!isCurrent(version, id) || !pending) return
       const delay = options.reconnectDelay ? options.reconnectDelay(error, false) : 3000
       if (delay !== null) scheduleReconnect(version, id, delay)
     } finally {
@@ -103,7 +112,6 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
     }
     fetchingGeneration = version
     cancelReconnect()
-    cancelFallback()
     let succeeded = false
     try {
       const data = await options.fetch(id)
@@ -112,7 +120,6 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
       succeeded = true
       pending = options.isPending(data)
       if (pending) {
-        scheduleFallback(version, id)
         void connectEvents(version, id)
       } else {
         closeEvents()
@@ -123,7 +130,11 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
       options.onError(error, initial)
       const delay = options.reconnectDelay ? options.reconnectDelay(error, initial) : 3000
       if (delay !== null && pending) scheduleReconnect(version, id, delay)
-      else closeEvents()
+      else {
+        pending = false
+        closeEvents()
+        cancelReconnect()
+      }
     } finally {
       if (fetchingGeneration === version) fetchingGeneration = undefined
       const shouldRefreshAgain = refreshRequestedGeneration === version && isCurrent(version, id) && pending
@@ -149,10 +160,17 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
     return refresh(initial)
   }
 
+  function startWithData(id: string, data: T) {
+    stop()
+    activeId = id
+    pending = options.isPending(data)
+    if (pending) void connectEvents(generation, id)
+  }
+
   onUnmounted(() => {
     disposed = true
     stop()
   })
 
-  return { start, refresh, stop }
+  return { start, startWithData, refresh, stop }
 }

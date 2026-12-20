@@ -29,6 +29,8 @@ import {
   type ConceptJobSSEEvent,
 } from '@/services/api/design/concepts'
 import { inferBoothPlan, type BoothPlan } from '@/services/api/design/layouts'
+import { useAsyncJob } from '@/composables/useAsyncJob'
+import { backgroundJobEvents } from '@/services/api/design/job-events'
 import {
   createDesignBackgroundOffer,
   submitDesignBackgroundJob,
@@ -108,8 +110,6 @@ const canvasActiveJob = ref<DesignBackgroundJob | null>(null)
 const canvasJobHistory = ref<{ jobId: string; status: string; deliveryStatus: string; createdAt: string; prompt?: string }[]>([])
 const canvasJobDetails = ref<Record<string, DesignBackgroundJob>>({})
 const expandedCanvasJobId = ref<string | null>(null)
-let canvasPollTimer: ReturnType<typeof setInterval> | undefined
-let canvasPolling = false
 
 onMounted(() => {
   if (!props.historyTab && artMode.value) openCanvasDialog()
@@ -146,7 +146,7 @@ async function loadHistory() {
       canvasJobDetails.value[job.jobId] = job
       rememberCanvasJob(job, running.createdAt)
       expandedCanvasJobId.value = job.jobId
-      if (!['succeeded', 'partially_succeeded', 'failed'].includes(job.status)) startCanvasPoll()
+      canvasWatcher.startWithData(job.jobId, job)
     }
   } catch {
     historyError.value = t(artMode.value ? 'designStudio.canvasLoadError' : 'designStudio.conceptLoadError')
@@ -157,9 +157,7 @@ async function loadHistory() {
 
 onBeforeUnmount(() => {
   disposed = true
-  if (pollTimer) clearInterval(pollTimer)
-  conceptStopWatcher?.()
-  if (canvasPollTimer) clearInterval(canvasPollTimer)
+  stopConceptWatcher()
   planController?.abort()
   if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
   for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
@@ -255,8 +253,7 @@ function rememberConceptJob(job: ConceptJob) {
 
 function showConceptJob(job: ConceptJob) {
   conceptRefreshVersion++
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined }
-  conceptStopWatcher?.(); conceptStopWatcher = undefined
+  stopConceptWatcher()
   activeJob.value = { ...job }
   conceptJobError.value = ''
   loadedConceptImages.value = {}
@@ -301,15 +298,27 @@ async function syncConceptJobResults(watchedJobId: string) {
   } catch { /* 保留 SSE 事件已更新的本地状态 */ }
 }
 
+function stopConceptWatcher() {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = undefined
+  conceptStopWatcher?.()
+  conceptStopWatcher = undefined
+}
+
 function startConceptWatcher(jobId: string) {
   conceptStopWatcher = watchConceptJob(jobId, {
     onUpdate: event => void handleConceptEvent(event, jobId),
     onError: () => {
-      // SSE 不可用，降级到轮询并立即同步一次
-      if (!pollTimer && !disposed && activeJob.value?.jobId === jobId && isConceptInProgress(activeJob.value)) {
-        void refreshActiveJob()
-        pollTimer = setInterval(() => void refreshActiveJob(), 2000)
-      }
+      if (pollTimer || disposed || activeJob.value?.jobId !== jobId || !isConceptInProgress(activeJob.value)) return
+      void refreshActiveJob()
+      let attempts = 0
+      pollTimer = setInterval(() => {
+        if (++attempts < 5) void refreshActiveJob()
+        else {
+          stopConceptWatcher()
+          startConceptWatcher(jobId)
+        }
+      }, 2000)
     },
   })
 }
@@ -322,6 +331,8 @@ async function handleConceptEvent(event: ConceptJobSSEEvent, watchedJobId: strin
     conceptRefreshVersion++
     const { type: _t, ...job } = event as { type: 'snapshot' } & ConceptJob
     activeJob.value = job
+    conceptJobError.value = ''
+    if (!isConceptInProgress(job)) stopConceptWatcher()
     rememberConceptJob(activeJob.value)
     return
   }
@@ -347,7 +358,7 @@ async function handleConceptEvent(event: ConceptJobSSEEvent, watchedJobId: strin
   } else if (event.type === 'settled') {
     // 任务终态：停止 SSE，补取一次完整视图（含签名 URL）
     const version = ++conceptRefreshVersion
-    conceptStopWatcher?.(); conceptStopWatcher = undefined
+    stopConceptWatcher()
     try {
       const refreshed = await getConceptJob(watchedJobId)
       if (!disposed && version === conceptRefreshVersion && activeJob.value?.jobId === watchedJobId) {
@@ -389,10 +400,7 @@ async function refreshActiveJob() {
     activeJob.value = refreshed
     rememberConceptJob(refreshed)
     conceptJobError.value = ''
-    if (!isConceptInProgress(refreshed) && pollTimer) {
-      clearInterval(pollTimer)
-      pollTimer = undefined
-    }
+    if (!isConceptInProgress(refreshed)) stopConceptWatcher()
   } catch {
     if (!disposed && activeJob.value === job) conceptJobError.value = t('designStudio.conceptLoadError')
   } finally {
@@ -629,34 +637,24 @@ function openCanvasDialog() {
   canvasOpen.value = true
 }
 
-function startCanvasPoll() {
-  if (canvasPollTimer) clearInterval(canvasPollTimer)
-  canvasPollTimer = setInterval(() => void refreshCanvasJob(), 2500)
-}
-
-async function refreshCanvasJob() {
-  if (!canvasActiveJob.value || canvasPolling) return
-  canvasPolling = true
-  try {
-    canvasActiveJob.value = await getDesignBackgroundJob(canvasActiveJob.value.jobId)
-    canvasJobDetails.value[canvasActiveJob.value.jobId] = canvasActiveJob.value
-    rememberCanvasJob(canvasActiveJob.value)
-    if (['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)) {
-      if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = undefined }
-      const { items } = await listDesignBackgroundJobs()
-      canvasJobHistory.value = items
-      if (canvasOpen.value && canvasPhase.value === 'generating') {
-        canvasPhase.value = canvasActiveJob.value.status === 'failed' ? 'form' : 'results'
-        if (canvasActiveJob.value.status === 'failed') canvasError.value = t('designStudio.canvasFailed')
-      }
+const canvasWatcher = useAsyncJob({
+  ...backgroundJobEvents,
+  onData(job) {
+    historyError.value = ''
+    canvasActiveJob.value = job
+    canvasJobDetails.value[job.jobId] = job
+    rememberCanvasJob(job)
+    if (backgroundJobEvents.isPending(job)) return
+    if (canvasOpen.value && canvasPhase.value === 'generating') {
+      canvasPhase.value = job.status === 'failed' ? 'form' : 'results'
+      if (job.status === 'failed') canvasError.value = t('designStudio.canvasFailed')
     }
-  } catch {
-    if (canvasPollTimer) { clearInterval(canvasPollTimer); canvasPollTimer = undefined }
-    historyError.value = t('designStudio.canvasLoadError')
-  } finally {
-    canvasPolling = false
-  }
-}
+    void listDesignBackgroundJobs().then(({ items }) => {
+      if (!disposed && canvasActiveJob.value?.jobId === job.jobId) canvasJobHistory.value = items
+    }).catch(() => { historyError.value = t('designStudio.canvasLoadError') })
+  },
+  onError() { historyError.value = t('designStudio.canvasLoadError') },
+})
 
 async function generateDesignBackground() {
   const prompt = canvasPrompt.value.trim()
@@ -673,12 +671,9 @@ async function generateDesignBackground() {
     canvasJobDetails.value[jobId] = canvasActiveJob.value
     expandedCanvasJobId.value = jobId
     rememberCanvasJob(canvasActiveJob.value, new Date().toISOString())
-    const terminal = ['succeeded', 'partially_succeeded', 'failed'].includes(canvasActiveJob.value.status)
-    canvasPhase.value = terminal ? 'results' : 'generating'
+    canvasPhase.value = backgroundJobEvents.isPending(canvasActiveJob.value) ? 'generating' : 'results'
     canvasOpen.value = false
-    if (canvasPhase.value === 'generating') {
-      startCanvasPoll()
-    }
+    canvasWatcher.startWithData(jobId, canvasActiveJob.value)
   } catch (err) {
     const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
     const reason = e?.reason ?? e?.data?.error?.reason

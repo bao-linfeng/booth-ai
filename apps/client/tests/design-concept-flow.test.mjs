@@ -395,6 +395,66 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
   }
 })
 
+test('background history and model previews subscribe with tickets, ignore pings and stop on completion', async () => {
+  const { useAsyncJob } = await server.ssrLoadModule('/src/composables/useAsyncJob.ts')
+  const { modelJobEvents } = await server.ssrLoadModule('/src/services/api/design/job-events.ts')
+  const original = globalThis.EventSource
+  const streams = new Map()
+  globalThis.EventSource = class extends window.EventTarget {
+    constructor(url) {
+      super()
+      streams.set(url, this)
+    }
+    close() { this.closed = true }
+  }
+  const base = '/api/v1/client/design/'
+  const reads = []
+  let status = 'running'
+  globalThis.__fs62ConceptFetch = async (url, options) => {
+    if (url.endsWith('/events-ticket')) {
+      assert.equal(options.method, 'POST')
+      return { code: 0, data: { ticket: 'a/b' } }
+    }
+    if (url.endsWith('/background-jobs')) return { code: 0, data: { items: [{ jobId: 'bg', status, createdAt: '2026-01-01' }] } }
+    reads.push(url)
+    return { code: 0, data: { jobId: 'bg', id: 'model', status, directions: [] } }
+  }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: Design }] })
+  await router.push('/')
+  const container = document.body.appendChild(document.createElement('div'))
+  let model
+  const app = createApp({
+    setup() {
+      model = useAsyncJob({ ...modelJobEvents, onData() {}, onError: assert.fail })
+      return () => h(Design, { historyTab: 'art' })
+    },
+  }).use(router)
+  try {
+    app.mount(container)
+    await model.start('model')
+    await settle()
+    assert.equal(streams.size, 2)
+    for (const path of ['background-jobs/bg', 'model-jobs/model']) {
+      const stream = streams.get(base + path + '/events?ticket=a%2Fb')
+      assert.ok(stream)
+      stream.dispatchEvent(new Event('update'))
+      await settle()
+      stream.dispatchEvent(new Event('ping'))
+      await settle()
+      assert.equal(reads.filter(url => url === base + path).length, 2)
+    }
+    status = 'succeeded'
+    for (const stream of streams.values()) stream.dispatchEvent(new Event('update'))
+    await settle()
+    assert.equal(reads.length, 6)
+    for (const stream of streams.values()) assert.equal(stream.closed, true)
+  } finally {
+    app.unmount()
+    container.remove()
+    globalThis.EventSource = original
+  }
+})
+
 test('background history lets users explicitly target a new, local or saved design', async () => {
   globalThis.__fs62ConceptFetch = async url => {
     const data = url.endsWith('/design/background-jobs')

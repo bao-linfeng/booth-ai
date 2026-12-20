@@ -307,6 +307,57 @@ test('pending task receives SSE updates, closes stream on partial completion and
   } finally { await mounted.close() }
 })
 
+test('SSE replay and heartbeats suppress polling, silent or disconnected streams refresh and resubscribe', async () => {
+  const { setTimeout, clearTimeout } = globalThis
+  const timers = new Map()
+  globalThis.setTimeout = (callback, delay, ...args) => {
+    if (![3000, 10_000, 45_000].includes(delay)) return setTimeout(callback, delay, ...args)
+    timers.set(callback, delay)
+    return callback
+  }
+  globalThis.clearTimeout = timer => {
+    if (!timers.delete(timer)) clearTimeout(timer)
+  }
+  let mounted, reads = 0
+  try {
+    mounted = await mount({ get: () => ++reads < 5 ? job({ status: 'running', results: [] }) : job() })
+    const first = mounted.streams[0]
+    first.update()
+    await settle()
+    assert.deepEqual([...timers.values()], [45_000])
+    const previous = [...timers.keys()][0]
+    first.listeners.ping()
+    assert.equal(timers.has(previous), false)
+    assert.deepEqual([...timers.values()], [45_000])
+    assert.equal(reads, 2)
+    ;[...timers.keys()][0]()
+    await settle()
+    assert.equal(first.closed, true)
+    assert.equal(reads, 3)
+    const second = mounted.streams[1]
+    first.update()
+    first.onerror()
+    assert.equal(second.closed, false)
+    second.onerror()
+    assert.equal(second.closed, true)
+    assert.deepEqual([...timers.values()], [3000])
+    const retry = [...timers.keys()][0]
+    timers.delete(retry)
+    retry()
+    await settle()
+    assert.equal(reads, 4)
+    mounted.streams[2].update()
+    await settle()
+    assert.equal(reads, 5)
+    assert.equal(mounted.streams[2].closed, true)
+    assert.equal(timers.size, 0)
+  } finally {
+    globalThis.setTimeout = setTimeout
+    globalThis.clearTimeout = clearTimeout
+    await mounted?.close()
+  }
+})
+
 test('pending task falls back to polling when SSE stays silent and stops polling once finished', async () => {
   const realSetTimeout = globalThis.setTimeout
   const fallbacks = []

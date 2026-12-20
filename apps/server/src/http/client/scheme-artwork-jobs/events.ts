@@ -2,8 +2,7 @@ import type { FastifyReply } from 'fastify';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import type { Principal } from '../../../modules/identity/principal.js';
-import { sessionHeartbeat } from '../../authentication.js';
-import { streamEvents } from '../../sse.js';
+import { streamJobEvents } from '../job-events.js';
 import { artworkJobStatus } from '../../../modules/generation/artwork/queries.js';
 
 export async function streamArtworkJobEvents(
@@ -13,12 +12,5 @@ export async function streamArtworkJobEvents(
   principal: Principal,
   reply: FastifyReply,
 ): Promise<void> {
-  const userId = principal.localId;
-  await streamEvents(redis, reply, {
-    channels: [`artwork-job:${jobId}`],
-    onHeartbeat: sessionHeartbeat(pool, redis, principal),
-    replay: async () => {
-      return [await artworkJobStatus(pool, userId, jobId)];
-    },
-  });
+  await streamJobEvents(pool, redis, principal, reply, `artwork-job:${jobId}`, () => artworkJobStatus(pool, principal.localId, jobId));
 }

@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import type { createStorage } from '../../../../infra/storage.js';
-import { clientUserId } from '../../../authentication.js';
+import { eventsTicketSchema, themeEventsSchema } from '../../scheme-theme-jobs/schema.js';
+import { streamJobEvents } from '../../job-events.js';
+import { clientUserId, issueEventTicket, requirePrincipal } from '../../../authentication.js';
 import {
   modelJobParams,
   designModelJobBody,
@@ -15,7 +17,12 @@ import { rateLimit } from '../../../rate-limits.js';
 import { successResponse } from '../../../schemas.js';
 import type { TypeProvider } from '../../../type-provider.js';
 import type { Config } from '../../../../config.js';
-import { createDesignModelJob, getDesignModelJob, getLatestDesignModelJob } from '../../../../modules/design/models/model-jobs.js';
+import {
+  designModelJobStatus,
+  createDesignModelJob,
+  getDesignModelJob,
+  getLatestDesignModelJob,
+} from '../../../../modules/design/models/model-jobs.js';
 
 export function registerClientDesignModelJobsRoutes(
   app: FastifyInstance,
@@ -25,6 +32,32 @@ export function registerClientDesignModelJobsRoutes(
   config: Config,
 ) {
   const routes = app.withTypeProvider<TypeProvider>();
+  routes.post(
+    '/design/model-jobs/:modelJobId/events-ticket',
+    { schema: { tags: ['design'], params: modelJobParams, ...eventsTicketSchema } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const principal = requirePrincipal(request, 'client');
+      const subject = request.params.modelJobId;
+      await designModelJobStatus(pool, principal.localId, subject);
+      const ticket = await issueEventTicket(redis, 'design-model', { subject, userId: principal.localId, token: principal.token });
+      return { code: 0, data: { ticket } } as const;
+    },
+  );
+  routes.get(
+    '/design/model-jobs/:modelJobId/events',
+    {
+      config: { authentication: 'events', eventTicketPrefix: 'design-model', eventTicketParam: 'modelJobId' },
+      schema: { tags: ['design'], params: modelJobParams, ...themeEventsSchema },
+    },
+    async (request, reply) => {
+      const principal = requirePrincipal(request, 'client');
+      const id = request.params.modelJobId;
+      const snapshot = () => designModelJobStatus(pool, principal.localId, id);
+      await snapshot();
+      await streamJobEvents(pool, redis, principal, reply, `design-model-job:${id}`, snapshot);
+    },
+  );
   routes.get(
     `/design/model-jobs/latest`,
     {

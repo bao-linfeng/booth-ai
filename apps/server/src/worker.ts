@@ -187,19 +187,26 @@ async function main() {
       log.error({ queue: BOOTH_CONCEPT_QUEUE_NAME, jobId: job.id, code: errorCode(error) }, 'Unable to settle failed concept job'),
     );
   });
+  const publishModelEvent = async (jobId: string, status: string) => {
+    try {
+      await producerRedis.publish(`design-model-job:${jobId}`, JSON.stringify({ status }));
+    } catch (error) {
+      log.warn({ jobId, code: errorCode(error) }, 'Unable to notify design model subscribers');
+    }
+  };
   const designRenderWorker = new Worker(
     DESIGN_RENDER_QUEUE_NAME,
     observed(DESIGN_RENDER_QUEUE_NAME, async job => {
       if (job.name !== DESIGN_RENDER_TASK_NAME || typeof job.data.jobId !== 'string' || job.data.jobId !== job.id)
         throw new Error('Invalid design model job');
-      return processDesignModelJob(database, storage, config.designRenderer, job.data.jobId);
+      return processDesignModelJob(database, storage, config.designRenderer, job.data.jobId, publishModelEvent);
     }),
     { connection: consumerRedis, concurrency: 1 },
   );
   designRenderWorker.on('error', () => log.error({ queue: DESIGN_RENDER_QUEUE_NAME }, 'Worker connection error'));
   designRenderWorker.on('failed', (job, error) => {
     if (!job?.id) return;
-    void failDesignModelJob(database, job.id, errorCode(error)).catch(failure =>
+    void failDesignModelJob(database, job.id, errorCode(error), publishModelEvent).catch(failure =>
       log.error({ queue: DESIGN_RENDER_QUEUE_NAME, jobId: job.id, code: errorCode(failure) }, 'Unable to persist failed design model job'),
     );
   });
@@ -266,7 +273,7 @@ async function main() {
       name: 'fs62-model-outbox',
       intervalMs: 1000,
       staleAfterMs: 30_000,
-      run: () => dispatchDesignModelJobs(database, designRenderQueue),
+      run: () => dispatchDesignModelJobs(database, designRenderQueue, publishModelEvent),
     },
     {
       name: 'fs62-model-recovery',
@@ -275,7 +282,7 @@ async function main() {
       critical: false,
       lane: BACKGROUND_LANE,
       run: async () => {
-        const failed = await failStaleDesignModelJobs(database);
+        const failed = await failStaleDesignModelJobs(database, publishModelEvent);
         if (failed) log.warn({ failed }, 'Stale design model jobs marked interrupted');
       },
     },

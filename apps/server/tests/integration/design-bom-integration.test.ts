@@ -101,7 +101,14 @@ test(
     );
     const config = { designRenderer: { blenderExecutable: 'blender', assetsDirectory: '/app/fs62-renderer', enabled: true } } as never;
     await app.register(
-      client => registerClientDesignBomRoutes(client, pool, { eval: async () => 1 } as unknown as Redis, storage as never, config),
+      client =>
+        registerClientDesignBomRoutes(
+          client,
+          pool,
+          { eval: async () => 1, set: async () => 'OK' } as unknown as Redis,
+          storage as never,
+          config,
+        ),
       {
         prefix: '/client',
       },
@@ -576,9 +583,22 @@ test(
       assert.equal(rejected.json().error.reason, 'DESIGN_PRODUCT_SYSTEM_UNSUPPORTED');
     }
     const pendingId = changedVisualJob.json().data.id;
-    await assert.rejects(processDesignModelJob(pool, storage as never, {} as never, pendingId), {
-      reason: 'DESIGN_PRODUCT_SYSTEM_UNSUPPORTED',
-    });
+    const ticketUrl = `/client/design/model-jobs/${pendingId}/events-ticket`;
+    assert.equal((await app.inject({ method: 'POST', url: ticketUrl, headers: { 'x-test-actor': 'other' } })).statusCode, 404);
+    const ticket = await app.inject({ method: 'POST', url: ticketUrl, headers });
+    assert.equal(ticket.statusCode, 200, ticket.body);
+    assert.ok(ticket.json().data.ticket);
+    const statuses: string[] = [];
+    await assert.rejects(
+      processDesignModelJob(pool, storage as never, {} as never, pendingId, async (id, status) => {
+        assert.equal(id, pendingId);
+        statuses.push(status);
+      }),
+      {
+        reason: 'DESIGN_PRODUCT_SYSTEM_UNSUPPORTED',
+      },
+    );
+    assert.deepEqual(statuses, ['running', 'failed']);
     const failed = await pool.query('SELECT status,error_code FROM design_model_jobs WHERE id=$1', [pendingId]);
     assert.deepEqual(failed.rows, [{ status: 'failed', error_code: 'DESIGN_PRODUCT_SYSTEM_UNSUPPORTED' }]);
     // Archived workbooks use the stored rows, independent of the currently installed calculator.

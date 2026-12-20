@@ -597,6 +597,8 @@ test('every business route declares a success response schema except SSE streams
     'client/design/background-jobs/{backgroundJobId}/events-ticket',
     'client/design/bom/versions/{bomVersionId}/export',
     'client/design/model-jobs/{modelJobId}',
+    'client/design/model-jobs/{modelJobId}/events-ticket',
+    'client/design/model-jobs/{modelJobId}/events',
     'client/design/canvas-templates',
     'client/scheme-theme-jobs/{themeJobId}/events',
     'client/scheme-artwork-jobs/{artworkJobId}/download',

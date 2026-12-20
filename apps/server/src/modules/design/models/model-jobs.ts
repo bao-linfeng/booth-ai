@@ -74,6 +74,15 @@ export async function createDesignModelJob(
   }
 }
 
+export async function designModelJobStatus(pool: pg.Pool, userId: string, jobId: string) {
+  const { rows } = await pool.query<{ status: DesignModelJobStatus }>('SELECT status FROM design_model_jobs WHERE id=$1 AND user_id=$2', [
+    jobId,
+    userId,
+  ]);
+  if (!rows[0]) throw notFound();
+  return rows[0];
+}
+
 export async function getDesignModelJob(pool: pg.Pool, storage: RenderStorage, id: string, userId?: string) {
   const { rows } = await pool.query<{
     id: string;
@@ -186,7 +195,9 @@ export async function listAdminDesignModelJobs(
   return { items: items.rows, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize };
 }
 
-export async function processDesignModelJob(pool: pg.Pool, storage: RenderStorage, config: RenderConfig, id: string) {
+type Publish = (jobId: string, status: DesignModelJobStatus) => Promise<void>;
+
+export async function processDesignModelJob(pool: pg.Pool, storage: RenderStorage, config: RenderConfig, id: string, publish: Publish) {
   const claimed = await pool.query<ModelJob>(
     `UPDATE design_model_jobs SET status = 'running', started_at = COALESCE(started_at, now()), updated_at = now()
      WHERE id = $1 AND (status IN ('pending', 'queued') OR (status = 'running' AND updated_at < now() - interval '30 minutes'))
@@ -195,6 +206,7 @@ export async function processDesignModelJob(pool: pg.Pool, storage: RenderStorag
   );
   const job = claimed.rows[0];
   if (!job) return;
+  await publish(id, 'running');
   const work = await mkdtemp(join(tmpdir(), 'design-model-'));
   const objectKeys: string[] = [];
   try {
@@ -226,13 +238,15 @@ export async function processDesignModelJob(pool: pg.Pool, storage: RenderStorag
          completed_at = now(), updated_at = now() WHERE id = $1`,
       [id, code],
     );
+    await publish(id, 'failed');
     throw error;
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+  await publish(id, 'succeeded');
 }
 
-export async function dispatchDesignModelJobs(pool: pg.Pool, queue: Pick<Queue, 'add'>) {
+export async function dispatchDesignModelJobs(pool: pg.Pool, queue: Pick<Queue, 'add'>, publish: Publish) {
   const client = await pool.connect();
   const queued: string[] = [];
   try {
@@ -254,24 +268,27 @@ export async function dispatchDesignModelJobs(pool: pg.Pool, queue: Pick<Queue, 
   } finally {
     client.release();
   }
+  for (const id of queued) await publish(id, 'queued');
   return queued.length;
 }
 
-export async function failStaleDesignModelJobs(pool: pg.Pool) {
-  const result = await pool.query(
+export async function failStaleDesignModelJobs(pool: pg.Pool, publish: Publish) {
+  const result = await pool.query<{ id: string }>(
     `UPDATE design_model_jobs
      SET status = 'failed', error_code = 'FS62_RENDER_INTERRUPTED',
          error_message = '三维模型生成中断，请重新提交任务。', completed_at = now(), updated_at = now()
-     WHERE status = 'running' AND updated_at < now() - interval '30 minutes'`,
+     WHERE status = 'running' AND updated_at < now() - interval '30 minutes' RETURNING id`,
   );
+  for (const { id } of result.rows) await publish(id, 'failed');
   return result.rowCount ?? 0;
 }
 
-export async function failDesignModelJob(pool: pg.Pool, id: string, code: string) {
-  await pool.query(
+export async function failDesignModelJob(pool: pg.Pool, id: string, code: string, publish: Publish) {
+  const result = await pool.query(
     `UPDATE design_model_jobs SET status = 'failed', model_object_key = NULL, preview_object_keys = NULL,
        error_code = $2, error_message = '三维模型生成失败，请稍后重试。', completed_at = now(), updated_at = now()
      WHERE id = $1 AND status NOT IN ('succeeded', 'failed')`,
     [id, code],
   );
+  if (result.rowCount) await publish(id, 'failed');
 }

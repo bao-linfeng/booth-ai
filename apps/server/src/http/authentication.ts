@@ -19,7 +19,7 @@ declare module 'fastify' {
   }
 }
 
-export type EventTicketPrefix = 'theme' | 'artwork' | 'canvas-artwork' | 'cs' | 'cs-admin';
+export type EventTicketPrefix = 'theme' | 'artwork' | 'canvas-artwork' | 'design-model' | 'cs' | 'cs-admin';
 /** SSE 一次性票据：登录主体带 token + userId，客服访客只带 visitorId */
 export type EventTicket = { subject: string; token?: string; userId?: string; visitorId?: string };
 

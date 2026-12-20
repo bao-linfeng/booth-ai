@@ -108,6 +108,19 @@ export function watchConceptJob(
   const inner = new AbortController()
   const signal = options.signal ? AbortSignal.any([options.signal, inner.signal]) : inner.signal
 
+  // 首次快照和后续 30 秒心跳都需要超时保护，避免代理静默断流。
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  function watchSilence(delay: number) {
+    clearTimeout(timeout)
+    timeout = setTimeout(() => {
+      inner.abort()
+      options.onError?.()
+    }, delay)
+  }
+  if (signal.aborted) return () => {}
+  watchSilence(10_000)
+  signal.addEventListener('abort', () => clearTimeout(timeout), { once: true })
+
   void (async () => {
     const headers = new Headers({
       Accept: 'text/event-stream',
@@ -131,7 +144,11 @@ export function watchConceptJob(
       let buffer = ''
       while (true) {
         const { done, value } = await reader.read()
-        if (value) buffer += decoder.decode(value, { stream: true })
+        if (signal.aborted) return
+        if (value) {
+          watchSilence(75_000)
+          buffer += decoder.decode(value, { stream: true })
+        }
         if (done) buffer += decoder.decode()
         buffer = buffer.replace(/\r\n/g, '\n')
         let boundary: number
@@ -167,6 +184,8 @@ export function watchConceptJob(
       }
     } catch {
       if (!signal.aborted) options.onError?.()
+    } finally {
+      clearTimeout(timeout)
     }
   })()
 
