@@ -1,4 +1,4 @@
-import { footprint } from '../../placement-geometry'
+import { footprint, nearestPlacement } from '../../placement-geometry'
 import type { DesignBomLayout } from '@/services/api/design/bom'
 import type { LayoutEntity } from '../../types'
 
@@ -40,7 +40,12 @@ export function templateEntities(config: TemplateLayout): LayoutEntity[] {
     result.push({ id: `display-${index + 1}`, name: deskCount === 1 ? '试听展示台' : index ? '右侧试听展示台' : '左侧试听展示台', kind: 'fixture', x: Math.max(0, Math.min(width - 1556, deskX - 778)), y: depth * .48, width: 1556, depth: 560, height: 938, fixtureKind: 'display', movable: true })
   }
   result.push({ id: 'hero-table', name: '主推样品台', kind: 'fixture', x: width / 2 - 600, y: depth - 650, width: 1200, depth: 480, height: 960, fixtureKind: 'display', movable: true })
-  return result
+  // Narrow booths can have intersecting desks or a desk crossing a side wall.
+  const placed: LayoutEntity[] = []
+  for (const entity of result) {
+    placed.push(entity.movable ? nearestPlacement(entity, placed, width, depth) ?? entity : entity)
+  }
+  return placed
 }
 
 export function toBomLayout(config: TemplateLayout, entities: LayoutEntity[], checks: string[] = []): DesignBomLayout {

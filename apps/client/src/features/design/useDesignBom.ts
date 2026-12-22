@@ -1,4 +1,6 @@
 import { computed, ref, watch } from 'vue'
+import { layoutChecks } from './layout-checks'
+import type { DesignFixture } from '@/services/api/design/fixtures'
 import { refAutoReset } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { downloadDesignBom, previewDesignBom, saveDesignBomVersion, type DesignBom, type DesignBomLayout } from '@/services/api/design/bom'
@@ -6,8 +8,12 @@ import { PRODUCT_NAME, productSystemError } from './product-system'
 import { useDesign } from './design'
 import { useAuthStore } from '@/stores/auth'
 
-export function useDesignBom(visible: () => boolean) {
+export function useDesignBom(visible: () => boolean, models: () => DesignFixture[] = () => []) {
   const { session, sync, remoteId, name, layout: source } = useDesign()
+  function productionIssue() {
+    const { entities, config } = session.draft
+    return layoutChecks(entities, config, models()).find(issue => issue.blocking)?.message
+  }
   const draftKey = () => 'fs62.design.' + session.id
   const route = useRoute()
   const router = useRouter()
@@ -81,7 +87,12 @@ export function useDesignBom(visible: () => boolean) {
       const id = session.id
       const savedTitle = title.value
       const snapshot = JSON.parse(input.value) as DesignBomLayout
+      const issue = productionIssue()
       await sync()
+      if (issue) {
+        saveError.value = '草稿已保存，未生成清单版本。' + issue
+        return
+      }
       if (auth.currentUser?.id !== owner) return
       const version = await saveDesignBomVersion(id, savedTitle, snapshot)
       const archive = { id: version.id, revision: version.revision, input: versionInput, owner, ruleVersion: version.bom.ruleVersion }
@@ -97,6 +108,11 @@ export function useDesignBom(visible: () => boolean) {
 
   async function download() {
     if (downloading.value || !result.value) return
+    const issue = productionIssue()
+    if (issue) {
+      exportError.value = '暂无法导出。' + issue
+      return
+    }
     downloading.value = true
     exportError.value = ''
     try {

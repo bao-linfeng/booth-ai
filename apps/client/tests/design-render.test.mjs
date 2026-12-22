@@ -195,3 +195,33 @@ test('model source hash survives draft JSON round-trip', async () => {
   const draft = { faces: { a: { style: undefined } }, entities: [{ id: 'wall', bare: undefined }] }
   assert.equal(await designSourceHash(draft), await designSourceHash(JSON.parse(JSON.stringify(draft))))
 })
+
+test('45 and 270 degree geometry survives draft reopening and matches BOM, full and structure payloads', async () => {
+  const { toBomLayout } = await server.ssrLoadModule('/src/features/design/product-system.ts')
+  const config = { width: 6, depth: 3, height: 2.5, wings: 'none', stations: 0, carpet: 'gray' }
+  const entities = [
+    { id: 'diagonal', name: '斜墙', kind: 'wall', width: 1488, depth: 62, angle: 45, x: 1200, y: 500, locked: true },
+    { id: 'side', name: '侧墙', kind: 'wall', width: 62, depth: 1984, angle: 270, x: 5000, y: 400,
+      arches: [{ offset: 496, span: 992, reach: 1488, side: -1 }] },
+    { id: 'door', name: '门', kind: 'door', width: 992, depth: 62, height: 2480, angle: 315, x: 300, y: 1500 },
+    { id: 'desk', name: '桌', kind: 'fixture', width: 1200, depth: 560, angle: 90, x: 3000, y: 0 },
+  ]
+  const draft = JSON.parse(JSON.stringify({ config, entities }))
+  assert.deepEqual(draft.entities, entities)
+  const bom = toBomLayout(config, draft.entities)
+  for (const modelType of ['full', 'structure']) {
+    const items = modelType === 'full' ? draft.entities : draft.entities.filter(item => item.kind !== 'fixture')
+    const { layout } = buildDesignRenderPayload({ ...config, entities: items, brief: { theme: '', decor: '' }, modelType })
+    for (const group of ['walls', 'doors', 'fixtures']) {
+      for (const [index, item] of layout[group].entries()) {
+        for (const field of ['name', 'x', 'y', 'angle', 'length', 'thickness', 'width', 'depth']) {
+          assert.equal(item[field], bom[group][index][field])
+        }
+      }
+    }
+    assert.deepEqual(layout.walls[1].arches, bom.walls[1].arches)
+    assert.deepEqual(layout.walls.map(wall => wall.length), [1488, 1984])
+    assert.equal(layout.doors[0].angle, 315)
+    assert.equal(layout.fixtures.length, modelType === 'full' ? 1 : 0)
+  }
+})

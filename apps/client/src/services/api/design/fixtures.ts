@@ -19,7 +19,7 @@ export async function listDesignFixtures(): Promise<DesignFixture[]> {
     const response = await apiFetch<{ code: 0; data: { models: DesignFixture[] } }>(
       `/api/v1/client/design/fixtures`,
     )
-    return response.data.models
+    return response.data.models ?? []
   } catch {
     return []
   }

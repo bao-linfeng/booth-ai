@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { FRAME_WIDTH_MM, FRAME_THICKNESS_MM, templateEntities, artworkDirection, outOfBoundsArchWalls, productSystemError, TOTAL_HEIGHT_MM, FRAME_HEIGHT_MM } from '@/features/design/product-system'
+import { overHeightFixtures } from '@/features/design/useLayoutEditing'
+import { FRAME_WIDTH_MM, FRAME_THICKNESS_MM, artworkDirection, outOfBoundsArchWalls, productSystemError, TOTAL_HEIGHT_MM, FRAME_HEIGHT_MM } from '@/features/design/product-system'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Download, LayoutPanelLeft } from 'lucide-vue-next'
+import { Download } from 'lucide-vue-next'
 import { editorQuery } from '@/router/editor'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { FileUpload } from '@/components/ui/file-upload'
 import DesignBomPanel from '@/features/design/DesignBomPanel.vue'
+import DesignRenderGallery from '@/features/design/DesignRenderGallery.vue'
+import DesignPreviewPanel from '@/features/design/DesignPreviewPanel.vue'
 import DesignLayoutControls from '@/features/design/DesignLayoutControls.vue'
 import DesignWorkbenchEmptyView from '@/features/design/DesignWorkbenchEmptyView.vue'
 import DesignWorkbenchPlanView from '@/features/design/DesignWorkbenchPlanView.vue'
@@ -19,21 +22,19 @@ import DesignWorkbenchArtView from '@/features/design/DesignWorkbenchArtView.vue
 import DesignWorkbenchFrameworkView from '@/features/design/DesignWorkbenchFrameworkView.vue'
 import DesignModelViewer from '@/features/design/DesignModelViewer.vue'
 import { useDesign } from '@/features/design/design'
-import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/design/types'
 import { useAsyncJob } from '@/composables/useAsyncJob'
 import { backgroundJobEvents, modelJobEvents } from '@/services/api/design/job-events'
 import { useDesignBom } from '@/features/design/useDesignBom'
 import { useAuthStore } from '@/stores/auth'
 import { fetchCanvasTemplates } from '@/services/api/design/canvas-templates'
 import { createDesignBackgroundOffer, getDesignBackgroundJob, submitDesignBackgroundJob, type DesignBackgroundJob } from '@/services/api/design/backgrounds'
-import { buildDesignRenderPayload, downloadDesignGlb, downloadDesignRender, designSourceHash, getLatestDesignModelJob, submitDesignModelJob, type DesignModelJob, type DesignRenderView } from '@/services/api/design/model-jobs'
+import { buildDesignRenderPayload, downloadDesignGlb, designSourceHash, getLatestDesignModelJob, submitDesignModelJob, type DesignModelJob, type DesignRenderView } from '@/services/api/design/model-jobs'
 import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fixtures'
 
 import { DEFAULT_STYLES, paintArtwork, type StyleValue } from '../../../../packages/fs62-artwork'
 
 import DesignEditorHeader, { VIEW_TABS, type ViewTab } from '@/features/design/DesignEditorHeader.vue'
 
-type CtrlTab = 'plan' | 'art'
 type StyleKey = string
 
 const artworkStyles = ref<Record<string, StyleValue>>(DEFAULT_STYLES)
@@ -100,24 +101,6 @@ const structureModelError = ref('')
 const structureRetry = ref(0)
 const draftReady = ref(false)
 const renderCamera = ref<DesignRenderView>('right')
-const downloadingRender = ref(false)
-const renderDownloadError = ref('')
-watch([renderJob, renderCamera], () => { renderDownloadError.value = '' })
-
-async function downloadCurrentView() {
-  const job = renderJob.value
-  const view = renderCamera.value
-  if (!job || downloadingRender.value) return
-  downloadingRender.value = true
-  renderDownloadError.value = ''
-  try {
-    await downloadDesignRender(job.id, view)
-  } catch {
-    if (job === renderJob.value && view === renderCamera.value) renderDownloadError.value = '效果图下载失败，请重试。'
-  } finally {
-    downloadingRender.value = false
-  }
-}
 
 function showRenderError(error: unknown) {
   renderBusy.value = false
@@ -150,11 +133,6 @@ let renderRequest = 0
 const fixtureModels = ref<DesignFixture[]>([])
 const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 
-const renderViews: { id: DesignRenderView; label: string }[] = [
-  { id: 'front', label: '正面平视' },
-  { id: 'left', label: '左前 45° 低机位' },
-  { id: 'right', label: '右侧鸟瞰' },
-]
 
 async function restoreRenderPreview() {
   const owner = auth.currentUser?.id
@@ -188,15 +166,9 @@ async function generateRender() {
     renderError.value = `${invalidWalls.map(wall => wall.name).join('、')}上的顶部造型超出展位边界，请在”布局设置”中调整。`
     return
   }
-  const boothHeightMm = Math.round(layoutConfig.height * 1000)
-  const overLimitFixtures = entities.value
-    .filter(e => e.kind === 'fixture' && e.modelId)
-    .flatMap(e => {
-      const model = fixtureModels.value.find(m => m.id === e.modelId)
-      return model && model.height + 15 > boothHeightMm ? [{ name: e.name, model }] : []
-    })
-  if (overLimitFixtures.length) {
-    renderError.value = `${overLimitFixtures.map(f => `${f.name}（${f.model.name}，${f.model.height} mm）`).join('、')} 超出展台限高，请更换型号或提高场馆限高后重试。`
+  const overLimit = overHeightFixtures(entities.value, fixtureModels.value, layoutConfig.height)
+  if (overLimit.length) {
+    renderError.value = overLimit.map(item => item.name).join('、') + ' 超出展台限高，请更换型号或提高场馆限高后重试。'
     return
   }
   renderBusy.value = true
@@ -321,7 +293,6 @@ const activeView = computed<ViewTab>(() => {
     ? requestedView as ViewTab
     : 'visual'
 })
-const activeCtrl = ref<CtrlTab>(activeView.value === 'art' ? 'art' : 'plan')
 const designSource = computed(() => ({
   layout: { ...layoutConfig },
   entities: entities.value,
@@ -347,8 +318,6 @@ const faceSpec = computed(() => {
 watch(artworkFaces, faces => {
   if (!faces.some(face => face.id === artworkFaceId.value)) artworkFaceId.value = faces[0]?.id ?? ''
 }, { immediate: true })
-const selectedEntityId = ref<string | null>(null)
-const selectedEntity = computed(() => entities.value.find(entity => entity.id === selectedEntityId.value) ?? null)
 const bomInput = computed(layout)
 const structureEntities = computed(() => entities.value.filter(entity =>
   !entity.unconfirmed && entity.kind !== 'fixture',
@@ -423,11 +392,10 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     timer = setTimeout(() => void generateStructureModel(), 250)
   },
 )
-const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useDesignBom(() => activeView.value === 'bom')
+const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useDesignBom(() => activeView.value === 'bom', () => fixtureModels.value)
 const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
 const planCanvasRef = ref<HTMLCanvasElement | null>(null)
 const artCanvasRef = ref<HTMLCanvasElement | null>(null)
-const frameworkViewerRef = ref<InstanceType<typeof DesignModelViewer> | null>(null)
 let resizeObs: ResizeObserver | null = null
 
 function fitCanvas(canvas: HTMLCanvasElement | null): boolean {
@@ -452,64 +420,21 @@ function renderArt() {
   drawArtwork(ctx, cv.width, cv.height)
 }
 async function switchView(view: ViewTab) {
+  if (view === 'art' && overHeightFixtures(entities.value, fixtureModels.value, layoutConfig.height).length) return
   if (view === 'plan') {
     openLayout()
     return
   }
   await router.replace({ query: editorQuery(route.query, view) })
   if (view === 'visual' || view === 'orbit') void restoreRenderPreview()
-  if (view === 'art') activeCtrl.value = 'art'
-  else if (view === 'visual' || view === 'orbit' || view === 'framework' || view === 'bom') activeCtrl.value = 'plan'
   if (view === 'art') nextTick(() => {
     if (artCanvasRef.value?.parentElement) resizeObs?.observe(artCanvasRef.value.parentElement)
     renderArt()
   })
 }
-function setActiveControl(value: CtrlTab) {
-  activeCtrl.value = value
-  if (value === 'art') switchView('art')
-  else if (activeView.value === 'art') switchView('plan')
-}
 function openLayout() {
   persistDraft()
   void router.push({ query: editorQuery(route.query, 'layout') })
-}
-watch(() => route.query.view, value => {
-  activeCtrl.value = value === 'art' ? 'art' : 'plan'
-})
-watch(() => layoutConfig.width, width => {
-  if (width === 3) layoutConfig.stations = Math.min(layoutConfig.stations, 3)
-})
-watch([() => layoutConfig.width, () => layoutConfig.depth, () => layoutConfig.wings, () => layoutConfig.stations], () => {
-  entities.value = [...entities.value.filter(entity => !/^(rear-wall|left-wall|right-wall|left-column|right-column|display-\d+|hero-table)$/.test(entity.id)), ...templateEntities(layoutConfig)]
-})
-function updateSelectedEntity(patch: Partial<LayoutEntity>) {
-  const entity = selectedEntity.value
-  if (!entity) return
-  Object.assign(entity, patch)
-}
-function addTopArch(wallId: string, arch: LayoutArch) {
-  const wall = entities.value.find(entity => entity.id === wallId && entity.kind === 'wall')
-  if (!wall) return
-  wall.arches = [...(wall.arches ?? []), arch]
-  selectedEntityId.value = wallId
-}
-function addLayoutEntity(kind: LayoutEntityKind, options: { name: string; depth?: number; height?: number; bare?: boolean; fixtureKind?: LayoutEntity['fixtureKind'] }) {
-  const width = layoutConfig.width * 1000
-  const depth = layoutConfig.depth * 1000
-  const entity: LayoutEntity = {
-    ...options, id: crypto.randomUUID(), kind,
-    x: Math.max(0, width / 2 - FRAME_WIDTH_MM / 2), y: Math.max(0, depth / 2 - FRAME_THICKNESS_MM / 2),
-    width: kind === 'column' ? FRAME_THICKNESS_MM : kind === 'fixture' ? 1200 : FRAME_WIDTH_MM,
-    depth: options.depth ?? (kind === 'fixture' ? 560 : FRAME_THICKNESS_MM), movable: true, angle: 0,
-  }
-  entities.value.push(entity)
-  selectedEntityId.value = entity.id
-}
-function removeSelectedEntity() {
-  if (!selectedEntityId.value) return
-  entities.value = entities.value.filter(entity => entity.id !== selectedEntityId.value)
-  selectedEntityId.value = null
 }
 watch([() => JSON.stringify(layoutConfig), () => JSON.stringify(artConfig), () => JSON.stringify(faceArtwork), artworkFaceId], () => {
   if (activeView.value === 'art') nextTick(renderArt)
@@ -730,7 +655,7 @@ onUnmounted(() => {
 
 <template>
   <MainLayout>
-    <main id="main-content" class="wb-page">
+    <main id="main-content" class="wb-page editor-page">
 
       <DesignEditorHeader :active="activeView" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)">
         <Button v-if="modelJob && modelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(modelJob)">
@@ -746,31 +671,26 @@ onUnmounted(() => {
       <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
 
       <!-- Main workspace -->
-      <div class="wb-workspace">
+      <div class="wb-workspace editor-workspace" :class="{ 'is-single': activeView !== 'art' }">
 
         <!-- ── Left: Preview panel ── -->
-        <section class="wb-preview card" aria-labelledby="wb-preview-h">
-          <div class="wb-viewer-bar">
-            <h2 id="wb-preview-h"><LayoutPanelLeft class="size-4" aria-hidden="true" /> 方案预览</h2>
-            <span class="wb-viewer-hint">{{ activeView === 'plan' ? '可拖动展具 · 点击查看属性' : VIEW_TABS.find(tab => tab.id === activeView)?.label }}</span>
-          </div>
-
-          <!-- Placeholder views -->
+        <DesignBomPanel
+          v-if="activeView === 'bom'" :width="layoutConfig.width" :depth="layoutConfig.depth"
+          :result="result" :error="previewError" :export-error="exportError"
+          :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download"
+        />
+        <DesignPreviewPanel v-else :hint="VIEW_TABS.find(tab => tab.id === activeView)?.label">
+          <template v-if="activeView === 'art'" #tools>
+            <Button type="button" variant="outline" size="sm" @click="downloadArtworkFace">
+              <Download class="size-4" aria-hidden="true" /> 下载本面预览稿
+            </Button>
+          </template>
           <div v-if="activeView === 'visual'" class="wb-render-view">
-            <div v-if="renderImages[renderCamera]" class="wb-render-stage">
-              <img :src="renderImages[renderCamera]" :alt="renderViews.find(view => view.id === renderCamera)?.label ?? '展台效果图'">
-            </div>
-          <DesignWorkbenchEmptyView v-else view="visual" />
-            <div v-if="Object.keys(renderImages).length" class="wb-render-cameras" aria-label="选择效果图视角">
-              <button v-for="view in renderViews" :key="view.id" type="button" :aria-pressed="renderCamera === view.id" @click="renderCamera = view.id">
-                <img v-if="renderImages[view.id]" :src="renderImages[view.id]" alt="">
-                <span>{{ view.label }}</span>
-              </button>
-            </div>
-            <button v-if="renderImages[renderCamera]" type="button" class="wb-render-download" :disabled="downloadingRender" @click="downloadCurrentView">
-              {{ downloadingRender ? '下载中…' : '下载当前视角' }}
-            </button>
-            <p v-if="renderDownloadError" class="text-sm text-destructive" role="alert">{{ renderDownloadError }}</p>
+            <DesignRenderGallery
+              v-if="renderJob && Object.keys(renderImages).length" :key="renderJob.id"
+              v-model="renderCamera" :job-id="renderJob.id" :images="renderImages"
+            />
+            <DesignWorkbenchEmptyView v-else view="visual" />
             <p v-if="renderStatus" class="wb-render-status" role="status">{{ renderStatus }}</p>
             <p v-if="renderError" class="wb-render-error" role="alert">{{ renderError }}</p>
           </div>
@@ -786,13 +706,13 @@ onUnmounted(() => {
           </DesignWorkbenchPlanView>
 
           <!-- 展台画面 -->
-          <DesignWorkbenchArtView v-if="activeView === 'art'" :spec="faceSpec" :face="artworkFaces.find(face => face.id === artworkFaceId)?.name ?? '连续品牌背墙'" @download="downloadArtworkFace">
+          <DesignWorkbenchArtView v-if="activeView === 'art'" :spec="faceSpec" :face="artworkFaces.find(face => face.id === artworkFaceId)?.name ?? '连续品牌背墙'">
             <canvas ref="artCanvasRef" class="wb-canvas" aria-label="展台画面预览" />
           </DesignWorkbenchArtView>
 
           <!-- 框架图 -->
-          <DesignWorkbenchFrameworkView v-if="activeView === 'framework'" :ready="Boolean(structureModelUrl)" @reset="frameworkViewerRef?.resetView()">
-            <DesignModelViewer v-if="structureModelUrl" ref="frameworkViewerRef" :src="structureModelUrl" :show-controls="false" />
+          <DesignWorkbenchFrameworkView v-if="activeView === 'framework'" :ready="Boolean(structureModelUrl)">
+            <DesignModelViewer v-if="structureModelUrl" :src="structureModelUrl" />
             <div v-else class="wb-framework-status">
               <p v-if="structureModelError" role="alert">{{ structureModelError }}</p>
               <p v-else role="status">{{ structureHint || (structureModelBusy ? '正在使用实体零件组装框架模型…' : '正在准备结构模型…') }}</p>
@@ -800,32 +720,22 @@ onUnmounted(() => {
             </div>
           </DesignWorkbenchFrameworkView>
 
-          <DesignBomPanel v-if="activeView === 'bom'" :result="result" :error="previewError" :export-error="exportError" :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download" />
-
-          <div class="wb-preview-foot">
-            <p class="wb-hint">
+          <template #summary>
               {{ layoutConfig.width * 1000 }} × {{ layoutConfig.depth * 1000 }} mm ·
               总高 {{ result?.heightMm ?? TOTAL_HEIGHT_MM }} mm · {{ bomInput.walls.length }} 道墙 ·
               {{ bomInput.fixtures.length }} 件展具
-            </p>
-          </div>
-        </section>
+          </template>
+        </DesignPreviewPanel>
 
-        <!-- ── Right: Controls panel ── -->
         <DesignLayoutControls
-          class="card"
+          v-if="activeView === 'art'"
           :width="layoutConfig.width" :depth="layoutConfig.depth" :height="layoutConfig.height" :wings="layoutConfig.wings"
-          :stations="layoutConfig.stations" :entities="entities" :selected="selectedEntity" :checks="[]" :summary="''"
+          :stations="layoutConfig.stations" :entities="entities" :selected="null" :checks="[]" :summary="''"
           :brief="{ theme: artConfig.title, decor: artConfig.subtitle }"
-          :active-tab="activeCtrl === 'plan' ? 'layout' : 'art'" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Boolean(renderImages[renderCamera])"
+          active-tab="art" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0"
           :fixture-models="fixtureModels" :fixture-models-state="fixtureModelsState"
-          @update:width="layoutConfig.width = $event" @update:depth="layoutConfig.depth = $event" @update:height="layoutConfig.height = $event"
-           @update:wings="layoutConfig.wings = $event" @update:stations="layoutConfig.stations = $event"
-           @update:brief="artConfig.title = $event.theme; artConfig.subtitle = $event.decor"
-           @update:active-tab="setActiveControl($event === 'layout' ? 'plan' : 'art')"
           @render-artwork="persistDraft(); switchView('art'); nextTick(renderArt)"
           @generate-render="generateRender"
-           @add="addLayoutEntity" @add-top-arch="addTopArch" @select="selectedEntityId = $event" @update-selected="updateSelectedEntity" @remove-selected="removeSelectedEntity"
         >
           <template #art>
             <div class="wb-art-settings">
@@ -917,39 +827,19 @@ onUnmounted(() => {
   </MainLayout>
 </template>
 
+<style scoped src="./editor-workspace.css"></style>
 <style scoped>
-.wb-page { width: min(100% - 2rem, 1280px); flex: 1; margin: 0 auto; padding: 1.5rem 0 4rem; }
-
-/* ── Workspace ── */
-.wb-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: .8rem; align-items: start; }
-.card { border: 1px solid hsl(var(--border)); border-radius: .9rem; background: hsl(var(--card)); overflow: hidden; }
 
 /* ── Preview panel ── */
-.wb-preview { display: flex; flex-direction: column; }
 .wb-render-view { display: grid; gap: .65rem; padding: .7rem; }
-.wb-render-stage { width: 100%; aspect-ratio: 1; min-height: 320px; max-height: 68vh; overflow: hidden; border-radius: .55rem; background: hsl(var(--muted) / .2); }
-.wb-render-stage img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.wb-render-cameras { --thumb-height: clamp(4rem, 10vw, 8rem); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
-.wb-render-cameras button { display: grid; grid-template-rows: var(--thumb-height) auto; align-items: start; gap: .3rem; overflow: hidden; padding: .35rem; border: 1px solid hsl(var(--border)); border-radius: .45rem; background: hsl(var(--card)); color: hsl(var(--muted-foreground)); font-size: .68rem; cursor: pointer; }
-.wb-render-cameras button[aria-pressed="true"] { border-color: hsl(var(--primary)); color: hsl(var(--foreground)); }
-.wb-render-cameras img { width: 100%; height: 100%; object-fit: contain; background: hsl(var(--muted) / .2); }
-.wb-render-cameras span { grid-row: 2; }
-.wb-render-download { justify-self: start; color: hsl(var(--primary)); font-size: .75rem; text-decoration: none; }
-.wb-render-download:hover { text-decoration: underline; }
 .wb-render-status,.wb-render-error { margin: 0; font-size: .75rem; }
 .wb-render-status { color: hsl(var(--muted-foreground)); }
 .wb-render-error { color: hsl(var(--destructive)); }
-.wb-viewer-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 1rem; border-bottom: 1px solid hsl(var(--border)); }
-.wb-viewer-bar h2 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: .88rem; font-weight: 600; }
-.wb-viewer-hint { color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .wb-framework-status { display: flex; height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: .75rem; padding: 2rem; color: hsl(var(--muted-foreground)); font-size: .82rem; text-align: center; }
 
 .wb-canvas { display: block; width: 100%; height: 100%; }
 
-/* ── BOM view ── */
-.wb-preview-foot { padding: .5rem .9rem; border-top: 1px solid hsl(var(--border)); }
 
-.wb-hint { margin: 0; font-size: .75rem; color: hsl(var(--muted-foreground)); line-height: 1.6; }
 .wb-art-settings { display: grid; gap: .75rem; }
 .wb-art-settings-section { display: grid; gap: .45rem; }
 .wb-art-settings-section h3 { margin: 0; font-size: .84rem; font-weight: 650; }
@@ -979,5 +869,11 @@ onUnmounted(() => {
 .wb-art-error { color: hsl(var(--destructive)); font-size: .72rem; }
 .wb-art-success { color: hsl(var(--primary)); font-size: .72rem; }
 
-@media (max-width: 1024px) { .wb-workspace { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 801px) {
+  .wb-render-view, .wb-orbit-stage { flex: 1; min-height: 0; overflow: auto; }
+  .wb-render-view { grid-template-rows: minmax(96px, 1fr); grid-auto-rows: max-content; }
+  .wb-orbit-stage { display: flex; flex-direction: column; }
+  .wb-orbit-stage > :first-child { flex: 1; min-height: 0; }
+  .wb-render-view :deep(.wb-view-empty) { min-height: 0; padding: 1rem; }
+}
 </style>

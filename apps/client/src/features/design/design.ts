@@ -1,3 +1,4 @@
+import { useLayoutHistory } from './useLayoutHistory'
 import { computed, inject, onScopeDispose, provide, reactive, ref, watch, type InjectionKey } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -169,7 +170,8 @@ export function provideDesign() {
     return save
   }
   watch(session, () => { if (ready.value) cache() }, { deep: true })
-  const context = { session, synced, remoteId: computed(() => auth.currentUser?.id === owner ? remoteId.value : undefined), cache, sync, load, layout, name, ready, error }
+  const history = useLayoutHistory(() => ready.value ? session.draft : null)
+  const context = { session, history, synced, remoteId: computed(() => auth.currentUser?.id === owner ? remoteId.value : undefined), cache, sync, load, layout, name, ready, error }
   provide(designKey, context)
   return context
 }

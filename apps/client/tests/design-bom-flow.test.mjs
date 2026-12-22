@@ -8,7 +8,7 @@ import ts from 'typescript'
 import { createServer, transformWithEsbuild } from 'vite'
 
 const window = new Window({ url: 'http://localhost/' })
-for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'SVGElement', 'Node', 'Event', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'SVGElement', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'].includes(name) ? window[name].bind(window) : window[name] })
 }
 registerTS(() => ts)
@@ -136,6 +136,38 @@ test('arch reach beyond the booth boundary blocks render generation and explains
   assert.ok(root.textContent.includes('连续主背墙上的顶部造型超出展位边界'))
 })
 
+test('fixture thumbnail refreshes once without changing the selected model', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: Controls } = await server.ssrLoadModule('/src/features/design/DesignLayoutControls.vue')
+  const model = { id: 'counter', kind: 'counter', name: 'LT-JDT20', width: 1033, depth: 331, height: 1020, group: '公司展具', thumbnail: '/old.webp' }
+  const fixture = { ...model, id: 'item', kind: 'fixture', fixtureKind: model.kind, modelId: model.id, x: 0, y: 0 }
+  let requests = 0
+  globalThis.__designApi = async () => {
+    requests++
+    return { code: 0, data: { models: [{ ...model, thumbnail: '/new.webp' }] } }
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  const app = createApp({ render: () => h(Controls, {
+    width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6,
+    entities: [fixture], selected: fixture, checks: [], summary: '', activeTab: 'layout',
+    brief: { theme: '', decor: '' }, fixtureModels: [model], fixtureModelsState: 'ready',
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove(); delete globalThis.__designApi })
+  await nextTick()
+  const image = () => root.querySelector('.design-fixture-thumb--selected')
+  assert.equal(image()?.getAttribute('src'), '/old.webp')
+  image().dispatchEvent(new window.Event('error'))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(image()?.getAttribute('src'), '/new.webp')
+  image().dispatchEvent(new window.Event('error'))
+  await nextTick()
+  assert.equal(requests, 1)
+  assert.equal(Boolean(image()), false)
+  assert.ok(root.querySelector('.design-fixture-selected-value').textContent.includes(model.name))
+})
+
 test('over-height fixture blocks entry to artwork design and explains how to recover', async t => {
   const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
   const { default: LayoutControls } = await server.ssrLoadModule('/src/features/design/DesignLayoutControls.vue')
@@ -149,7 +181,7 @@ test('over-height fixture blocks entry to artwork design and explains how to rec
   const app = createApp({ render: () => h(LayoutControls, {
     width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6,
     entities: [{ id: 'rear-wall', name: '后墙', kind: 'wall', x: 0, y: 0, width: 6000, depth: 62 }, fixture],
-    selected: fixture, checks: [], summary: '', activeTab: 'layout', brief: { theme: '', decor: '' },
+    selected: null, checks: [], summary: '', activeTab: 'layout', brief: { theme: '', decor: '' },
     fixtureModels: [{ id: 'dz-11', kind: 'display', name: 'DZ-11', width: 1116, depth: 376, height: 2980, group: '公司展具' }],
     fixtureModelsState: 'ready',
     'onUpdate:activeTab': value => requestedTabs.push(value),
@@ -159,6 +191,7 @@ test('over-height fixture blocks entry to artwork design and explains how to rec
   await nextTick()
   const artButton = [...root.querySelectorAll('button')].find(button => button.textContent.includes('画面设计'))
   artButton.click()
+  assert.equal(root.querySelectorAll('.design-control-panel [role=tab]').length, 4)
   await nextTick()
   assert.deepEqual(requestedTabs, [])
   assert.ok(root.textContent.includes('请更换符合限高的展具型号或提高场馆限高，再进入画面设计。'))
@@ -438,11 +471,36 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     }
     assert.fail('FS62 interaction did not settle')
   }
-  await until(() => Boolean(root.querySelector('[role="combobox"]')))
+  const click = text => {
+    const button = [...root.querySelectorAll('button')].find(item => item.textContent.includes(text))
+    assert.ok(Boolean(button), `missing button: ${text}`)
+    button.click()
+  }
+  await until(() => Boolean(root.querySelector('.wb-render-view')))
+  for (const [label, selector] of [['效果预览', '.wb-render-view'], ['360° 查看', '.wb-orbit-stage'], ['结构预览', '.wb-framework-view'], ['物料清单', '.bom-panel']]) {
+    click(label)
+    await until(() => Boolean(root.querySelector(selector)))
+    assert.equal(root.querySelectorAll('.design-control-panel').length, 0)
+    assert.equal(root.querySelectorAll('.editor-workspace.is-single .design-preview h2 svg').length, 1)
+  }
+  click('平面布局')
+  await until(() => Boolean(root.querySelector('.design-booth-settings')))
+  assert.equal(root.querySelector('.design-control-panel')?.getAttribute('aria-label'), '布局设置')
+  assert.equal(root.textContent.includes('新增方向'), false)
+  assert.equal(root.querySelectorAll('.design-preview h2 svg').length, 1)
   const { designId } = router.currentRoute.value.params
   assert.notEqual(designId, 'new')
   assert.equal(router.currentRoute.value.query.designId, undefined)
-  const width = root.querySelector('[role="combobox"]')
+  const activePanel = () => root.querySelector('.layout-tabs [role=tab][aria-selected=true]')?.textContent.trim()
+  async function openPanel(name) {
+    const tab = [...root.querySelectorAll('.layout-tabs [role=tab]')].find(item => item.textContent.trim() === name)
+    tab.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await nextTick()
+    assert.equal(activePanel(), name)
+  }
+  assert.equal(activePanel(), '构件库')
+  await openPanel('展台')
+  const width = root.querySelector('.design-booth-settings [role="combobox"]')
   assert.ok(Boolean(width))
   width.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
   await nextTick()
@@ -451,20 +509,26 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   widthOption.dispatchEvent(new window.Event('pointerup', { bubbles: true }))
   await new Promise(resolve => setTimeout(resolve, 0))
   await nextTick()
-  const click = text => {
-    const button = [...root.querySelectorAll('button')].find(item => item.textContent.includes(text))
-    assert.ok(Boolean(button), `missing button: ${text}`)
-    button.click()
-  }
-  click('平面布局')
   await until(() => root.querySelector('.design-layout-page header p')?.textContent.includes('4 × 3 m'))
   click('查看物料清单')
-  await until(() => requests.length > 0)
+  await until(() => requests.at(-1)?.width === 4000)
   assert.equal(requests.at(-1).width, 4000)
   assert.equal(requests.at(-1).doors.length, 0)
+  assert.equal(root.querySelectorAll('.design-control-panel').length, 0)
+  click('平面布局')
+  await until(() => Boolean(root.querySelector('.design-plan-svg')))
   click('添加成品门')
+  await nextTick()
+  click('查看物料清单')
   await until(() => root.textContent.includes('FS62-992x2480M'))
   assert.equal(requests.at(-1).doors.length, 1)
+  assert.equal(root.querySelector('.preview-header button')?.textContent.trim(), '下载 Excel')
+  const summary = root.querySelector('.preview-summary')?.textContent ?? ''
+  assert.match(summary, /7 片实体框/)
+  assert.match(summary, /2 根立柱/)
+  assert.match(summary, /1 樘门/)
+  assert.match(summary, /地毯净面积/)
+  assert.equal(root.querySelector('.design-preview')?.textContent.match(/件展具/g)?.length, 1)
   assert.equal(router.currentRoute.value.path, `/editor/${designId}`)
   assert.equal(router.currentRoute.value.query.view, 'bom')
   assert.equal(router.currentRoute.value.query.from, 'designs')
@@ -476,6 +540,69 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
 
   click('平面布局')
   await until(() => Boolean(root.querySelector('.design-plan-svg')))
+  const count = () => root.querySelectorAll('.design-plan-entity').length
+  const initialCount = count()
+  const action = async label => {
+    const button = root.querySelector('button[aria-label="' + label + '"]')
+    assert.ok(Boolean(button), label)
+    button.click()
+    await nextTick()
+  }
+  click('添加成品门')
+  await nextTick()
+  assert.equal(count(), initialCount + 1)
+  assert.equal(activePanel(), '构件库')
+  await openPanel('图层')
+  const layer = root.querySelector('.layer.active .design-component-row')
+  layer.click()
+  await nextTick()
+  assert.equal(activePanel(), '图层')
+  layer.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }))
+  await nextTick()
+  assert.equal(activePanel(), '属性')
+  await action('复制构件')
+  assert.equal(count(), initialCount + 2)
+  await action('锁定构件')
+  assert.equal(root.querySelector('[aria-label="删除模块"]').disabled, true)
+  await action('撤销')
+  assert.equal(root.querySelector('[aria-label="删除模块"]').disabled, false)
+  await action('撤销')
+  assert.equal(count(), initialCount + 1)
+  await action('重做')
+  assert.equal(count(), initialCount + 2)
+  await action('撤销')
+  await action('撤销')
+  assert.equal(count(), initialCount)
+  await action('全屏')
+  assert.ok(Boolean(root.querySelector('.is-fullscreen')))
+  await action('退出全屏')
+  const board = root.querySelector('.design-plan-svg')
+  board.getScreenCTM = () => ({ inverse: () => ({}) })
+  board.createSVGPoint = () => ({ matrixTransform() { return this } })
+  board.setPointerCapture = () => {}
+  const dispatch = (target, type, x, y) => target.dispatchEvent(new window.PointerEvent(type, {
+    bubbles: true, pointerId: 1, clientX: x, clientY: y, altKey: true,
+  }))
+  const door = root.querySelector('.design-plan-entity--door')
+  const original = door.getAttribute('transform')
+  await new Promise(resolve => setTimeout(resolve, 5))
+  await openPanel('构件库')
+  dispatch(door, 'pointerdown', 500, 300)
+  await nextTick()
+  assert.equal(activePanel(), '属性')
+  for (const y of [340, 380]) {
+    dispatch(board, 'pointermove', 500, y)
+    await nextTick()
+  }
+  dispatch(board, 'pointerup', 500, 380)
+  await nextTick()
+  assert.notEqual(door.getAttribute('transform'), original)
+  await action('撤销')
+  assert.equal(door.getAttribute('transform'), original)
+  dispatch(board, 'pointerdown', 0, 0)
+  dispatch(board, 'pointerup', 0, 0)
+  await nextTick()
+  assert.equal(activePanel(), '构件库')
   const host = root.querySelector('[aria-label="依附墙体"]')
   assert.ok(Boolean(host))
   host.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
@@ -488,6 +615,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   await until(() => Boolean(root.querySelector('.is-selected .design-plan-arch')))
 
   assert.equal([...root.querySelectorAll('button')].some(button => button.textContent.trim() === '填写主题与装饰'), false)
+  await openPanel('展台')
   const theme = root.querySelector('[aria-label="主题与装饰"] input')
   const decor = root.querySelector('[aria-label="主题与装饰"] textarea')
   const brief = { theme: '新品体验展', decor: '蓝白配色，展台主灯用暖光。' }
@@ -510,9 +638,12 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.deepEqual(saves.at(-1).layout.walls.find(wall => wall.id === 'right-wall').arches, [{ span: 992, reach: 3472, offset: 0 }])
   assert.equal(saves.at(-1).layout.walls.find(wall => wall.id === 'rear-wall').arches, undefined)
 
-  click('画面设置')
+  click('画面设计 →')
   await until(() => router.currentRoute.value.path === `/editor/${designId}` && router.currentRoute.value.query.view === 'art')
   assert.ok(root.querySelector('[aria-label="展台画面预览"]'))
+  assert.equal(root.querySelector('.preview-header button')?.textContent.trim(), '下载本面预览稿')
+  assert.equal(root.querySelector('.design-control-panel')?.getAttribute('aria-label'), '画面设置')
+  assert.equal(root.querySelectorAll('.design-booth-settings').length, 0)
   assert.equal(router.currentRoute.value.params.designId, designId)
   assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
   assert.equal(root.querySelector('nav[aria-label="展台设计视图"] [aria-pressed="true"] span')?.textContent, '展台画面')
@@ -525,7 +656,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   await until(() => root.textContent.includes('服务端未保存清单版本'))
   assert.ok(!root.textContent.includes('保存成功'))
   failVersionSave = false
-  click('布局设置')
+  click('平面布局')
   await until(() => router.currentRoute.value.path === `/editor/${designId}` && router.currentRoute.value.query.view === 'layout')
   assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
   assert.equal(root.querySelector('nav[aria-label="展台设计视图"] [aria-pressed="true"] span')?.textContent, '平面布局')
@@ -575,4 +706,40 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   await router.push({ path: '/editor/new', query: { view: 'art', backgroundJobId: 'unscoped' } })
   await until(() => root.textContent.includes('选择要应用背景图的展台方案'))
   assert.equal(JSON.parse(localStorage.getItem(draftKey)).draft.brief.theme, '尚未同步')
+})
+
+test('render gallery previews and downloads a thumbnail independently of the main camera', async t => {
+  const { createApp, h, nextTick, ref } = await server.ssrLoadModule('virtual:app')
+  const { default: Gallery } = await server.ssrLoadModule('/src/features/design/DesignRenderGallery.vue')
+  const root = document.createElement('div')
+  document.body.append(root)
+  const camera = ref('right')
+  const images = { front: '/front.png', left: '/left.png', right: '/right.png' }
+  const app = createApp({ render: () => h(Gallery, {
+    jobId: 'saved', images, modelValue: camera.value,
+    'onUpdate:modelValue': value => { camera.value = value },
+  }) })
+  app.mount(root)
+  t.after(() => { app.unmount(); root.remove() })
+  const requested = []
+  globalThis.__designApi = async () => ({ data: { previews: { front: '/new-front.png', left: '/new-left.png' } } })
+  t.mock.method(globalThis, 'fetch', async url => {
+    requested.push(url)
+    return new Response(null, { status: 403 })
+  })
+  assert.equal(root.querySelectorAll('.render-actions button').length, 6)
+  root.querySelector('[aria-label="下载左前 45° 低机位效果图"]').click()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.deepEqual(requested, ['/new-left.png'])
+  assert.match(root.querySelector('[role="alert"]')?.textContent ?? '', /左前.*下载失败/)
+  root.querySelector('[aria-label="预览正面平视原图"]').click()
+  await nextTick()
+  await nextTick()
+  const image = document.querySelector('[role="dialog"] img')
+  assert.equal(image?.getAttribute('src'), '/front.png')
+  image.dispatchEvent(new window.Event('error'))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(image.getAttribute('src'), '/new-front.png')
+  assert.equal(camera.value, 'right')
+  assert.equal(root.querySelector('.wb-render-stage img')?.getAttribute('src'), '/right.png')
 })

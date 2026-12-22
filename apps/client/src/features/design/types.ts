@@ -24,6 +24,7 @@ export interface LayoutEntity {
   sku?: string
   modelId?: string
   movable?: boolean
+  locked?: boolean
   angle?: number
   height?: number
   bare?: boolean

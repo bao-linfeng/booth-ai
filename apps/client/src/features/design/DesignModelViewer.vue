@@ -114,4 +114,7 @@ onBeforeUnmount(() => {
 canvas { display: block; width: 100%; height: 100%; min-height: 400px; touch-action: none; }
 .design-model-viewer p { position: absolute; left: .75rem; bottom: .25rem; color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .design-model-error { position: absolute; inset: 0; display: grid; place-items: center; color: hsl(var(--destructive)); background: hsl(var(--background) / .85); }
+@media (min-width: 801px) {
+  .design-model-viewer, canvas { min-height: 0; }
+}
 </style>
