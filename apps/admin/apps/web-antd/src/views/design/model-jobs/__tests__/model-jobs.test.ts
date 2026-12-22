@@ -15,6 +15,7 @@ const { getJob, listJobs, capturedGridOptions } = vi.hoisted(() => ({
         schema?: Array<{ fieldName: string; label?: string }>;
       };
       gridOptions?: {
+        columns?: Array<{ field: string }>;
         proxyConfig?: {
           ajax?: {
             query?: (
@@ -190,6 +191,9 @@ describe('design-model-jobs', () => {
         pageSize: 20,
         total: 0,
       });
+      expect(
+        capturedGridOptions.current?.gridOptions?.columns?.map((c) => c.field),
+      ).not.toContain('modelType');
       await capturedGridOptions.current?.gridOptions?.proxyConfig?.ajax?.query?.(
         { page: { currentPage: 2, pageSize: 50 } },
         {
@@ -202,6 +206,7 @@ describe('design-model-jobs', () => {
       expect(listJobs).toHaveBeenCalledWith({
         designId: 'design-abc',
         modelJobId: 'job-123',
+        modelType: 'full',
         page: 2,
         pageSize: 50,
         status: 'succeeded',
@@ -217,6 +222,9 @@ describe('design-model-jobs', () => {
     const app = createApp(StructuresPage);
     app.mount(host);
     try {
+      expect(
+        capturedGridOptions.current?.gridOptions?.columns?.map((c) => c.field),
+      ).not.toContain('modelType');
       await capturedGridOptions.current?.gridOptions?.proxyConfig?.ajax?.query?.(
         { page: { currentPage: 1, pageSize: 20 } },
         { designId: ' design-1 ' },
@@ -271,7 +279,7 @@ describe('design-model-jobs', () => {
     app.mount(host);
     try {
       const viewButton = host.querySelector('button');
-      expect(viewButton?.getAttribute('aria-label')).toBe('查看');
+      expect(viewButton?.getAttribute('aria-label')).toBe('预览');
       viewButton?.click();
       await flush();
 
@@ -280,6 +288,8 @@ describe('design-model-jobs', () => {
         '[data-test="model-viewer"]',
       );
       expect(viewer?.dataset.src).toBe('https://s3.local/model.glb');
+      expect(host.textContent).toContain('渲染效果图');
+      expect(host.querySelectorAll('figure img')).toHaveLength(3);
       const downloadLink = [...host.querySelectorAll('a')].find((el) =>
         el.textContent?.includes('下载 GLB'),
       );

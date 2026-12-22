@@ -29,7 +29,14 @@ import {
 
 import DesignModelViewer from './components/DesignModelViewer.vue';
 
-const props = defineProps<{ modelType?: DesignModelType }>();
+const props = withDefaults(defineProps<{ modelType?: DesignModelType }>(), {
+  modelType: 'full',
+});
+const viewNames: Record<string, string> = {
+  front: '正面',
+  left: '左侧',
+  right: '右侧',
+};
 
 const labels: Record<DesignModelJobStatus, string> = {
   pending: '待处理',
@@ -90,14 +97,6 @@ const [Grid] = useVbenVxeGrid<DesignModelJob>({
         minWidth: 280,
         slots: { default: 'design' },
       },
-      {
-        field: 'modelType',
-        title: '模型类型',
-        width: 100,
-        formatter: ({ row }: { row: DesignModelJob }) =>
-          row.modelType === 'structure' ? '结构模型' : '完整模型',
-        visible: !props.modelType,
-      },
       { field: 'username', title: '用户名', minWidth: 130 },
       {
         field: 'status',
@@ -151,9 +150,7 @@ const detail = ref<DesignModelJob>();
 let detailRequestId = 0;
 
 function actionLabel(row: DesignModelJob) {
-  return props.modelType === 'structure' && row.status === 'succeeded'
-    ? '预览'
-    : '查看';
+  return row.status === 'succeeded' ? '预览' : '查看';
 }
 
 async function show(id: string) {
@@ -209,7 +206,7 @@ async function show(id: string) {
     <Drawer
       v-model:open="open"
       destroy-on-close
-      :title="props.modelType === 'structure' ? '结构预览' : '三维模型任务'"
+      :title="props.modelType === 'structure' ? '结构预览' : '三维模型'"
       width="680"
     >
       <Spin :spinning="busy">
@@ -253,15 +250,28 @@ async function show(id: string) {
               下载 GLB
             </Button>
           </div>
-          <DesignModelViewer :src="detail.modelUrl" />
-        </div>
-        <div v-if="detail?.previews" class="mt-4 grid grid-cols-2 gap-3">
-          <Image
-            v-for="(url, view) in detail.previews"
-            :key="view"
-            :src="url"
-            :alt="view"
+          <DesignModelViewer
+            :src="detail.modelUrl"
+            :show-artwork="props.modelType === 'full'"
           />
+        </div>
+        <div
+          v-if="
+            props.modelType === 'full' &&
+            detail?.previews &&
+            Object.keys(detail.previews).length
+          "
+          class="mt-4 space-y-2"
+        >
+          <h3 class="text-sm font-medium">渲染效果图</h3>
+          <div class="grid grid-cols-2 gap-3">
+            <figure v-for="(url, view) in detail.previews" :key="view">
+              <Image :src="url" :alt="viewNames[view] ?? view" />
+              <figcaption class="text-muted-foreground text-center text-xs">
+                {{ viewNames[view] ?? view }}
+              </figcaption>
+            </figure>
+          </div>
         </div>
       </Spin>
     </Drawer>

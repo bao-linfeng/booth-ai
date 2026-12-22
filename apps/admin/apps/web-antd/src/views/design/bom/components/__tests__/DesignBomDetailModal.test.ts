@@ -25,6 +25,15 @@ vi.mock('#/adapter/form', async () => {
   };
 });
 
+vi.mock('#/adapter/vxe-table', () => ({
+  useVbenVxeGrid: () => [
+    defineComponent({
+      props: { tableData: Array },
+      setup: (props) => () => h('div', JSON.stringify(props.tableData)),
+    }),
+  ],
+}));
+
 vi.mock('@vben/common-ui', async () => {
   const { defineComponent, h } = await import('vue');
   return {
@@ -58,8 +67,18 @@ function version(id: string, revision: number): DesignBomDetail {
       fixtures: 2,
       frames: 3,
       heightMm: 2500,
-      notes: [id],
-      rows: [],
+      notes: ['核对备注'],
+      rows: [
+        {
+          group: '展具',
+          location: '入口',
+          name: id,
+          qty: 1,
+          sku: 'A',
+          spec: '1200 mm',
+          unit: '件',
+        },
+      ],
       ruleVersion: 4,
     },
     createdAt: '2026-12-12T00:00:00Z',
@@ -107,6 +126,7 @@ it('ignores an earlier request when the detail modal is closed and reopened for 
         versions: 'v2 / v4',
       },
     });
+    expect(host.textContent).not.toContain('核对备注');
     expect(host.textContent).toContain('当前版本');
     expect(host.textContent).not.toContain('之前版本');
   } finally {

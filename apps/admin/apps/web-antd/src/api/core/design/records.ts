@@ -20,6 +20,7 @@ export interface Design {
   modelJobCount: number;
 }
 interface Position {
+  angle?: number;
   name: string;
   x: number;
   y: number;
@@ -28,10 +29,20 @@ export interface Layout {
   width: number;
   depth: number;
   height: number;
-  walls: (Position & { angle: number; length: number; thickness: number })[];
+  walls: (Position & {
+    angle: number;
+    length: number;
+    thickness: number;
+    bare?: boolean;
+    arches?: { span: number; reach: number; offset: number; side?: -1 | 1 }[];
+  })[];
   columns: Position[];
   doors: Position[];
-  fixtures: (Position & { width: number; depth: number })[];
+  fixtures: (Position & {
+    width: number;
+    depth: number;
+    kind?: 'counter' | 'display' | 'meeting' | 'other';
+  })[];
   brief?: { theme: string; decor: string };
 }
 export interface DesignArtwork extends ArtworkConfig {

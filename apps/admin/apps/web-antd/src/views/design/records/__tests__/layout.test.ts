@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { wallTransform } from '../layout';
+import { planShape } from '../layout';
 
 describe('工作台设计墙体投影', () => {
   it.each([
@@ -9,14 +9,14 @@ describe('工作台设计墙体投影', () => {
     [-90, 100, 1192],
   ])('将 %i 度墙体的包围盒坐标还原为旋转原点', (angle, x, y) => {
     expect(
-      wallTransform({
+      planShape({
         x: 100,
         y: 200,
         name: '背墙',
-        thickness: 62,
-        length: 992,
+        depth: 62,
+        width: 992,
         angle,
-      }),
+      }).transform,
     ).toBe(`translate(${x} ${y}) rotate(${angle})`);
   });
 });

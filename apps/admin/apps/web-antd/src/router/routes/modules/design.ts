@@ -50,7 +50,7 @@ const routes: RouteRecordRaw[] = [
         name: 'DesignModelJobs',
         path: 'model-jobs',
         component: () => import('#/views/design/model-jobs/index.vue'),
-        meta: { icon: 'lucide:box', title: '三维模型任务' },
+        meta: { icon: 'lucide:box', title: '三维模型' },
       },
       {
         name: 'DesignBom',

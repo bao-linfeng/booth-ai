@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import type { TableColumnsType } from 'ant-design-vue';
-
 import type { DesignBomDetail, DesignBomRow } from '#/api/core/design/bom';
 
 import { ref, shallowRef } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Alert, Spin, Table } from 'ant-design-vue';
+import { Alert, Spin } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
+import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getDesignBomVersionApi } from '#/api/core/design/bom';
 
 interface DetailValues {
@@ -27,7 +26,7 @@ const loadFailed = ref(false);
 let request = 0;
 
 const [DetailForm, formApi] = useVbenForm<DetailValues>({
-  commonConfig: { componentProps: { readonly: true } },
+  commonConfig: { componentProps: { disabled: true } },
   layout: 'vertical',
   schema: [
     { component: 'Input', fieldName: 'name', label: '设计' },
@@ -51,15 +50,21 @@ const [Modal, modalApi] = useVbenModal({
   title: '设计清单详情',
 });
 
-const materialColumns: TableColumnsType<DesignBomRow> = [
-  { title: '分类', dataIndex: 'group', width: 110 },
-  { title: '物料', dataIndex: 'name', width: 170 },
-  { title: '料号', dataIndex: 'sku', width: 145 },
-  { title: '规格', dataIndex: 'spec', width: 200 },
-  { title: '数量', dataIndex: 'qty', width: 75 },
-  { title: '单位', dataIndex: 'unit', width: 65 },
-  { title: '使用位置', dataIndex: 'location', width: 220 },
-];
+const [MaterialGrid] = useVbenVxeGrid<DesignBomRow>({
+  gridOptions: {
+    columns: [
+      { field: 'group', title: '分类', minWidth: 100 },
+      { field: 'name', title: '物料', minWidth: 150 },
+      { field: 'sku', title: '料号', minWidth: 110 },
+      { field: 'spec', title: '规格', minWidth: 180 },
+      { field: 'qty', title: '数量', width: 75 },
+      { field: 'unit', title: '单位', width: 65 },
+      { field: 'location', title: '使用位置', minWidth: 210 },
+    ],
+    pagerConfig: { enabled: false },
+    showOverflow: false,
+  },
+});
 
 async function open(id: string) {
   const current = ++request;
@@ -113,21 +118,7 @@ defineExpose({ open });
       <DetailForm />
       <template v-if="detail">
         <h3 class="mb-2 mt-4 font-medium">物料明细</h3>
-        <Table
-          size="small"
-          :columns="materialColumns"
-          :data-source="
-            detail.bom.rows.map((row, index) => ({ ...row, key: index }))
-          "
-          :pagination="false"
-          :scroll="{ x: 985, y: 390 }"
-        />
-        <template v-if="detail.bom.notes.length">
-          <h3 class="mb-2 mt-4 font-medium">待核对项目</h3>
-          <ul class="list-disc space-y-1 pl-5">
-            <li v-for="note in detail.bom.notes" :key="note">{{ note }}</li>
-          </ul>
-        </template>
+        <MaterialGrid :table-data="detail.bom.rows" />
       </template>
     </div>
   </Modal>

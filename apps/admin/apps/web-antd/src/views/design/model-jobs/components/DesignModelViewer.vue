@@ -3,7 +3,7 @@ import type { Mesh, Object3D } from 'three';
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
-import { Button, Spin } from 'ant-design-vue';
+import { Button, Image, Spin } from 'ant-design-vue';
 import {
   Box3,
   DirectionalLight,
@@ -16,7 +16,15 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const props = defineProps<{ src: string }>();
+import { wallTextures } from './wall-textures';
+
+const props = defineProps<{ src: string; showArtwork?: boolean }>();
+const artwork = ref<{ name: string; url: string }[]>([]);
+
+function clearArtwork() {
+  for (const item of artwork.value) URL.revokeObjectURL(item.url);
+  artwork.value = [];
+}
 
 const canvas = ref<HTMLCanvasElement | null>(null);
 const loading = ref(false);
@@ -75,6 +83,7 @@ function resetView() {
 
 async function loadModel(src: string) {
   const current = ++requestId;
+  clearArtwork();
   error.value = '';
   if (!src) {
     loading.value = false;
@@ -95,6 +104,14 @@ async function loadModel(src: string) {
     scene?.add(model);
     resetView();
     resize();
+    if (props.showArtwork) {
+      const images = await wallTextures(result.parser);
+      if (current === requestId)
+        artwork.value = images.map(({ name, blob }) => ({
+          name,
+          url: URL.createObjectURL(blob),
+        }));
+    }
   } catch {
     if (current === requestId) {
       error.value = '三维模型加载失败，请稍后重试或下载 GLB 查看。';
@@ -144,6 +161,7 @@ defineExpose({ resetView });
 
 onBeforeUnmount(() => {
   requestId++;
+  clearArtwork();
   observer?.disconnect();
   controls?.dispose();
   if (model) disposeModel(model);
@@ -186,5 +204,20 @@ onBeforeUnmount(() => {
     >
       拖动旋转 · 滚轮缩放
     </span>
+  </div>
+  <div v-if="artwork.length" class="space-y-2 pt-2">
+    <h3 class="text-sm font-medium">画面贴图</h3>
+    <div class="grid grid-cols-2 gap-3">
+      <figure v-for="item in artwork" :key="item.url" class="text-center">
+        <Image
+          :src="item.url"
+          :alt="item.name"
+          class="max-h-40 object-contain"
+        />
+        <figcaption class="text-muted-foreground text-xs">
+          {{ item.name }}
+        </figcaption>
+      </figure>
+    </div>
   </div>
 </template>
