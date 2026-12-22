@@ -33,6 +33,7 @@ export interface CreateTemplateInput {
   accent: string;
   marks: string;
   sortOrder?: number;
+  enabled?: boolean;
 }
 
 export interface UpdateTemplateInput {

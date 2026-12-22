@@ -25,6 +25,7 @@ export interface CreateTemplateInput {
   accent: string;
   marks: string;
   sortOrder?: number;
+  enabled?: boolean;
 }
 
 export interface UpdateTemplateInput {
@@ -87,9 +88,20 @@ export async function createCanvasTemplate(pool: pg.Pool, input: CreateTemplateI
   if (existing.rows[0])
     throw Object.assign(new Error('Canvas template key already exists'), { statusCode: 409, reason: 'CANVAS_TEMPLATE_KEY_CONFLICT' });
   const result = await pool.query<TemplateRow>(
-    `INSERT INTO design_canvas_templates (key, name, description, paper, ink, accent, marks, sort_order, created_by, updated_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING ${columns}`,
-    [input.key, input.name, input.description ?? '', input.paper, input.ink, input.accent, input.marks, input.sortOrder ?? 0, adminId],
+    `INSERT INTO design_canvas_templates (key, name, description, paper, ink, accent, marks, sort_order, enabled, created_by, updated_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING ${columns}`,
+    [
+      input.key,
+      input.name,
+      input.description ?? '',
+      input.paper,
+      input.ink,
+      input.accent,
+      input.marks,
+      input.sortOrder ?? 0,
+      input.enabled ?? true,
+      adminId,
+    ],
   );
   return toTemplate(result.rows[0]!);
 }

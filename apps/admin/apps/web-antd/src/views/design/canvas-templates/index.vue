@@ -3,9 +3,10 @@ import type { CanvasTemplate } from '#/api/core/design/canvas-templates';
 
 import { ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 
-import { Button, message, Tag, Tooltip } from 'ant-design-vue';
+import { Button, message, Switch, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { updateCanvasTemplateApi } from '#/api/core/design/canvas-templates';
@@ -13,6 +14,8 @@ import { updateCanvasTemplateApi } from '#/api/core/design/canvas-templates';
 import CanvasTemplateFormModal from './components/CanvasTemplateFormModal.vue';
 import { createFormOptions, createGridOptions } from './options';
 
+const { hasAccessByCodes } = useAccess();
+const togglingIds = ref(new Set<string>());
 const formOptions = createFormOptions();
 const gridOptions = createGridOptions();
 const [Grid, gridApi] = useVbenVxeGrid({ formOptions, gridOptions });
@@ -27,16 +30,29 @@ function handleEdit(row: CanvasTemplate) {
   formModalRef.value?.open(row);
 }
 
+function canToggle(row: CanvasTemplate) {
+  return hasAccessByCodes([
+    row.enabled
+      ? 'design-canvas-templates.disable'
+      : 'design-canvas-templates.enable',
+  ]);
+}
+
 async function handleToggle(row: CanvasTemplate) {
+  if (!canToggle(row) || togglingIds.value.has(row.id)) return;
+  togglingIds.value.add(row.id);
   try {
-    await updateCanvasTemplateApi(row.id, {
+    const updated = await updateCanvasTemplateApi(row.id, {
       enabled: !row.enabled,
       expectedRevision: row.revision,
     });
-    message.success(row.enabled ? '已停用' : '已启用');
+    Object.assign(row, updated);
+    message.success(updated.enabled ? '已启用' : '已停用');
     gridApi.reload();
   } catch {
     message.error('操作失败，请刷新后重试');
+  } finally {
+    togglingIds.value.delete(row.id);
   }
 }
 
@@ -74,10 +90,16 @@ function onReload() {
         </div>
       </template>
 
-      <template #enabled="{ row }">
-        <Tag :color="row.enabled ? 'green' : 'default'">
-          {{ row.enabled ? '启用' : '停用' }}
-        </Tag>
+      <template #enabled="{ row }: { row: CanvasTemplate }">
+        <Switch
+          :checked="row.enabled"
+          :disabled="!canToggle(row)"
+          :loading="togglingIds.has(row.id)"
+          checked-children="启用"
+          size="small"
+          un-checked-children="停用"
+          @change="handleToggle(row)"
+        />
       </template>
 
       <template #action="{ row }">
@@ -89,27 +111,6 @@ function onReload() {
             @click="handleEdit(row as CanvasTemplate)"
           >
             <span class="icon-[lucide--pencil]"></span>
-          </Button>
-        </Tooltip>
-        <Tooltip :title="row.enabled ? '停用' : '启用'">
-          <Button
-            v-access:code="[
-              row.enabled
-                ? 'design-canvas-templates.disable'
-                : 'design-canvas-templates.enable',
-            ]"
-            type="link"
-            size="small"
-            :danger="row.enabled"
-            @click="handleToggle(row as CanvasTemplate)"
-          >
-            <span
-              :class="
-                row.enabled
-                  ? 'icon-[lucide--toggle-right]'
-                  : 'icon-[lucide--toggle-left]'
-              "
-            ></span>
           </Button>
         </Tooltip>
       </template>

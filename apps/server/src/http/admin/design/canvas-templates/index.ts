@@ -112,6 +112,7 @@ export async function registerAdminCanvasTemplateRoutes(app: FastifyInstance, po
             accent: colorSchema,
             marks: colorSchema,
             sortOrder: { type: 'integer', minimum: 0 },
+            enabled: { type: 'boolean' },
           },
         },
         response: { 200: successResponse(templateSchema) },

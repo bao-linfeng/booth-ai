@@ -7,9 +7,10 @@ import type {
 
 import { ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 
-import { Alert, message, Tag } from 'ant-design-vue';
+import { Alert, message } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import {
@@ -19,7 +20,7 @@ import {
 } from '#/api/core/design/canvas-templates';
 
 const emit = defineEmits<{ reload: [] }>();
-
+const { hasAccessByCodes } = useAccess();
 const editing = ref<CanvasTemplate | null>(null);
 const ready = ref(false);
 const loadFailed = ref(false);
@@ -46,10 +47,17 @@ const [Form, formApi] = useVbenForm({
           sortOrder: values.sortOrder as number | undefined,
           expectedRevision: editing.value.revision,
         };
+        if (
+          typeof values.enabled === 'boolean' &&
+          values.enabled !== editing.value.enabled
+        ) {
+          input.enabled = values.enabled;
+        }
         await updateCanvasTemplateApi(editing.value.id, input);
       } else {
         const input: CreateTemplateInput = {
           key: values.key as string,
+          enabled: values.enabled as boolean,
           name: values.name as string,
           description: values.description as string | undefined,
           paper: values.paper as string,
@@ -123,6 +131,13 @@ const [Form, formApi] = useVbenForm({
       componentProps: { min: 0, max: 9999, placeholder: '0', class: 'w-full' },
     },
     {
+      component: 'Switch',
+      fieldName: 'enabled',
+      label: '状态',
+      defaultValue: true,
+      componentProps: { checkedChildren: '启用', unCheckedChildren: '停用' },
+    },
+    {
       component: 'Textarea',
       fieldName: 'description',
       label: '描述',
@@ -162,6 +177,18 @@ async function open(row?: CanvasTemplate) {
     if (seq !== openSequence) return;
     formApi.updateSchema([
       { fieldName: 'key', componentProps: { disabled: Boolean(detail) } },
+      {
+        fieldName: 'enabled',
+        componentProps: {
+          disabled:
+            !!detail &&
+            !hasAccessByCodes([
+              detail.enabled
+                ? 'design-canvas-templates.disable'
+                : 'design-canvas-templates.enable',
+            ]),
+        },
+      },
     ]);
     if (detail) {
       await formApi.setValues(detail);
@@ -190,12 +217,6 @@ defineExpose({ open });
         show-icon
         type="error"
       />
-      <div v-if="editing" class="flex items-center gap-2">
-        <Tag :color="editing.enabled ? 'green' : 'default'">
-          {{ editing.enabled ? '已启用' : '已停用' }}
-        </Tag>
-        <span class="text-muted-foreground text-xs">版本 {{ editing.revision }}</span>
-      </div>
       <Form v-show="ready" />
     </div>
   </Modal>
