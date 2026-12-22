@@ -1,12 +1,12 @@
 import { footprint } from '../../placement-geometry'
-import type { LayoutArch, LayoutEntity } from '../../types'
+import type { LayoutArch, LayoutEntity, PlanBlock } from '../../types'
 
 export const ARCH_MODULE_MM = 496
 export const ARCH_OFFSET_STEP_MM = 62
 const ARCH_REACHES = [992, 1488, 1984, 2480, 2976, 3472, 3968]
 type Point = { x: number; y: number }
 
-export function wallFrame(wall: LayoutEntity, depth: number) {
+export function wallFrame(wall: PlanBlock, depth: number) {
   const angle = wall.angle ?? (wall.width < wall.depth ? 90 : 0)
   const vertical = Math.abs(angle) % 180 === 90
   const length = Math.max(ARCH_MODULE_MM, Math.floor((vertical ? wall.depth : wall.width) / ARCH_MODULE_MM) * ARCH_MODULE_MM)
@@ -19,13 +19,13 @@ export function wallFrame(wall: LayoutEntity, depth: number) {
   return { angle, length, thickness, along, normal, x, y }
 }
 
-export function inwardArchSide(wall: LayoutEntity, width: number, depth: number): -1 | 1 {
+export function inwardArchSide(wall: PlanBlock, width: number, depth: number): -1 | 1 {
   const { x, y, along, normal, length, thickness } = wallFrame(wall, depth)
   return (width / 2 - x - along.x * length / 2) * normal.x
     + (depth / 2 - y - along.y * length / 2) * normal.y >= thickness / 2 ? 1 : -1
 }
 
-export function archFrame(wall: LayoutEntity, arch: LayoutArch, width: number, depth: number) {
+export function archFrame(wall: PlanBlock, arch: LayoutArch, width: number, depth: number) {
   const frame = wallFrame(wall, depth)
   const side = arch.side ?? inwardArchSide(wall, width, depth)
   const face = side === 1 ? frame.thickness : 0

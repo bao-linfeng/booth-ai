@@ -525,7 +525,11 @@ test('workbench prioritizes tasks and opens the paginated design history with th
     const start = (Number(searchParams.get('page')) - 1) * size
     const items = Array.from({ length: Math.min(size, 11 - start) }, (_, i) => ({
       designId: 'design-' + (i + start), name: '展台 ' + (i + start), updatedAt: '2026-01-01T00:00:00Z',
-      preview: { width: 6000, depth: 3000, blocks: [{ kind: 'wall', x: 0, y: 0, width: 6000, depth: 62 }] },
+      preview: { width: 6000, depth: 3000, blocks: [
+        { kind: 'wall', x: 0, y: 2938, width: 5952, depth: 62, arches: [{ offset: 0, span: 496, reach: 2480 }] },
+        { kind: 'door', x: 5780, y: 1000, width: 992, depth: 62, angle: 90 },
+        { kind: 'wall', x: 5890, y: 458, width: 62, depth: 2480, angle: 90, bare: true },
+      ] },
     }))
     return { code: 0, data: { items, total: 11 } }
   }
@@ -539,12 +543,16 @@ test('workbench prioritizes tasks and opens the paginated design history with th
       '/match', '/design', '/background',
     ])
     assert.equal(container.querySelectorAll('time').length, 3)
-    assert.equal(container.querySelectorAll('svg g rect').length, 3)
+    assert.equal(container.querySelectorAll('rect[data-plan-tone="door"]').length, 3)
+    assert.equal(find(container, 'rect[data-plan-tone="door"]').getAttribute('transform'), 'translate(5811 1504) rotate(90)')
+    assert.equal(find(container, 'rect[data-plan-tone="bare"]').getAttribute('transform'), 'translate(5921 1302) rotate(0)')
+    assert.equal(find(container, 'rect[width="496"]').getAttribute('transform'), 'translate(0 62) rotate(0) scale(1 1)')
     assert.match(container.textContent, /6 × 3 m/)
     find(container, 'a[href="/history/designs"]').click()
     await settle()
     assert.equal(container.querySelectorAll('nav a').length, 4)
     assert.equal(container.querySelectorAll('time').length, 10)
+    assert.equal(container.querySelectorAll('rect[data-plan-tone="door"]').length, 10)
     Array.from(container.querySelectorAll('button')).find(button => button.textContent.includes('下一页')).click()
     await settle()
     assert.equal(container.querySelectorAll('time').length, 1)

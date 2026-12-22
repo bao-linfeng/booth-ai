@@ -205,7 +205,23 @@ test(
       activeFace: 'w1',
       entities: [
         { kind: 'wall', id: 'w1', name: '背墙', width: 1984, depth: 62, x: 0, y: 2938 },
-        { kind: 'wall', id: 'w2', name: '侧墙', width: 62, depth: 2480, x: 0, y: 0 },
+        {
+          kind: 'wall',
+          id: 'w2',
+          name: '侧墙',
+          width: 62,
+          depth: 2480,
+          x: 0,
+          y: 0,
+          bare: true,
+          angle: 90,
+          arches: [
+            { span: 496, reach: 1984, offset: 0, side: -1, extra: 'ignored' },
+            { span: -1, reach: 992, offset: 0 },
+          ],
+        },
+        { kind: 'door', width: 992, depth: 62, x: 5800, y: 1200, angle: 90 },
+        { kind: 'fixture', width: 600, depth: 300, x: 3000, y: 400, angle: 45, fixtureKind: 'counter' },
         { kind: 'fixture', id: 'f1' },
       ],
       faces: { w2: { style: 'launch', title: '限定', direction: 'front', image: 'data:image/svg+xml;base64,AAAA' } },
@@ -219,7 +235,18 @@ test(
       depth: 3000,
       blocks: [
         { kind: 'wall', width: 1984, depth: 62, x: 0, y: 2938 },
-        { kind: 'wall', width: 62, depth: 2480, x: 0, y: 0 },
+        {
+          kind: 'wall',
+          width: 62,
+          depth: 2480,
+          x: 0,
+          y: 0,
+          bare: true,
+          angle: 90,
+          arches: [{ span: 496, reach: 1984, offset: 0, side: -1 }],
+        },
+        { kind: 'door', width: 992, depth: 62, x: 5800, y: 1200, angle: 90 },
+        { kind: 'fixture', width: 600, depth: 300, x: 3000, y: 400, angle: 45, fixtureKind: 'counter' },
       ],
     });
     assert.ok(!('draft' in summary) && !('layout' in summary));

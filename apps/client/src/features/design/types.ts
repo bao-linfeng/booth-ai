@@ -33,6 +33,8 @@ export interface LayoutEntity {
   arches?: LayoutArch[]
 }
 
+export type PlanBlock = Pick<LayoutEntity, 'kind' | 'x' | 'y' | 'width' | 'depth' | 'angle' | 'bare' | 'fixtureKind' | 'arches'>
+
 export interface GeneratedLayoutDraft {
   width: number
   depth: number

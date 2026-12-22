@@ -7,6 +7,21 @@ import { useAuthStore } from '@/stores/auth'
 import { ArrowRight, Box } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
+import { footprint } from './placement-geometry'
+import { planTone } from './plan-colors'
+import { archFrame } from './product-system'
+import type { PlanBlock, LayoutArch } from './types'
+
+function blockTransform(block: PlanBlock, depth: number) {
+  const { cx, cy, angle } = footprint(block)
+  return `translate(${cx} ${depth - cy}) rotate(${angle})`
+}
+
+function archTransform(wall: PlanBlock, arch: LayoutArch, width: number, depth: number) {
+  const frame = archFrame(wall, arch, width, depth)
+  const mount = frame.mount(arch.offset)
+  return `translate(${mount.x} ${mount.y}) rotate(${frame.angle}) scale(1 ${frame.side})`
+}
 
 const props = defineProps<{ recent?: boolean; from?: string }>()
 const { t } = useI18n()
@@ -51,10 +66,14 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
           :to="{ path: editorPath(design.designId), query: { view: 'layout', from } }">
           <div class="mb-4 flex h-32 justify-center rounded-lg bg-muted/50 p-4 text-primary" aria-hidden="true">
             <svg v-if="design.preview" class="size-full" :viewBox="`0 0 ${design.preview.width} ${design.preview.depth}`">
-              <rect width="100%" height="100%" fill="currentColor" fill-opacity=".06" stroke="currentColor" stroke-opacity=".4" vector-effect="non-scaling-stroke" />
-              <g :transform="`translate(0 ${design.preview.depth}) scale(1 -1)`" fill="currentColor">
-                <rect v-for="(block, index) in design.preview.blocks" :key="index" :x="block.x" :y="block.y"
-                  :width="block.width" :height="block.depth" :opacity="block.kind === 'fixture' ? .45 : .9" />
+              <rect :width="design.preview.width" :height="design.preview.depth" class="fill-background stroke-border" vector-effect="non-scaling-stroke" />
+              <g v-for="(block, index) in design.preview.blocks" :key="index">
+                <rect :transform="blockTransform(block, design.preview.depth)" :data-plan-tone="planTone(block)"
+                  :x="-block.width / 2" :y="-block.depth / 2" :width="block.width" :height="block.depth"
+                  fill="hsl(var(--plan-color))" :class="{ outlined: block.kind === 'fixture' || block.kind === 'door' }" />
+                <rect v-for="(arch, i) in block.arches" :key="i" :width="arch.span" :height="arch.reach"
+                  :transform="archTransform(block, arch, design.preview.width, design.preview.depth)"
+                  fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-opacity=".7" stroke-dasharray="3 2" vector-effect="non-scaling-stroke" />
               </g>
             </svg>
             <Box v-else class="size-10 self-center opacity-50" />
@@ -75,3 +94,7 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
     <p v-else>{{ t('aiWorkbench.loading') }}</p>
   </div>
 </template>
+
+<style scoped>
+.outlined { fill-opacity: .36; stroke: hsl(var(--plan-color)); vector-effect: non-scaling-stroke; }
+</style>

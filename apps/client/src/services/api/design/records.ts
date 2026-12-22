@@ -1,6 +1,6 @@
 import { apiFetch } from '@/lib/api-client'
 import type { DesignBomLayout } from './bom'
-import type { LayoutBrief, LayoutEntity, GeneratedLayoutDraft } from '@/features/design/types'
+import type { LayoutBrief, LayoutEntity, GeneratedLayoutDraft, PlanBlock } from '@/features/design/types'
 import type { TemplateLayout } from '@/features/design/product-system'
 
 export interface DesignDraft {
@@ -30,7 +30,7 @@ interface DesignListItem extends DesignSummary {
   preview: {
     width: number
     depth: number
-    blocks: Array<{ x: number; y: number; width: number; depth: number; kind: string }>
+    blocks: PlanBlock[]
   } | null
 }
 

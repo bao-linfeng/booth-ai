@@ -67,12 +67,36 @@ const source = `FROM design_records d JOIN users u ON u.id=d.user_id
 type Preview = {
   width: number;
   depth: number;
-  blocks: Array<{ kind: string; x: number; y: number; width: number; depth: number }>;
+  blocks: Array<{
+    kind: string;
+    x: number;
+    y: number;
+    width: number;
+    depth: number;
+    angle?: number;
+    bare?: boolean;
+    fixtureKind?: 'counter' | 'display' | 'meeting' | 'other';
+    arches?: Array<{ span: number; reach: number; offset: number; side?: -1 | 1 }>;
+  }>;
 };
 const previewSql = `, CASE WHEN d.layout IS NOT NULL THEN jsonb_build_object(
  'width',d.layout->'width','depth',d.layout->'depth',
  'blocks',ARRAY(
-   SELECT jsonb_build_object('kind',e->'kind','x',e->'x','y',e->'y','width',e->'width','depth',e->'depth')
+   SELECT jsonb_strip_nulls(jsonb_build_object(
+     'kind',e->'kind','x',e->'x','y',e->'y','width',e->'width','depth',e->'depth',
+     'angle',CASE WHEN jsonb_typeof(e->'angle')='number' THEN e->'angle' END,
+     'bare',CASE WHEN e->>'kind'='wall' AND jsonb_typeof(e->'bare')='boolean' THEN e->'bare' END,
+     'fixtureKind',CASE WHEN e->>'kind'='fixture' AND e->>'fixtureKind' IN ('counter','display','meeting','other') THEN e->'fixtureKind' END,
+     'arches',CASE WHEN e->>'kind'='wall' AND jsonb_typeof(e->'arches')='array' THEN ARRAY(
+       SELECT jsonb_build_object('span',a->'span','reach',a->'reach','offset',a->'offset',
+         'side',CASE WHEN a->'side' IN ('1'::jsonb,'-1'::jsonb) THEN a->'side' END)
+       FROM jsonb_array_elements(e->'arches') a
+       WHERE jsonb_typeof(a->'span')='number' AND a->'span' > '0'::jsonb
+         AND jsonb_typeof(a->'reach')='number' AND a->'reach' > '0'::jsonb
+         AND jsonb_typeof(a->'offset')='number' AND a->'offset' >= '0'::jsonb
+       LIMIT 12
+     ) END
+   ))
    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.draft->'entities')='array' THEN d.draft->'entities' ELSE '[]'::jsonb END) e
    WHERE e->>'kind' IN ('wall','column','door','fixture')
      AND jsonb_typeof(e->'x')='number' AND jsonb_typeof(e->'y')='number'
