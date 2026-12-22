@@ -739,13 +739,10 @@ onUnmounted(() => {
         >
           <template #art>
             <div class="wb-art-settings">
-              <section class="wb-art-settings-section">
-                <h3>画面设计</h3>
-                <ToggleGroup :model-value="artConfig.source" type="single" class="wb-art-source" @update:model-value="(value) => { if (value) artConfig.source = value as 'official' | 'ai' }">
-                  <ToggleGroupItem value="official" variant="outline" class="wb-art-source-option">官方模板</ToggleGroupItem>
-                  <ToggleGroupItem value="ai" variant="outline" class="wb-art-source-option">AI 生成背景图</ToggleGroupItem>
-                </ToggleGroup>
-              </section>
+              <ToggleGroup :model-value="artConfig.source" type="single" class="wb-art-source" @update:model-value="(value) => { if (value) artConfig.source = value as 'official' | 'ai' }">
+                <ToggleGroupItem value="official" variant="outline" class="wb-art-source-option">官方模板</ToggleGroupItem>
+                <ToggleGroupItem value="ai" variant="outline" class="wb-art-source-option">AI 生成背景图</ToggleGroupItem>
+              </ToggleGroup>
               <template v-if="artConfig.source === 'official'">
                 <div class="wb-style-grid">
                   <Button v-for="(style, key) in artworkStyles" :key="key" type="button" variant="outline" :class="['wb-style-card', artConfig.style === key && 'active']" @click="artConfig.style = key; nextTick(renderArt)">
@@ -769,57 +766,61 @@ onUnmounted(() => {
                   <span v-if="!aiImage && !activeFaceArtwork.image">当前方向没有底图，使用模板预览。</span>
                 </label>
                 <label class="wb-art-prompt"><span>背景风格描述</span><Textarea v-model="canvasPrompt" rows="3" maxlength="360" :disabled="canvasSubmitting || canvasPhase === 'generating'" placeholder="例如：医药展，蓝白配色，细胞显微纹理，干净且有留白" /></label>
-                <p class="wb-art-hint">描述颜色、图案和氛围，生成前、后、左、右四个方向的背景底图。品牌文字与标识可在下方添加。</p>
+                <p class="wb-art-hint">描述颜色、图案和氛围，生成前、后、左、右四个方向的背景底图。可在“品牌与商品”中添加品牌文字与标识。</p>
                 <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateDesignBackground">{{ canvasSubmitting || canvasPhase === 'generating' ? '正在生成四向背景图…' : '生成四向背景图' }}</Button>
                 <p v-if="canvasError" class="wb-art-error" role="alert">{{ canvasError }}</p>
                 <p v-else-if="canvasPhase === 'generating'" class="wb-art-hint" role="status">正在生成各方向的背景图，请稍候。</p>
                 <p v-else-if="canvasPhase === 'done'" class="wb-art-success" role="status">背景图生成完成，可逐面查看已生成的底图。</p>
               </template>
-              <section class="wb-art-settings-section">
-                <h3>品牌与商品</h3>
-                <p class="wb-art-hint">更新展台画面后，品牌、标题和商品素材会自动排版到画面上。</p>
-                <label class="wb-art-prompt"><span>品牌名称</span><Input v-model="artConfig.brand" placeholder="输入品牌名" @update:model-value="nextTick(renderArt)" /></label>
-                <label class="wb-art-prompt"><span>主标题</span><Input v-model="artConfig.title" placeholder="例如：品牌口号或新品名称" @update:model-value="nextTick(renderArt)" /></label>
-                <label class="wb-art-prompt"><span>副标题</span><Input v-model="artConfig.subtitle" placeholder="例如：新品发布 / 系列介绍" @update:model-value="nextTick(renderArt)" /></label>
-                <div class="wb-art-upload-row">
-                  <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.logo" :label="artworkUploadBusy.logo ? '正在处理 Logo…' : artConfig.logo ? 'Logo 已添加 · 点击更换' : '上传 Logo'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'logo')" />
-                  <Button v-if="artConfig.logo" type="button" variant="link" size="sm" @click="artConfig.logo = ''; nextTick(renderArt)">移除</Button>
-                </div>
-                <div class="wb-art-upload-row">
-                  <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.product" :label="artworkUploadBusy.product ? '正在处理商品图…' : artConfig.product ? '商品图已添加 · 点击更换' : '上传商品图'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'product')" />
-                  <Button v-if="artConfig.product" type="button" variant="link" size="sm" @click="artConfig.product = ''; nextTick(renderArt)">移除</Button>
-                </div>
-              </section>
-              <section class="wb-art-settings-section wb-face-settings">
-                <h3>单面画面</h3>
-                <label class="wb-art-prompt"><span>选择展台表面</span>
-                  <Select :model-value="artworkFaceId" :disabled="!artworkFaces.length" @update:model-value="artworkFaceId = String($event)">
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem v-for="face in artworkFaces" :key="face.id" :value="face.id">{{ face.name }}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </label>
-                <p v-if="artworkFaces.length" class="wb-art-hint">{{ faceSpec }} · 默认跟随整套画面设置；修改此面不会影响其他墙面。</p>
-                <label v-if="artworkFaces.length" class="wb-art-prompt"><span>此面风格</span>
-                  <Select :model-value="activeFaceArtwork.style ?? '__default__'" @update:model-value="setFaceStyle(String($event))">
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__default__">跟随当前方案</SelectItem>
-                      <SelectItem v-for="(style, key) in artworkStyles" :key="key" :value="String(key)">{{ style.name }}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </label>
-                <label v-if="artworkFaces.length" class="wb-art-prompt"><span>此面标题</span>
-                  <Input :model-value="activeFaceArtwork.title ?? ''" placeholder="使用方案默认标题" @update:model-value="faceArtwork[artworkFaceId] = { ...activeFaceArtwork, title: String($event) || undefined }; nextTick(renderArt)" />
-                </label>
-                <div v-if="artworkFaces.length" class="wb-art-upload-row">
-                  <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.face" :label="artworkUploadBusy.face ? '正在处理画面…' : activeFaceArtwork.image ? '替换此面整张画面' : '上传此面整张画面'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'face')" />
-                  <Button v-if="activeFaceArtwork.image || activeFaceArtwork.title || activeFaceArtwork.style" type="button" variant="link" size="sm" @click="clearFaceArtwork">恢复默认排版</Button>
-                </div>
-                <p v-if="artworkError" class="wb-art-error" role="alert">{{ artworkError }}</p>
-              </section>
             </div>
+          </template>
+          <template #brand>
+            <div class="wb-art-settings">
+              <p class="wb-art-hint">更新展台画面后，品牌、标题和商品素材会自动排版到画面上。</p>
+              <label class="wb-art-prompt"><span>品牌名称</span><Input v-model="artConfig.brand" placeholder="输入品牌名" @update:model-value="nextTick(renderArt)" /></label>
+              <label class="wb-art-prompt"><span>主标题</span><Input v-model="artConfig.title" placeholder="例如：品牌口号或新品名称" @update:model-value="nextTick(renderArt)" /></label>
+              <label class="wb-art-prompt"><span>副标题</span><Input v-model="artConfig.subtitle" placeholder="例如：新品发布 / 系列介绍" @update:model-value="nextTick(renderArt)" /></label>
+              <div class="wb-art-upload-row">
+                <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.logo" :label="artworkUploadBusy.logo ? '正在处理 Logo…' : artConfig.logo ? 'Logo 已添加 · 点击更换' : '上传 Logo'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'logo')" />
+                <Button v-if="artConfig.logo" type="button" variant="link" size="sm" @click="artConfig.logo = ''; nextTick(renderArt)">移除</Button>
+              </div>
+              <div class="wb-art-upload-row">
+                <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.product" :label="artworkUploadBusy.product ? '正在处理商品图…' : artConfig.product ? '商品图已添加 · 点击更换' : '上传商品图'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'product')" />
+                <Button v-if="artConfig.product" type="button" variant="link" size="sm" @click="artConfig.product = ''; nextTick(renderArt)">移除</Button>
+              </div>
+            </div>
+          </template>
+          <template #face>
+            <div class="wb-art-settings">
+              <label class="wb-art-prompt"><span>选择展台表面</span>
+                <Select :model-value="artworkFaceId" :disabled="!artworkFaces.length" @update:model-value="artworkFaceId = String($event)">
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="face in artworkFaces" :key="face.id" :value="face.id">{{ face.name }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </label>
+              <p v-if="artworkFaces.length" class="wb-art-hint">{{ faceSpec }} · 默认跟随整套画面设置；修改此面不会影响其他墙面。</p>
+              <label v-if="artworkFaces.length" class="wb-art-prompt"><span>此面风格</span>
+                <Select :model-value="activeFaceArtwork.style ?? '__default__'" @update:model-value="setFaceStyle(String($event))">
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__default__">跟随当前方案</SelectItem>
+                    <SelectItem v-for="(style, key) in artworkStyles" :key="key" :value="String(key)">{{ style.name }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </label>
+              <label v-if="artworkFaces.length" class="wb-art-prompt"><span>此面标题</span>
+                <Input :model-value="activeFaceArtwork.title ?? ''" placeholder="使用方案默认标题" @update:model-value="faceArtwork[artworkFaceId] = { ...activeFaceArtwork, title: String($event) || undefined }; nextTick(renderArt)" />
+              </label>
+              <div v-if="artworkFaces.length" class="wb-art-upload-row">
+                <FileUpload accept="image/png,image/jpeg,image/webp" :max-files="1" :disabled="artworkUploadBusy.face" :label="artworkUploadBusy.face ? '正在处理画面…' : activeFaceArtwork.image ? '替换此面整张画面' : '上传此面整张画面'" hint="PNG、JPG 或 WebP，最大 25 MB" @select="updateArtworkAsset($event, 'face')" />
+                <Button v-if="activeFaceArtwork.image || activeFaceArtwork.title || activeFaceArtwork.style" type="button" variant="link" size="sm" @click="clearFaceArtwork">恢复默认排版</Button>
+              </div>
+            </div>
+          </template>
+          <template #artError>
+            <p v-if="artworkError" class="wb-art-error px-4 py-2" role="alert">{{ artworkError }}</p>
           </template>
         </DesignLayoutControls>
       </div>
@@ -841,13 +842,11 @@ onUnmounted(() => {
 
 
 .wb-art-settings { display: grid; gap: .75rem; }
-.wb-art-settings-section { display: grid; gap: .45rem; }
-.wb-art-settings-section h3 { margin: 0; font-size: .84rem; font-weight: 650; }
 .wb-art-source { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; }
 .wb-art-source-option { min-height: 2rem; height: auto; border-color: hsl(var(--border)); border-radius: .4rem; color: hsl(var(--muted-foreground)); font-size: .72rem; font-weight: 400; }
 .wb-art-source-option[data-state="on"] { border-color: hsl(var(--warning)); background: hsl(var(--warning) / .1); color: hsl(var(--foreground)); }
 .wb-style-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; }
-.wb-style-card { display: grid; height: auto; gap: .35rem; padding: .4rem; border-radius: .5rem; text-align: left; white-space: normal; }
+.wb-style-card { display: grid; justify-content: stretch; height: auto; gap: .35rem; padding: .4rem; border-radius: .5rem; text-align: left; white-space: normal; }
 .wb-style-card > span { justify-self: stretch; text-align: left; }
 .wb-style-card.active { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary)); }
 .wb-style-swatch { position: relative; height: 3rem; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .3rem; }
@@ -861,9 +860,8 @@ onUnmounted(() => {
 .wb-art-prompt { display: grid; gap: .3rem; font-size: .72rem; }
 .wb-art-prompt :deep(input) { height: 2.4rem; font-size: .75rem; }
 .wb-art-prompt :deep(textarea) { min-height: 4.5rem; padding: .45rem .55rem; font-size: .75rem; resize: vertical; }
-.wb-art-upload-row { display: flex; align-items: center; gap: .45rem; }
+.wb-art-upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
 .wb-art-upload-row :deep(button[aria-label]) { padding: .75rem; }
-.wb-face-settings { padding-top: .7rem; border-top: 1px solid hsl(var(--border)); }
 .wb-face-select { width: 100%; min-height: 2.4rem; padding: .4rem .55rem; border: 1px solid hsl(var(--input)); border-radius: .4rem; background: hsl(var(--background)); color: hsl(var(--foreground)); font-size: .75rem; }
 
 .wb-art-error { color: hsl(var(--destructive)); font-size: .72rem; }

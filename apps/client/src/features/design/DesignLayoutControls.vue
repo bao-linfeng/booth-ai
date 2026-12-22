@@ -5,7 +5,7 @@ import { planTone, wallTone } from './plan-colors'
 import { computed, nextTick, ref, watch } from 'vue'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import ModuleIcon from './DesignModuleIcon.vue'
-import { Blocks, Box, Layers, SlidersHorizontal, ChevronDown, Copy, Lock, LockOpen, Plus, RotateCcw, RotateCw, Trash2 } from 'lucide-vue-next'
+import { Palette, Package, PanelsTopLeft, Blocks, Box, Layers, SlidersHorizontal, ChevronDown, Copy, Lock, LockOpen, Plus, RotateCcw, RotateCw, Trash2 } from 'lucide-vue-next'
 import type { LayoutArch, LayoutBrief, LayoutEntity, LayoutEntityKind } from './types'
 import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fixtures'
 import { PRODUCT_NAME, ARCH_SPANS, FRAME_WIDTH_MM, FRAME_THICKNESS_MM, DOOR_HEIGHTS, confirmationErrorFor, wallModules, WALL_THICKNESSES, FRAME_HEIGHT_MM, DEFAULT_ARCH_REACH, ARCH_MODULE_MM, ARCH_OFFSET_STEP_MM, archFits, archReachOptions, inwardArchSide, outOfBoundsArchWalls, wallFrame } from './product-system'
@@ -114,6 +114,11 @@ const panels = [
   { id: 'booth', title: '展台', icon: Box },
   { id: 'layers', title: '图层', icon: Layers },
   { id: 'properties', title: '属性', icon: SlidersHorizontal },
+] as const
+const artPanels = [
+  { id: 'art', title: '画面设计', icon: Palette },
+  { id: 'brand', title: '品牌与商品', icon: Package },
+  { id: 'face', title: '单面画面', icon: PanelsTopLeft },
 ] as const
 const panel = ref('library')
 const category = ref('全部')
@@ -544,16 +549,17 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
         <p v-else class="design-control-hint text-center py-8">在画布中选择构件以编辑属性</p>
       </TabsContent>
     </Tabs>
-    <template v-else>
-      <header class="design-control-header">
-        <h2><span class="design-control-icon" aria-hidden="true">☷</span> {{ panelTitle }}</h2>
-      </header>
-      <div class="design-control-scroll">
-      <section class="design-control-section design-art-placeholder">
-        <slot name="art" />
-      </section>
-      </div>
-    </template>
+    <Tabs v-else default-value="art" class="layout-tabs">
+      <TabsList class="panel-tabs" aria-label="画面设置">
+        <TabsTrigger v-for="tab in artPanels" :key="tab.id" :value="tab.id" class="panel-tab">
+          <component :is="tab.icon" class="size-4" />{{ tab.title }}
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent v-for="tab in artPanels" :key="tab.id" force-mount :value="tab.id" class="design-control-scroll">
+        <slot :name="tab.id" />
+      </TabsContent>
+      <slot name="artError" />
+    </Tabs>
 
     <p v-if="editError" class="design-control-error px-3 py-2" role="alert">{{ editError }}</p>
     <p v-if="overLimit.length" class="design-control-error px-3 py-2" role="alert">{{ overLimit.map(item => item.name).join('、') }}超出限高。请更换符合限高的展具型号或提高场馆限高，再进入画面设计。</p>
@@ -573,9 +579,6 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 
 <style scoped>
 .design-control-panel { display: flex; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .75rem; min-height: 0; flex-direction: column; height: 100%; background: hsl(var(--card)); }
-.design-control-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 3.2rem; padding: .35rem 1rem; border-bottom: 1px solid hsl(var(--border)); }
-.design-control-header h2 { margin: 0; font-size: .88rem; font-weight: 600; }
-.design-control-icon { color: hsl(var(--primary)); font-size: 1.15rem; }
 .design-control-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: .7rem; scrollbar-gutter: stable; }
 .design-control-section { display: grid; gap: .55rem; margin-bottom: .65rem; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: .65rem; background: hsl(var(--card)); }
 .design-control-section h3 { display: flex; justify-content: space-between; margin: 0; font-size: .9rem; }
@@ -618,7 +621,7 @@ i[data-plan-tone] { display: inline-block; flex: none; width: .65rem; height: .6
 .design-control-scroll summary::-webkit-details-marker { display: none; }
 .design-control-scroll details[open] > summary svg { transform: rotate(180deg); }
 .layout-tabs { display: flex; flex-direction: column; min-height: 0; flex: 1; container-type: inline-size; }
-.panel-tabs { display: grid; grid-template-columns: repeat(4, 1fr); flex: none; height: 3.15rem; padding: 0 .45rem; background: transparent; border-radius: 0; border-bottom: 1px solid hsl(var(--border)); }
+.panel-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; flex: none; height: 3.15rem; padding: 0 .45rem; background: transparent; border-radius: 0; border-bottom: 1px solid hsl(var(--border)); }
 .panel-tab :deep(span) { display: flex; align-items: center; gap: .3rem; }
 .panel-tab { height: 100%; gap: .3rem; padding: 0; font-size: .82rem; border-radius: 0; border-bottom: 2px solid transparent; }
 .panel-tab[data-state="active"] { color: hsl(var(--primary)); border-color: currentColor; background: transparent; box-shadow: none; }
@@ -662,7 +665,6 @@ i[data-plan-tone] { display: inline-block; flex: none; width: .65rem; height: .6
 .design-arch-editor.is-selected { border-color: hsl(var(--primary)); }
 .design-arch-editor-heading { display: flex; align-items: center; justify-content: space-between; font-size: .75rem; }
 .design-arch-editor > label { grid-template-columns: 5rem minmax(0, 1fr) !important; }
-.design-art-placeholder p { margin: 0; color: hsl(var(--muted-foreground)); font-size: .78rem; line-height: 1.7; }
 .design-control-footer { display: grid; grid-template-columns: 1fr; gap: .45rem; padding: .7rem; border-top: 1px solid hsl(var(--border)); }
 .design-control-footer:has(button + button) { grid-template-columns: 1fr 1.3fr; }
 .design-control-footer:has(span + button) { grid-template-columns: 1fr 1.3fr; align-items: center; }
