@@ -197,6 +197,7 @@ const [Form, formApi] = useVbenForm({
       label: '分组',
       rules: 'selectRequired',
       componentProps: {
+        class: 'w-full',
         options: [
           { label: '通用展具', value: '通用展具' },
           { label: '公司展具', value: '公司展具' },
@@ -209,6 +210,7 @@ const [Form, formApi] = useVbenForm({
       label: '类别',
       rules: 'selectRequired',
       componentProps: {
+        class: 'w-full',
         options: [
           { label: '接待台', value: 'counter' },
           { label: '展示柜', value: 'display' },
