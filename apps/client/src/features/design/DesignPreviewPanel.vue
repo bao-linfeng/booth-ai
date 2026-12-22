@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import { LayoutPanelLeft } from 'lucide-vue-next'
-
-defineProps<{ hint?: string }>()
 </script>
 
 <template>
   <section class="design-preview" aria-labelledby="design-preview-title">
     <header class="preview-header">
       <h2 id="design-preview-title"><LayoutPanelLeft class="size-4" aria-hidden="true" /> 方案预览</h2>
-      <div class="flex flex-wrap items-center gap-3">
-        <span v-if="hint" class="preview-hint">{{ hint }}</span>
+      <div v-if="$slots.tools" class="flex flex-wrap items-center gap-3">
         <slot name="tools" />
       </div>
     </header>
@@ -24,6 +21,5 @@ defineProps<{ hint?: string }>()
 .preview-header,.preview-summary { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; }
 .preview-header { min-height: 3.2rem; padding: .35rem 1rem; border-bottom: 1px solid hsl(var(--border)); }
 .preview-header h2 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: .88rem; font-weight: 600; }
-.preview-hint,.preview-summary { color: hsl(var(--muted-foreground)); font-size: .75rem; }
-.preview-summary { min-height: 2.5rem; padding: .4rem .8rem; border-top: 1px solid hsl(var(--border)); }
+.preview-summary { min-height: 2.5rem; padding: .4rem .8rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .75rem; }
 </style>

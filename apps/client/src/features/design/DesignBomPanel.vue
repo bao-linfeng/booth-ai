@@ -28,7 +28,7 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <DesignPreviewPanel hint="物料清单">
+  <DesignPreviewPanel>
     <template #tools>
       <Button type="button" variant="outline" size="sm" :disabled="!result || downloading" @click="emit('download')">
         <Download class="size-4" aria-hidden="true" /> {{ downloading ? '正在导出…' : '下载 Excel' }}

@@ -120,7 +120,7 @@ const renderWatcher = useAsyncJob({
     }
     renderJob.value = job
     if (renderBusy.value) renderCamera.value = 'right'
-    renderStatus.value = renderBusy.value ? '三维模型和三个视角效果图已生成并保存。' : '已恢复当前版本的三维模型和效果图。'
+    renderStatus.value = renderBusy.value ? '三维模型和三个视角效果图已生成并保存。' : ''
     renderBusy.value = false
   },
   onError(error, initial) {
@@ -151,7 +151,7 @@ async function restoreRenderPreview() {
         renderStatus.value = '当前版本的三维模型和效果图仍在生成中。'
         renderWatcher.startWithData(savedModel.id, savedModel)
       } else if (savedModel.status === 'succeeded') {
-        renderStatus.value = '已恢复当前版本的三维模型和效果图。'
+        renderStatus.value = ''
       }
     }
   } catch { /* no saved model for this source */ }
@@ -679,7 +679,7 @@ onUnmounted(() => {
           :result="result" :error="previewError" :export-error="exportError"
           :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download"
         />
-        <DesignPreviewPanel v-else :hint="VIEW_TABS.find(tab => tab.id === activeView)?.label">
+        <DesignPreviewPanel v-else>
           <template v-if="activeView === 'art'" #tools>
             <Button type="button" variant="outline" size="sm" @click="downloadArtworkFace">
               <Download class="size-4" aria-hidden="true" /> 下载本面预览稿
@@ -706,7 +706,7 @@ onUnmounted(() => {
           </DesignWorkbenchPlanView>
 
           <!-- 展台画面 -->
-          <DesignWorkbenchArtView v-if="activeView === 'art'" :spec="faceSpec" :face="artworkFaces.find(face => face.id === artworkFaceId)?.name ?? '连续品牌背墙'">
+          <DesignWorkbenchArtView v-if="activeView === 'art'">
             <canvas ref="artCanvasRef" class="wb-canvas" aria-label="展台画面预览" />
           </DesignWorkbenchArtView>
 
@@ -721,9 +721,14 @@ onUnmounted(() => {
           </DesignWorkbenchFrameworkView>
 
           <template #summary>
+            <span>
               {{ layoutConfig.width * 1000 }} × {{ layoutConfig.depth * 1000 }} mm ·
               总高 {{ result?.heightMm ?? TOTAL_HEIGHT_MM }} mm · {{ bomInput.walls.length }} 道墙 ·
               {{ bomInput.fixtures.length }} 件展具
+            </span>
+            <span v-if="activeView === 'art'">
+              {{ artworkFaces.find(face => face.id === artworkFaceId)?.name ?? '连续品牌背墙' }} · 内侧 · {{ faceSpec }}
+            </span>
           </template>
         </DesignPreviewPanel>
 
