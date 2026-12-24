@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent))
 from fixture_catalog import ASSET_COLLECTION, configure_fixture_models
 from layout_model import (
-    COLUMN_CAP_HEIGHT, COLUMN_SIZE, DECK, DOOR_HEIGHTS, FINISHES, UNIT,
+    TOP_CAP, BOTTOM_CAP, HAS_TOP_CAP, HAS_BOTTOM_CAP, MIDDLE_THRESHOLD, COLUMN_SIZE, DECK, DOOR_HEIGHTS, FINISHES, UNIT,
     check_wall_stock, column_artwork_extensions, layer_sizes, panel_spans, plan_frame, portal_mount_seats,
     portal_sections, thick_wall_posts, wall_body_height, wall_end_sections, wall_plan_length, wall_post_inset,
 )
@@ -261,7 +261,7 @@ render_points.extend(Vector((x,y,0)) for x in (0,width) for y in (0,depth))
 def holes(start,end,vertical):
     count=round((end-start)/.062)
     anchors=[3,count-2]
-    if count > 32:
+    if count * COLUMN_SIZE > MIDDLE_THRESHOLD:
         anchors.insert(1,count//2+(1 if vertical or count%2 else 0))
     return [start+(idx-.5)*.062 for idx in anchors]
 
@@ -554,18 +554,20 @@ def make_wall(line):
 def make_column(column):
     height=column['height']/1000
     size=COLUMN_SIZE/1000
-    cap_depth=COLUMN_CAP_HEIGHT/1000
+    bottom,top=BOTTOM_CAP/1000,TOP_CAP/1000
     x,y,c,s=plan_frame(column['x']/1000,column['y']/1000,size,size,column['angle'])
     centre=Vector((x+(c-s)*size/2,depth-y-(s+c)*size/2,deck+column.get('baseZ',0)/1000))
     label=column['name']
     yaw=Matrix.Rotation(-math.radians(column['angle']),3,'Z')
     upright=Matrix.Rotation(math.pi/2,3,'X')
     profile=part(column_code,label+' · '+column_code,model)
-    profile.location=centre+up*(height/2)
+    profile.location=centre+up*((height+bottom-top)/2)
     profile.rotation_euler=(yaw@upright).to_euler()
     # W3094 is a constant extrusion along local Y, supplied at a cut length of 476 mm.
-    profile.scale.y=(height-2*cap_depth)/.476
-    for z,flip,name in ((cap_depth,math.pi,'底封盖'),(height-cap_depth,0,'顶封盖')):
+    profile.scale.y=(height-bottom-top)/.476
+    for enabled,z,flip,name in ((HAS_BOTTOM_CAP,bottom,math.pi,'底封盖'),(HAS_TOP_CAP,height-top,0,'顶封盖')):
+        if not enabled:
+            continue
         cap=part(cap_code,label+' · '+name,hardware)
         cap.location=centre+up*z
         cap.rotation_euler=(yaw@Matrix.Rotation(flip,3,'X')).to_euler()

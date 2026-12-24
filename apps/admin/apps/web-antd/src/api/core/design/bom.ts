@@ -14,6 +14,7 @@ export interface DesignBomVersion {
 }
 
 export interface DesignBomRow {
+  basis?: { formula: string; location: string; qty: number; rule: string }[];
   group: string;
   location: string;
   name: string;

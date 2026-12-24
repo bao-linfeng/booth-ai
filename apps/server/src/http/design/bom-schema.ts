@@ -59,7 +59,7 @@ const fixture = object(
   ['name', 'x', 'y', 'width', 'depth'],
 );
 
-const layout = object(
+export const layout = object(
   {
     width: sized,
     depth: sized,
@@ -85,15 +85,11 @@ const layout = object(
   ['width', 'depth', 'height', 'walls', 'columns', 'doors', 'fixtures'],
 );
 
-const row = object({ group: text, name: text, sku: text, spec: text, qty: quantity, unit: text, location: text }, [
-  'group',
-  'name',
-  'sku',
-  'spec',
-  'qty',
-  'unit',
-  'location',
-]);
+const basis = object({ rule: text, location: text, formula: text, qty: quantity }, ['rule', 'location', 'formula', 'qty']);
+const row = object(
+  { basis: { type: 'array', items: basis }, group: text, name: text, sku: text, spec: text, qty: quantity, unit: text, location: text },
+  ['group', 'name', 'sku', 'spec', 'qty', 'unit', 'location'],
+);
 export const designBomSchema = object(
   {
     ruleVersion: int,
@@ -224,58 +220,6 @@ export const designBomListQuery = object(
   { designId: uuid, keyword: { type: 'string', maxLength: 100 }, page: mm(1, 100000), pageSize: mm(1, 100) },
   [],
 );
-
-const ruleScope = { type: 'string', enum: ['plan', 'wall', 'arch', 'column', 'door', 'fixture'] } as const;
-const ruleName = { type: 'string', minLength: 1, maxLength: 200, pattern: '\\S' } as const;
-const ruleSettings = object(
-  {
-    deckMm: mm(0, 100),
-    longEdgeThresholdMm: mm(992, 6000),
-    columnCapExposureMm: mm(0, 62),
-    cornerGraphicExtensionMm: mm(0, 62),
-    archOutsideGraphicMm: { type: 'number', minimum: 1, maximum: 2000 },
-    archInsideGraphicMm: { type: 'number', minimum: 1, maximum: 2000 },
-    rules: {
-      type: 'array',
-      maxItems: 80,
-      items: {
-        anyOf: [
-          object({ kind: { const: 'review' }, per: ruleScope, name: ruleName }, ['kind', 'per', 'name']),
-          object(
-            {
-              kind: { const: 'material' },
-              per: ruleScope,
-              name: ruleName,
-              sku: { ...ruleName, maxLength: 64 },
-              spec: { ...text, maxLength: 120 },
-              quantity: mm(1, 1000),
-              unit: { ...ruleName, maxLength: 12 },
-            },
-            ['kind', 'per', 'name', 'sku', 'spec', 'quantity', 'unit'],
-          ),
-        ],
-      },
-    },
-  },
-  [
-    'deckMm',
-    'longEdgeThresholdMm',
-    'columnCapExposureMm',
-    'cornerGraphicExtensionMm',
-    'archOutsideGraphicMm',
-    'archInsideGraphicMm',
-    'rules',
-  ],
-);
-export const designBomRuleVersionSchema = object({ version: int, settings: ruleSettings, createdAt: fields.createdAt }, [
-  'version',
-  'settings',
-  'createdAt',
-]);
-export const designBomRuleUpdateBody = object({ expectedVersion: { type: 'integer', minimum: 1 }, settings: ruleSettings }, [
-  'expectedVersion',
-  'settings',
-]);
 
 export const designFixtureModelItem = object(
   {

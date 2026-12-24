@@ -140,6 +140,10 @@ export async function getLatestDesignModelJob(
 
   const { rows } = await pool.query<{ id: string }>(
     `SELECT id FROM design_model_jobs WHERE design_id = $1 AND user_id = $2 AND model_type = $3 AND source_hash = $4
+       AND layout->>'ruleVersion' = (
+         SELECT max(v.version)::text FROM design_bom_rule_versions v
+         JOIN design_records d ON d.product_system_id = v.product_system_id WHERE d.id = $1
+       )
      ORDER BY created_at DESC, id DESC LIMIT 1`,
     [designId, userId, modelType, sourceHash],
   );

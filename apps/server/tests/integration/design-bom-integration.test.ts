@@ -71,6 +71,8 @@ test(
                 'design-bom.read',
                 'design-bom-rules.read',
                 'design-bom-rules.write',
+                'design-bom-rules.simulate',
+                'design-bom-rules.publish',
                 'design-fixtures.read',
               ]
             : ['design-bom-rules.read'],
@@ -514,23 +516,85 @@ test(
     }
 
     const rulesUrl = '/admin/design/bom/rules';
-    const readRules = await app.inject({ url: rulesUrl, headers: { 'x-test-actor': 'viewer' } });
+    const urlFor = (suffix = '') => rulesUrl + suffix + '?productSystem=fs62_fabric';
+    const adminHeaders = { 'x-test-actor': 'admin' };
+    const readRules = await app.inject({ url: urlFor(), headers: { 'x-test-actor': 'viewer' } });
     assert.equal(readRules.statusCode, 200, readRules.body);
     const ruleVersion = readRules.json().data;
+    assert.equal(ruleVersion.version, 2);
     assert.deepEqual(ruleVersion.settings, defaultFs62BomRules.settings);
-    const writeRules = (expectedVersion: number, settings: unknown, actor = 'admin') =>
-      app.inject({ method: 'PUT', url: rulesUrl, headers: { 'x-test-actor': actor }, payload: { expectedVersion, settings } });
+    const writeRules = (expectedVersion: number, settings: unknown, actor = 'admin', expectedRevision = 0) =>
+      app.inject({
+        method: 'PUT',
+        url: urlFor('/draft'),
+        headers: { 'x-test-actor': actor },
+        payload: { expectedVersion, expectedRevision, settings, description: '测试发布' },
+      });
+    const action = (suffix: string, expectedVersion: number, expectedRevision: number, extra: object = {}, actor = 'admin') =>
+      app.inject({
+        method: 'POST',
+        url: urlFor('/' + suffix),
+        headers: { 'x-test-actor': actor },
+        payload: { expectedVersion, expectedRevision, ...extra },
+      });
+    const release = (expectedVersion: number, revision: number) => action('publish', expectedVersion, revision, { confirmed: true });
     const material = { kind: 'material', per: 'wall', sku: 'FS62-TEST', name: '墙体补充配件', spec: '测试规格', quantity: 3, unit: '套' };
     const configured = { ...ruleVersion.settings, deckMm: 21, rules: [material, { kind: 'review', per: 'door', name: '检查门锁' }] };
-    assert.equal((await writeRules(1, configured, 'viewer')).statusCode, 403);
-    assert.equal((await writeRules(1, { ...configured, archOutsideGraphicMm: 500 })).statusCode, 400);
-    assert.equal((await writeRules(1, { ...configured, rules: [{ ...material, quantity: 0 }] })).statusCode, 400);
-    const updates = await Promise.all([writeRules(1, configured), writeRules(1, configured)]);
+    assert.equal((await writeRules(2, configured, 'viewer')).statusCode, 403);
+    assert.equal((await writeRules(2, { ...configured, rules: [{ ...material, quantity: 0 }] })).statusCode, 400);
+    const invalid = await writeRules(2, { ...configured, archOutsideGraphicMm: 500 });
+    assert.equal(invalid.statusCode, 200, invalid.body);
+    const previous = invalid.json().data.revision;
+    assert.equal((await release(2, previous)).statusCode, 400);
+    const updates = await Promise.all([writeRules(2, configured, 'admin', previous), writeRules(2, configured, 'admin', previous)]);
     assert.deepEqual(updates.map(response => response.statusCode).sort(), [200, 409], updates.map(response => response.body).join('\n'));
+    const rev = updates.find(response => response.statusCode === 200)!.json().data.revision;
+    assert.equal((await release(2, previous)).statusCode, 409);
+    assert.equal((await action('publish', 2, rev, { confirmed: true }, 'viewer')).statusCode, 403);
+    assert.equal((await action('publish', 2, rev)).statusCode, 400);
+    const validation = await action('validate', 2, rev);
+    assert.equal(validation.statusCode, 200, validation.body);
+    assert.deepEqual(validation.json().data.errors, []);
+    for (const [source, id] of [
+      ['design', designId],
+      ['bom', version.id],
+      ['case', '1'],
+    ]) {
+      const simulation = await action('simulate', 2, rev, { source, id });
+      assert.equal(simulation.statusCode, 200, simulation.body);
+      assert.equal(simulation.json().data.current.ruleVersion, 2);
+      assert.equal(simulation.json().data.draft.ruleVersion, 3);
+      assert.ok(simulation.json().data.draft.rows[0].basis.length);
+    }
+    assert.equal((await app.inject({ url: urlFor(), headers: adminHeaders })).json().data.version, 2);
+    const submitModel = (modelType: 'full' | 'structure') =>
+      app.inject({
+        method: 'POST',
+        url: '/client/design/model-jobs',
+        headers: { 'x-test-actor': 'owner' },
+        payload: { designId, sourceHash, layout, modelType },
+      });
+    const beforeRelease = (await submitModel('structure')).json().data.id;
+    const published = await release(2, rev);
+    assert.equal(published.statusCode, 200, published.body);
+    assert.equal((await app.inject({ url: urlFor('/draft'), headers: adminHeaders })).json().data, null);
+    const stale = await app.inject({
+      url: `/client/design/model-jobs/latest?designId=${designId}&sourceHash=${sourceHash}&modelType=structure`,
+      headers: { 'x-test-actor': 'owner' },
+    });
+    assert.equal(stale.json().data, null);
+    const versionOf = async (id: string) =>
+      (await pool.query("SELECT layout->'ruleVersion' AS version FROM design_model_jobs WHERE id = $1", [id])).rows[0].version;
+    assert.equal(await versionOf(beforeRelease), 2);
+    for (const type of ['structure', 'full'] as const) {
+      const job = await submitModel(type);
+      assert.equal(job.statusCode, 200, job.body);
+      assert.equal(await versionOf(job.json().data.id), 3);
+    }
     const changedPreview = await app.inject({ method: 'POST', url: `${client}/preview`, payload: { layout } });
     assert.equal(changedPreview.statusCode, 200, changedPreview.body);
     const changed = changedPreview.json().data;
-    assert.equal(changed.ruleVersion, 2);
+    assert.equal(changed.ruleVersion, 3);
     assert.equal(changed.heightMm, 2005);
     assert.equal(changed.rows.find((row: { sku: string }) => row.sku === material.sku)?.qty, 3);
     assert.ok(!changed.notes.includes('检查门锁'));
@@ -544,36 +608,53 @@ test(
     assert.equal(withDoor.statusCode, 200, withDoor.body);
     assert.ok(withDoor.json().data.notes.includes('检查门锁'));
     for (const [url, expectedRule] of [
-      [`${client}/export`, 2],
-      [ownedFile, 1],
+      [`${client}/export`, 3],
+      [ownedFile, 2],
     ] as const) {
       const file = await app.inject({
         url,
-        ...(expectedRule === 2 ? { method: 'POST' as const, payload: { layout, name: '当前草稿' } } : {}),
+        ...(expectedRule === 3 ? { method: 'POST' as const, payload: { layout, name: '当前草稿' } } : {}),
         headers: { 'x-test-actor': 'owner' },
       });
       assert.equal(file.statusCode, 200, file.body);
       const workbook = await new ExcelJS.Workbook().xlsx.read(Readable.from([file.rawPayload]));
       const sheet = workbook.getWorksheet('方案清单');
       assert.match(sheet?.getCell('A3').text ?? '', new RegExp(`规则 v${expectedRule}`));
-      if (expectedRule === 2) assert.ok(sheet?.getColumn(1).values?.includes(material.sku));
+      if (expectedRule === 3) assert.ok(sheet?.getColumn(1).values?.includes(material.sku));
       else assert.ok(!sheet?.getColumn(1).values?.includes(material.sku));
     }
     const savedAfterRuleChange = await save('owner', 4000);
     assert.equal(savedAfterRuleChange.statusCode, 200, savedAfterRuleChange.body);
     assert.equal(savedAfterRuleChange.json().data.revision, 3);
-    assert.equal(savedAfterRuleChange.json().data.bom.ruleVersion, 2);
+    assert.equal(savedAfterRuleChange.json().data.bom.ruleVersion, 3);
 
-    const edited = await writeRules(2, { ...configured, rules: [{ ...material, quantity: 5 }] });
+    const edited = await writeRules(3, { ...configured, rules: [{ ...material, quantity: 5 }] });
     assert.equal(edited.statusCode, 200, edited.body);
+    assert.equal((await release(3, edited.json().data.revision)).statusCode, 200);
     const editedPreview = await app.inject({ method: 'POST', url: `${client}/preview`, payload: { layout } });
     assert.equal(editedPreview.statusCode, 200, editedPreview.body);
     assert.equal(editedPreview.json().data.rows.find((row: { sku: string }) => row.sku === material.sku)?.qty, 5);
-    const removed = await writeRules(3, { ...configured, rules: [] });
+    const removed = await writeRules(4, { ...configured, rules: [] });
     assert.equal(removed.statusCode, 200, removed.body);
+    assert.equal((await release(4, removed.json().data.revision)).statusCode, 200);
+    const restoredRules = await action('versions/1/restore', 5, 0);
+    assert.equal(restoredRules.statusCode, 200, restoredRules.body);
+    assert.deepEqual(restoredRules.json().data.settings, defaultFs62BomRules.settings);
+    const history = await app.inject({ url: urlFor('/versions'), headers: adminHeaders });
+    assert.equal(history.json().data.length, 5);
+    assert.equal(
+      (
+        await app.inject({
+          method: 'DELETE',
+          url: urlFor('/draft') + '&expectedVersion=5&expectedRevision=' + restoredRules.json().data.revision,
+          headers: adminHeaders,
+        })
+      ).statusCode,
+      200,
+    );
     const afterRemoval = await app.inject({ method: 'POST', url: `${client}/preview`, payload: { layout } });
     assert.equal(afterRemoval.statusCode, 200, afterRemoval.body);
-    assert.equal(afterRemoval.json().data.ruleVersion, 4);
+    assert.equal(afterRemoval.json().data.ruleVersion, 5);
     assert.ok(!afterRemoval.json().data.rows.some((row: { sku: string }) => row.sku === material.sku));
 
     const brief = { theme: '新品体验展', decor: '蓝白配色，展台主灯用暖光。' };

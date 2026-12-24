@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 import re
 
 from fixture_catalog import load_fixture_models
-from layout_model import COLUMN_CAP_HEIGHT, COLUMN_SIZE, DOOR_HEIGHTS, artwork_surfaces, portal_mount_seats, thick_wall_posts, wall_post_inset
+from layout_model import TOP_CAP, BOTTOM_CAP, COLUMN_SIZE, DOOR_HEIGHTS, artwork_surfaces, portal_mount_seats, thick_wall_posts, wall_post_inset
 
 PARTS = {
     'FS62-AC0001': ('连接与紧固件', '大螺栓组合件', '框间拼接与对应转角', '套'),
@@ -37,8 +37,8 @@ def estimate(layout,quantities):
             add('实体弧形框','带孔弧形框',f'{curved[1]} mm 带宽 · 门架弯段',qty,'片',code)
             continue
         if code=='W3094':
-            lengths=Counter(column['height']-2*COLUMN_CAP_HEIGHT for column in layout.get('columns',[]))
-            lengths.update(post['height']-2*COLUMN_CAP_HEIGHT for wall in layout['walls']
+            lengths=Counter(column['height']-TOP_CAP-BOTTOM_CAP for column in layout.get('columns',[]))
+            lengths.update(post['height']-TOP_CAP-BOTTOM_CAP for wall in layout['walls']
                            for post in thick_wall_posts(wall,layout['height']))
             for cut,count in sorted(lengths.items()):
                 add('立柱与封盖','62 立柱',f'截面 {dimensions(COLUMN_SIZE,COLUMN_SIZE)} · 下料长 {cut} mm',count,'根',code)

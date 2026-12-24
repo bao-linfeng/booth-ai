@@ -1,3 +1,9 @@
+import { readFileSync } from 'node:fs';
+import {
+  defaultFs62BomRules,
+  validateFs62Settings,
+  type Fs62BomRuleSettings,
+} from '../../src/modules/design/product-systems/fs62/bom-rules.js';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
@@ -120,4 +126,117 @@ test('counts AC0017 only where a raised side frame meets a real host seam and pi
   const mismatch = calculateFs62Bom(layout);
   assert.ok(!mismatch.rows.some(row => row.sku === 'FS62-AC0017'));
   assert.ok(mismatch.notes.some(note => note.includes('未对齐主框横缝')));
+});
+
+test('default rules preserve the pre-migration handoff BOM, including locations, units and review notes', () => {
+  const baseline = JSON.parse(readFileSync(new URL('./fs62-baseline.json', import.meta.url), 'utf8'));
+  const bom = calculateFs62Bom(sample);
+  for (const row of bom.rows)
+    assert.equal(
+      row.basis?.reduce((sum, item) => sum + item.qty, 0),
+      row.qty,
+    );
+  assert.deepEqual({ ...bom, rows: bom.rows.map(({ basis: _basis, ...row }) => row) }, baseline);
+});
+
+test('configured frame split also changes matched hardware and trace', () => {
+  const settings: Fs62BomRuleSettings = structuredClone(defaultFs62BomRules.settings);
+  const layout: DesignLayout = {
+    ...sample,
+    fixtures: [],
+    walls: [{ id: 'a', name: '样例', x: 0, y: 0, length: 2976, thickness: 62, angle: 0 }],
+  };
+  assert.deepEqual(validateFs62Settings(settings), []);
+  const before = calculateFs62Bom(layout);
+  assert.equal(before.frames, 3);
+  assert.equal(before.rows.find(row => row.sku === 'FS62-AC0001')?.qty, 6);
+  settings.middleBolt = false;
+  settings.splitting.wide = [992, 496, 2480];
+  settings.connections.bolt[0]!.quantity = 2;
+  settings.connections.bolt[0]!.sku = 'ALT';
+  settings.hemMm = 10;
+  settings.trimMm = 5;
+  settings.wastePercent = 5;
+  const after = calculateFs62Bom(layout, { version: 9, settings });
+  assert.equal(after.frames, 9);
+  assert.equal(after.rows.find(row => row.sku === 'ALT')?.qty, 48);
+  assert.equal(after.rows.find(row => row.group === '画面排版')?.spec, '3006 × 2510 mm');
+  assert.equal(after.rows.find(row => row.group === '地面')?.qty, 18.9);
+  assert.equal(after.area, 18);
+  assert.match(after.rows[0]!.basis![0]!.formula, /992 \+ 992 \+ 496/);
+  settings.splitting.wide = [992];
+  assert.ok(validateFs62Settings(settings).length);
+  assert.throws(() => calculateFs62Bom(layout, { version: 9, settings }), /Incomplete frame split/);
+  settings.splitting.wide = [992, 496];
+  settings.frames.find(item => item.sku === 'FS62-992x992')!.enabled = false;
+  assert.ok(validateFs62Settings(settings).some(error => error.includes('未启用')));
+});
+
+test('column exposure only applies at capped ends and disabled doors require review', () => {
+  const settings: Fs62BomRuleSettings = structuredClone(defaultFs62BomRules.settings);
+  settings.bottomCaps = 0;
+  settings.topCaps = 2;
+  settings.capSku = 'CAP';
+  settings.doors.find(d => d.height === 2480)!.enabled = false;
+  const after = calculateFs62Bom(
+    { ...sample, walls: [], fixtures: [], doors: [{ name: '门', x: 0, y: 0, height: 2480 }], columns: [{ name: '柱', x: 0, y: 0 }] },
+    { version: 2, settings },
+  );
+  assert.equal(after.rows.find(row => row.sku === 'CAP')?.qty, 2);
+  assert.match(after.rows.find(row => row.sku === 'W3094')!.spec, /2470 mm/);
+  assert.ok(after.notes.some(note => note.includes('未启用')));
+  assert.ok(!after.rows.some(row => row.group === '门模块'));
+});
+
+test('publication validation rejects incomplete connection kits, duplicate rules and invalid column cuts', () => {
+  const settings: Fs62BomRuleSettings = structuredClone(defaultFs62BomRules.settings);
+  settings.connections.seam.pop();
+  settings.connections.column = [];
+  settings.columnCapExposureMm = 248;
+  settings.splitting.horizontal = [496, 496];
+  settings.rules.push({ ...settings.rules[0]! });
+  const supplement = { kind: 'material', per: 'plan', sku: 'SUP', quantity: 1, unit: '件', name: '附加件', spec: '' } as const;
+  settings.rules.push(supplement, { ...supplement, quantity: 3, name: '附加件二' });
+  const errors = validateFs62Settings(settings);
+  for (const reason of ['配套螺丝', '主配件', '下料长度', '重复规格', '重复补充规则「附加件二」', '重复补充规则「现场固定']) {
+    assert.ok(
+      errors.some(error => error.includes(reason)),
+      reason,
+    );
+  }
+});
+
+test('all split priorities cover supported stock and the area precision is applied only after waste', () => {
+  const settings: Fs62BomRuleSettings = structuredClone(defaultFs62BomRules.settings);
+  settings.areaDecimals = 6;
+  settings.wastePercent = 10;
+  for (const sizes of Object.values(settings.splitting)) sizes.reverse();
+  assert.deepEqual(validateFs62Settings(settings), []);
+  const after = calculateFs62Bom({ ...sample, width: 3001, depth: 2001 }, { version: 2, settings });
+  assert.equal(after.rows.find(row => row.group === '地面')?.qty, 6.605501);
+  assert.equal(
+    after.rows.filter(row => row.group === '实体直框').every(row => row.spec.endsWith('496 mm')),
+    true,
+  );
+});
+
+test('connector trace shows the matched interval, strict threshold and mounted holes', () => {
+  const layout: DesignLayout = {
+    ...sample,
+    fixtures: [],
+    walls: [{ id: 'a', name: '背墙', x: 0, y: 0, length: 2976, thickness: 62, angle: 0 }],
+  };
+  const settings: Fs62BomRuleSettings = structuredClone(defaultFs62BomRules.settings);
+  const bolts = () => calculateFs62Bom(layout, { version: 2, settings }).rows.find(row => row.sku === 'FS62-AC0001')!;
+  assert.equal(bolts().qty, 6);
+  assert.match(bolts().basis![0]!.formula, /2480 mm > 1984 mm，追加中间孔，孔位 155、2325、1271 mm/);
+  settings.longEdgeThresholdMm = 2480;
+  assert.equal(bolts().qty, 4);
+  assert.match(bolts().basis![0]!.formula, /2480 mm ≤ 2480 mm，两端固定，孔位 155、2325 mm/);
+  settings.middleBolt = false;
+  assert.match(bolts().basis![0]!.formula, /中间螺栓已关闭/);
+  layout.columns = [{ name: '柱', x: 2976, y: 0, height: 992 }];
+  const postScrews = calculateFs62Bom(layout, { version: 2, settings }).rows.find(row => row.sku === 'FS62-AC0027')!;
+  assert.equal(postScrews.qty, 2);
+  assert.match(postScrews.basis![0]!.formula, /竖边 992 mm .*孔位 155、837 mm/);
 });

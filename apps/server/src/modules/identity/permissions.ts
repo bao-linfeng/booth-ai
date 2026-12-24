@@ -293,11 +293,13 @@ export const permissionGroups = [
   { key: 'design-bom', label: '设计清单', routes: ['DesignBom'], actions: [['read', '查看与下载设计清单']] },
   {
     key: 'design-bom-rules',
-    label: '算量规则',
+    label: '物料计算规则',
     routes: ['DesignBomRules'],
     actions: [
-      ['read', '查看算量规则'],
-      ['write', '新增、编辑和删除规则'],
+      ['read', '查看物料计算规则'],
+      ['write', '编辑和保存草稿'],
+      ['simulate', '规则试算'],
+      ['publish', '发布和恢复规则'],
     ],
   },
   {

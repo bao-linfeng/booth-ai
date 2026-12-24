@@ -336,10 +336,11 @@ export async function deleteDictionaryItem(pool: pg.Pool, itemId: string, dictio
     `SELECT EXISTS (
     SELECT 1 FROM schemes WHERE product_system_id = $1 OR style_id = $1 OR budget_tier_id = $1
       OR $1 = ANY(industry_ids) OR $1 = ANY(zone_ids) OR $1 = ANY(feature_ids)
+    UNION ALL SELECT 1 FROM design_bom_rule_versions WHERE product_system_id = $1
   ) AS used`,
     [itemId],
   );
-  if (used.rows[0]?.used) throw requestError('Dictionary item is referenced by schemes; disable it instead', 409);
+  if (used.rows[0]?.used) throw requestError('Dictionary item is referenced by schemes or BOM rules; disable it instead', 409);
   const result =
     dictionaryId === undefined
       ? await pool.query('DELETE FROM dictionary_items WHERE id = $1', [itemId])

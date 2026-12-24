@@ -1,4 +1,4 @@
-import { defaultFs62BomRules, type Fs62BomRuleVersion } from './bom-rules.js';
+import { connectionLabels as labels, defaultFs62BomRules, findFrame, type Fs62BomRuleVersion } from './bom-rules.js';
 
 import type { DesignLayout, Wall } from '../../layouts/types.js';
 import type { BomRow, DesignBom } from '../../bom/types.js';
@@ -12,16 +12,10 @@ const POST = 62;
 const END_STOCK = [434, 620, 1116];
 const EPS = 0.00001;
 const dim = (width: number, height: number) => `${width} × ${height} mm`;
-const frameSku = (a: number, b: number) => `FS62-${Math.min(a, b)}x${Math.max(a, b)}`;
 const near = (a: number, b: number) => Math.abs(a - b) < EPS;
 const basis = (angle: number): Point => [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
 const dot = ([x, y]: Point, [u, v]: Point) => x * u + y * v;
 const position = ({ x, y }: { x: number; y: number }) => `X ${Math.round(x)} / Y ${Math.round(y)} mm`;
-
-function spans(length: number) {
-  const units = length / MODULE;
-  return [...Array<number>(Math.floor(units / 2)).fill(2 * MODULE), ...(units % 2 ? [MODULE] : [])];
-}
 
 function split(length: number, sizes: number[]) {
   const parts: number[] = [];
@@ -30,6 +24,7 @@ function split(length: number, sizes: number[]) {
     parts.push(...Array<number>(count).fill(size));
     length %= size;
   }
+  if (length !== 0) throw Object.assign(new Error('Incomplete frame split'), { statusCode: 400, reason: 'FS62_BOM_RULES_INVALID' });
   return parts;
 }
 
@@ -42,10 +37,6 @@ function intervals(lengths: number[], start: number) {
   });
 }
 
-function layers(span: number, height: number, base: number) {
-  return intervals(split(height, span === MODULE ? [992, 496] : [2480, 992, 496]), base);
-}
-
 function holePositions(start: number, end: number, vertical: boolean, longEdgeThresholdMm: number) {
   const holes = (end - start) / POST;
   const indices = new Set([3, holes - 2]);
@@ -53,7 +44,18 @@ function holePositions(start: number, end: number, vertical: boolean, longEdgeTh
   return [...indices].map(index => start + (index - 0.5) * POST);
 }
 
-function matchingSeats(longEdgeThresholdMm: number, ...edges: Interval[][]): number[] {
+type Placement = { count: number; detail: string };
+function edgeHoles(start: number, end: number, vertical: boolean, threshold: number) {
+  const holes = holePositions(start, end, vertical, threshold);
+  const length = end - start;
+  const condition = Number.isFinite(threshold)
+    ? `${length > threshold ? '>' : '≤'} ${threshold} mm，${length > threshold ? '追加中间孔' : '两端固定'}`
+    : vertical
+      ? '中间螺栓已关闭'
+      : '两端固定';
+  return { holes, count: holes.length, detail: `${vertical ? '竖' : '横'}边 ${length} mm ${condition}，孔位 ${holes.join('、')} mm` };
+}
+function matchingSeats(longEdgeThresholdMm: number, ...edges: Interval[][]) {
   let intersections = edges[0] ?? [];
   for (const edge of edges.slice(1)) {
     intersections = intersections.flatMap(([a, b]) =>
@@ -64,7 +66,9 @@ function matchingSeats(longEdgeThresholdMm: number, ...edges: Interval[][]): num
       }),
     );
   }
-  return intersections.flatMap(([start, end]) => holePositions(start, end, true, longEdgeThresholdMm));
+  const sections = intersections.map(([start, end]) => edgeHoles(start, end, true, longEdgeThresholdMm));
+  const holes = sections.flatMap(section => section.holes);
+  return { holes, count: holes.length, detail: sections.map(section => section.detail).join('；') };
 }
 
 function box(rail: Rail): Point[] {
@@ -83,73 +87,159 @@ function overlap(a: Interval, b: Interval) {
   return Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
 }
 
-function edgeAt(wall: Wall, height: number, projection: number, direction: number) {
-  const axis = basis(wall.angle);
-  const start = dot(box(wall)[0]!, axis);
-  const offset = projection - start + (direction * POST) / 2;
-  const panels = intervals(spans(wall.length), 0);
-  const panel = panels.find(([left, right]) => offset >= left && offset < right) ?? (offset < 0 ? panels[0] : panels.at(-1));
-  return layers(panel ? panel[1] - panel[0] : MODULE, height, wall.baseZ ?? 0);
-}
-
-function raisedConnectorSeats(host: Wall, hostHeight: number, branch: Wall, branchHeight: number, middle: number, side: number) {
-  const axis = basis(host.angle);
-  const start = dot(box(host)[0]!, axis);
-  const panel = intervals(spans(host.length), start).find(([left, right]) => middle > left + EPS && middle < right - EPS);
-  if (!panel) return { seats: 0, extraBolts: 0 };
-  const [left, right] = panel;
-  const adjacent = middle - POST * side;
-  const offset = middle - left;
-  if (!near(offset, Math.round((offset - POST / 2) / POST) * POST + POST / 2) || adjacent <= left + EPS || adjacent >= right - EPS)
-    return { seats: 0, extraBolts: 0 };
-  const bottom = branch.baseZ ?? 0;
-  const seats = layers(right - left, hostHeight, 0)
-    .slice(0, -1)
-    .filter(([, seam]) => bottom < seam && seam < bottom + branchHeight && (seam - bottom) % POST === 0).length;
-  const shared = holePositions(left, right, false, Infinity).some(hole => near(hole, adjacent));
-  return { seats, extraBolts: shared ? 0 : seats };
-}
-
 export function calculateFs62Bom(
   layout: DesignLayout,
   { version, settings }: Pick<Fs62BomRuleVersion, 'version' | 'settings'> = defaultFs62BomRules,
 ): DesignBom {
-  const { deckMm, longEdgeThresholdMm, columnCapExposureMm, cornerGraphicExtensionMm, archOutsideGraphicMm, archInsideGraphicMm } =
-    settings;
-  const matchingHoles = (...edges: Interval[][]) => matchingSeats(longEdgeThresholdMm, ...edges).length;
+  const { deckMm, splitting, columnCapExposureMm, cornerGraphicExtensionMm, archOutsideGraphicMm, archInsideGraphicMm } = settings;
+  const longEdgeThresholdMm = settings.middleBolt ? settings.longEdgeThresholdMm : Infinity;
+  const spans = (length: number) => split(length, splitting.horizontal);
+  const layers = (span: number, height: number, base: number) =>
+    intervals(split(height, span === MODULE ? splitting.narrow : splitting.wide), base);
+  function edgeAt(wall: Wall, height: number, projection: number, direction: number) {
+    const axis = basis(wall.angle);
+    const start = dot(box(wall)[0]!, axis);
+    const offset = projection - start + (direction * POST) / 2;
+    const panels = intervals(spans(wall.length), 0);
+    const panel = panels.find(([left, right]) => offset >= left && offset < right) ?? (offset < 0 ? panels[0] : panels.at(-1));
+    return layers(panel ? panel[1] - panel[0] : MODULE, height, wall.baseZ ?? 0);
+  }
+
+  function raisedConnectorSeats(host: Wall, hostHeight: number, branch: Wall, branchHeight: number, middle: number, side: number) {
+    const axis = basis(host.angle);
+    const start = dot(box(host)[0]!, axis);
+    const panel = intervals(spans(host.length), start).find(([left, right]) => middle > left + EPS && middle < right - EPS);
+    if (!panel) return { count: 0, detail: '', extraBolts: 0 };
+    const [left, right] = panel;
+    const adjacent = middle - POST * side;
+    const offset = middle - left;
+    if (!near(offset, Math.round((offset - POST / 2) / POST) * POST + POST / 2) || adjacent <= left + EPS || adjacent >= right - EPS)
+      return { count: 0, detail: '', extraBolts: 0 };
+    const bottom = branch.baseZ ?? 0;
+    const seats = layers(right - left, hostHeight, 0)
+      .slice(0, -1)
+      .filter(([, seam]) => bottom < seam && seam < bottom + branchHeight && (seam - bottom) % POST === 0)
+      .map(([, seam]) => seam);
+    const shared = holePositions(left, right, false, Infinity).some(hole => near(hole, adjacent));
+    return {
+      count: seats.length,
+      detail: `侧框高 ${branchHeight} mm，主框横缝 ${seats.join('、')} mm，相邻孔位距框端 ${Math.round(adjacent - left)} mm，${shared ? '共用' : '追加'}螺栓`,
+      extraBolts: shared ? 0 : seats.length,
+    };
+  }
+
+  const matchingHoles = (...edges: Interval[][]) => matchingSeats(longEdgeThresholdMm, ...edges);
   const groups = new Map<string, Map<string, BomRow>>();
   const notes = new Set(layout.checks ?? []);
-  const add = (group: string, sku: string, name: string, spec: string, qty: number, unit: string, location: string) => {
+  const add = (
+    group: string,
+    sku: string,
+    name: string,
+    spec: string,
+    qty: number,
+    unit: string,
+    location: string,
+    rule = group,
+    formula = spec,
+  ) => {
     if (!qty) return;
     const rows = groups.get(group) ?? new Map<string, BomRow>();
     groups.set(group, rows);
     const key = JSON.stringify([sku, name, spec, unit]);
     const row = rows.get(key);
+    const entry = { rule, location, formula, qty };
     if (row) {
+      const previous = row.basis?.at(-1);
+      if (group !== '连接与紧固件' && previous && previous.location === location && previous.rule === rule && previous.formula === formula)
+        previous.qty += qty;
+      else row.basis?.push(entry);
       row.qty += qty;
       const places = new Set(row.location.split('；'));
       if (location && !places.has(location)) row.location += `；${location}`;
-    } else rows.set(key, { group, sku, name, spec, qty, unit, location });
-  };
-  const frame = (sku: string, width: number, height: number, location: string) =>
-    add('实体直框', sku, '带孔铝直框', dim(width, height), 1, '片', location);
-  const bolt = (quantity: number, location: string) =>
-    add('连接与紧固件', 'FS62-AC0001', '大螺栓组合件', '框间拼接与对应转角', quantity, '套', location);
-  const screw = (quantity: number, location: string) =>
-    add('连接与紧固件', 'FS62-AC0027', '立柱连接大螺丝', '墙端与立柱连接，按短边孔位计量', quantity, '个', location);
-  const corner = (code: string, quantity: number, location: string, extraBolts = 0) => {
-    add('连接与紧固件', code, '90° 转角连接件', '按平面所选形式', quantity, '件', location);
-    add('连接与紧固件', 'FS62-AC0002', '转角连接螺丝', '用于直角连接件', quantity * (code === 'FS62-AC0016' ? 1 : 2), '个', location);
-    bolt(extraBolts, location);
-  };
-  const graphic = (name: string, width: number, height: number, location: string) => {
-    add('画面排版', 'MCZ-02', name, dim(width, Math.round(height * 10) / 10), 1, '面', location);
-  };
-  const column = (height: number, location: string) => {
-    add('立柱与封盖', 'W3094', '62 立柱', `截面 ${dim(POST, POST)} · 下料长 ${height - 2 * columnCapExposureMm} mm`, 1, '根', location);
-    add('立柱与封盖', 'FS62-AC0031', '62 立柱封盖', `每根立柱上、下各装 1 个，每端外露 ${columnCapExposureMm} mm`, 2, '个', location);
+    } else rows.set(key, { group, sku, name, spec, qty, unit, location, basis: [entry] });
   };
 
+  const frame = (span: number, section: number, location: string, rule: string, source: number, parts: number[]) => {
+    const item = findFrame(settings, span, section);
+    if (!item) throw Object.assign(new Error('Frame not available'), { statusCode: 400, reason: 'FS62_BOM_RULES_INVALID' });
+    add(
+      '实体直框',
+      item.sku,
+      item.name,
+      dim(item.width, item.height),
+      1,
+      '片',
+      location,
+      rule,
+      `${source} mm → ${parts.join(' + ')} mm，取 ${span} × ${section} mm`,
+    );
+  };
+  const codes = (key: keyof typeof labels) => settings.connections[key].map(item => item.sku.replace(/^FS62-/, '')).join(' 和 ');
+  const hardware = (key: keyof typeof labels, placement: Placement, location: string, repeat = 1) => {
+    const seats = placement.count * repeat;
+    if (!seats) return 0;
+    for (const item of settings.connections[key]) {
+      add(
+        '连接与紧固件',
+        item.sku,
+        item.name,
+        item.spec,
+        seats * item.quantity,
+        item.unit,
+        location,
+        labels[key],
+        `${placement.detail}，${repeat > 1 ? repeat + ' 组 × ' + placement.count + ' 孔 = ' : ''}${seats} 个有效位置 × ${item.quantity} ${item.unit}`,
+      );
+    }
+    return seats;
+  };
+  const fixedEdge = (width: number) => edgeHoles(0, width, false, Infinity);
+  const graphic = (name: string, width: number, height: number, location: string, extension = 0) => {
+    const allowance = 2 * (settings.hemMm + settings.trimMm);
+    const size = dim(width + allowance, Math.round((height + allowance) * 10) / 10);
+    add(
+      '画面排版',
+      settings.graphicSku,
+      name,
+      size,
+      1,
+      '面',
+      location,
+      name,
+      `设计 ${dim(width - extension, Math.round(height * 10) / 10)}，外延 ${extension} mm，宽高各预留 ${allowance} mm，生产 ${size}`,
+    );
+  };
+  const column = (height: number, location: string) => {
+    const { topCaps, bottomCaps } = settings;
+    const top = topCaps ? columnCapExposureMm : 0,
+      bottom = bottomCaps ? columnCapExposureMm : 0;
+    add(
+      '立柱与封盖',
+      settings.columnSku,
+      '62 立柱',
+      `截面 ${dim(POST, POST)} · 下料长 ${height - top - bottom} mm`,
+      1,
+      '根',
+      location,
+      '立柱下料',
+      `${height} − ${top} − ${bottom} mm`,
+    );
+    const spec =
+      topCaps === bottomCaps
+        ? `每根立柱上、下各装 ${topCaps} 个，每端外露 ${columnCapExposureMm} mm`
+        : `上端 ${topCaps} 个，外露 ${top} mm，下端 ${bottomCaps} 个，外露 ${bottom} mm`;
+    add(
+      '立柱与封盖',
+      settings.capSku,
+      '62 立柱封盖',
+      spec,
+      topCaps + bottomCaps,
+      '个',
+      location,
+      '立柱封盖',
+      `${topCaps} + ${bottomCaps} 个`,
+    );
+  };
   let heightMm = deckMm;
   let archCount = 0;
   let standardArchCount = 0;
@@ -205,11 +295,10 @@ export function calculateFs62Bom(
     column(height, `${post.name}（${position(post)}）`);
     postCount++;
     const mounted = contacts.filter(contact => {
-      const seats = contact.edge.reduce((sum, [low, high]) => {
-        const common = Math.min(high, height) - low;
-        return sum + (common >= MODULE ? (common > longEdgeThresholdMm ? 3 : 2) : 0);
-      }, 0);
-      screw(seats, `${contact.wall.name} / ${post.name}`);
+      const ranges = contact.edge
+        .map(([low, high]): Interval => [low, Math.min(high, height)])
+        .filter(([low, high]) => high - low >= MODULE);
+      const seats = hardware('column', matchingHoles(ranges), `${contact.wall.name} / ${post.name}`);
       if (!seats) notes.add(`「${contact.wall.name}」与「${post.name}」间没有足够的共同螺孔，连接件待核。`);
       return seats > 0;
     });
@@ -246,30 +335,47 @@ export function calculateFs62Bom(
     for (const { span, edges } of panels) {
       for (const [lo, hi] of edges)
         for (let lane = 0; lane < lanes; lane++) {
-          frame(frameSku(span, hi - lo), Math.min(span, hi - lo), Math.max(span, hi - lo), location);
+          frame(
+            span,
+            hi - lo,
+            location,
+            `墙体横向 ${wall.length} → ${panels.map(p => p.span).join(' + ')} mm，纵向拆分`,
+            height,
+            edges.map(([a, b]) => b - a),
+          );
         }
-      bolt(lanes * (edges.length - 1) * 2, location);
-      bolt(lanes * matchingHoles(previous, edges), location);
+      hardware('bolt', fixedEdge(span), location, lanes * (edges.length - 1));
+      hardware('bolt', matchingHoles(previous, edges), location, lanes);
       previous = edges;
     }
 
     if (lanes === 2) {
-      const endSections = intervals(split(height, [2976, 2480, 1984, 1488, 992, 496]), wall.baseZ ?? 0);
+      const endSections = intervals(split(height, splitting.end), wall.baseZ ?? 0);
       for (const [lo, hi] of endSections)
         for (let end = 0; end < 2; end++) {
-          frame(frameSku(endWidth, hi - lo), Math.min(endWidth, hi - lo), Math.max(endWidth, hi - lo), location);
+          frame(
+            endWidth,
+            hi - lo,
+            location,
+            '厚墙端框',
+            height,
+            endSections.map(([a, b]) => b - a),
+          );
         }
-      bolt((endSections.length - 1) * 2 * holePositions(0, endWidth, false, longEdgeThresholdMm).length, location);
+      hardware('bolt', edgeHoles(0, endWidth, false, longEdgeThresholdMm), location, (endSections.length - 1) * 2);
       for (const edge of [panels[0]?.edges ?? [], panels.at(-1)?.edges ?? []]) {
         if (wall.posts) {
           column(height, location);
           column(height, location);
           postCount += 2;
-          screw(2 * (matchingHoles(edge) + matchingHoles(endSections)), location);
-        } else corner('FS62-AC0015', 2 * matchingHoles(edge, endSections), location);
+          hardware('column', matchingHoles(edge), location, 2);
+          hardware('column', matchingHoles(endSections), location, 2);
+        } else hardware('side', matchingHoles(edge, endSections), location, 2);
       }
       notes.add(
-        wall.posts ? '四角立柱厚墙已计入 W3094、上下封盖及各框端的 AC0027。' : 'AC0015 厚墙的端面画面按中间端框计量，两侧 62 mm 型材外露。',
+        wall.posts
+          ? `四角立柱厚墙已计入 ${settings.columnSku}、${settings.topCaps && settings.bottomCaps ? '上下封盖及' : settings.topCaps || settings.bottomCaps ? '封盖及' : ''}各框端的 ${codes('column')}。`
+          : `${settings.connections.side[0]!.sku.replace(/^FS62-/, '')} 厚墙的端面画面按中间端框计量，两侧 62 mm 型材外露。`,
       );
     }
 
@@ -284,14 +390,26 @@ export function calculateFs62Bom(
       for (const face of ['front', 'back'] as const) {
         if (face === inward || layout.outer !== false) {
           const label = double ? (face === 'front' ? '正面' : '背面') : face === inward ? '内侧' : '外侧';
-          graphic(`${name} · ${label}`, wall.length + extra[face] * cornerGraphicExtensionMm, height, location);
+          graphic(
+            `${name} · ${label}`,
+            wall.length + extra[face] * cornerGraphicExtensionMm,
+            height,
+            location,
+            extra[face] * cornerGraphicExtensionMm,
+          );
         }
       }
       if (cornerGraphicExtensionMm && (extensions?.front || extensions?.back || wall.posts))
         notes.add(`带柱 90° 转角的外侧画面尺寸已按每个柱端计入 ${cornerGraphicExtensionMm} mm 外延。`);
       if (lanes === 2 && layout.outer !== false)
         for (const face of ['起点端面', '终点端面']) {
-          graphic(`${name} · ${face}`, endWidth + (wall.posts ? 2 * cornerGraphicExtensionMm : 0), height, location);
+          graphic(
+            `${name} · ${face}`,
+            endWidth + (wall.posts ? 2 * cornerGraphicExtensionMm : 0),
+            height,
+            location,
+            wall.posts ? 2 * cornerGraphicExtensionMm : 0,
+          );
         }
     }
 
@@ -306,17 +424,26 @@ export function calculateFs62Bom(
       const top = arch.reach - MODULE,
         leg = height - MODULE;
       for (const reach of [top, leg])
-        for (const section of split(reach, [2976, 2480, 1984, 1488, 992, 496])) {
-          frame(frameSku(arch.span, section), Math.min(arch.span, section), Math.max(arch.span, section), archName);
-          bolt(2, archName);
+        for (const section of split(reach, splitting.arch)) {
+          frame(arch.span, section, archName, '拱带直框', reach, split(reach, splitting.arch));
+          hardware('bolt', fixedEdge(arch.span), archName);
         }
       add('实体弧形框', `FS62-4Y992×${arch.span}`, '带孔弧形框', `${arch.span} mm 带宽 · 门架弯段`, 1, '片', archName);
-      const seats =
+      const overlaps =
         arch.offset % POST
-          ? 0
-          : intervals(spans(wall.length), 0).filter(range => overlap(range, [arch.offset, arch.offset + arch.span]) >= 6 * POST).length * 2;
-      corner('FS62-AC0015', seats, archName);
-      notes.add('拱带内部直框和弧框按同轴孔位计入 AC0001。拱带接墙按已对齐的孔位计入 AC0015 和 AC0002。');
+          ? []
+          : intervals(spans(wall.length), 0)
+              .map(range => overlap(range, [arch.offset, arch.offset + arch.span]))
+              .filter(length => length >= 6 * POST);
+      const seats = hardware(
+        'arch',
+        {
+          count: overlaps.length * 2,
+          detail: `拱带偏移 ${arch.offset} mm，孔距 ${POST} mm，重叠边长 ${overlaps.join('、')} mm ≥ ${6 * POST} mm，每段 2 孔`,
+        },
+        archName,
+      );
+      notes.add(`拱带内部直框和弧框按同轴孔位计入 ${codes('bolt')}。拱带接墙按已对齐的孔位计入 ${codes('arch')}。`);
       if (!seats) notes.add(`「${archName}」接墙处未找到可固定的共同孔位，需调整拱带位置并复核。`);
       if (!wall.bare) {
         for (const [side, arc] of [
@@ -370,14 +497,11 @@ export function calculateFs62Bom(
         const matches = lanes(an, a.thickness).filter(lane => lanes(bn, b.thickness).some(candidate => near(lane, candidate))).length;
         const tip = Math.max(ar[0], br[0]);
         const sameDirection = dot(axis, basis(b.angle)) > 0 ? 1 : -1;
-        const seats =
-          matches *
-          matchingHoles(
-            edgeAt(a, first.height, tip, near(ar[0], tip) ? 1 : -1),
-            edgeAt(b, second.height, tip * sameDirection, (near(br[0], tip) ? 1 : -1) * sameDirection),
-          );
-        if (seats) bolt(seats, label);
-        else notes.add(`「${label}」墙端拼接孔位待核，配件未计量。`);
+        const seats = matchingHoles(
+          edgeAt(a, first.height, tip, near(ar[0], tip) ? 1 : -1),
+          edgeAt(b, second.height, tip * sameDirection, (near(br[0], tip) ? 1 : -1) * sameDirection),
+        );
+        if (!hardware('bolt', seats, label, matches)) notes.add(`「${label}」墙端拼接孔位待核，配件未计量。`);
       } else if (angle === 90 && a.thickness === POST && b.thickness === POST && !a.baseZ && !b.baseZ && near(run, 0) && near(across, 0)) {
         const tip = Math.max(ar[0], br[0]),
           contact = Math.max(an[0], bn[0]);
@@ -386,8 +510,7 @@ export function calculateFs62Bom(
           edgeAt(a, first.height, tip, near(ar[0], tip) ? 1 : -1),
           edgeAt(b, second.height, contact * sign, (near(bn[0], contact) ? 1 : -1) * sign),
         );
-        corner('FS62-AC0014', seats, label);
-        if (!seats) notes.add(`「${label}」直角接头孔位待核，配件未计量。`);
+        if (!hardware('corner', seats, label)) notes.add(`「${label}」直角接头孔位待核，配件未计量。`);
       } else if (
         angle === 90 &&
         a.thickness === POST &&
@@ -410,8 +533,9 @@ export function calculateFs62Bom(
         }
         if (branch.wall.baseZ) {
           const side = near(branchCross[0], hostCross[1]) ? 1 : -1;
-          const { seats, extraBolts } = raisedConnectorSeats(host.wall, host.height, branch.wall, branch.height, middle, side);
-          corner('FS62-AC0017', seats, label, extraBolts);
+          const placement = raisedConnectorSeats(host.wall, host.height, branch.wall, branch.height, middle, side);
+          const seats = hardware('raised', placement, label);
+          hardware('bolt', { count: placement.extraBolts, detail: placement.detail }, label);
           if (seats) fixedRaisedWalls.add(branch.wall);
           else notes.add(`「${label}」侧接框未对齐主框横缝和相邻孔位。`);
           continue;
@@ -426,15 +550,15 @@ export function calculateFs62Bom(
         const branchEdge = edgeAt(branch.wall, branch.height, plane * sign, (near(branchCross[0], plane) ? 1 : -1) * sign);
         let seats = 0;
         if (seam === undefined) {
-          if (atEnd) seats = matchingHoles(edgeAt(host.wall, host.height, middle, 0), branchEdge);
-          corner('FS62-AC0015', seats, label);
+          if (atEnd) seats = hardware('side', matchingHoles(edgeAt(host.wall, host.height, middle, 0), branchEdge), label);
         } else {
           const left = edgeAt(host.wall, host.height, seam, -1),
             right = edgeAt(host.wall, host.height, seam, 1);
-          const shared = new Set(matchingSeats(longEdgeThresholdMm, left, right));
-          const mounted = matchingSeats(longEdgeThresholdMm, left, right, branchEdge);
-          seats = mounted.length;
-          corner('FS62-AC0016', seats, label, mounted.filter(hole => !shared.has(hole)).length);
+          const shared = new Set(matchingHoles(left, right).holes);
+          const mounted = matchingHoles(left, right, branchEdge);
+          seats = hardware('seam', mounted, label);
+          const extra = mounted.holes.filter(hole => !shared.has(hole));
+          hardware('bolt', { count: extra.length, detail: `${mounted.detail}，竖缝未共用孔位 ${extra.join('、')} mm` }, label);
         }
         if (!seats) notes.add(`「${label}」侧接位置未与标准端部或竖缝孔位对齐，配件未计量。`);
       } else notes.add(`「${label}」墙体连接或加固件待核，配件未计量。`);
@@ -442,23 +566,42 @@ export function calculateFs62Bom(
   for (const { wall } of walls)
     if (wall.baseZ && !fixedRaisedWalls.has(wall)) notes.add(`「${wall.name}」为抬高侧接框，固定方式及专用配件待核。`);
 
+  let doorCount = 0;
   for (const door of layout.doors) {
     updateHeight(door.height);
-    add('门模块', `FS62-992x${door.height}M`, 'FS62 成品门', dim(992, door.height), 1, '樘', `${door.name}（${position(door)}）`);
+    const item = settings.doors.find(d => d.enabled && d.height === door.height);
+    if (!item) {
+      notes.add(`「${door.name}」${door.height} mm 成品门规格未启用，未计入门模块。`);
+      continue;
+    }
+    doorCount++;
+    add('门模块', item.sku, item.name, dim(992, door.height), 1, '樘', `${door.name}（${position(door)}）`);
   }
-  if (layout.doors.length) notes.add('门模块计入实体门，门扇画面、开向、专用连接件和实际孔位待核对。');
+  if (doorCount) notes.add('门模块计入实体门，门扇画面、开向、专用连接件和实际孔位待核对。');
 
   for (const fixture of layout.fixtures) {
     const location = position(fixture);
     const spec = fixture.height ? `${fixture.width} × ${fixture.depth} × ${fixture.height} mm` : dim(fixture.width, fixture.depth);
-    add('展具', fixture.sku ?? '', fixture.name, spec, 1, fixture.kind === 'meeting' ? '组' : '件', location);
+    add('展具', fixture.sku ?? '', fixture.name, spec, 1, settings.fixtureUnits[fixture.kind ?? 'other'], location);
     if (fixture.kind === 'counter' && !fixture.sku && defaultHeight > 0)
       graphic(`${fixture.name} · 正面`, fixture.width, Math.min(950, defaultHeight) * 0.945, location);
   }
 
   const area = Math.round((layout.width * layout.depth) / 1000) / 1000;
   const carpet = { gray: '灰色', charcoal: '炭灰色', sand: '沙色' }[layout.carpet ?? 'gray'];
-  add('地面', '', `${carpet}植绒地毯`, `${dim(layout.width, layout.depth)} · 净铺设面积`, area, 'm²', '展位地面');
+  const scale = 10 ** settings.areaDecimals;
+  const prepared = Math.round((layout.width * layout.depth * (100 + settings.wastePercent) * scale) / 100_000_000) / scale;
+  add(
+    '地面',
+    settings.carpetSku,
+    `${carpet}植绒地毯`,
+    `${dim(layout.width, layout.depth)} · ${settings.wastePercent ? '备料' : '净铺设'}面积`,
+    prepared,
+    'm²',
+    '展位地面',
+    '地毯备料',
+    `${layout.width} × ${layout.depth} mm²，净面积 ${(layout.width * layout.depth) / 1_000_000} m² × (1 + ${settings.wastePercent}%)`,
+  );
   if (groups.has('画面排版')) notes.add('画面包边及裁切损耗待下单前复核。');
   if (heightMm > layout.height) notes.add(`搭建含地面总高 ${heightMm} mm，超过场馆限高 ${layout.height} mm。`);
   const counts = {
@@ -466,7 +609,7 @@ export function calculateFs62Bom(
     wall: walls.length,
     arch: standardArchCount,
     column: postCount,
-    door: layout.doors.length,
+    door: doorCount,
     fixture: layout.fixtures.length,
   };
   const scopeLabels = { plan: '整套方案', wall: '按标准墙体', arch: '按标准拱带', column: '按立柱', door: '按成品门', fixture: '按展具' };
@@ -474,7 +617,18 @@ export function calculateFs62Bom(
     const count = counts[rule.per];
     if (!count) continue;
     if (rule.kind === 'review') notes.add(rule.name);
-    else add('补充物料', rule.sku, rule.name, rule.spec, rule.quantity * count, rule.unit, scopeLabels[rule.per]);
+    else
+      add(
+        '补充物料',
+        rule.sku,
+        rule.name,
+        rule.spec,
+        rule.quantity * count,
+        rule.unit,
+        scopeLabels[rule.per],
+        rule.name,
+        `${count} × ${rule.quantity} ${rule.unit}`,
+      );
   }
   const rows = ['实体直框', '实体弧形框', '立柱与封盖', '连接与紧固件', '门模块', '画面排版', '展具', '地面', '补充物料'].flatMap(group => {
     const values = [...(groups.get(group)?.values() ?? [])];

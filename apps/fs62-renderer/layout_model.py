@@ -8,14 +8,14 @@ from fixture_catalog import KINDS, load_fixture_models
 
 UNIT = 496
 WALL_ANGLES = (0, 45, 60, 90, 135, 180, 225, 270, 315, -45, -60, -90)
-DECK = 15
+DECK: int
 # Width and height are nominal product dimensions. The imported mesh includes the hardware.
 DOOR_HEIGHTS = {f'FS62-992x{height}M': height for height in (1984, 2418, 2480, 2976)}
 ARCH_SPANS = (UNIT, 2 * UNIT)
 ARCH_MIN_REACH = 2 * UNIT
 ARCH_MAX_REACH = 4000
 # Side profiles sampled from the two contact surfaces of FS62-4Y992×496.
-ARC_LENGTH = {'outer':807.3204,'inner':709.8722}
+ARC_LENGTH = {}
 ARTWORK_SKU = 'MCZ-02'
 CORNER_PARTS = ('FS62-AC0014','FS62-AC0015','FS62-AC0016','FS62-AC0017')
 CORNER_RULE_VERSION = 7
@@ -23,8 +23,38 @@ CLOSED_WALL_DEPTHS = (434, 620, 1116)
 THICKNESSES = (62, *CLOSED_WALL_DEPTHS)
 LEGACY_WALL_DEPTHS = (124, 248, 496)
 COLUMN_SIZE = 62
-COLUMN_CAP_HEIGHT = 10
-COLUMN_PRINT_EXTENSION = COLUMN_SIZE - 4
+TOP_CAP: int
+BOTTOM_CAP: int
+COLUMN_PRINT_EXTENSION: int
+SPLITTING: dict
+MIDDLE_THRESHOLD: float
+
+
+def configure_calculation(settings):
+    """Blender runs one job per process. Configure before validation and mesh imports."""
+    global DECK, TOP_CAP, BOTTOM_CAP, COLUMN_PRINT_EXTENSION, SPLITTING, MIDDLE_THRESHOLD
+    global HAS_TOP_CAP, HAS_BOTTOM_CAP
+    DECK = settings['deckMm']
+    HAS_TOP_CAP = settings['topCaps'] > 0
+    HAS_BOTTOM_CAP = settings['bottomCaps'] > 0
+    TOP_CAP = settings['columnCapExposureMm'] if HAS_TOP_CAP else 0
+    BOTTOM_CAP = settings['columnCapExposureMm'] if HAS_BOTTOM_CAP else 0
+    COLUMN_PRINT_EXTENSION = settings['cornerGraphicExtensionMm']
+    ARC_LENGTH.update(outer=settings['archOutsideGraphicMm'], inner=settings['archInsideGraphicMm'])
+    SPLITTING = settings['splitting']
+    MIDDLE_THRESHOLD = settings['longEdgeThresholdMm'] if settings['middleBolt'] else math.inf
+
+
+def split_lengths(length, key):
+    parts = []
+    for size in SPLITTING[key]:
+        count, length = divmod(length, size)
+        parts.extend([size] * count)
+    if length:
+        raise ValueError(f'Incomplete frame split: {key}')
+    return parts
+
+
 FINISHES = {
     'purple': ('靛紫画面', '373279'),
     'white': ('浅色画面', 'E6E6EC'),
@@ -57,15 +87,10 @@ def wall_body_height(wall, limit):
     return min(available, wall.get('height', available))
 
 def panel_spans(length):
-    units=length//UNIT
-    return [2]*(units//2)+([1] if units%2 else [])
+    return [size // UNIT for size in split_lengths(length, 'horizontal')]
 
 def layer_sizes(span,total):
-    result=[]
-    for size in ((5,2,1) if span==2 else (2,1)):
-        count,total=divmod(total,size)
-        result.extend([size]*count)
-    return result
+    return [size // UNIT for size in split_lengths(total * UNIT, 'narrow' if span == 1 else 'wide')]
 
 
 def wall_end_sections(thickness, height):
@@ -73,13 +98,9 @@ def wall_end_sections(thickness, height):
     if thickness not in CLOSED_WALL_DEPTHS:
         return []
     width = thickness - 2 * COLUMN_SIZE
-    full, tail = divmod(height // UNIT, 6)
-    sections = [6] * full
-    if tail:
-        sections.append(tail)
     return [
         (f'FS62-{min(width, length)}x{max(width, length)}', length, length < width)
-        for length in (count * UNIT for count in sections)
+        for length in split_lengths(height, 'end')
     ]
 
 
@@ -93,13 +114,8 @@ def check_wall_stock(layout):
 
 
 def portal_sections(span, length):
-    """Use the longest matching stock frames across the full arch band."""
-    for reach in range(6*UNIT,0,-UNIT):
-        count,length=divmod(length,reach)
-        if count:
-            code=f'FS62-{min(span,reach)}x{max(span,reach)}'
-            for _ in range(count):
-                yield code,reach,reach<span
+    for reach in split_lengths(length, 'arch'):
+        yield f'FS62-{min(span,reach)}x{max(span,reach)}', reach, reach < span
 
 
 def portal_mount_seats(wall,arch):
@@ -499,9 +515,9 @@ def column_screw_seats(wall,end,column_height,limit):
         top=bottom+units*UNIT
         common=min(top,column_height)-bottom
         if common>=UNIT:
-            last=min(top-COLUMN_SIZE//2,column_height-COLUMN_CAP_HEIGHT)
+            last=min(top-COLUMN_SIZE//2,column_height-TOP_CAP)
             holes=range(bottom+COLUMN_SIZE//2,last+1,COLUMN_SIZE)
-            seats.extend([holes[2],*([holes[len(holes)//2]] if common>1984 else []),holes[-3]])
+            seats.extend([holes[2],*([holes[len(holes)//2]] if common>MIDDLE_THRESHOLD else []),holes[-3]])
         bottom=top
     return seats
 

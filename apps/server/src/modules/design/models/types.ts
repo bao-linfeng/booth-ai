@@ -14,6 +14,7 @@ export type DesignModelJobStatus = 'pending' | 'queued' | 'running' | 'succeeded
 export type DesignModelType = 'structure' | 'full';
 // Preserve the Blender payload and stored layout for exact reuse of earlier renders.
 export type RenderLayout = DesignLayout & {
+  ruleVersion?: number;
   structureOnly?: boolean;
   cornerParts?: Record<string, string>;
   connections?: unknown[];

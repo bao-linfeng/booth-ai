@@ -4,11 +4,13 @@ import { spawn } from 'node:child_process';
 import type { DesignRenderer, RenderConfig, RenderLayout, RenderStorage } from '../../models/types.js';
 import { assertFixtureModelsAvailable, getFixtureBlendUrls } from '../../fixtures/service.js';
 import { listDesignRendererAssetObjectKeys, listDesignRendererAssetUrls } from '../../renderer-assets/service.js';
+import { currentRules } from '../../bom-rules/repository.js';
+import type { Fs62BomRuleVersion } from './bom-rules.js';
 import { calculateFs62Bom } from './bom.js';
 
-function requiredStockCodes(layout: RenderLayout): Set<string> {
+function requiredStockCodes(layout: RenderLayout, rules: Fs62BomRuleVersion): Set<string> {
   const codes = new Set(
-    calculateFs62Bom(layout)
+    calculateFs62Bom(layout, rules)
       .rows.map(row => row.sku.replaceAll('×', 'x'))
       .filter(Boolean),
   );
@@ -33,8 +35,32 @@ async function downloadRendererAssets(storage: RenderStorage, assetKeys: Record<
   return paths;
 }
 
-function blenderLayout(layout: RenderLayout) {
+function blenderLayout(layout: RenderLayout, rules: Fs62BomRuleVersion) {
+  const {
+    deckMm,
+    splitting,
+    middleBolt,
+    longEdgeThresholdMm,
+    columnCapExposureMm,
+    topCaps,
+    bottomCaps,
+    cornerGraphicExtensionMm,
+    archOutsideGraphicMm,
+    archInsideGraphicMm,
+  } = rules.settings;
   return {
+    calculation: {
+      deckMm,
+      splitting,
+      middleBolt,
+      longEdgeThresholdMm,
+      columnCapExposureMm,
+      topCaps,
+      bottomCaps,
+      cornerGraphicExtensionMm,
+      archOutsideGraphicMm,
+      archInsideGraphicMm,
+    },
     width: layout.width,
     depth: layout.depth,
     height: layout.height,
@@ -50,6 +76,7 @@ function blenderLayout(layout: RenderLayout) {
 async function renderWithHostBlender(
   config: RenderConfig,
   layout: RenderLayout,
+  rules: Fs62BomRuleVersion,
   work: string,
   blendUrls: Record<string, string>,
   rendererAssets: Record<string, string>,
@@ -63,7 +90,7 @@ async function renderWithHostBlender(
     headers,
     body: JSON.stringify({
       structureOnly: layout.structureOnly === true,
-      layout: blenderLayout(layout),
+      layout: blenderLayout(layout, rules),
       preview_faces: layout.previewFaces ?? {},
       artworkFiles: layout.artworkFiles ?? {},
       ...(Object.keys(blendUrls).length ? { blendUrls } : {}),
@@ -98,9 +125,12 @@ async function renderWithHostBlender(
 
 export const fs62Renderer: DesignRenderer = {
   async prepare(client, layout, artwork) {
+    // Pin the published version before deduplication so queued jobs survive subsequent releases.
+    const { version: ruleVersion } = await currentRules(client);
     // 框架渲染只依赖结构。画面、展具和设计说明均不参与复用判断，也无需交给渲染器。
     if (layout.structureOnly)
       return {
+        ruleVersion,
         structureOnly: true,
         width: layout.width,
         depth: layout.depth,
@@ -115,6 +145,7 @@ export const fs62Renderer: DesignRenderer = {
     const fixtureKinds = await assertFixtureModelsAvailable(client, fixtureModelIds);
     return {
       ...layout,
+      ruleVersion,
       structureOnly: false,
       fixtures: layout.fixtures.map(fixture => ({
         ...fixture,
@@ -132,7 +163,8 @@ export const fs62Renderer: DesignRenderer = {
         : job.layout.fixtures.map(f => f.modelId).filter((id): id is string => typeof id === 'string' && id.length > 0);
     const blendUrls = modelIds.length ? await getFixtureBlendUrls(pool, storage, modelIds) : {};
     const allRendererAssetKeys = await listDesignRendererAssetObjectKeys(pool);
-    const requiredCodes = requiredStockCodes(job.layout);
+    const rules = await currentRules(pool, job.layout.ruleVersion);
+    const requiredCodes = requiredStockCodes(job.layout, rules);
     const selectedRendererAssetKeys = Object.fromEntries(
       Object.entries(allRendererAssetKeys).filter(
         ([key]) => !key.startsWith('stl:') || requiredCodes.has(key.slice(4).replaceAll('×', 'x')),
@@ -143,7 +175,7 @@ export const fs62Renderer: DesignRenderer = {
     }
     if (config.bridgeUrl) {
       const rendererAssetUrls = await listDesignRendererAssetUrls(pool, storage, Object.keys(selectedRendererAssetKeys));
-      await renderWithHostBlender(config, job.layout, work, blendUrls, rendererAssetUrls);
+      await renderWithHostBlender(config, job.layout, rules, work, blendUrls, rendererAssetUrls);
     } else {
       const rendererAssetPaths = await downloadRendererAssets(storage, selectedRendererAssetKeys, work);
       // 下载 blend 文件到 work 目录，写入 blend_assets 供 Python 读取
@@ -165,7 +197,7 @@ export const fs62Renderer: DesignRenderer = {
       await writeFile(
         configPath,
         JSON.stringify({
-          layout: blenderLayout(job.layout),
+          layout: blenderLayout(job.layout, rules),
           structure: job.modelType === 'structure',
           renderer_assets: rendererAssetPaths,
           fixture_models: job.layout.fixtures,

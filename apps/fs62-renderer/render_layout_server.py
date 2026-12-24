@@ -24,9 +24,10 @@ elif isinstance(fixture_models, dict):
         for mid, item in fixture_models.items()
     }
 configure_fixture_models(fixture_models)
-from layout_model import validate_layout
+from layout_model import configure_calculation, validate_layout
 
 layout = config['layout']
+configure_calculation(layout.pop('calculation'))
 for index, door in enumerate(layout.pop('doors', []), 1):
     layout['walls'].append({
         'id': f'door-{index}', 'name': door['name'], 'x': door['x'], 'y': door['y'],

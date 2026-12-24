@@ -21,7 +21,8 @@ export const REASON_MESSAGES: Record<string, string> = {
   PURPOSE_UNSUPPORTED: '所选模型不能用于该用途',
   REVISION_CONFLICT: '配置已被他人修改，请刷新后重试',
   DESIGN_PRODUCT_SYSTEM_UNSUPPORTED: '当前产品体系暂不支持三维建模和清单算量',
-  FS62_BOM_RULES_INVALID: '弧形框外侧画面展开长不得小于内侧',
+  FS62_BOM_RULES_INVALID:
+    '物料计算规则不完整或冲突，请校验草稿并检查物料和规格',
   FS62_RENDERER_UNAVAILABLE: '三维模型生成服务暂不可用，请稍后重试',
   FS62_RENDER_INTERRUPTED: '三维模型生成中断，请重新提交任务',
   IDEMPOTENCY_CONFLICT:

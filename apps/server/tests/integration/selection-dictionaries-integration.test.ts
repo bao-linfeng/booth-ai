@@ -199,6 +199,10 @@ test(
     const names = (await readdir(new URL('../../migrations/', import.meta.url))).filter(name => /^\d+_.+\.sql$/.test(name)).sort();
     for (const name of names) await pool.query(await readFile(new URL(`../../migrations/${name}`, import.meta.url), 'utf8'));
     const codes = ['product_system', 'style', 'industry', 'budget_tier', 'functional_zone', 'key_feature'];
+    const system = await pool.query<{ id: string }>('SELECT product_system_id AS id FROM design_bom_rule_versions LIMIT 1');
+    await assert.rejects(deleteDictionaryItem(pool, system.rows[0]!.id), { statusCode: 409 });
+    // This isolated import fixture starts with no products or dependent rule snapshots.
+    await pool.query('DELETE FROM design_bom_rule_versions');
     await pool.query('DELETE FROM dictionary_items i USING dictionaries d WHERE d.id = i.dictionary_id AND d.code = ANY($1::text[])', [
       codes,
     ]);

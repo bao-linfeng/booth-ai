@@ -60,6 +60,7 @@ const [MaterialGrid] = useVbenVxeGrid<DesignBomRow>({
       { field: 'qty', title: '数量', width: 75 },
       { field: 'unit', title: '单位', width: 65 },
       { field: 'location', title: '使用位置', minWidth: 210 },
+      { title: '计算依据', minWidth: 260, slots: { default: 'basis' } },
     ],
     pagerConfig: { enabled: false },
     showOverflow: false,
@@ -118,7 +119,20 @@ defineExpose({ open });
       <DetailForm />
       <template v-if="detail">
         <h3 class="mb-2 mt-4 font-medium">物料明细</h3>
-        <MaterialGrid :table-data="detail.bom.rows" />
+        <MaterialGrid :table-data="detail.bom.rows">
+          <template #basis="{ row }">
+            <details v-if="row.basis?.length">
+              <summary class="cursor-pointer">
+                查看 {{ row.basis.length }} 条依据
+              </summary>
+              <div v-for="(item, index) in row.basis" :key="index" class="mt-2">
+                {{ item.location }} · {{ item.rule }}
+                <div>{{ item.formula }} → {{ item.qty }} {{ row.unit }}</div>
+              </div>
+            </details>
+            <span v-else>此版本未记录计算依据</span>
+          </template>
+        </MaterialGrid>
       </template>
     </div>
   </Modal>

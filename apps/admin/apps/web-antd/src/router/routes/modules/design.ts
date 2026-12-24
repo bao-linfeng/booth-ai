@@ -62,7 +62,7 @@ const routes: RouteRecordRaw[] = [
         name: 'DesignBomRules',
         path: 'bom-rules',
         component: () => import('#/views/design/bom-rules/index.vue'),
-        meta: { icon: 'lucide:sliders-horizontal', title: '算量规则' },
+        meta: { icon: 'lucide:sliders-horizontal', title: '物料计算规则' },
       },
       {
         name: 'DesignCanvasTemplates',

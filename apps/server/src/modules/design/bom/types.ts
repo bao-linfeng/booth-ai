@@ -1,4 +1,13 @@
-export type BomRow = { group: string; name: string; sku: string; spec: string; qty: number; unit: string; location: string };
+export type BomRow = {
+  group: string;
+  name: string;
+  sku: string;
+  spec: string;
+  qty: number;
+  unit: string;
+  location: string;
+  basis?: { rule: string; location: string; formula: string; qty: number }[];
+};
 
 export interface DesignBom {
   ruleVersion: number;
