@@ -7,6 +7,8 @@ import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import { DESIGN_RENDER_TASK_NAME } from '../../../infra/queue.js';
 import { getDesignSystem, lockDesignSystem } from '../product-systems/index.js';
+import type { LayoutSnapshot } from '../product-systems/types.js';
+import type { DesignLayout } from '../layouts/types.js';
 import type { DesignModelJobStatus, DesignModelType, ModelArtwork, ModelJob, RenderConfig, RenderLayout, RenderStorage } from './types.js';
 
 const notFound = () => Object.assign(new Error('Design model job not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
@@ -18,7 +20,8 @@ export async function createDesignModelJob(
   userId: string,
   designId: string,
   sourceHash: string,
-  layout: RenderLayout,
+  rawLayout: LayoutSnapshot,
+  modelType: DesignModelType,
   config: RenderConfig,
   artwork: ModelArtwork,
 ) {
@@ -31,8 +34,6 @@ export async function createDesignModelJob(
       throw unavailable();
     }
   }
-  if (!layout.walls.length && !layout.columns.length)
-    throw Object.assign(new Error('Add a wall or column before generating a model'), { statusCode: 400, reason: 'REQUEST_ERROR' });
   const artworkEntries = Object.entries(artwork.artworkFiles);
   if (
     artworkEntries.length > 56 ||
@@ -46,10 +47,11 @@ export async function createDesignModelJob(
   try {
     await client.query('BEGIN');
     const system = await lockDesignSystem(client, designId, userId);
-    const storedLayout = await (system.provider.renderer ?? unsupported()).prepare(client, layout, artwork, v =>
-      loadPublished(client, system, v),
-    );
-    const params = [userId, designId, layout.structureOnly ? 'structure' : 'full', sourceHash, JSON.stringify(storedLayout)];
+    const renderer = system.provider.renderer ?? unsupported();
+    system.provider.validateLayout?.(rawLayout);
+    const layout: RenderLayout = { ...(rawLayout as DesignLayout), structureOnly: modelType === 'structure' };
+    const storedLayout = await renderer.prepare(client, layout, artwork, v => loadPublished(client, system, v));
+    const params = [userId, designId, modelType, sourceHash, JSON.stringify(storedLayout)];
     // sourceHash 用于客户端查找，不能替代对实际渲染输入的校验。仅复用 latest 接口会返回的同一条记录。
     const existing = await client.query<{ id: string; status: DesignModelJobStatus; matches: boolean }>(
       `SELECT id, status, layout = $5::jsonb AS matches FROM design_model_jobs

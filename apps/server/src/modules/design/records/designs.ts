@@ -1,4 +1,5 @@
 import type { DesignLayout } from '../layouts/types.js';
+import { defaultDesignSystem, registry } from '../product-systems/index.js';
 import { designArtwork } from './design-artwork.js';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
@@ -31,6 +32,15 @@ type Filter = {
 const missing = () => Object.assign(new Error('Design or linked task unavailable'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 
 export async function saveDesign(pool: pg.Pool, userId: string, id: string, input: Input) {
+  const existing = await pool.query<{ userId: string; value: string }>(
+    `SELECT d.user_id AS "userId", i.item_value AS value FROM design_records d
+     JOIN dictionary_items i ON i.id = d.product_system_id WHERE d.id = $1`,
+    [id],
+  );
+  const current = existing.rows[0];
+  if (current && current.userId !== userId) throw missing();
+  const provider = current ? registry.lookup(current.value) : defaultDesignSystem;
+  provider?.validateLayout?.(input.layout);
   const result = await pool.query<Pick<Summary, 'designId' | 'updatedAt'>>(
     `INSERT INTO design_records AS d(id,user_id,name,layout,draft,concept_job_id,background_job_id)
  SELECT $1,$2,$3,$4,$5,$6,$7

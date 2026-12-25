@@ -197,3 +197,46 @@ it('按清单版本确认待核事项，后续版本仍须独立确认', async (
     app.unmount();
   }
 });
+
+it('兼容非 FS62 清单（缺少 notes 与尺寸指标时不渲染 undefined）', async () => {
+  resetForm.mockClear();
+  getVersion.mockResolvedValueOnce({
+    bom: {
+      issues: [
+        { code: 'PACK_CHECK', severity: 'warning', message: '核对箱数' },
+      ],
+      metrics: { packs: 4 },
+      rows: [],
+      ruleVersion: 1,
+    },
+    createdAt: '2026-12-12T00:00:00Z',
+    designId: 'design-pack',
+    id: 'pack-v1',
+    layout: { zone: 'A' },
+    name: '箱装方案',
+    revision: 1,
+    username: '测试用户',
+  });
+  const modal = ref<InstanceType<typeof DesignBomDetailModal>>();
+  const host = document.createElement('div');
+  const app = createApp(() => h(DesignBomDetailModal, { ref: modal }));
+  app.mount(host);
+  try {
+    await modal.value?.open('pack-v1');
+    await nextTick();
+    expect(resetForm).toHaveBeenCalledWith({
+      values: {
+        boothSize: '—',
+        designId: 'design-pack',
+        heights: '—',
+        name: '箱装方案',
+        username: '测试用户',
+        versions: 'v1 / v1',
+      },
+    });
+    expect(host.textContent).toContain('核对箱数');
+    expect(host.textContent).not.toContain('undefined');
+  } finally {
+    app.unmount();
+  }
+});

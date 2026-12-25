@@ -1,4 +1,7 @@
+import { Ajv } from 'ajv';
+import type { DesignLayout } from '../../layouts/types.js';
 import { fs62Dimensions as layoutDimensions } from './dimensions.js';
+import { ajvErrorsToIssues, invalidSettings } from './migration.js';
 const text = { type: 'string' } as const;
 function object<const P, const R extends readonly (keyof P)[]>(properties: P, required: R) {
   return { type: 'object', additionalProperties: false, properties, required } as const;
@@ -78,3 +81,9 @@ export const layout = object(
   },
   ['width', 'depth', 'height', 'walls', 'columns', 'doors', 'fixtures'],
 );
+
+const validRequestLayout = new Ajv({ allErrors: true }).compile<DesignLayout>(layout);
+
+export function validateFs62Layout(raw: unknown): asserts raw is DesignLayout {
+  if (!validRequestLayout(raw)) invalidSettings('Invalid FS62 layout', ajvErrorsToIssues(validRequestLayout.errors));
+}

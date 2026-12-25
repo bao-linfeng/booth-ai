@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { registry, resolveDesignSystem, unsupported } from './registry.js';
-export { resolveDesignSystem };
+export { registry, resolveDesignSystem };
 export const defaultDesignSystem = resolveDesignSystem('fs62_fabric');
 
 function ambiguous(): never {

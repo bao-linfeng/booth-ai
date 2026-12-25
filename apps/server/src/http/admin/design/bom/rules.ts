@@ -4,7 +4,7 @@ import type { Expected } from '../../../../modules/design/bom-rules/repository.j
 import { ruleService } from '../../../../modules/design/bom-rules/service.js';
 import { listSystems, systemByCode } from '../../../../modules/design/product-systems/index.js';
 import { adminUserId } from '../../../authentication.js';
-import { ruleIssueSchema } from '../../../design/bom-schema.js';
+import { bomRowSchema, ruleIssueSchema } from '../../../design/bom-schema.js';
 import { successResponse } from '../../../schemas.js';
 import { requireAdminPermission } from '../../authorization.js';
 
@@ -90,12 +90,26 @@ export function registerRuleRoutes(app: FastifyInstance, pool: pg.Pool) {
     async r => ok(await (await service(r.query)).validate(r.body)),
   );
   const differences = { type: 'array', items: object({ kind: text, label: text, before: text, after: text }) };
+  const materials = {
+    type: 'array',
+    items: object({
+      key: text,
+      item: bomRowSchema,
+      current: { type: 'number' },
+      draft: { type: 'number' },
+      delta: { type: 'number' },
+      sources: {
+        type: 'array',
+        items: object({ version: { type: 'string', enum: ['current', 'draft'] }, row: bomRowSchema }),
+      },
+    }),
+  };
   app.post<Query & { Body: Simulation }>(
     path + '/simulate',
     {
       config: { permissions: ['design-bom-rules.simulate'] },
       schema: {
-        ...schema(object({ current: settings, draft: settings, layout: settings, differences })),
+        ...schema(object({ current: settings, draft: settings, layout: settings, differences, materials })),
         body: object({
           ...expected,
           source: { type: 'string', enum: ['case', 'bom', 'design'] },

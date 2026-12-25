@@ -1,4 +1,3 @@
-import type { DesignBomRow } from '#/api/core/design/bom';
 import type {
   RuleIssue,
   SimulationDifference,
@@ -144,55 +143,4 @@ export function settingsRows(
     target: target.get(key) ?? '—',
     changed: current.get(key) !== target.get(key),
   }));
-}
-export function materialRows(current: DesignBomRow[], draft: DesignBomRow[]) {
-  const rows = new Map<
-    string,
-    {
-      key: string;
-      item: DesignBomRow;
-      current: number;
-      draft: number;
-      sources: Array<{ version: string; row: DesignBomRow }>;
-    }
-  >();
-  function append(list: DesignBomRow[], version: 'current' | 'draft') {
-    for (const item of list) {
-      const key = JSON.stringify([
-        item.sku || [item.group, item.name],
-        item.location,
-        item.spec,
-        item.unit,
-      ]);
-      const row = rows.get(key) ?? {
-        key,
-        item,
-        current: 0,
-        draft: 0,
-        sources: [] as Array<{ version: string; row: DesignBomRow }>,
-      };
-      row[version] += item.qty;
-      row.sources.push({
-        version: version === 'current' ? '生效' : '草稿',
-        row: item,
-      });
-      rows.set(key, row);
-    }
-  }
-  append(current, 'current');
-  append(draft, 'draft');
-  return [...rows.values()].map((row) => {
-    const { unit } = row.item;
-    let digits = 0;
-    if (['m2', 'm²', '㎡', '平方米'].includes(unit)) digits = 6;
-    else if (['m', '米'].includes(unit)) digits = 3;
-    const currentQty = Number(row.current.toFixed(digits));
-    const draftQty = Number(row.draft.toFixed(digits));
-    return {
-      ...row,
-      current: currentQty,
-      draft: draftQty,
-      delta: Number((draftQty - currentQty).toFixed(digits)),
-    };
-  });
 }

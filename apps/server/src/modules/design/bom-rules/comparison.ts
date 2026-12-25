@@ -7,6 +7,26 @@ type Difference = {
   before: string;
   after: string;
 };
+
+export type MaterialComparisonRow = {
+  key: string;
+  item: BomRow;
+  current: number;
+  draft: number;
+  delta: number;
+  sources: Array<{ version: 'current' | 'draft'; row: BomRow }>;
+};
+
+// Lengths use millimetre precision (3 decimals). Other units (areas, weights, volumes, pieces)
+// keep up to 6 decimals so floating-point noise is stripped without truncating decimal units like kg or L.
+export function quantityPrecision(unit: string) {
+  return ['m', '米'].includes(unit.trim()) ? 3 : 6;
+}
+
+export function roundQuantity(qty: number, unit: string) {
+  return Number(qty.toFixed(quantityPrecision(unit)));
+}
+
 function group(rows: BomRow[]) {
   const groups = new Map<string, Map<string, BomRow>>();
   for (const row of rows) {
@@ -18,10 +38,8 @@ function group(rows: BomRow[]) {
   }
   return groups;
 }
-// Area settings allow six decimals. Lengths use millimetre precision, pieces are integral.
 function quantity(row: BomRow) {
-  const digits = ['㎡', 'm²', '平方米', 'm2'].includes(row.unit) ? 6 : ['m', '米'].includes(row.unit) ? 3 : 0;
-  return Number(row.qty.toFixed(digits)) + row.unit;
+  return roundQuantity(row.qty, row.unit) + row.unit;
 }
 const basis = (r: BomRow) =>
   r.basis
@@ -29,6 +47,47 @@ const basis = (r: BomRow) =>
     .sort()
     .join('\n') ?? '';
 const label = (r: BomRow) => [r.sku, r.name, r.location].filter(Boolean).join(' ');
+
+export function compareMaterials(current: BomRow[], draft: BomRow[]): MaterialComparisonRow[] {
+  const rows = new Map<
+    string,
+    {
+      key: string;
+      item: BomRow;
+      current: number;
+      draft: number;
+      sources: Array<{ version: 'current' | 'draft'; row: BomRow }>;
+    }
+  >();
+  function append(list: BomRow[], version: 'current' | 'draft') {
+    for (const item of list) {
+      const key = JSON.stringify([item.sku || [item.group, item.name], item.location, item.spec, item.unit]);
+      const row = rows.get(key) ?? {
+        key,
+        item,
+        current: 0,
+        draft: 0,
+        sources: [] as Array<{ version: 'current' | 'draft'; row: BomRow }>,
+      };
+      row[version] += item.qty;
+      row.sources.push({ version, row: item });
+      rows.set(key, row);
+    }
+  }
+  append(current, 'current');
+  append(draft, 'draft');
+  return [...rows.values()].map(row => {
+    const currentQty = roundQuantity(row.current, row.item.unit);
+    const draftQty = roundQuantity(row.draft, row.item.unit);
+    return {
+      ...row,
+      current: currentQty,
+      draft: draftQty,
+      delta: roundQuantity(draftQty - currentQty, row.item.unit),
+    };
+  });
+}
+
 export function compare(current: BomResult, draft: BomResult) {
   const changes: Difference[] = [];
   function add(kind: Difference['kind'], label: string, before: string, after: string) {

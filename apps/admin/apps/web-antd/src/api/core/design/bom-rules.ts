@@ -64,8 +64,17 @@ export interface SimulationDifference {
   before: string;
   after: string;
 }
+export interface SimulationMaterialRow {
+  key: string;
+  item: DesignBomRow;
+  current: number;
+  draft: number;
+  delta: number;
+  sources: Array<{ version: 'current' | 'draft'; row: DesignBomRow }>;
+}
 export interface Simulation {
   differences: SimulationDifference[];
+  materials: SimulationMaterialRow[];
   layout: unknown;
   current: SimulationBom;
   draft: SimulationBom;

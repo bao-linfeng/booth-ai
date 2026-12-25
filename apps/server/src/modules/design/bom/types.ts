@@ -24,13 +24,13 @@ export interface DesignBom {
   metrics?: Record<string, number>;
   ruleVersion: number;
   rows: BomRow[];
-  notes: string[];
-  frames: number;
-  columns: number;
-  fixtures: number;
-  doors: number;
-  walls: number;
-  arches: number;
-  area: number;
-  heightMm: number;
+  notes?: string[];
+  frames?: number;
+  columns?: number;
+  fixtures?: number;
+  doors?: number;
+  walls?: number;
+  arches?: number;
+  area?: number;
+  heightMm?: number;
 }

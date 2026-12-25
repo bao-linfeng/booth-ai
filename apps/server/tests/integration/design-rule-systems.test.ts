@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Ajv } from 'ajv';
+import { listDesignBomVersions } from '../../src/modules/design/bom/bom-versions.js';
 import { locked } from '../../src/modules/design/bom-rules/repository.js';
 import { loadCalculator, ruleService } from '../../src/modules/design/bom-rules/service.js';
 import { fs62 } from '../../src/modules/design/product-systems/fs62/index.js';
@@ -39,16 +40,8 @@ const packs: ProductSystemProvider = {
             engineVersion: 'test-engine',
             ruleVersion: input.version,
             issues: [],
-            notes: [],
+            metrics: { packs: qty },
             rows: [{ group: 'Test', name: 'Pack', sku: 'TEST-PACK', spec: 'box', unit: 'pcs', location: 'floor', qty }],
-            frames: 0,
-            columns: 0,
-            fixtures: 0,
-            doors: 0,
-            walls: 0,
-            arches: 0,
-            area: (input.layout.width * input.layout.depth) / 1e6,
-            heightMm: input.layout.height,
           };
         },
       };
@@ -115,6 +108,9 @@ test(
     assert.deepEqual(sample.current, (await loadCalculator(pool, system)).calculate(layout));
     assert.equal(sample.draft.rows[0]?.qty, 5);
     assert.equal(sample.differences[0]?.kind, 'quantity');
+    assert.equal(sample.materials[0]?.current, 2);
+    assert.equal(sample.materials[0]?.draft, 5);
+    assert.equal(sample.materials[0]?.delta, 3);
     await pool.query('INSERT INTO design_records(id,user_id,layout,product_system_id) VALUES($1,$2,$3,$4)', [
       designId,
       owner,
@@ -138,6 +134,24 @@ test(
     await assert.rejects(service.publish({ ...expected, reviewToken: 'stale' }, admin), { reason: 'REVISION_CONFLICT' });
     await service.publish({ ...expected, reviewToken: validation.reviewToken }, admin);
     assert.deepEqual((await loadCalculator(pool, system)).calculate(layout), sample.draft);
+    const packDesignId = randomUUID();
+    await pool.query('INSERT INTO design_records(id,user_id,layout,product_system_id) VALUES($1,$2,$3,$4)', [
+      packDesignId,
+      owner,
+      layout,
+      system.id,
+    ]);
+    await pool.query(
+      `INSERT INTO design_bom_versions(id,design_id,revision,name,layout,bom,content_hash)
+    VALUES($1,$2,1,'Pack BOM',$3,$4,'pack-hash')`,
+      [randomUUID(), packDesignId, layout, sample.draft],
+    );
+    const packVersions = await listDesignBomVersions(pool, { productSystemId: system.id });
+    assert.equal(packVersions.total, 1);
+    assert.equal(packVersions.items[0]?.frames, null);
+    assert.equal(packVersions.items[0]?.fixtures, null);
+    assert.equal(packVersions.items[0]?.area, null);
+    assert.deepEqual(packVersions.items[0]?.metrics, { packs: 5 });
     assert.equal(await service.draft(), null);
     const archived = await pool.query(
       `SELECT schema_version, referenced_skus, publication_review

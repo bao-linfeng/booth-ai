@@ -1,11 +1,13 @@
-import { layout } from '../../modules/design/product-systems/fs62/layout.js';
-export { layout };
+// Product-system-specific layout validation is delegated to each provider.
+export const layout = { type: 'object', additionalProperties: true } as const;
 
 const text = { type: 'string' } as const;
 const nullableText = { type: ['string', 'null'] } as const;
 const int = { type: 'integer' } as const;
+const nullableInt = { type: ['integer', 'null'] } as const;
 const uuid = { type: 'string', format: 'uuid' } as const;
 const quantity = { type: 'number' } as const;
+const nullableQuantity = { type: ['number', 'null'] } as const;
 
 function object<const P, const R extends readonly (keyof P)[]>(properties: P, required: R) {
   return { type: 'object', additionalProperties: false, properties, required } as const;
@@ -36,7 +38,7 @@ export const bomReviewSchema = object(
 export const bomReviewBody = object({ description: { ...title, maxLength: 500 } }, ['description']);
 
 const basis = object({ rule: text, location: text, formula: text, qty: quantity }, ['rule', 'location', 'formula', 'qty']);
-const row = object(
+export const bomRowSchema = object(
   { basis: { type: 'array', items: basis }, group: text, name: text, sku: text, spec: text, qty: quantity, unit: text, location: text },
   ['group', 'name', 'sku', 'spec', 'qty', 'unit', 'location'],
 );
@@ -46,7 +48,7 @@ export const designBomSchema = object(
     engineVersion: text,
     metrics: { type: 'object', additionalProperties: quantity },
     ruleVersion: int,
-    rows: { type: 'array', items: row },
+    rows: { type: 'array', items: bomRowSchema },
     notes: { type: 'array', items: text },
     frames: int,
     columns: int,
@@ -57,7 +59,7 @@ export const designBomSchema = object(
     area: quantity,
     heightMm: int,
   },
-  ['ruleVersion', 'rows', 'notes', 'frames', 'columns', 'fixtures', 'doors', 'walls', 'arches', 'area', 'heightMm'],
+  ['ruleVersion', 'rows'],
 );
 
 const fields = { id: uuid, designId: uuid, revision: int, name: text, createdAt: { type: 'string', format: 'date-time' } } as const;
@@ -158,14 +160,18 @@ export const designBomDetailSchema = object(
   { ...fields, username: text, layout, bom: designBomSchema, review: { anyOf: [bomReviewSchema, { type: 'null' }] } },
   [...versionKeys, 'username', 'layout', 'bom', 'review'],
 );
-const listRow = object({ ...fields, username: text, frames: int, fixtures: int, area: quantity, bomRuleVersion: int }, [
-  ...versionKeys,
-  'username',
-  'frames',
-  'fixtures',
-  'area',
-  'bomRuleVersion',
-]);
+const listRow = object(
+  {
+    ...fields,
+    username: text,
+    frames: nullableInt,
+    fixtures: nullableInt,
+    area: nullableQuantity,
+    metrics: { anyOf: [{ type: 'object', additionalProperties: quantity }, { type: 'null' }] },
+    bomRuleVersion: int,
+  },
+  [...versionKeys, 'username', 'frames', 'fixtures', 'area', 'metrics', 'bomRuleVersion'],
+);
 export const designBomListSchema = object({ items: { type: 'array', items: listRow }, total: int }, ['items', 'total']);
 export const designBomListQuery = object(
   { designId: uuid, productSystemId: uuid, keyword: { type: 'string', maxLength: 100 }, page: mm(1, 100000), pageSize: mm(1, 100) },

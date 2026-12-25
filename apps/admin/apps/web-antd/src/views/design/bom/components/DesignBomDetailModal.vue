@@ -30,7 +30,7 @@ const issues = computed(
   () =>
     detail.value?.review?.issues ??
     detail.value?.bom.issues ??
-    detail.value?.bom.notes.map((message) => ({
+    detail.value?.bom.notes?.map((message) => ({
       severity: 'warning' as const,
       message,
       path: undefined,
@@ -118,11 +118,19 @@ async function open(id: string) {
     const value = await getDesignBomVersionApi(id);
     if (current !== request) return;
 
+    const { width, depth, height } = value.layout;
+    const heightMm = value.bom.metrics?.heightMm ?? value.bom.heightMm;
     await formApi.reset({
       values: {
-        boothSize: `${value.layout.width} × ${value.layout.depth} mm`,
+        boothSize:
+          typeof width === 'number' && typeof depth === 'number'
+            ? `${width} × ${depth} mm`
+            : '—',
         designId: value.designId,
-        heights: `${value.bom.heightMm} / ${value.layout.height} mm`,
+        heights:
+          heightMm === undefined && height === undefined
+            ? '—'
+            : `${heightMm ?? '—'} / ${height ?? '—'} mm`,
         name: value.name,
         username: value.username,
         versions: `v${value.revision} / v${value.bom.ruleVersion}`,

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import type { createStorage } from '../../../../infra/storage.js';
-import type { DesignLayout } from '../../../../modules/design/layouts/types.js';
+import type { LayoutSnapshot } from '../../../../modules/design/product-systems/types.js';
 import { previewDesignBom, getDesignBomVersion, saveDesignBom } from '../../../../modules/design/bom/bom-versions.js';
 import { DESIGN_BOM_XLSX, designBomWorkbook } from '../../../../modules/design/bom/bom-workbook.js';
 import { clientUserId } from '../../../authentication.js';
@@ -61,7 +61,7 @@ export async function registerClientDesignBomRoutes(
       return { code: 0, data: await saveDesignBom(pool, clientUserId(request), designId, name.trim(), layout) } as const;
     },
   );
-  app.post<{ Body: { designId?: string; name: string; layout: DesignLayout } }>(
+  app.post<{ Body: { designId?: string; name: string; layout: LayoutSnapshot } }>(
     `${prefix}/export`,
     {
       preHandler: rateLimit(redis, 'designBomExport'),

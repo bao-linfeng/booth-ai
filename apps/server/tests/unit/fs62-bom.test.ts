@@ -1,10 +1,5 @@
 import { readFileSync } from 'node:fs';
-import {
-  defaultFs62BomRules,
-  fs62Errors,
-  validateFs62Settings,
-  type Fs62BomRuleSettings,
-} from '../../src/modules/design/product-systems/fs62/bom-rules.js';
+import { defaultFs62BomRules, fs62Errors, type Fs62BomRuleSettings } from '../../src/modules/design/product-systems/fs62/bom-rules.js';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
@@ -107,6 +102,26 @@ test('Excel contains the saved revision, usage positions, the exact material row
   assert.equal(sheet.getCell(`A${6 + bom.rows.length}`).text, bom.notes[0]);
 });
 
+test('Excel falls back to bom.issues when notes are absent and handles non-FS62 BOMs without FS62 metrics', async () => {
+  const bytes = await designBomWorkbook(
+    '模块化方案',
+    { zone: 'A' },
+    {
+      ruleVersion: 3,
+      rows: [{ group: '配件', name: '配重块', sku: 'WT-01', spec: '1.5kg', qty: 2.5, unit: 'kg', location: '底部' }],
+      issues: [{ code: 'SITE_WEIGHT', severity: 'warning', message: '现场确认地面承重' }],
+    },
+  );
+  const parsed = new ExcelJS.Workbook();
+  await parsed.xlsx.read(Readable.from([bytes]));
+  const sheet = parsed.getWorksheet('方案清单');
+  assert.ok(sheet);
+  assert.equal(sheet.getCell('A2').text, '自定义布局');
+  assert.equal(sheet.getCell('A3').text, '预览版本（未归档） · 规则 v3');
+  assert.equal(sheet.getCell('A6').text, '待核对项目');
+  assert.equal(sheet.getCell('A7').text, '现场确认地面承重');
+});
+
 test('counts AC0017 only where a raised side frame meets a real host seam and pitch', () => {
   const layout: DesignLayout = {
     ...sample,
@@ -147,7 +162,7 @@ test('configured frame split also changes matched hardware and trace', () => {
     fixtures: [],
     walls: [{ id: 'a', name: '样例', x: 0, y: 0, length: 2976, thickness: 62, angle: 0 }],
   };
-  assert.deepEqual(validateFs62Settings(settings), []);
+  assert.deepEqual(fs62Errors(settings), []);
   const before = calculateFs62Bom(layout);
   assert.equal(before.frames, 3);
   assert.equal(before.rows.find(row => row.sku === 'FS62-AC0001')?.qty, 6);
@@ -166,11 +181,11 @@ test('configured frame split also changes matched hardware and trace', () => {
   assert.equal(after.area, 18);
   assert.match(after.rows[0]!.basis![0]!.formula, /992 \+ 992 \+ 496/);
   settings.splitting.wide = [992];
-  assert.ok(validateFs62Settings(settings).length);
+  assert.ok(fs62Errors(settings).length);
   assert.throws(() => calculateFs62Bom(layout, { version: 9, settings }), /Incomplete frame split/);
   settings.splitting.wide = [992, 496];
   settings.frames.find(item => item.sku === 'FS62-992x992')!.enabled = false;
-  assert.ok(validateFs62Settings(settings).some(error => error.includes('未启用')));
+  assert.ok(fs62Errors(settings).some(issue => issue.message.includes('未启用')));
 });
 
 test('column exposure only applies at capped ends and disabled doors require review', () => {
@@ -198,7 +213,7 @@ test('publication validation rejects incomplete connection kits, duplicate rules
   settings.rules.push({ ...settings.rules[0]! });
   const supplement = { kind: 'material', per: 'plan', sku: 'SUP', quantity: 1, unit: '件', name: '附加件', spec: '' } as const;
   settings.rules.push(supplement, { ...supplement, quantity: 3, name: '附加件二' });
-  const errors = validateFs62Settings(settings);
+  const errors = fs62Errors(settings).map(issue => issue.message);
   for (const reason of ['配套螺丝', '主配件', '下料长度', '重复规格', '重复补充规则「附加件二」', '重复补充规则「现场固定']) {
     assert.ok(
       errors.some(error => error.includes(reason)),
@@ -212,7 +227,7 @@ test('all split priorities cover supported stock and the area precision is appli
   settings.areaDecimals = 6;
   settings.wastePercent = 10;
   for (const sizes of Object.values(settings.splitting)) sizes.reverse();
-  assert.deepEqual(validateFs62Settings(settings), []);
+  assert.deepEqual(fs62Errors(settings), []);
   const after = calculateFs62Bom({ ...sample, width: 3001, depth: 2001 }, { version: 2, settings });
   assert.equal(after.rows.find(row => row.group === '地面')?.qty, 6.605501);
   assert.equal(

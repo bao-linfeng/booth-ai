@@ -390,8 +390,15 @@ watch(selected, async (id, _, cleanup) => {
                   :key="v.id"
                   class="mb-3 flex flex-wrap items-center gap-4"
                 >
-                  <strong>v{{ v.revision }}</strong>{{ formatDateTime(v.createdAt) }} · {{ v.frames }} 片实体框 ·
-                  {{ v.fixtures }} 件展具 · {{ v.area }} m²
+                  <strong>v{{ v.revision }}</strong>
+                  <span>{{ formatDateTime(v.createdAt) }}</span>
+                  <span v-if="v.frames !== null">
+                    · {{ v.frames }} 片实体框
+                  </span>
+                  <span v-if="v.fixtures !== null">
+                    · {{ v.fixtures }} 件展具
+                  </span>
+                  <span v-if="v.area !== null">· {{ v.area }} m²</span>
                   <Button @click="bomModal?.open(v.id)">查看清单</Button>
                 </div>
               </template>

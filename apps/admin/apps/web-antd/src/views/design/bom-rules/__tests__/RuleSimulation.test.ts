@@ -189,6 +189,7 @@ it('旧试算请求晚返回时不覆盖新结果，也不提前结束新试算�
     differences: [
       { kind: 'quantity', label: '旧结果', before: '1', after: '2' },
     ],
+    materials: [],
     layout: {},
     current: { rows: [] },
     draft: { rows: [] },
@@ -201,6 +202,7 @@ it('旧试算请求晚返回时不覆盖新结果，也不提前结束新试算�
     differences: [
       { kind: 'quantity', label: '新结果', before: '1', after: '3' },
     ],
+    materials: [],
     layout: {},
     current: { rows: [] },
     draft: { rows: [] },

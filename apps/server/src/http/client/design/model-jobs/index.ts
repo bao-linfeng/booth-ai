@@ -93,7 +93,8 @@ export function registerClientDesignModelJobsRoutes(
           clientUserId(request),
           request.body.designId,
           request.body.sourceHash,
-          { ...request.body.layout, structureOnly: request.body.modelType === 'structure' },
+          request.body.layout,
+          request.body.modelType ?? 'full',
           config.designRenderer,
           {
             previewFaces: request.body.preview_faces ?? {},

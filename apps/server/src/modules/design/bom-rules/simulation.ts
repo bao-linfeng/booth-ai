@@ -1,10 +1,8 @@
 import { createHash } from 'node:crypto';
-import { compare } from './comparison.js';
-import type { ProductSystemContext, ParsedBomRules, ValidationResult } from '../product-systems/types.js';
+import { compare, compareMaterials } from './comparison.js';
+import type { LayoutSnapshot, ProductSystemContext, ParsedBomRules, StandardCase, ValidationResult } from '../product-systems/types.js';
 
 import type pg from 'pg';
-import type { DesignLayout } from '../layouts/types.js';
-import type { StandardCase } from '../product-systems/types.js';
 import { missing } from './repository.js';
 export async function simulationLayout(
   client: pg.PoolClient,
@@ -22,20 +20,20 @@ export async function simulationLayout(
  (SELECT layout FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1),
  (SELECT layout - 'artworkFiles' - 'previewFaces' FROM design_model_jobs WHERE design_id=d.id ORDER BY created_at DESC LIMIT 1)) AS layout
  FROM design_records d WHERE d.id=$1 AND d.product_system_id=$2`;
-  return (await client.query<{ layout: DesignLayout | null }>(query, [id, systemId])).rows[0]?.layout ?? missing();
+  return (await client.query<{ layout: LayoutSnapshot | null }>(query, [id, systemId])).rows[0]?.layout ?? missing();
 }
 
 export function bind(system: ProductSystemContext, version: number, rules: ParsedBomRules) {
   return {
     version,
-    calculate: (layout: DesignLayout) => rules.calculate({ productSystemCode: system.code, productSystemId: system.id, layout, version }),
+    calculate: (layout: LayoutSnapshot) => rules.calculate({ productSystemCode: system.code, productSystemId: system.id, layout, version }),
   };
 }
 type Calculator = ReturnType<typeof bind>;
-export function simulate(layout: DesignLayout, a: Calculator, b: Calculator) {
+export function simulate(layout: LayoutSnapshot, a: Calculator, b: Calculator) {
   const current = a.calculate(layout),
     draft = b.calculate(layout);
-  return { layout, current, draft, differences: compare(current, draft) };
+  return { layout, current, draft, differences: compare(current, draft), materials: compareMaterials(current.rows, draft.rows) };
 }
 export function validateCases(cases: readonly StandardCase[], candidate: Calculator, validation: ValidationResult, current?: Calculator) {
   const errors = [...validation.errors],

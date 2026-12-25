@@ -100,10 +100,6 @@ export const connectionLabels = {
 };
 const splittingLabels = { horizontal: '横向', narrow: '窄框纵向', wide: '宽框纵向', end: '厚墙端框', arch: '拱带直框' };
 
-export function validateFs62Settings(settings: Fs62BomRuleSettings): string[] {
-  return fs62Errors(settings).map(issue => issue.message);
-}
-
 export function fs62Errors(settings: Fs62BomRuleSettings): RuleIssue[] {
   const errors = new Map<string, RuleIssue>();
   function error(code: string, path: string, message: string, extra?: Pick<RuleIssue, 'sku' | 'ruleId' | 'sourceId'>) {

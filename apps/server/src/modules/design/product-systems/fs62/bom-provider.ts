@@ -1,14 +1,15 @@
 import { Ajv } from 'ajv';
+import type { DesignLayout } from '../../layouts/types.js';
 import type { BomRuleProvider, RuleIssue } from '../types.js';
 import { calculateFs62Bom } from './bom.js';
 import { defaultFs62BomRules, fs62Errors, fs62SettingsSchema, type Fs62BomRuleSettings } from './bom-rules.js';
-import { fs62Dimensions } from './dimensions.js';
+import { fs62ArchFrameSku, fs62Dimensions } from './dimensions.js';
 import { layout } from './layout.js';
 import { ajvErrorsToIssues, invalidSettings, migrateSettings, schemaVersion } from './migration.js';
 import { getStandardCases } from './standard-cases.js';
 
 // Stored renderer layouts also carry job metadata outside the geometry.
-const validLayout = new Ajv({ allErrors: true }).compile({ ...layout, additionalProperties: true });
+const validLayout = new Ajv({ allErrors: true }).compile<DesignLayout>({ ...layout, additionalProperties: true });
 
 function referencedSkus(settings: Fs62BomRuleSettings) {
   const values = [
@@ -22,7 +23,7 @@ function referencedSkus(settings: Fs62BomRuleSettings) {
       .flat()
       .map(p => p.sku),
     ...settings.rules.flatMap(r => (r.kind === 'material' ? [r.sku] : [])),
-    ...fs62Dimensions.archSpans.map(span => 'FS62-4Y992×' + span),
+    ...fs62Dimensions.archSpans.map(fs62ArchFrameSku),
   ];
   return [...new Set(values.map(value => value.trim()).filter(Boolean))].sort();
 }

@@ -34,9 +34,24 @@ export const gridOptions: VxeTableGridOptions<DesignBomVersion> = {
       title: '清单版本',
       width: 95,
     },
-    { field: 'frames', title: '实体框（片）', width: 105 },
-    { field: 'fixtures', title: '展具（件）', width: 100 },
-    { field: 'area', title: '地毯（m²）', width: 100 },
+    {
+      field: 'frames',
+      formatter: ({ cellValue }) => cellValue ?? '—',
+      title: '实体框（片）',
+      width: 105,
+    },
+    {
+      field: 'fixtures',
+      formatter: ({ cellValue }) => cellValue ?? '—',
+      title: '展具（件）',
+      width: 100,
+    },
+    {
+      field: 'area',
+      formatter: ({ cellValue }) => cellValue ?? '—',
+      title: '地毯（m²）',
+      width: 100,
+    },
     {
       field: 'createdAt',
       formatter: 'formatDateTime',

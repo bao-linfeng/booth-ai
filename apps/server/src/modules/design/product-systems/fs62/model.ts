@@ -7,6 +7,7 @@ import { listDesignRendererAssetObjectKeys, listDesignRendererAssetUrls } from '
 import { migrateSettings, schemaVersion } from './migration.js';
 import type { Fs62BomRuleVersion } from './bom-rules.js';
 import { calculateFs62Bom } from './bom.js';
+import { fs62ArchFrameSku } from './dimensions.js';
 
 type RenderRules = Pick<Fs62BomRuleVersion, 'version' | 'settings'>;
 
@@ -18,7 +19,7 @@ function requiredStockCodes(layout: RenderLayout, rules: RenderRules): Set<strin
   );
   for (const code of ['FS62-496x496', 'FS62-496x992', 'FS62-992x992', 'FS62-992x2480', 'FS62-AC0001']) codes.add(code);
   for (const door of layout.doors) codes.add(`FS62-992x${door.height}M`);
-  for (const wall of layout.walls) for (const arch of wall.arches ?? []) codes.add(`FS62-4Y992×${arch.span}`);
+  for (const wall of layout.walls) for (const arch of wall.arches ?? []) codes.add(fs62ArchFrameSku(arch.span));
   return codes;
 }
 
@@ -127,6 +128,8 @@ async function renderWithHostBlender(
 
 export const fs62Renderer: DesignRenderer = {
   async prepare(client, layout, artwork, loadRules) {
+    if (!layout.walls.length && !layout.columns.length)
+      throw Object.assign(new Error('Add a wall or column before generating a model'), { statusCode: 400, reason: 'REQUEST_ERROR' });
     // Pin the published version before deduplication so queued jobs survive subsequent releases.
     const { version: ruleVersion } = await loadRules();
     // 框架渲染只依赖结构。画面、展具和设计说明均不参与复用判断，也无需交给渲染器。

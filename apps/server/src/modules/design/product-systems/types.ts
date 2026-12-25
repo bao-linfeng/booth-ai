@@ -1,6 +1,7 @@
-import type { DesignLayout } from '../layouts/types.js';
 import type { DesignBom } from '../bom/types.js';
 import type { DesignRenderer } from '../models/types.js';
+
+export type LayoutSnapshot = Record<string, unknown>;
 
 export interface RuleIssue {
   code: string;
@@ -19,13 +20,13 @@ export interface ValidationResult {
 export interface StandardCase {
   id: string;
   name: string;
-  layout: DesignLayout;
+  layout: LayoutSnapshot;
   expectedErrorCodes?: readonly string[];
 }
 export interface BomCalculationInput {
   productSystemId: string;
   productSystemCode: string;
-  layout: DesignLayout;
+  layout: LayoutSnapshot;
   version: number;
   geometry?: unknown;
   materials?: unknown;
@@ -48,6 +49,7 @@ export interface BomRuleProvider {
 export interface ProductSystemProvider {
   readonly code: string;
   readonly dictionaryValues: readonly string[];
+  readonly validateLayout?: (layout: unknown) => void;
   readonly bomRules?: BomRuleProvider;
   readonly renderer?: DesignRenderer;
 }

@@ -7,3 +7,9 @@ export const fs62Dimensions = {
   minimumArchReach: 992,
   minimumHeight: 511,
 } as const;
+
+// Curved arch stock SKUs intentionally use full-width `×` (matching renderer STL assets and migration 137 backfill),
+// whereas straight frame SKUs use ASCII `x`.
+export function fs62ArchFrameSku(span: (typeof fs62Dimensions.archSpans)[number]) {
+  return `FS62-4Y992×${span}` as const;
+}

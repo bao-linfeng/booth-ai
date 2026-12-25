@@ -216,10 +216,11 @@ test('HTTP portals delegate persistence to business modules', async () => {
   assert.deepEqual(violations, []);
 });
 
-test('BOM rule orchestration and HTTP routes do not import product implementations', async () => {
+test('BOM orchestration and HTTP layer do not import product implementations', async () => {
   for (const file of [
+    ...(await sourceFiles(path.join(sourceRoot, 'modules/design/bom'))),
     ...(await sourceFiles(path.join(sourceRoot, 'modules/design/bom-rules'))),
-    path.join(sourceRoot, 'http/admin/design/bom/rules.ts'),
+    ...(await sourceFiles(path.join(sourceRoot, 'http'))),
   ]) {
     const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest);
     for (const specifier of imports(source)) assert.doesNotMatch(specifier, /product-systems\/[^/]+\//, file);

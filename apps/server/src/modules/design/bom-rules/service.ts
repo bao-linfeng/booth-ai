@@ -1,6 +1,5 @@
 import type pg from 'pg';
-import type { DesignLayout } from '../layouts/types.js';
-import type { ProductSystemContext, ParsedBomRules, RuleIssue } from '../product-systems/types.js';
+import type { LayoutSnapshot, ProductSystemContext, ParsedBomRules, RuleIssue } from '../product-systems/types.js';
 import { unsupported } from '../product-systems/registry.js';
 import * as repo from './repository.js';
 import { bind, review, simulate, simulationLayout, validateCases } from './simulation.js';
@@ -37,10 +36,10 @@ export async function loadCalculator(db: repo.Db, system: ProductSystemContext) 
   const calculator = bind(system, row.version, rules);
   return {
     version: row.version,
-    preview(layout: DesignLayout) {
+    preview(layout: LayoutSnapshot) {
       return calculator.calculate(layout);
     },
-    calculate(layout: DesignLayout) {
+    calculate(layout: LayoutSnapshot) {
       const result = calculator.calculate(layout);
       ensureValid(result.issues.filter(i => i.severity === 'error'));
       return result;

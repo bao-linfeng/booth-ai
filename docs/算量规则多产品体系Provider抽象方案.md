@@ -6,10 +6,11 @@
 
 已完成 Phase 4.3。生产注册表仅包含 FS62，第二体系只在测试中注册。几何和物料仍使用当前 FS62 布局、规格常量及已绑定的规则快照，独立几何版本由 Phase 4.1 衔接。
 
-- 迁移 `137_design_bom_provider.sql` 为版本和草稿识别 Schema 1、2，回填 SKU 引用并建索引。发布记录在 `publication_review` 中保存复核内容和草稿修订号，发布人和时间沿用版本字段。
+- 迁移 `137_design_bom_provider.sql` 为版本和草稿识别 Schema 1、2，回填 SKU 引用并建索引（一次性历史回填假设：执行 `137` 时存量规则行均属于 FS62，因此全量补齐弧框料号 `FS62-4Y992×496`、`FS62-4Y992×992`；已执行的迁移受 SHA-256 校验保护不可修改，后续新增体系均在初始化与保存时经 `extractReferencedSkus` 独立写入；弧框料号沿用全角 `×` 以对齐 FS62 实物料号及渲染 STL 资产，直框料号使用半角 `x`，运行时统一由 `fs62ArchFrameSku` 生成）。发布记录在 `publication_review` 中保存复核内容和草稿修订号，发布人和时间沿用版本字段。
 - 管理端通过 `GET /api/v1/admin/design/bom/rules/systems` 取得能力及标准案例。新体系由具备发布权限的管理员调用 `POST /api/v1/admin/design/bom/rules/initialize?productSystem=<code>` 初始化。校验返回 `reviewToken`，发布同时提交该值、原版本与修订号、`confirmed: true`。
-- 迁移 `138_design_bom_reviews.sql` 按清单版本单独保存确认。具备清单读取和规则发布权限的管理员通过 `POST /api/v1/admin/design/bom/versions/:bomVersionId/confirm` 提交说明。查看和导出历史归档无需重新算量。
-- 同一 SKU、单位、位置、规格的行合计数量并汇总依据，缺失 SKU 时用分组与名称识别。面积保留六位小数，米保留三位，计件按整数比较。剩余规格一对一时展示规格变更，多对多时分别列出新增和移除。
+- 迁移 `138_design_bom_reviews.sql` 按清单版本单独保存确认。具备清单读取和规则发布权限的管理员通过 `POST /api/v1/admin/design/bom/versions/:bomVersionId/confirm` 提交说明。查看和导出历史归档无需重新算量，Excel 导出优先读取 `bom.issues` 并兼容历史 `bom.notes`。
+- HTTP 契约（`bom-schema.ts`）不再依赖 `fs62/layout.js`，布局校验下沉至各体系 Provider 的 `validateLayout`；`DesignBom` 与 `listDesignBomVersions` 将 FS62 专属统计字段（`frames`、`columns`、`fixtures`、`doors`、`walls`、`arches`、`area`、`heightMm`）收口为可选/可空并透传 `metrics`。
+- 同一 SKU、单位、位置、规格的行合计数量并汇总依据，缺失 SKU 时用分组与名称识别。试算差异与完整物料对比统一由服务端 `bom-rules/comparison.ts` 计算并随 `/simulate` 返回 `materials`，避免前后端重复维护；长度单位（`m`、`米`）按毫米精度保留 3 位小数，其余单位（含面积及 `kg`/`L` 等小数计量单位）最多保留 6 位小数以消除浮点误差且不误取整。剩余规格一对一时展示规格变更，多对多时分别列出新增和移除。
 - 回归用例见服务端 `fs62-bom-provider.test.ts`、`design-bom-registry.test.ts`、`design-rule-systems.test.ts`、`design-bom-integration.test.ts`、`design-bom-review.test.ts` 和管理端 `bom-rules/index.test.ts`。下文现状指改造前基线。
 
 ## 一、现状与改造目标
@@ -241,7 +242,7 @@ interface ValidationResult {
 
 - **几何版本（Phase 4.1）**：`ProductSpecManifest` 属于体系维度，后续由 `geometry` 能力提供 `geometryManifest`，通用层不解析几何字段。
 - **SKU 反向引用（Phase 4.1 前置）**：`referenced_skus` 的提取统一走 `extractReferencedSkus`，通用层负责落库与索引，不感知各体系的规则结构。
-- **框规格强约束联动（Phase 3.5）**：当前 `validateFs62Settings` 要求框规格与 `fs62Defaults` 完全一致，开放新增/停用规格必须先落地 `splitExactly` 精确拆分校验，两者在 FS62 provider 内部联动，不影响本方案的通用层结构。
+- **框规格强约束联动（Phase 3.5）**：当前 `fs62Errors` 要求框规格与 `fs62Defaults` 完全一致，开放新增/停用规格必须先落地 `splitExactly` 精确拆分校验，两者在 FS62 provider 内部联动，不影响本方案的通用层结构。
 - **不引入的能力**：不做动态插件加载、低代码规则编辑器或脚本执行，与改造方案 §6.8 的结论一致。
 - **范围控制**：本期不拆分独立算量微服务，不新增跨项目共享 SDK，不实现尚无业务需求的其他体系算法。第二体系仅作测试替身。
 

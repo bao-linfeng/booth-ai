@@ -31,7 +31,7 @@ import { listDesignBomVersionsApi } from '#/api/core/design/bom';
 import { ruleApi } from '#/api/core/design/bom-rules';
 import { listDesigns } from '#/api/core/design/records';
 
-import { differenceKinds, materialRows } from './comparison';
+import { differenceKinds } from './comparison';
 
 const props = defineProps<{
   system: RuleSystem;
@@ -70,11 +70,7 @@ const result = shallowRef<Simulation>();
 const loading = ref(false);
 const running = ref(false);
 const tab = ref('diff');
-const rows = computed(() =>
-  result.value
-    ? materialRows(result.value.current.rows, result.value.draft.rows)
-    : [],
-);
+const rows = computed(() => result.value?.materials ?? []);
 const selected = shallowRef<(typeof rows.value)[number]>();
 const columns = [
   { title: '位置', dataIndex: ['item', 'location'] },
@@ -300,7 +296,8 @@ async function run() {
         :key="i"
         class="mt-4"
       >
-        <Tag>{{ version }}</Tag>{{ row.location }} · {{ row.qty }} {{ row.unit }}
+        <Tag>{{ version === 'current' ? '生效' : '草稿' }}</Tag>
+        <span>{{ row.location }} · {{ row.qty }} {{ row.unit }}</span>
         <p v-for="(entry, j) in row.basis" :key="j" class="mt-2">
           {{ entry.location }} · {{ entry.rule }} · {{ entry.formula }} →
           {{ entry.qty }} {{ row.unit }}

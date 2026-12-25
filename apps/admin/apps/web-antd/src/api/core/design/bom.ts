@@ -10,11 +10,12 @@ export interface BomReview {
 }
 
 export interface DesignBomVersion {
-  area: number;
+  area: null | number;
   createdAt: string;
   designId: string;
-  fixtures: number;
-  frames: number;
+  fixtures: null | number;
+  frames: null | number;
+  metrics?: null | Record<string, number>;
   id: string;
   name: string;
   revision: number;
@@ -35,17 +36,25 @@ export interface DesignBomRow {
 
 export type DesignBomDetail = Omit<
   DesignBomVersion,
-  'area' | 'bomRuleVersion' | 'fixtures' | 'frames'
+  'area' | 'bomRuleVersion' | 'fixtures' | 'frames' | 'metrics'
 > & {
   review?: BomReview | null;
-  bom: Pick<DesignBomVersion, 'area' | 'fixtures' | 'frames'> & {
+  bom: {
+    area?: number;
+    fixtures?: number;
+    frames?: number;
     ruleVersion: number;
-    heightMm: number;
-    notes: string[];
+    heightMm?: number;
+    metrics?: Record<string, number>;
+    notes?: string[];
     issues?: RuleIssue[];
     rows: DesignBomRow[];
   };
-  layout: { depth: number; height: number; width: number };
+  layout: Record<string, unknown> & {
+    depth?: number;
+    height?: number;
+    width?: number;
+  };
 };
 
 const base = '/v1/admin/design/bom/versions';

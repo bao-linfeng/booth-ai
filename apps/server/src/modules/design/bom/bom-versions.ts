@@ -3,16 +3,17 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../../../infra/database.js';
 import type { BomReview, DesignBom } from './types.js';
-import type { DesignLayout } from '../layouts/types.js';
+import type { LayoutSnapshot } from '../product-systems/types.js';
 import { systemByCode, defaultDesignSystem, getDesignSystem, lockDesignSystem } from '../product-systems/index.js';
 
 export async function previewDesignBom(
   pool: pg.Pool,
-  layout: DesignLayout,
+  layout: LayoutSnapshot,
   design?: { id: string; userId: string },
   options?: { strict?: boolean },
 ) {
   const system = design ? await getDesignSystem(pool, design.id, design.userId) : await systemByCode(pool, defaultDesignSystem.code);
+  system.provider.validateLayout?.(layout);
   const calculator = await loadCalculator(pool, system);
   return options?.strict ? calculator.calculate(layout) : calculator.preview(layout);
 }
@@ -28,7 +29,7 @@ type Version = {
 const versionFields = 'v.id, v.design_id AS "designId", v.revision, v.name, v.created_at AS "createdAt"';
 const notFound = () => Object.assign(new Error('Design BOM version not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 
-export async function saveDesignBom(pool: pg.Pool, userId: string, designId: string, name: string, layout: DesignLayout) {
+export async function saveDesignBom(pool: pg.Pool, userId: string, designId: string, name: string, layout: LayoutSnapshot) {
   const layoutJson = JSON.stringify(layout, (_key, value: unknown) =>
     value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
@@ -36,6 +37,7 @@ export async function saveDesignBom(pool: pg.Pool, userId: string, designId: str
   );
   return transaction(pool, async client => {
     const system = await lockDesignSystem(client, designId, userId);
+    system.provider.validateLayout?.(layout);
     const calculator = await loadCalculator(client, system);
     const bom = calculator.calculate(layout);
     const hash = createHash('sha256')
@@ -61,7 +63,7 @@ export async function saveDesignBom(pool: pg.Pool, userId: string, designId: str
 }
 
 export async function getDesignBomVersion(pool: pg.Pool, id: string, userId?: string) {
-  const { rows } = await pool.query<Version & { username: string; layout: DesignLayout; bom: DesignBom } & Partial<BomReview>>(
+  const { rows } = await pool.query<Version & { username: string; layout: LayoutSnapshot; bom: DesignBom } & Partial<BomReview>>(
     `SELECT ${versionFields}, u.username, v.layout, v.bom, r.confirmed_by AS "confirmedBy",
        r.confirmed_at AS "confirmedAt", r.description, r.issues FROM design_bom_versions v
      JOIN design_records d ON d.id = v.design_id JOIN users u ON u.id = d.user_id
@@ -77,7 +79,7 @@ export async function getDesignBomVersion(pool: pg.Pool, id: string, userId?: st
 
 export async function confirmDesignBom(pool: pg.Pool, id: string, adminId: string, description: string) {
   const { bom } = await getDesignBomVersion(pool, id);
-  const issues = bom.issues ?? bom.notes.map(message => ({ code: 'ARCHIVED_NOTE', severity: 'warning' as const, message }));
+  const issues = bom.issues ?? (bom.notes ?? []).map(message => ({ code: 'ARCHIVED_NOTE', severity: 'warning' as const, message }));
   if (issues.some(issue => issue.severity === 'error')) {
     throw Object.assign(new Error('BOM contains errors'), { statusCode: 400, reason: 'DESIGN_BOM_RULES_INVALID' });
   }
@@ -104,9 +106,18 @@ export async function listDesignBomVersions(
       AND ($1::text IS NULL OR strpos(lower(v.name), lower($1)) > 0 OR strpos(lower(u.username), lower($1)) > 0 OR d.id::text = $1)`;
   const filters = [keyword, query.designId ?? null, query.productSystemId ?? null];
   const [result, count] = await Promise.all([
-    pool.query<Version & { username: string; frames: number; fixtures: number; area: number; bomRuleVersion: number }>(
+    pool.query<
+      Version & {
+        username: string;
+        frames: number | null;
+        fixtures: number | null;
+        area: number | null;
+        metrics: Record<string, number> | null;
+        bomRuleVersion: number;
+      }
+    >(
       `SELECT ${versionFields}, u.username, (v.bom->>'frames')::int AS frames, (v.bom->>'fixtures')::int AS fixtures,
-       (v.bom->>'area')::float AS area, (v.bom->>'ruleVersion')::int AS "bomRuleVersion" ${from}
+       (v.bom->>'area')::float AS area, v.bom->'metrics' AS metrics, (v.bom->>'ruleVersion')::int AS "bomRuleVersion" ${from}
        ORDER BY v.created_at DESC, v.id DESC LIMIT $4 OFFSET $5`,
       [...filters, pageSize, (page - 1) * pageSize],
     ),

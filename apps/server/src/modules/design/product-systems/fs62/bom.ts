@@ -1,8 +1,21 @@
 import type { RuleIssue } from '../types.js';
 import { connectionLabels as labels, defaultFs62BomRules, findFrame, type Fs62BomRuleVersion } from './bom-rules.js';
+import { fs62ArchFrameSku } from './dimensions.js';
 
 import type { DesignLayout, Wall } from '../../layouts/types.js';
 import type { BomRow, DesignBom } from '../../bom/types.js';
+
+export interface Fs62DesignBom extends DesignBom {
+  notes: string[];
+  frames: number;
+  columns: number;
+  fixtures: number;
+  doors: number;
+  walls: number;
+  arches: number;
+  area: number;
+  heightMm: number;
+}
 
 type Interval = [number, number];
 type Point = [number, number];
@@ -92,7 +105,7 @@ export function calculateFs62Bom(
   layout: DesignLayout,
   { version, settings }: Pick<Fs62BomRuleVersion, 'version' | 'settings'> = defaultFs62BomRules,
   issues?: RuleIssue[],
-): DesignBom {
+): Fs62DesignBom {
   const { deckMm, splitting, columnCapExposureMm, cornerGraphicExtensionMm, archOutsideGraphicMm, archInsideGraphicMm } = settings;
   const longEdgeThresholdMm = settings.middleBolt ? settings.longEdgeThresholdMm : Infinity;
   const spans = (length: number) => split(length, splitting.horizontal);
@@ -438,7 +451,7 @@ export function calculateFs62Bom(
           frame(arch.span, section, archName, '拱带直框', reach, split(reach, splitting.arch));
           hardware('bolt', fixedEdge(arch.span), archName);
         }
-      add('实体弧形框', `FS62-4Y992×${arch.span}`, '带孔弧形框', `${arch.span} mm 带宽 · 门架弯段`, 1, '片', archName);
+      add('实体弧形框', fs62ArchFrameSku(arch.span), '带孔弧形框', `${arch.span} mm 带宽 · 门架弯段`, 1, '片', archName);
       const overlaps =
         arch.offset % POST
           ? []
