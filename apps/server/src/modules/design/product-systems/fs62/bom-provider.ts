@@ -4,11 +4,11 @@ import { calculateFs62Bom } from './bom.js';
 import { defaultFs62BomRules, fs62Errors, fs62SettingsSchema, type Fs62BomRuleSettings } from './bom-rules.js';
 import { fs62Dimensions } from './dimensions.js';
 import { layout } from './layout.js';
-import { invalidSettings, migrateSettings, schemaVersion } from './migration.js';
+import { ajvErrorsToIssues, invalidSettings, migrateSettings, schemaVersion } from './migration.js';
 import { getStandardCases } from './standard-cases.js';
 
 // Stored renderer layouts also carry job metadata outside the geometry.
-const validLayout = new Ajv().compile({ ...layout, additionalProperties: true });
+const validLayout = new Ajv({ allErrors: true }).compile({ ...layout, additionalProperties: true });
 
 function referencedSkus(settings: Fs62BomRuleSettings) {
   const values = [
@@ -52,8 +52,9 @@ export const fs62BomRules: BomRuleProvider = {
         return { errors: fs62Errors(settings), warnings };
       },
       calculate(input) {
-        if (!validLayout(input.layout)) invalidSettings('Invalid FS62 layout');
-        if (fs62Errors(settings).length) invalidSettings('Invalid FS62 rules');
+        if (!validLayout(input.layout)) invalidSettings('Invalid FS62 layout', ajvErrorsToIssues(validLayout.errors));
+        const errors = fs62Errors(settings);
+        if (errors.length) invalidSettings('Invalid FS62 rules', errors);
         const issues: RuleIssue[] = [];
         const result = calculateFs62Bom(input.layout, { version: input.version, settings }, issues);
         return { ...result, issues, engineVersion: 'fs62-1', metrics: { heightMm: result.heightMm } };

@@ -68,7 +68,7 @@ test('schema 1 uses frozen values, preserves explicit parameters and never mutat
     defaultFs62BomRules.settings.columnSku = initial;
   }
 });
-test('strict FS62 schemas reject missing steps, future versions and malformed snapshots', () => {
+test('strict FS62 schemas reject missing steps, future versions and malformed snapshots with structured RuleIssues', () => {
   for (const [value, version] of [
     [legacy, 0],
     [legacy, 3],
@@ -79,6 +79,52 @@ test('strict FS62 schemas reject missing steps, future versions and malformed sn
     [{ ...defaultFs62BomRules.settings, unknown: true }, 2],
   ] as const)
     assert.throws(() => provider.parseSettings(value, version), { reason: 'DESIGN_BOM_RULES_INVALID' });
+
+  const capture = (value: unknown, version = 2) => {
+    try {
+      provider.parseSettings(value, version);
+      assert.fail('Expected parseSettings to throw');
+    } catch (error) {
+      return error as { reason?: string; details?: { errors?: Array<{ code: string; path?: string; message: string; severity: string }> } };
+    }
+  };
+
+  const invalidType = capture({ ...defaultFs62BomRules.settings, deckMm: 101, doors: null });
+  assert.equal(invalidType.reason, 'DESIGN_BOM_RULES_INVALID');
+  assert.deepEqual(
+    invalidType.details?.errors?.map(e => [e.code, e.path]),
+    [
+      ['FS62_SCHEMA_INVALID', 'deckMm'],
+      ['FS62_SCHEMA_INVALID', 'doors'],
+    ],
+  );
+
+  const extraField = capture({ ...defaultFs62BomRules.settings, unknown: true });
+  assert.equal(extraField.details?.errors?.[0]?.path, 'unknown');
+
+  const emptyMaterialRuleSku = capture({
+    ...defaultFs62BomRules.settings,
+    rules: [{ kind: 'material', per: 'plan', name: '测试', sku: '', spec: '', quantity: 1, unit: '件' }],
+  });
+  assert.deepEqual(
+    emptyMaterialRuleSku.details?.errors?.map(e => [e.code, e.path]),
+    [['FS62_SCHEMA_INVALID', 'rules[0].sku']],
+  );
+
+  const invalidRuleKind = capture({
+    ...defaultFs62BomRules.settings,
+    rules: [{ kind: 'invalid', per: 'plan', name: '测试' }],
+  });
+  assert.deepEqual(
+    invalidRuleKind.details?.errors?.map(e => [e.code, e.path]),
+    [['FS62_SCHEMA_INVALID', 'rules[0].kind']],
+  );
+
+  const legacyError = capture({ ...legacy, deckMm: '15' }, 1);
+  assert.deepEqual(
+    legacyError.details?.errors?.map(e => [e.code, e.path]),
+    [['FS62_SCHEMA_INVALID', 'deckMm']],
+  );
 });
 test('validation stays separate from parsing and reports invalid references before calculation', () => {
   const settings = structuredClone(defaultFs62BomRules.settings);

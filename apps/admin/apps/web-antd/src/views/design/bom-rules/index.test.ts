@@ -34,7 +34,13 @@ vi.mock('@vben/utils', () => ({
   cloneDeep: structuredClone,
   formatDateTime: String,
 }));
-vi.mock('./fs62/RuleConfiguration.vue', () => ({ default: 'div' }));
+vi.mock('./fs62/RuleConfiguration.vue', () => ({
+  default: {
+    props: ['tab'],
+    setup: (props: { tab: string }) => () =>
+      h('div', { 'data-config-tab': props.tab }, `config:${props.tab}`),
+  },
+}));
 vi.mock('./RuleSimulation.vue', () => ({
   default: {
     props: ['system', 'lock'],
@@ -77,17 +83,32 @@ vi.mock('ant-design-vue', async () => {
     props: { open: Boolean },
     setup: (props, ctx) => () =>
       props.open
-        ? h('div', [ctx.slots.default?.(), ctx.slots.footer?.()])
+        ? h('div', { 'data-drawer': 'open' }, [
+            ctx.slots.default?.(),
+            ctx.slots.footer?.(),
+          ])
         : null,
   });
   return {
     Alert: defineComponent({
-      props: { message: String },
-      setup: (props) => () => h('div', props.message),
+      props: { message: String, description: String },
+      setup: (props, ctx) => () =>
+        h('div', [
+          props.message,
+          props.description ? h('div', props.description) : null,
+          ctx.slots.description?.(),
+          ctx.slots.action?.(),
+        ]),
     }),
     Button: 'button',
     Card: wrapper,
     Checkbox: 'div',
+    Collapse: wrapper,
+    CollapsePanel: defineComponent({
+      props: { header: String },
+      setup: (props, ctx) => () =>
+        h('div', [props.header, ctx.slots.default?.()]),
+    }),
     Drawer,
     Flex: wrapper,
     Input: defineComponent({
@@ -122,9 +143,23 @@ vi.mock('ant-design-vue', async () => {
         ),
     }),
     Spin: wrapper,
-    Table: 'div',
+    Table: defineComponent({
+      props: { dataSource: Array },
+      setup: (props) => () =>
+        h(
+          'div',
+          ((props.dataSource as Array<Record<string, unknown>>) ?? [])
+            .map((row) => Object.values(row).join('|'))
+            .join('\n'),
+        ),
+    }),
     TabPane: wrapper,
-    Tabs: wrapper,
+    Tabs: defineComponent({
+      props: { activeKey: String },
+      emits: ['update:activeKey'],
+      setup: (props, ctx) => () =>
+        h('div', { 'data-active-tab': props.activeKey }, ctx.slots.default?.()),
+    }),
     Tag: 'span',
     Tooltip: wrapper,
   };
@@ -343,4 +378,111 @@ it('存在字典映射冲突时优先选中正常体系，切到冲突体系时�
   await switchTo('dup-1');
   expect(container.textContent).toContain('产品体系字典存在重复映射');
   expect(button('保存草稿')).toBeUndefined();
+});
+
+it('发布复核抽屉展示标准案例变更明细，校验错误与警告支持按 path 跳转对应 Tab', async () => {
+  await mount('write', 'publish');
+  api.validate.mockResolvedValueOnce({
+    errors: [
+      {
+        code: 'FS62_REQUIRED_SKU',
+        severity: 'error',
+        path: 'graphicSku',
+        message: '画面料号不能为空',
+      },
+    ],
+    warnings: [],
+    reviewToken: 'blocked',
+  });
+  await click('校验草稿');
+  expect(container.textContent).toContain('画面料号');
+  await click('前往「画面尺寸」');
+  expect(
+    container.querySelector<HTMLElement>('[data-active-tab]')?.dataset
+      .activeTab,
+  ).toBe('graphics');
+
+  api.validate.mockResolvedValueOnce({
+    errors: [],
+    warnings: [
+      {
+        code: 'STANDARD_CASE_CHANGED',
+        severity: 'warning',
+        sourceId: '1',
+        message: '单面标准墙 的算量结果有变化',
+        params: {
+          differences: [
+            {
+              kind: 'quantity',
+              label: 'FS62-AC0001 大螺栓组合件',
+              before: '6套',
+              after: '12套',
+            },
+          ],
+        },
+      },
+      {
+        code: 'FS62_FRAME_DISABLED',
+        severity: 'warning',
+        path: 'frames[0].enabled',
+        sku: 'FS62-496x992',
+        message: '存在停用的标准框或门规格，请确认适用范围',
+      },
+    ],
+    reviewToken: 'review-diff',
+  });
+  await click('发布规则');
+  const drawer = container.querySelector('[data-drawer="open"]');
+  expect(drawer).not.toBeNull();
+  expect(drawer?.textContent).toContain('查看变更明细（1 项）');
+  expect(drawer?.textContent).toContain('FS62-AC0001 大螺栓组合件');
+  expect(drawer?.textContent).toContain('6套');
+  expect(drawer?.textContent).toContain('12套');
+  expect(drawer?.textContent).toContain('标准框 / #1 / 启用');
+  const jumpInDrawer = [...(drawer?.querySelectorAll('button') ?? [])].find(
+    (b) => b.textContent?.trim() === '前往「框架规格」',
+  );
+  expect(jumpInDrawer).toBeDefined();
+  jumpInDrawer?.click();
+  await flush();
+  expect(container.querySelector('[data-drawer="open"]')).toBeNull();
+  expect(
+    container.querySelector<HTMLElement>('[data-active-tab]')?.dataset
+      .activeTab,
+  ).toBe('product');
+});
+
+it('保存草稿触发 Schema 校验失败时展示 details.errors 并可跳转对应 Tab', async () => {
+  await mount('write');
+  const input = container.querySelector<HTMLInputElement>('input');
+  if (!input) throw new Error('找不到规则描述输入框');
+  input.value = '修改说明';
+  input.dispatchEvent(new Event('input'));
+  await flush();
+  api.save.mockRejectedValueOnce({
+    response: {
+      data: {
+        error: {
+          reason: 'DESIGN_BOM_RULES_INVALID',
+          details: {
+            errors: [
+              {
+                code: 'FS62_SCHEMA_INVALID',
+                severity: 'error',
+                path: 'capSku',
+                message: '封盖料号：不能为空',
+              },
+            ],
+          },
+        },
+      },
+    },
+  });
+  await click('保存草稿');
+  expect(container.textContent).toContain('封盖料号：不能为空');
+  await click('前往「立柱与门」');
+  expect(
+    container.querySelector<HTMLElement>('[data-active-tab]')?.dataset
+      .activeTab,
+  ).toBe('columns');
 });

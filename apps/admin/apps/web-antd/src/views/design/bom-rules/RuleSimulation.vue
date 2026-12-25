@@ -31,7 +31,7 @@ import { listDesignBomVersionsApi } from '#/api/core/design/bom';
 import { ruleApi } from '#/api/core/design/bom-rules';
 import { listDesigns } from '#/api/core/design/records';
 
-import { materialRows } from './comparison';
+import { differenceKinds, materialRows } from './comparison';
 
 const props = defineProps<{
   system: RuleSystem;
@@ -60,15 +60,6 @@ const cases = props.system.cases.map(({ id, name }) => ({
   label: name,
 }));
 const api = ruleApi(props.system.productSystemCode);
-const kinds = {
-  added: '新增',
-  removed: '移除',
-  quantity: '数量',
-  spec: '规格',
-  basis: '计算依据',
-  issues: '待核事项',
-  metric: '指标',
-};
 const source = ref<SimulationSource>('case');
 const id = ref<string | undefined>(cases[0]?.value);
 const options = ref(cases);
@@ -227,7 +218,7 @@ async function run() {
           result.differences.map((item, key) => ({
             ...item,
             key,
-            category: kinds[item.kind],
+            category: differenceKinds[item.kind],
           }))
         "
         :columns="[

@@ -106,15 +106,20 @@ export function validateFs62Settings(settings: Fs62BomRuleSettings): string[] {
 
 export function fs62Errors(settings: Fs62BomRuleSettings): RuleIssue[] {
   const errors = new Map<string, RuleIssue>();
-  function error(code: string, path: string, message: string) {
-    errors.set(path + ':' + message, { code, severity: 'error', path, message });
+  function error(code: string, path: string, message: string, extra?: Pick<RuleIssue, 'sku' | 'ruleId' | 'sourceId'>) {
+    errors.set(path + ':' + message, { code, severity: 'error', path, message, ...extra });
   }
   const { splitting, frames, doors } = settings;
   const ends = Number(settings.topCaps > 0) + Number(settings.bottomCaps > 0);
   if (fs62Dimensions.minimumPanelHeight <= ends * settings.columnCapExposureMm)
     error('FS62_COLUMN_LENGTH', 'columnCapExposureMm', '最短标准立柱扣除封盖外露后下料长度必须大于零');
-  if (!settings.columnSku.trim() || !settings.capSku.trim() || !settings.graphicSku.trim())
-    error('FS62_REQUIRED_SKU', 'columnSku', '立柱、封盖和画面料号不能为空');
+  for (const [field, label] of [
+    ['columnSku', '立柱料号'],
+    ['capSku', '封盖料号'],
+    ['graphicSku', '画面料号'],
+  ] as const) {
+    if (!settings[field].trim()) error('FS62_REQUIRED_SKU', field, `${label}不能为空`);
+  }
   const seenRules = new Set<string>();
   for (const [index, rule] of settings.rules.entries()) {
     const key = JSON.stringify(
@@ -148,14 +153,26 @@ export function fs62Errors(settings: Fs62BomRuleSettings): RuleIssue[] {
     error('FS62_FRAME_CATALOG', 'frames', '标准框规格不完整或重复');
   if (doors.length !== fs62Defaults.doors.length || fs62Defaults.doors.some(item => !doors.some(d => d.height === item.height)))
     error('FS62_DOOR_CATALOG', 'doors', '成品门规格不完整或重复');
-  function checkSkus(path: string, items: { sku: string }[]) {
-    if (items.some(item => !item.sku.trim())) error('FS62_EMPTY_SKU', path, '标准框、成品门及连接配件料号不能为空');
-    if (new Set(items.map(item => item.sku.trim())).size !== items.length)
-      error('FS62_DUPLICATE_SKU', path, '同类规格或同一连接方式的物料编码不能重复');
+  function checkSkus(path: string, label: string, items: { sku: string }[]) {
+    const seen = new Set<string>();
+    for (const [index, item] of items.entries()) {
+      const trimmed = item.sku.trim();
+      const itemPath = `${path}[${index}].sku`;
+      if (!trimmed) {
+        error('FS62_EMPTY_SKU', itemPath, `${label}第 ${index + 1} 项料号不能为空`);
+        continue;
+      }
+      if (seen.has(trimmed)) {
+        error('FS62_DUPLICATE_SKU', itemPath, `${label}存在重复料号「${trimmed}」`, { sku: trimmed });
+      } else {
+        seen.add(trimmed);
+      }
+    }
   }
-  checkSkus('frames', frames);
-  checkSkus('doors', doors);
-  for (const [key, parts] of Object.entries(settings.connections)) checkSkus('connections.' + key, parts);
+  checkSkus('frames', '标准框', frames);
+  checkSkus('doors', '成品门', doors);
+  for (const [key, parts] of Object.entries(settings.connections) as [keyof typeof connectionLabels, { sku: string }[]][])
+    checkSkus('connections.' + key, connectionLabels[key] + '配件', parts);
   const check = (spans: number[], sizes: number[]) => {
     for (const span of spans)
       for (const size of sizes)

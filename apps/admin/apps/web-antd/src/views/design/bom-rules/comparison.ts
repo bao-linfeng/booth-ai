@@ -1,16 +1,108 @@
 import type { DesignBomRow } from '#/api/core/design/bom';
+import type {
+  RuleIssue,
+  SimulationDifference,
+} from '#/api/core/design/bom-rules';
+
+export type ArrayItemKey = (
+  path: readonly string[],
+  item: unknown,
+  index: number,
+) => string | undefined;
+
+export const differenceKinds: Record<SimulationDifference['kind'], string> = {
+  added: '新增',
+  removed: '移除',
+  quantity: '数量',
+  spec: '规格',
+  basis: '计算依据',
+  issues: '待核事项',
+  metric: '指标',
+};
+
+export function warningDifferences(issue: RuleIssue): SimulationDifference[] {
+  const raw = issue.params?.differences;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is SimulationDifference =>
+      item !== null &&
+      typeof item === 'object' &&
+      typeof item.kind === 'string' &&
+      item.kind in differenceKinds &&
+      typeof item.label === 'string' &&
+      typeof item.before === 'string' &&
+      typeof item.after === 'string',
+  );
+}
+
+export function formatIssuePath(
+  path: string | undefined,
+  labels: Record<string, string>,
+  settings?: unknown,
+  arrayItemKey?: ArrayItemKey,
+): string | undefined {
+  if (!path) return undefined;
+  const tokens = path
+    .replaceAll(/\[(\d+)\]/g, '.$1')
+    .split('.')
+    .filter(Boolean);
+  if (tokens.length === 0) return path;
+  const display: string[] = [];
+  const rawPath: string[] = [];
+  let cursor: unknown = settings;
+  for (const token of tokens) {
+    if (/^\d+$/.test(token)) {
+      const index = Number(token);
+      const item = Array.isArray(cursor) ? cursor[index] : undefined;
+      const extracted = arrayItemKey?.(rawPath, item, index)?.trim();
+      display.push(extracted || `#${index + 1}`);
+      rawPath.push(token);
+      cursor = item;
+    } else {
+      display.push(labels[token] ?? token);
+      rawPath.push(token);
+      cursor =
+        cursor !== null && typeof cursor === 'object' && !Array.isArray(cursor)
+          ? (cursor as Record<string, unknown>)[token]
+          : undefined;
+    }
+  }
+  return display.join(' / ');
+}
+
 function flatten(
   labels: Record<string, string>,
   value: unknown,
-  path: string[],
+  displayPath: string[],
+  rawPath: string[],
   out: Map<string, string>,
+  arrayItemKey?: ArrayItemKey,
 ) {
   if (
     Array.isArray(value) &&
     value.length > 0 &&
     value.every((item) => typeof item === 'number')
   ) {
-    out.set(path.join(' / '), value.join(' → ') || '空');
+    out.set(displayPath.join(' / '), value.join(' → ') || '空');
+    return;
+  }
+  if (Array.isArray(value)) {
+    const seen = new Map<string, number>();
+    for (const [index, item] of value.entries()) {
+      const extracted = arrayItemKey?.(rawPath, item, index)?.trim();
+      let segment = extracted || `#${index + 1}`;
+      const count = seen.get(segment) ?? 0;
+      seen.set(segment, count + 1);
+      if (count > 0) segment = `${segment} (#${count + 1})`;
+      flatten(
+        labels,
+        item,
+        [...displayPath, segment],
+        [...rawPath, String(index)],
+        out,
+        arrayItemKey,
+      );
+    }
     return;
   }
   if (value !== null && typeof value === 'object') {
@@ -18,11 +110,10 @@ function flatten(
       flatten(
         labels,
         v,
-        [
-          ...path,
-          Array.isArray(value) ? `#${Number(k) + 1}` : (labels[k] ?? k),
-        ],
+        [...displayPath, labels[k] ?? k],
+        [...rawPath, k],
         out,
+        arrayItemKey,
       );
   } else {
     let text = String(value);
@@ -30,8 +121,8 @@ function flatten(
       text = value ? '是' : '否';
     }
     out.set(
-      path.join(' / '),
-      ['类型', '适用对象'].includes(path.at(-1) ?? '')
+      displayPath.join(' / '),
+      ['类型', '适用对象'].includes(displayPath.at(-1) ?? '')
         ? (labels[text] ?? text)
         : text,
     );
@@ -41,11 +132,12 @@ export function settingsRows(
   before: unknown,
   after: unknown,
   labels: Record<string, string>,
+  arrayItemKey?: ArrayItemKey,
 ) {
   const current = new Map<string, string>();
   const target = new Map<string, string>();
-  flatten(labels, before, [], current);
-  flatten(labels, after, [], target);
+  flatten(labels, before, [], [], current, arrayItemKey);
+  flatten(labels, after, [], [], target, arrayItemKey);
   return [...new Set([...current.keys(), ...target.keys()])].map((key) => ({
     key,
     current: current.get(key) ?? '—',

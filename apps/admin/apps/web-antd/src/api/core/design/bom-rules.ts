@@ -51,20 +51,21 @@ interface SimulationBom {
   issues?: RuleIssue[];
   notes?: string[];
 }
+export interface SimulationDifference {
+  kind:
+    | 'added'
+    | 'basis'
+    | 'issues'
+    | 'metric'
+    | 'quantity'
+    | 'removed'
+    | 'spec';
+  label: string;
+  before: string;
+  after: string;
+}
 export interface Simulation {
-  differences: Array<{
-    kind:
-      | 'added'
-      | 'basis'
-      | 'issues'
-      | 'metric'
-      | 'quantity'
-      | 'removed'
-      | 'spec';
-    label: string;
-    before: string;
-    after: string;
-  }>;
+  differences: SimulationDifference[];
   layout: unknown;
   current: SimulationBom;
   draft: SimulationBom;

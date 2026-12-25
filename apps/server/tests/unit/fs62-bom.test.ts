@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import {
   defaultFs62BomRules,
+  fs62Errors,
   validateFs62Settings,
   type Fs62BomRuleSettings,
 } from '../../src/modules/design/product-systems/fs62/bom-rules.js';
@@ -239,4 +240,26 @@ test('connector trace shows the matched interval, strict threshold and mounted h
   const postScrews = calculateFs62Bom(layout, { version: 2, settings }).rows.find(row => row.sku === 'FS62-AC0027')!;
   assert.equal(postScrews.qty, 2);
   assert.match(postScrews.basis![0]!.formula, /竖边 992 mm .*孔位 155、837 mm/);
+});
+
+test('fs62Errors pinpoints exact paths for required SKUs and indexed empty/duplicate SKUs', () => {
+  const settings: Fs62BomRuleSettings = structuredClone(defaultFs62BomRules.settings);
+  settings.capSku = '  ';
+  settings.graphicSku = '';
+  settings.frames[2]!.sku = ' ';
+  settings.frames[4]!.sku = settings.frames[0]!.sku;
+  settings.doors[1]!.sku = settings.doors[0]!.sku;
+  settings.connections.bolt.push({ ...settings.connections.bolt[0]! });
+  const issues = fs62Errors(settings);
+  assert.ok(issues.some(i => i.code === 'FS62_REQUIRED_SKU' && i.path === 'capSku'));
+  assert.ok(issues.some(i => i.code === 'FS62_REQUIRED_SKU' && i.path === 'graphicSku'));
+  assert.ok(!issues.some(i => i.code === 'FS62_REQUIRED_SKU' && i.path === 'columnSku'));
+  assert.ok(issues.some(i => i.code === 'FS62_EMPTY_SKU' && i.path === 'frames[2].sku'));
+  assert.ok(issues.some(i => i.code === 'FS62_DUPLICATE_SKU' && i.path === 'frames[4].sku' && i.sku === settings.frames[0]!.sku));
+  assert.ok(issues.some(i => i.code === 'FS62_DUPLICATE_SKU' && i.path === 'doors[1].sku' && i.sku === settings.doors[0]!.sku));
+  assert.ok(
+    issues.some(
+      i => i.code === 'FS62_DUPLICATE_SKU' && i.path === 'connections.bolt[1].sku' && i.sku === settings.connections.bolt[0]!.sku,
+    ),
+  );
 });

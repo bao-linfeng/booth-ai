@@ -4,6 +4,7 @@ import type { RuleEditor } from './registry';
 import type {
   DesignBomRuleVersion,
   RuleDraft,
+  RuleIssue,
   RuleSystem,
   ValidationResult,
 } from '#/api/core/design/bom-rules';
@@ -17,6 +18,8 @@ import {
   Alert,
   Button,
   Checkbox,
+  Collapse,
+  CollapsePanel,
   Drawer,
   Flex,
   Input,
@@ -32,7 +35,12 @@ import {
 
 import { ruleApi } from '#/api/core/design/bom-rules';
 
-import { settingsRows } from './comparison';
+import {
+  differenceKinds,
+  formatIssuePath,
+  settingsRows,
+  warningDifferences,
+} from './comparison';
 import RuleSimulation from './RuleSimulation.vue';
 import RuleVersions from './RuleVersions.vue';
 
@@ -69,12 +77,30 @@ const history = shallowRef<DesignBomRuleVersion>();
 const publishOpen = ref(false);
 const onlyChanges = ref(true);
 const validation = ref<ValidationResult & { reviewToken?: string }>();
+const saveErrors = ref<RuleIssue[]>([]);
+const displayedErrors = computed(() => {
+  if (saveErrors.value.length > 0) return saveErrors.value;
+  return validation.value && !dirty.value ? validation.value.errors : [];
+});
+const totalWarningDifferences = computed(() =>
+  (validation.value?.warnings ?? []).reduce(
+    (sum, warning) => sum + warningDifferences(warning).length,
+    0,
+  ),
+);
+const differenceColumns = [
+  { title: '变化类型', dataIndex: 'category', width: 96 },
+  { title: '项目', dataIndex: 'label' },
+  { title: '生效', dataIndex: 'before' },
+  { title: '草稿', dataIndex: 'after' },
+];
 const comparison = computed(() => {
   if (!active.value || !settings.value) return [];
   return settingsRows(
     active.value.settings,
     history.value?.settings ?? settings.value,
     props.editor.labels,
+    props.editor.arrayItemKey,
   ).filter((row) => !onlyChanges.value || row.changed);
 });
 const summary = computed(() => props.editor.summaries(settings.value));
@@ -82,12 +108,63 @@ const writing = computed(() =>
   ['publish', 'replace', 'save'].includes(pending.value),
 );
 defineExpose({ dirty, writing });
-async function perform(action: string, fn: () => Promise<void>) {
+function issueMeta(issue: RuleIssue) {
+  return [
+    formatIssuePath(
+      issue.path,
+      props.editor.labels,
+      settings.value,
+      props.editor.arrayItemKey,
+    ),
+    issue.sku,
+    issue.ruleId,
+    issue.sourceId,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+function issueTab(issue: RuleIssue) {
+  if (!issue.path) return undefined;
+  const target = props.editor.resolvePathTab?.(issue.path);
+  return target && target in props.editor.sections ? target : undefined;
+}
+function jumpToTab(target: string) {
+  publishOpen.value = false;
+  history.value = undefined;
+  tab.value = target;
+}
+function differenceRows(issue: RuleIssue) {
+  return warningDifferences(issue).map((item, key) => ({
+    ...item,
+    key,
+    category: differenceKinds[item.kind],
+  }));
+}
+function extractErrorIssues(error: unknown): RuleIssue[] {
+  const raw = (
+    error as {
+      response?: { data?: { error?: { details?: { errors?: unknown } } } };
+    }
+  )?.response?.data?.error?.details?.errors;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is RuleIssue =>
+      item !== null &&
+      typeof item === 'object' &&
+      typeof item.message === 'string',
+  );
+}
+async function perform(
+  action: string,
+  fn: () => Promise<void>,
+  onError?: (error: unknown) => void,
+) {
   if (pending.value) return;
   pending.value = action;
   try {
     await fn();
-  } catch {
+  } catch (error) {
+    onError?.(error);
     /* requestClient displays errors without replacing local edits */
   } finally {
     pending.value = '';
@@ -98,6 +175,7 @@ function accept(value: null | RuleDraft) {
   description.value = value?.description ?? '';
   settings.value = cloneDeep(value?.settings ?? active.value?.settings);
   validation.value = value?.validation;
+  saveErrors.value = [];
   history.value = undefined;
   publishOpen.value = false;
 }
@@ -121,10 +199,17 @@ function save() {
     settings: settings.value,
     description: description.value.trim(),
   };
-  void perform('save', async () => {
-    accept(await api.save(body));
-    message.success('草稿已保存，发布后生效');
-  });
+  saveErrors.value = [];
+  void perform(
+    'save',
+    async () => {
+      accept(await api.save(body));
+      message.success('草稿已保存，发布后生效');
+    },
+    (error) => {
+      saveErrors.value = extractErrorIssues(error);
+    },
+  );
 }
 function replaceDraft(version?: number) {
   Modal.confirm({
@@ -230,31 +315,67 @@ function publish() {
           placeholder="请填写本次调整的原因和影响范围"
           addon-before="修改说明"
         />
+        <Alert
+          v-for="(error, index) in displayedErrors"
+          :key="`error-${index}`"
+          type="error"
+          :message="error.message"
+          :description="issueMeta(error) || undefined"
+          show-icon
+        >
+          <template v-if="issueTab(error)" #action>
+            <Button
+              type="link"
+              size="small"
+              @click="jumpToTab(issueTab(error)!)"
+            >
+              前往「{{ editor.sections[issueTab(error)!] }}」
+            </Button>
+          </template>
+        </Alert>
         <template v-if="validation && !dirty">
-          <Alert
-            v-for="(error, index) in validation.errors"
-            :key="`error-${index}`"
-            type="error"
-            :message="error.message"
-            :description="
-              [error.path, error.sku, error.ruleId, error.sourceId]
-                .filter(Boolean)
-                .join(' · ')
-            "
-            show-icon
-          />
           <Alert
             v-for="(warning, index) in validation.warnings"
             :key="`warning-${index}`"
             type="warning"
             :message="warning.message"
-            :description="
-              [warning.path, warning.sku, warning.ruleId, warning.sourceId]
-                .filter(Boolean)
-                .join(' · ')
-            "
             show-icon
-          />
+          >
+            <template v-if="issueTab(warning)" #action>
+              <Button
+                type="link"
+                size="small"
+                @click="jumpToTab(issueTab(warning)!)"
+              >
+                前往「{{ editor.sections[issueTab(warning)!] }}」
+              </Button>
+            </template>
+            <template
+              v-if="issueMeta(warning) || differenceRows(warning).length > 0"
+              #description
+            >
+              <Flex vertical gap="small">
+                <span v-if="issueMeta(warning)">{{ issueMeta(warning) }}</span>
+                <Collapse
+                  v-if="differenceRows(warning).length > 0"
+                  size="small"
+                >
+                  <CollapsePanel
+                    key="diff"
+                    :header="`查看变更明细（${differenceRows(warning).length} 项）`"
+                  >
+                    <Table
+                      class="whitespace-pre-line break-words"
+                      size="small"
+                      :pagination="false"
+                      :data-source="differenceRows(warning)"
+                      :columns="differenceColumns"
+                    />
+                  </CollapsePanel>
+                </Collapse>
+              </Flex>
+            </template>
+          </Alert>
         </template>
         <Tabs v-model:active-key="tab" :destroy-inactive-tab-pane="true">
           <TabPane key="overview" tab="配置总览">
@@ -350,16 +471,49 @@ function publish() {
         />
         <Alert
           v-for="(warning, index) in validation?.warnings"
-          :key="`warning-${index}`"
+          :key="`publish-warning-${index}`"
           type="warning"
           :message="warning.message"
-          :description="
-            [warning.path, warning.sku, warning.ruleId, warning.sourceId]
-              .filter(Boolean)
-              .join(' · ')
-          "
           show-icon
-        />
+        >
+          <template v-if="issueTab(warning)" #action>
+            <Button
+              type="link"
+              size="small"
+              @click="jumpToTab(issueTab(warning)!)"
+            >
+              前往「{{ editor.sections[issueTab(warning)!] }}」
+            </Button>
+          </template>
+          <template
+            v-if="issueMeta(warning) || differenceRows(warning).length > 0"
+            #description
+          >
+            <Flex vertical gap="small">
+              <span v-if="issueMeta(warning)">{{ issueMeta(warning) }}</span>
+              <Collapse
+                v-if="differenceRows(warning).length > 0"
+                size="small"
+                :default-active-key="
+                  totalWarningDifferences <= 20 ? ['diff'] : []
+                "
+              >
+                <CollapsePanel
+                  key="diff"
+                  :header="`查看变更明细（${differenceRows(warning).length} 项）`"
+                >
+                  <Table
+                    class="whitespace-pre-line break-words"
+                    size="small"
+                    :pagination="false"
+                    :data-source="differenceRows(warning)"
+                    :columns="differenceColumns"
+                  />
+                </CollapsePanel>
+              </Collapse>
+            </Flex>
+          </template>
+        </Alert>
       </template>
       <Checkbox v-model:checked="onlyChanges">仅显示差异</Checkbox>
       <Table
