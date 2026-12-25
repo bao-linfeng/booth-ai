@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import type { DesignBomDetail, DesignBomRow } from '#/api/core/design/bom';
 
-import { ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
+import { formatDateTime } from '@vben/utils';
 
-import { Alert, Spin } from 'ant-design-vue';
+import { Alert, Button, Input, message, Spin } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { getDesignBomVersionApi } from '#/api/core/design/bom';
+import {
+  confirmDesignBomVersionApi,
+  getDesignBomVersionApi,
+} from '#/api/core/design/bom';
 
 interface DetailValues {
   boothSize: string;
@@ -21,9 +26,42 @@ interface DetailValues {
 }
 
 const detail = shallowRef<DesignBomDetail>();
+const issues = computed(
+  () =>
+    detail.value?.review?.issues ??
+    detail.value?.bom.issues ??
+    detail.value?.bom.notes.map((message) => ({
+      severity: 'warning' as const,
+      message,
+      path: undefined,
+    })) ??
+    [],
+);
 const loading = ref(false);
 const loadFailed = ref(false);
 let request = 0;
+const { hasAccessByCodes } = useAccess();
+const description = ref('');
+const confirming = ref(false);
+async function confirmVersion() {
+  const value = detail.value;
+  const current = request;
+  if (!value || confirming.value || !description.value.trim()) return;
+  confirming.value = true;
+  try {
+    const review = await confirmDesignBomVersionApi(
+      value.id,
+      description.value.trim(),
+    );
+    if (current !== request) return;
+    detail.value = { ...value, review };
+    message.success('该版本的待核事项已确认');
+  } catch {
+    // 请求失败时保留说明，错误由 requestClient 提示。
+  } finally {
+    if (current === request) confirming.value = false;
+  }
+}
 
 const [DetailForm, formApi] = useVbenForm<DetailValues>({
   commonConfig: { componentProps: { disabled: true } },
@@ -70,6 +108,8 @@ const [MaterialGrid] = useVbenVxeGrid<DesignBomRow>({
 async function open(id: string) {
   const current = ++request;
   detail.value = undefined;
+  confirming.value = false;
+  description.value = '';
   loadFailed.value = false;
   loading.value = true;
   modalApi.open();
@@ -118,6 +158,53 @@ defineExpose({ open });
     <div v-show="detail">
       <DetailForm />
       <template v-if="detail">
+        <div v-if="issues.length" class="flex flex-col gap-2">
+          <h3 class="font-medium">清单 v{{ detail.revision }} · 待核事项</h3>
+          <Alert
+            v-for="(issue, key) in issues"
+            :key="key"
+            :type="issue.severity"
+            :message="issue.message"
+            :description="issue.path"
+            show-icon
+          />
+          <Alert
+            v-if="detail.review"
+            type="success"
+            :message="`${detail.review.confirmedBy} 于 ${formatDateTime(detail.review.confirmedAt)} 确认放行`"
+            :description="detail.review.description"
+            show-icon
+          />
+          <Alert
+            v-else-if="issues.some((issue) => issue.severity === 'error')"
+            type="error"
+            message="存在算量错误，无法放行。"
+          />
+          <template
+            v-else-if="
+              hasAccessByCodes(['design-bom-rules.publish']) &&
+              hasAccessByCodes(['design-bom.read'])
+            "
+          >
+            <Input.TextArea
+              v-model:value="description"
+              :maxlength="500"
+              :disabled="confirming"
+              placeholder="请填写本版本的复核说明"
+              show-count
+            />
+            <Button
+              class="self-end"
+              type="primary"
+              :disabled="!description.trim()"
+              :loading="confirming"
+              @click="confirmVersion"
+            >
+              确认待核事项并放行
+            </Button>
+          </template>
+          <Alert v-else type="info" message="等待有权限的管理员复核放行。" />
+        </div>
         <h3 class="mb-2 mt-4 font-medium">物料明细</h3>
         <MaterialGrid :table-data="detail.bom.rows">
           <template #basis="{ row }">

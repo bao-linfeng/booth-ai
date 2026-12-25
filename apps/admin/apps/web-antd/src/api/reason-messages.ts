@@ -20,6 +20,10 @@ export const REASON_MESSAGES: Record<string, string> = {
   PROVIDER_IN_USE: '供应商下仍有模型，请先删除模型',
   PURPOSE_UNSUPPORTED: '所选模型不能用于该用途',
   REVISION_CONFLICT: '配置已被他人修改，请刷新后重试',
+  DESIGN_BOM_RULES_INVALID: '物料计算规则无效，请检查规格、物料和待核事项',
+  DESIGN_BOM_RULES_UNINITIALIZED: '当前产品体系尚未初始化算量规则',
+  DESIGN_PRODUCT_SYSTEM_CONFLICT:
+    '产品体系字典存在重复映射，请检查体系编码和别名',
   DESIGN_PRODUCT_SYSTEM_UNSUPPORTED: '当前产品体系暂不支持三维建模和清单算量',
   FS62_BOM_RULES_INVALID:
     '物料计算规则不完整或冲突，请校验草稿并检查物料和规格',

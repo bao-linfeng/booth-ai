@@ -6,13 +6,18 @@ import { expect, it, vi } from 'vitest';
 
 import DesignBomDetailModal from '../DesignBomDetailModal.vue';
 
-const { getVersion, resetForm } = vi.hoisted(() => ({
+const { getVersion, resetForm, confirmVersion } = vi.hoisted(() => ({
   getVersion: vi.fn<(id: string) => Promise<DesignBomDetail>>(),
   resetForm: vi.fn(),
+  confirmVersion: vi.fn(),
 }));
 
+vi.mock('@vben/access', () => ({
+  useAccess: () => ({ hasAccessByCodes: () => true }),
+}));
 vi.mock('#/api/core/design/bom', () => ({
   getDesignBomVersionApi: getVersion,
+  confirmDesignBomVersionApi: confirmVersion,
 }));
 
 vi.mock('#/adapter/form', async () => {
@@ -57,7 +62,23 @@ vi.mock('@vben/common-ui', async () => {
 
 vi.mock('ant-design-vue', async () => {
   const { fakeAntd } = await import('../../../../projects/__tests__/fake-vben');
-  return { ...(await fakeAntd()), Spin: 'span' };
+  return {
+    ...(await fakeAntd()),
+    Spin: 'span',
+    Input: {
+      TextArea: defineComponent({
+        emits: ['update:value'],
+        setup: (_, ctx) => () =>
+          h('textarea', {
+            onInput: (event: Event) =>
+              ctx.emit(
+                'update:value',
+                (event.target as HTMLTextAreaElement).value,
+              ),
+          }),
+      }),
+    },
+  };
 });
 
 function version(id: string, revision: number): DesignBomDetail {
@@ -126,9 +147,52 @@ it('ignores an earlier request when the detail modal is closed and reopened for 
         versions: 'v2 / v4',
       },
     });
-    expect(host.textContent).not.toContain('核对备注');
+    expect(host.textContent).toContain('核对备注');
     expect(host.textContent).toContain('当前版本');
     expect(host.textContent).not.toContain('之前版本');
+  } finally {
+    app.unmount();
+  }
+});
+
+it('按清单版本确认待核事项，后续版本仍须独立确认', async () => {
+  const issues = [
+    { code: 'CHECK', severity: 'warning' as const, message: '确认用量' },
+  ];
+  const current = version('first', 2);
+  current.bom.issues = issues;
+  getVersion
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce({ ...current, id: 'next', revision: 3 });
+  confirmVersion.mockResolvedValue({
+    confirmedBy: '管理员',
+    confirmedAt: '2026-12-12T00:00:00Z',
+    description: '核实',
+    issues,
+  });
+  const modal = ref<InstanceType<typeof DesignBomDetailModal>>();
+  const host = document.createElement('div');
+  const app = createApp(() => h(DesignBomDetailModal, { ref: modal }));
+  app.mount(host);
+  try {
+    await modal.value?.open('first');
+    await nextTick();
+    const field = host.querySelector('textarea');
+    if (!field) throw new Error('缺少复核说明');
+    field.value = '核实';
+    field.dispatchEvent(new Event('input'));
+    await nextTick();
+    const submit = [...host.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('确认待核事项'),
+    );
+    submit?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain('确认放行'));
+    expect(confirmVersion).toHaveBeenCalledWith('first', '核实');
+    await modal.value?.open('next');
+    await nextTick();
+    expect(host.textContent).not.toContain('确认放行');
+    expect(host.textContent).toContain('确认待核事项');
+    expect(host.querySelector('textarea')?.value).toBe('');
   } finally {
     app.unmount();
   }

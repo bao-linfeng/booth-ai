@@ -518,6 +518,13 @@ test(
     const rulesUrl = '/admin/design/bom/rules';
     const urlFor = (suffix = '') => rulesUrl + suffix + '?productSystem=fs62_fabric';
     const adminHeaders = { 'x-test-actor': 'admin' };
+    const systems = await app.inject({ url: rulesUrl + '/systems', headers: adminHeaders });
+    assert.equal(systems.statusCode, 200, systems.body);
+    const fabric = systems.json().data.find((s: { productSystemCode: string }) => s.productSystemCode === 'fs62_fabric');
+    assert.equal(fabric.schemaVersion, 2);
+    assert.equal(fabric.cases.length, 12);
+    assert.equal(fabric.initialized, true);
+    assert.equal((await app.inject({ url: rulesUrl + '?productSystem=missing', headers: adminHeaders })).statusCode, 409);
     const readRules = await app.inject({ url: urlFor(), headers: { 'x-test-actor': 'viewer' } });
     assert.equal(readRules.statusCode, 200, readRules.body);
     const ruleVersion = readRules.json().data;
@@ -537,7 +544,10 @@ test(
         headers: { 'x-test-actor': actor },
         payload: { expectedVersion, expectedRevision, ...extra },
       });
-    const release = (expectedVersion: number, revision: number) => action('publish', expectedVersion, revision, { confirmed: true });
+    const release = async (expectedVersion: number, revision: number) => {
+      const response = await action('validate', expectedVersion, revision);
+      return action('publish', expectedVersion, revision, { confirmed: true, reviewToken: response.json().data?.reviewToken ?? 'expired' });
+    };
     const material = { kind: 'material', per: 'wall', sku: 'FS62-TEST', name: '墙体补充配件', spec: '测试规格', quantity: 3, unit: '套' };
     const configured = { ...ruleVersion.settings, deckMm: 21, rules: [material, { kind: 'review', per: 'door', name: '检查门锁' }] };
     assert.equal((await writeRules(2, configured, 'viewer')).statusCode, 403);
@@ -550,11 +560,13 @@ test(
     assert.deepEqual(updates.map(response => response.statusCode).sort(), [200, 409], updates.map(response => response.body).join('\n'));
     const rev = updates.find(response => response.statusCode === 200)!.json().data.revision;
     assert.equal((await release(2, previous)).statusCode, 409);
-    assert.equal((await action('publish', 2, rev, { confirmed: true }, 'viewer')).statusCode, 403);
+    assert.equal((await action('publish', 2, rev, { confirmed: true, reviewToken: 'expired' }, 'viewer')).statusCode, 403);
     assert.equal((await action('publish', 2, rev)).statusCode, 400);
     const validation = await action('validate', 2, rev);
     assert.equal(validation.statusCode, 200, validation.body);
     assert.deepEqual(validation.json().data.errors, []);
+    assert.equal((await action('publish', 2, rev, { confirmed: true, reviewToken: 'expired' })).statusCode, 409);
+    assert.equal(validation.json().data.warnings[0].severity, 'warning');
     for (const [source, id] of [
       ['design', designId],
       ['bom', version.id],

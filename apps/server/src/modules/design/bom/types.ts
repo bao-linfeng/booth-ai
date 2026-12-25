@@ -1,3 +1,12 @@
+import type { RuleIssue } from '../product-systems/types.js';
+
+export interface BomReview {
+  confirmedBy: string;
+  confirmedAt: Date;
+  issues: RuleIssue[];
+  description: string;
+}
+
 export type BomRow = {
   group: string;
   name: string;
@@ -10,6 +19,9 @@ export type BomRow = {
 };
 
 export interface DesignBom {
+  issues?: RuleIssue[];
+  engineVersion?: string;
+  metrics?: Record<string, number>;
   ruleVersion: number;
   rows: BomRow[];
   notes: string[];

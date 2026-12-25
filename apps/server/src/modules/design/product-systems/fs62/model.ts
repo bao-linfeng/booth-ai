@@ -4,11 +4,13 @@ import { spawn } from 'node:child_process';
 import type { DesignRenderer, RenderConfig, RenderLayout, RenderStorage } from '../../models/types.js';
 import { assertFixtureModelsAvailable, getFixtureBlendUrls } from '../../fixtures/service.js';
 import { listDesignRendererAssetObjectKeys, listDesignRendererAssetUrls } from '../../renderer-assets/service.js';
-import { currentRules } from '../../bom-rules/repository.js';
+import { migrateSettings, schemaVersion } from './migration.js';
 import type { Fs62BomRuleVersion } from './bom-rules.js';
 import { calculateFs62Bom } from './bom.js';
 
-function requiredStockCodes(layout: RenderLayout, rules: Fs62BomRuleVersion): Set<string> {
+type RenderRules = Pick<Fs62BomRuleVersion, 'version' | 'settings'>;
+
+function requiredStockCodes(layout: RenderLayout, rules: RenderRules): Set<string> {
   const codes = new Set(
     calculateFs62Bom(layout, rules)
       .rows.map(row => row.sku.replaceAll('×', 'x'))
@@ -35,7 +37,7 @@ async function downloadRendererAssets(storage: RenderStorage, assetKeys: Record<
   return paths;
 }
 
-function blenderLayout(layout: RenderLayout, rules: Fs62BomRuleVersion) {
+function blenderLayout(layout: RenderLayout, rules: RenderRules) {
   const {
     deckMm,
     splitting,
@@ -76,7 +78,7 @@ function blenderLayout(layout: RenderLayout, rules: Fs62BomRuleVersion) {
 async function renderWithHostBlender(
   config: RenderConfig,
   layout: RenderLayout,
-  rules: Fs62BomRuleVersion,
+  rules: RenderRules,
   work: string,
   blendUrls: Record<string, string>,
   rendererAssets: Record<string, string>,
@@ -124,9 +126,9 @@ async function renderWithHostBlender(
 }
 
 export const fs62Renderer: DesignRenderer = {
-  async prepare(client, layout, artwork) {
+  async prepare(client, layout, artwork, loadRules) {
     // Pin the published version before deduplication so queued jobs survive subsequent releases.
-    const { version: ruleVersion } = await currentRules(client);
+    const { version: ruleVersion } = await loadRules();
     // 框架渲染只依赖结构。画面、展具和设计说明均不参与复用判断，也无需交给渲染器。
     if (layout.structureOnly)
       return {
@@ -155,7 +157,7 @@ export const fs62Renderer: DesignRenderer = {
       artworkFiles: artwork.artworkFiles,
     };
   },
-  async render(pool, storage, config, job, work) {
+  async render(pool, storage, config, job, work, loadRules) {
     // 计算有 S3 blend 文件的 modelIds 对应的 presigned URL
     const modelIds =
       job.modelType === 'structure'
@@ -163,7 +165,8 @@ export const fs62Renderer: DesignRenderer = {
         : job.layout.fixtures.map(f => f.modelId).filter((id): id is string => typeof id === 'string' && id.length > 0);
     const blendUrls = modelIds.length ? await getFixtureBlendUrls(pool, storage, modelIds) : {};
     const allRendererAssetKeys = await listDesignRendererAssetObjectKeys(pool);
-    const rules = await currentRules(pool, job.layout.ruleVersion);
+    const { version, settings } = await loadRules(job.layout.ruleVersion);
+    const rules = { version, settings: migrateSettings(settings, schemaVersion) };
     const requiredCodes = requiredStockCodes(job.layout, rules);
     const selectedRendererAssetKeys = Object.fromEntries(
       Object.entries(allRendererAssetKeys).filter(

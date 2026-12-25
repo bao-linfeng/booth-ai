@@ -1,3 +1,4 @@
+import type { RuleIssue } from '../types.js';
 import { fs62Dimensions } from './dimensions.js';
 import { fs62Defaults, splitOptions } from './defaults.js';
 
@@ -100,51 +101,75 @@ export const connectionLabels = {
 const splittingLabels = { horizontal: '横向', narrow: '窄框纵向', wide: '宽框纵向', end: '厚墙端框', arch: '拱带直框' };
 
 export function validateFs62Settings(settings: Fs62BomRuleSettings): string[] {
-  const errors = new Set<string>();
+  return fs62Errors(settings).map(issue => issue.message);
+}
+
+export function fs62Errors(settings: Fs62BomRuleSettings): RuleIssue[] {
+  const errors = new Map<string, RuleIssue>();
+  function error(code: string, path: string, message: string) {
+    errors.set(path + ':' + message, { code, severity: 'error', path, message });
+  }
   const { splitting, frames, doors } = settings;
   const ends = Number(settings.topCaps > 0) + Number(settings.bottomCaps > 0);
-  if (fs62Dimensions.minimumPanelHeight <= ends * settings.columnCapExposureMm) errors.add('最短标准立柱扣除封盖外露后下料长度必须大于零');
-  if (!settings.columnSku.trim() || !settings.capSku.trim() || !settings.graphicSku.trim()) errors.add('立柱、封盖和画面料号不能为空');
+  if (fs62Dimensions.minimumPanelHeight <= ends * settings.columnCapExposureMm)
+    error('FS62_COLUMN_LENGTH', 'columnCapExposureMm', '最短标准立柱扣除封盖外露后下料长度必须大于零');
+  if (!settings.columnSku.trim() || !settings.capSku.trim() || !settings.graphicSku.trim())
+    error('FS62_REQUIRED_SKU', 'columnSku', '立柱、封盖和画面料号不能为空');
   const seenRules = new Set<string>();
-  for (const rule of settings.rules) {
+  for (const [index, rule] of settings.rules.entries()) {
     const key = JSON.stringify(
       rule.kind === 'review' ? [rule.kind, rule.per, rule.name.trim()] : [rule.kind, rule.per, rule.sku.trim(), rule.spec.trim()],
     );
-    if (seenRules.has(key)) errors.add(`同一适用范围存在重复补充规则「${rule.name}」`);
+    if (seenRules.has(key)) error('FS62_DUPLICATE_RULE', 'rules[' + index + ']', `同一适用范围存在重复补充规则「${rule.name}」`);
     seenRules.add(key);
   }
   // Main fitting first, then a screw for corner joints. Extra accessories follow these required positions.
   for (const key of Object.keys(connectionLabels) as (keyof typeof connectionLabels)[]) {
     const items = settings.connections[key];
-    if (!items[0]?.sku.trim()) errors.add(`${connectionLabels[key]}缺少主配件`);
-    if (key !== 'bolt' && key !== 'column' && !items[1]?.sku.trim()) errors.add(`${connectionLabels[key]}缺少配套螺丝`);
+    if (!items[0]?.sku.trim()) error('FS62_MAIN_PART_REQUIRED', `connections.${key}[0]`, `${connectionLabels[key]}缺少主配件`);
+    if (key !== 'bolt' && key !== 'column' && !items[1]?.sku.trim())
+      error('FS62_SCREW_REQUIRED', `connections.${key}[1]`, `${connectionLabels[key]}缺少配套螺丝`);
   }
-  if (settings.archOutsideGraphicMm < settings.archInsideGraphicMm) errors.add('弧形框外侧展开长度不能小于内侧');
+  if (settings.archOutsideGraphicMm < settings.archInsideGraphicMm)
+    error('FS62_ARC_LENGTH', 'archOutsideGraphicMm', '弧形框外侧展开长度不能小于内侧');
   for (const key of Object.keys(splitOptions) as (keyof typeof splitOptions)[]) {
     const sizes = splitting[key];
     // Every allowed stock length is an integral multiple of 496. Including one
     // module guarantees exact coverage for any ordering of that stock.
-    if (new Set(sizes).size !== sizes.length) errors.add(`${splittingLabels[key]}拆分优先级中存在重复规格`);
+    if (new Set(sizes).size !== sizes.length)
+      error('FS62_DUPLICATE_SPLIT', `splitting.${key}`, `${splittingLabels[key]}拆分优先级中存在重复规格`);
     if (!sizes.includes(496) || sizes.some(size => !splitOptions[key].includes(size)))
-      errors.add(`拆分规则 ${splittingLabels[key]} 必须包含 496 mm 且只能使用支持的规格`);
+      error('FS62_INVALID_SPLIT', `splitting.${key}`, `拆分规则 ${splittingLabels[key]} 必须包含 496 mm 且只能使用支持的规格`);
   }
   if (
     frames.length !== fs62Defaults.frames.length ||
     fs62Defaults.frames.some(item => !frames.some(f => f.width === item.width && f.height === item.height))
   )
-    errors.add('标准框规格不完整或重复');
+    error('FS62_FRAME_CATALOG', 'frames', '标准框规格不完整或重复');
   if (doors.length !== fs62Defaults.doors.length || fs62Defaults.doors.some(item => !doors.some(d => d.height === item.height)))
-    errors.add('成品门规格不完整或重复');
-  for (const items of [frames, doors, ...Object.values(settings.connections)]) {
-    if (items.some(item => !item.sku.trim())) errors.add('标准框、成品门及连接配件料号不能为空');
-    if (new Set(items.map(item => item.sku.trim())).size !== items.length) errors.add('同类规格或同一连接方式的物料编码不能重复');
+    error('FS62_DOOR_CATALOG', 'doors', '成品门规格不完整或重复');
+  function checkSkus(path: string, items: { sku: string }[]) {
+    if (items.some(item => !item.sku.trim())) error('FS62_EMPTY_SKU', path, '标准框、成品门及连接配件料号不能为空');
+    if (new Set(items.map(item => item.sku.trim())).size !== items.length)
+      error('FS62_DUPLICATE_SKU', path, '同类规格或同一连接方式的物料编码不能重复');
   }
+  checkSkus('frames', frames);
+  checkSkus('doors', doors);
+  for (const [key, parts] of Object.entries(settings.connections)) checkSkus('connections.' + key, parts);
   const check = (spans: number[], sizes: number[]) => {
     for (const span of spans)
-      for (const size of sizes) if (!findFrame(settings, span, size)) errors.add(`拆分引用了未启用的标准框 ${span} × ${size} mm`);
+      for (const size of sizes)
+        if (!findFrame(settings, span, size)) {
+          const index = frames.findIndex(frame => frame.width === Math.min(span, size) && frame.height === Math.max(span, size));
+          error(
+            'FS62_FRAME_SPLIT_RULE_MISSING',
+            index < 0 ? 'frames' : 'frames[' + index + '].enabled',
+            `拆分引用了未启用的标准框 ${span} × ${size} mm`,
+          );
+        }
   };
   for (const span of splitting.horizontal) check([span], span === 496 ? splitting.narrow : splitting.wide);
   check([310, 496, 992], splitting.end);
   check([496, 992], splitting.arch);
-  return [...errors];
+  return [...errors.values()];
 }

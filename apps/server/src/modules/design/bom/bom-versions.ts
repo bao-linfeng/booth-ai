@@ -1,13 +1,14 @@
+import { loadCalculator } from '../bom-rules/service.js';
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../../../infra/database.js';
-import type { DesignBom } from './types.js';
+import type { BomReview, DesignBom } from './types.js';
 import type { DesignLayout } from '../layouts/types.js';
-import { defaultDesignSystem, getDesignSystem, lockDesignSystem } from '../product-systems/index.js';
+import { systemByCode, defaultDesignSystem, getDesignSystem, lockDesignSystem } from '../product-systems/index.js';
 
 export async function previewDesignBom(pool: pg.Pool, layout: DesignLayout, design?: { id: string; userId: string }) {
-  const system = design ? await getDesignSystem(pool, design.id, design.userId) : defaultDesignSystem;
-  return (await system.loadCalculator(pool)).calculate(layout);
+  const system = design ? await getDesignSystem(pool, design.id, design.userId) : await systemByCode(pool, defaultDesignSystem.code);
+  return (await loadCalculator(pool, system)).calculate(layout);
 }
 
 type Version = {
@@ -29,9 +30,10 @@ export async function saveDesignBom(pool: pg.Pool, userId: string, designId: str
   );
   return transaction(pool, async client => {
     const system = await lockDesignSystem(client, designId, userId);
-    const calculator = await system.loadCalculator(client);
+    const calculator = await loadCalculator(client, system);
+    const bom = calculator.calculate(layout);
     const hash = createHash('sha256')
-      .update(JSON.stringify([name, layoutJson, calculator.version]))
+      .update(JSON.stringify([name, layoutJson, system.id, calculator.version, bom.engineVersion]))
       .digest('hex');
     const latest = await client.query<Version & { contentHash: string; bom: DesignBom }>(
       `SELECT ${versionFields}, v.content_hash AS "contentHash", v.bom
@@ -43,7 +45,6 @@ export async function saveDesignBom(pool: pg.Pool, userId: string, designId: str
       const { contentHash: _, ...saved } = current;
       return saved;
     }
-    const bom = calculator.calculate(layout);
     const { rows } = await client.query<Version & { bom: DesignBom }>(
       `INSERT INTO design_bom_versions AS v(design_id, revision, name, layout, bom, content_hash, created_at)
        VALUES($1, $2, $3, $4, $5, $6, clock_timestamp()) RETURNING ${versionFields}, v.bom`,
@@ -54,13 +55,34 @@ export async function saveDesignBom(pool: pg.Pool, userId: string, designId: str
 }
 
 export async function getDesignBomVersion(pool: pg.Pool, id: string, userId?: string) {
-  const { rows } = await pool.query<Version & { username: string; layout: DesignLayout; bom: DesignBom }>(
-    `SELECT ${versionFields}, u.username, v.layout, v.bom FROM design_bom_versions v
+  const { rows } = await pool.query<Version & { username: string; layout: DesignLayout; bom: DesignBom } & Partial<BomReview>>(
+    `SELECT ${versionFields}, u.username, v.layout, v.bom, r.confirmed_by AS "confirmedBy",
+       r.confirmed_at AS "confirmedAt", r.description, r.issues FROM design_bom_versions v
      JOIN design_records d ON d.id = v.design_id JOIN users u ON u.id = d.user_id
+     LEFT JOIN design_bom_reviews r ON r.bom_version_id = v.id
      WHERE v.id = $1 AND ($2::uuid IS NULL OR d.user_id = $2)`,
     [id, userId ?? null],
   );
   if (!rows[0]) throw notFound();
+  const { confirmedBy, confirmedAt, description, issues, ...version } = rows[0];
+  const review = confirmedBy && confirmedAt && description && issues ? { confirmedBy, confirmedAt, description, issues } : null;
+  return { ...version, review };
+}
+
+export async function confirmDesignBom(pool: pg.Pool, id: string, adminId: string, description: string) {
+  const { bom } = await getDesignBomVersion(pool, id);
+  const issues = bom.issues ?? bom.notes.map(message => ({ code: 'ARCHIVED_NOTE', severity: 'warning' as const, message }));
+  if (issues.some(issue => issue.severity === 'error')) {
+    throw Object.assign(new Error('BOM contains errors'), { statusCode: 400, reason: 'DESIGN_BOM_RULES_INVALID' });
+  }
+  const { rows } = await pool.query<BomReview>(
+    `INSERT INTO design_bom_reviews (bom_version_id, admin_id, confirmed_by, description, issues)
+     SELECT $1, id, username, $3, $4 FROM admins WHERE id = $2
+     ON CONFLICT (bom_version_id) DO NOTHING
+     RETURNING confirmed_by AS "confirmedBy", confirmed_at AS "confirmedAt", description, issues`,
+    [id, adminId, description.trim(), JSON.stringify(issues)],
+  );
+  if (!rows[0]) throw Object.assign(new Error('BOM already confirmed'), { statusCode: 409, reason: 'REVISION_CONFLICT' });
   return rows[0];
 }
 

@@ -7,7 +7,12 @@ import { Button, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { ruleApi } from '#/api/core/design/bom-rules';
-defineProps<{ active: number; canPublish: boolean; disabled: boolean }>();
+const props = defineProps<{
+  productSystem: string;
+  active: number;
+  canPublish: boolean;
+  disabled: boolean;
+}>();
 defineEmits<{ restore: [number]; inspect: [number] }>();
 const [Grid] = useVbenVxeGrid<DesignBomRuleVersion>({
   gridClass: 'p-0',
@@ -47,7 +52,7 @@ const [Grid] = useVbenVxeGrid<DesignBomRuleVersion>({
     proxyConfig: {
       ajax: {
         query: async () => {
-          const items = await ruleApi.versions();
+          const items = await ruleApi(props.productSystem).versions();
           return { items, total: items.length };
         },
       },

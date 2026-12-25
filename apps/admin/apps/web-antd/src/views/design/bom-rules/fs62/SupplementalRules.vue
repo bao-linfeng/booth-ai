@@ -1,9 +1,7 @@
 <script setup lang="ts">
+import type { DesignRuleScope, DesignSupplementalRule } from './types';
+
 import type { VbenFormSchema } from '#/adapter/form';
-import type {
-  DesignRuleScope,
-  DesignSupplementalRule,
-} from '#/api/core/design/bom-rules';
 
 import { computed, shallowRef, watch } from 'vue';
 

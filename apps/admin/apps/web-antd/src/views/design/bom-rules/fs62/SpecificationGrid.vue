@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DesignBomSpecification } from '#/api/core/design/bom-rules';
+import type { DesignBomSpecification } from './types';
 
 import { watch } from 'vue';
 

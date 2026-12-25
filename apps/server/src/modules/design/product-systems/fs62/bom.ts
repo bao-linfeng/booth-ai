@@ -1,3 +1,4 @@
+import type { RuleIssue } from '../types.js';
 import { connectionLabels as labels, defaultFs62BomRules, findFrame, type Fs62BomRuleVersion } from './bom-rules.js';
 
 import type { DesignLayout, Wall } from '../../layouts/types.js';
@@ -24,7 +25,7 @@ function split(length: number, sizes: number[]) {
     parts.push(...Array<number>(count).fill(size));
     length %= size;
   }
-  if (length !== 0) throw Object.assign(new Error('Incomplete frame split'), { statusCode: 400, reason: 'FS62_BOM_RULES_INVALID' });
+  if (length !== 0) throw Object.assign(new Error('Incomplete frame split'), { statusCode: 400, reason: 'DESIGN_BOM_RULES_INVALID' });
   return parts;
 }
 
@@ -90,6 +91,7 @@ function overlap(a: Interval, b: Interval) {
 export function calculateFs62Bom(
   layout: DesignLayout,
   { version, settings }: Pick<Fs62BomRuleVersion, 'version' | 'settings'> = defaultFs62BomRules,
+  issues?: RuleIssue[],
 ): DesignBom {
   const { deckMm, splitting, columnCapExposureMm, cornerGraphicExtensionMm, archOutsideGraphicMm, archInsideGraphicMm } = settings;
   const longEdgeThresholdMm = settings.middleBolt ? settings.longEdgeThresholdMm : Infinity;
@@ -130,7 +132,13 @@ export function calculateFs62Bom(
 
   const matchingHoles = (...edges: Interval[][]) => matchingSeats(longEdgeThresholdMm, ...edges);
   const groups = new Map<string, Map<string, BomRow>>();
-  const notes = new Set(layout.checks ?? []);
+  const notes = new Set<string>();
+  function note(code: string, severity: RuleIssue['severity'], message: string) {
+    if (notes.has(message) && severity === 'warning') return;
+    notes.add(message);
+    issues?.push({ code, severity, message });
+  }
+  for (const check of layout.checks ?? []) note('FS62_LAYOUT_CHECK', 'warning', check);
   const add = (
     group: string,
     sku: string,
@@ -161,7 +169,7 @@ export function calculateFs62Bom(
 
   const frame = (span: number, section: number, location: string, rule: string, source: number, parts: number[]) => {
     const item = findFrame(settings, span, section);
-    if (!item) throw Object.assign(new Error('Frame not available'), { statusCode: 400, reason: 'FS62_BOM_RULES_INVALID' });
+    if (!item) throw Object.assign(new Error('Frame not available'), { statusCode: 400, reason: 'DESIGN_BOM_RULES_INVALID' });
     add(
       '实体直框',
       item.sku,
@@ -258,7 +266,7 @@ export function calculateFs62Bom(
       ![POST, ...END_STOCK].includes(wall.thickness) ||
       (wall.posts && wall.thickness === POST)
     ) {
-      notes.add(`「${wall.name}」的墙长、墙高或墙厚没有匹配的标准框，未计入实体、连接件与画面。`);
+      note('FS62_WALL_UNSUPPORTED', 'error', `「${wall.name}」的墙长、墙高或墙厚没有匹配的标准框，未计入实体、连接件与画面。`);
       return [];
     }
     updateHeight(base + height);
@@ -288,7 +296,7 @@ export function calculateFs62Bom(
     const height =
       post.height ?? (contacts.length ? Math.max(...contacts.map(({ wall, height }) => height + (wall.baseZ ?? 0))) : defaultHeight);
     if (height < MODULE) {
-      notes.add(`「${post.name}」没有可用的立柱高度，未计量。`);
+      note('FS62_COLUMN_HEIGHT_INVALID', 'error', `「${post.name}」没有可用的立柱高度，未计量。`);
       continue;
     }
     updateHeight(height);
@@ -299,10 +307,10 @@ export function calculateFs62Bom(
         .map(([low, high]): Interval => [low, Math.min(high, height)])
         .filter(([low, high]) => high - low >= MODULE);
       const seats = hardware('column', matchingHoles(ranges), `${contact.wall.name} / ${post.name}`);
-      if (!seats) notes.add(`「${contact.wall.name}」与「${post.name}」间没有足够的共同螺孔，连接件待核。`);
+      if (!seats) note('FS62_COLUMN_HOLES', 'warning', `「${contact.wall.name}」与「${post.name}」间没有足够的共同螺孔，连接件待核。`);
       return seats > 0;
     });
-    if (!mounted.length) notes.add(`「${post.name}」未匹配到安装孔位，仅计入立柱和封盖。`);
+    if (!mounted.length) note('FS62_COLUMN_UNMOUNTED', 'warning', `「${post.name}」未匹配到安装孔位，仅计入立柱和封盖。`);
     const [a, b] = mounted;
     if (mounted.length !== 2 || !a || !b || !near(dot(a.normal, b.normal), 0)) continue;
     for (const [side, other] of [
@@ -329,7 +337,7 @@ export function calculateFs62Bom(
         ([x, y]) => x < -EPS || y < -EPS || x > layout.width + EPS || y > layout.depth + EPS,
       )
     ) {
-      notes.add(`「${name}」超出展位边界，搭建位置待核。`);
+      note('FS62_OUTSIDE_BOUNDARY', 'warning', `「${name}」超出展位边界，搭建位置待核。`);
     }
     let previous: Interval[] = [];
     for (const { span, edges } of panels) {
@@ -372,7 +380,9 @@ export function calculateFs62Bom(
           hardware('column', matchingHoles(endSections), location, 2);
         } else hardware('side', matchingHoles(edge, endSections), location, 2);
       }
-      notes.add(
+      note(
+        'FS62_THICK_WALL_GRAPHIC',
+        'warning',
         wall.posts
           ? `四角立柱厚墙已计入 ${settings.columnSku}、${settings.topCaps && settings.bottomCaps ? '上下封盖及' : settings.topCaps || settings.bottomCaps ? '封盖及' : ''}各框端的 ${codes('column')}。`
           : `${settings.connections.side[0]!.sku.replace(/^FS62-/, '')} 厚墙的端面画面按中间端框计量，两侧 62 mm 型材外露。`,
@@ -400,7 +410,7 @@ export function calculateFs62Bom(
         }
       }
       if (cornerGraphicExtensionMm && (extensions?.front || extensions?.back || wall.posts))
-        notes.add(`带柱 90° 转角的外侧画面尺寸已按每个柱端计入 ${cornerGraphicExtensionMm} mm 外延。`);
+        note('FS62_CORNER_EXTENSION', 'warning', `带柱 90° 转角的外侧画面尺寸已按每个柱端计入 ${cornerGraphicExtensionMm} mm 外延。`);
       if (lanes === 2 && layout.outer !== false)
         for (const face of ['起点端面', '终点端面']) {
           graphic(
@@ -417,7 +427,7 @@ export function calculateFs62Bom(
       archCount++;
       const archName = `${name} · 拱形 ${index + 1}`;
       if (arch.offset + arch.span > wall.length || arch.reach < 992 || arch.reach % MODULE || height < 992) {
-        notes.add(`「${archName}」没有匹配的标准拱带尺寸，未计入实体与画面。`);
+        note('FS62_ARCH_UNSUPPORTED', 'error', `「${archName}」没有匹配的标准拱带尺寸，未计入实体与画面。`);
         continue;
       }
       standardArchCount++;
@@ -443,8 +453,12 @@ export function calculateFs62Bom(
         },
         archName,
       );
-      notes.add(`拱带内部直框和弧框按同轴孔位计入 ${codes('bolt')}。拱带接墙按已对齐的孔位计入 ${codes('arch')}。`);
-      if (!seats) notes.add(`「${archName}」接墙处未找到可固定的共同孔位，需调整拱带位置并复核。`);
+      note(
+        'FS62_ARCH_CONNECTIONS',
+        'warning',
+        `拱带内部直框和弧框按同轴孔位计入 ${codes('bolt')}。拱带接墙按已对齐的孔位计入 ${codes('arch')}。`,
+      );
+      if (!seats) note('FS62_ARCH_HOLES', 'warning', `「${archName}」接墙处未找到可固定的共同孔位，需调整拱带位置并复核。`);
       if (!wall.bare) {
         for (const [side, arc] of [
           ['外侧', archOutsideGraphicMm],
@@ -459,7 +473,7 @@ export function calculateFs62Bom(
             graphic(`${archName} ${part} · ${side}`, arch.span, length, archName);
           }
         }
-        notes.add('弧形框按每片框的内、外侧独立展开和计量。');
+        note('FS62_ARCH_GRAPHIC', 'warning', '弧形框按每片框的内、外侧独立展开和计量。');
       }
     }
   }
@@ -487,8 +501,8 @@ export function calculateFs62Bom(
         if (
           [axis, normal, [u, v] as Point, [-v, u] as Point].every(direction => overlap(extent(a, direction), extent(b, direction)) > EPS)
         ) {
-          notes.add(`「${label}」墙体投影重叠，连接和安装方式待核。`);
-        } else notes.add(`「${label}」斜接孔位与加固件待核。`);
+          note('FS62_WALL_OVERLAP', 'warning', `「${label}」墙体投影重叠，连接和安装方式待核。`);
+        } else note('FS62_ANGLED_JOINT', 'warning', `「${label}」斜接孔位与加固件待核。`);
         continue;
       }
       if (angle === 0 && near(run, 0) && across > EPS && !a.baseZ && !b.baseZ && !a.posts && !b.posts) {
@@ -501,7 +515,7 @@ export function calculateFs62Bom(
           edgeAt(a, first.height, tip, near(ar[0], tip) ? 1 : -1),
           edgeAt(b, second.height, tip * sameDirection, (near(br[0], tip) ? 1 : -1) * sameDirection),
         );
-        if (!hardware('bolt', seats, label, matches)) notes.add(`「${label}」墙端拼接孔位待核，配件未计量。`);
+        if (!hardware('bolt', seats, label, matches)) note('FS62_SPLICE_UNCOUNTED', 'error', `「${label}」墙端拼接孔位待核，配件未计量。`);
       } else if (angle === 90 && a.thickness === POST && b.thickness === POST && !a.baseZ && !b.baseZ && near(run, 0) && near(across, 0)) {
         const tip = Math.max(ar[0], br[0]),
           contact = Math.max(an[0], bn[0]);
@@ -510,7 +524,7 @@ export function calculateFs62Bom(
           edgeAt(a, first.height, tip, near(ar[0], tip) ? 1 : -1),
           edgeAt(b, second.height, contact * sign, (near(bn[0], contact) ? 1 : -1) * sign),
         );
-        if (!hardware('corner', seats, label)) notes.add(`「${label}」直角接头孔位待核，配件未计量。`);
+        if (!hardware('corner', seats, label)) note('FS62_CORNER_UNCOUNTED', 'error', `「${label}」直角接头孔位待核，配件未计量。`);
       } else if (
         angle === 90 &&
         a.thickness === POST &&
@@ -528,7 +542,7 @@ export function calculateFs62Bom(
           branchCross = extent(branch.wall, cross);
         const middle = (branchRun[0] + branchRun[1]) / 2;
         if (host.wall.baseZ) {
-          notes.add(`「${label}」主框已抬高，侧接固定方式待核。`);
+          note('FS62_RAISED_SIDE', 'warning', `「${label}」主框已抬高，侧接固定方式待核。`);
           continue;
         }
         if (branch.wall.baseZ) {
@@ -537,7 +551,7 @@ export function calculateFs62Bom(
           const seats = hardware('raised', placement, label);
           hardware('bolt', { count: placement.extraBolts, detail: placement.detail }, label);
           if (seats) fixedRaisedWalls.add(branch.wall);
-          else notes.add(`「${label}」侧接框未对齐主框横缝和相邻孔位。`);
+          else note('FS62_SIDE_ALIGNMENT', 'warning', `「${label}」侧接框未对齐主框横缝和相邻孔位。`);
           continue;
         }
         const sign = dot(cross, basis(branch.wall.angle)) > 0 ? 1 : -1;
@@ -560,24 +574,25 @@ export function calculateFs62Bom(
           const extra = mounted.holes.filter(hole => !shared.has(hole));
           hardware('bolt', { count: extra.length, detail: `${mounted.detail}，竖缝未共用孔位 ${extra.join('、')} mm` }, label);
         }
-        if (!seats) notes.add(`「${label}」侧接位置未与标准端部或竖缝孔位对齐，配件未计量。`);
-      } else notes.add(`「${label}」墙体连接或加固件待核，配件未计量。`);
+        if (!seats) note('FS62_SIDE_UNCOUNTED', 'error', `「${label}」侧接位置未与标准端部或竖缝孔位对齐，配件未计量。`);
+      } else note('FS62_CONNECTION_UNCOUNTED', 'error', `「${label}」墙体连接或加固件待核，配件未计量。`);
     }
   for (const { wall } of walls)
-    if (wall.baseZ && !fixedRaisedWalls.has(wall)) notes.add(`「${wall.name}」为抬高侧接框，固定方式及专用配件待核。`);
+    if (wall.baseZ && !fixedRaisedWalls.has(wall))
+      note('FS62_RAISED_WALL', 'warning', `「${wall.name}」为抬高侧接框，固定方式及专用配件待核。`);
 
   let doorCount = 0;
   for (const door of layout.doors) {
     updateHeight(door.height);
     const item = settings.doors.find(d => d.enabled && d.height === door.height);
     if (!item) {
-      notes.add(`「${door.name}」${door.height} mm 成品门规格未启用，未计入门模块。`);
+      note('FS62_DOOR_DISABLED', 'error', `「${door.name}」${door.height} mm 成品门规格未启用，未计入门模块。`);
       continue;
     }
     doorCount++;
     add('门模块', item.sku, item.name, dim(992, door.height), 1, '樘', `${door.name}（${position(door)}）`);
   }
-  if (doorCount) notes.add('门模块计入实体门，门扇画面、开向、专用连接件和实际孔位待核对。');
+  if (doorCount) note('FS62_DOOR_REVIEW', 'warning', '门模块计入实体门，门扇画面、开向、专用连接件和实际孔位待核对。');
 
   for (const fixture of layout.fixtures) {
     const location = position(fixture);
@@ -602,8 +617,9 @@ export function calculateFs62Bom(
     '地毯备料',
     `${layout.width} × ${layout.depth} mm²，净面积 ${(layout.width * layout.depth) / 1_000_000} m² × (1 + ${settings.wastePercent}%)`,
   );
-  if (groups.has('画面排版')) notes.add('画面包边及裁切损耗待下单前复核。');
-  if (heightMm > layout.height) notes.add(`搭建含地面总高 ${heightMm} mm，超过场馆限高 ${layout.height} mm。`);
+  if (groups.has('画面排版')) note('FS62_GRAPHIC_REVIEW', 'warning', '画面包边及裁切损耗待下单前复核。');
+  if (heightMm > layout.height)
+    note('FS62_HEIGHT_EXCEEDED', 'warning', `搭建含地面总高 ${heightMm} mm，超过场馆限高 ${layout.height} mm。`);
   const counts = {
     plan: 1,
     wall: walls.length,
@@ -616,7 +632,7 @@ export function calculateFs62Bom(
   for (const rule of settings.rules) {
     const count = counts[rule.per];
     if (!count) continue;
-    if (rule.kind === 'review') notes.add(rule.name);
+    if (rule.kind === 'review') note('FS62_SUPPLEMENTAL_REVIEW', 'warning', rule.name);
     else
       add(
         '补充物料',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DesignBomRuleSettings } from '#/api/core/design/bom-rules';
+import type { DesignBomRuleSettings } from './types';
 
 import { computed, ref } from 'vue';
 
@@ -17,6 +17,7 @@ import {
 import ConnectionRules from './ConnectionRules.vue';
 import FrameSplitting from './FrameSplitting.vue';
 import SpecificationGrid from './SpecificationGrid.vue';
+import SupplementalRules from './SupplementalRules.vue';
 
 defineProps<{ tab: string; disabled: boolean }>();
 const settings = defineModel<DesignBomRuleSettings>({ required: true });
@@ -50,6 +51,11 @@ const area = computed(() => {
 </script>
 <template>
   <div class="rule-sections flex min-w-0 flex-col gap-5">
+    <SupplementalRules
+      v-if="tab === 'supplement'"
+      v-model="settings.rules"
+      :disabled="disabled"
+    />
     <template v-if="tab === 'product'">
       <Alert
         show-icon

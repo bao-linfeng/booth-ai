@@ -1,4 +1,5 @@
-import { layoutDimensions } from '../../modules/design/layouts/types.js';
+import { layout } from '../../modules/design/product-systems/fs62/layout.js';
+export { layout };
 
 const text = { type: 'string' } as const;
 const nullableText = { type: ['string', 'null'] } as const;
@@ -14,76 +15,25 @@ function mm<const Min extends number, const Max extends number>(minimum: Min, ma
 }
 
 const title = { type: 'string', minLength: 1, maxLength: 80, pattern: '\\S' } as const;
-const xy = { type: 'number', minimum: -24000, maximum: 48000 } as const;
-const location = { name: title, x: xy, y: xy } as const;
-const angle = { type: 'integer', enum: layoutDimensions.angles } as const;
-const sized = mm(1, 24000);
-const wall = object(
+export const ruleIssueSchema = object(
   {
-    ...location,
-    id: { type: 'string', minLength: 1, maxLength: 80 },
-    length: sized,
-    thickness: sized,
-    angle,
-    height: mm(layoutDimensions.minimumPanelHeight, 6000),
-    baseZ: mm(0, 5500),
-    bare: { type: 'boolean' },
-    posts: { type: 'boolean' },
-    arches: {
-      type: 'array',
-      maxItems: 12,
-      items: object(
-        {
-          span: { type: 'integer', enum: layoutDimensions.archSpans },
-          reach: mm(layoutDimensions.minimumArchReach, 4000),
-          offset: mm(0, 24000),
-          side: { type: 'integer', enum: [-1, 1] },
-        },
-        ['span', 'reach', 'offset'],
-      ),
-    },
+    code: text,
+    severity: { type: 'string', enum: ['error', 'warning'] },
+    message: text,
+    path: text,
+    params: { type: 'object', additionalProperties: true },
+    ruleId: text,
+    sku: text,
+    sourceId: text,
   },
-  ['id', 'name', 'x', 'y', 'length', 'thickness', 'angle'],
+  ['code', 'severity', 'message'],
 );
-const fixture = object(
-  {
-    ...location,
-    width: sized,
-    depth: sized,
-    height: mm(1, 6000),
-    angle,
-    sku: { type: 'string', maxLength: 64 },
-    modelId: { type: 'string', maxLength: 64 },
-    kind: { type: 'string', enum: ['counter', 'display', 'meeting', 'other'] },
-  },
-  ['name', 'x', 'y', 'width', 'depth'],
+const issues = { type: 'array', items: ruleIssueSchema } as const;
+export const bomReviewSchema = object(
+  { confirmedBy: text, confirmedAt: { type: 'string', format: 'date-time' }, description: text, issues },
+  ['confirmedBy', 'confirmedAt', 'description', 'issues'],
 );
-
-export const layout = object(
-  {
-    width: sized,
-    depth: sized,
-    height: mm(layoutDimensions.minimumHeight, 6000),
-    outer: { type: 'boolean' },
-    carpet: { type: 'string', enum: ['gray', 'charcoal', 'sand'] },
-    brief: object({ theme: { ...text, maxLength: 80 }, decor: { ...text, maxLength: 800 } }, ['theme', 'decor']),
-    walls: { type: 'array', maxItems: 40, items: wall },
-    columns: {
-      type: 'array',
-      maxItems: 40,
-      items: object({ ...location, height: mm(layoutDimensions.minimumPanelHeight, 6000), angle }, ['name', 'x', 'y']),
-    },
-    doors: {
-      type: 'array',
-      maxItems: 40,
-      items: object({ ...location, angle, height: { type: 'integer', enum: layoutDimensions.doorHeights } }, ['name', 'x', 'y', 'height']),
-    },
-    fixtures: { type: 'array', maxItems: 80, items: fixture },
-    checks: { type: 'array', maxItems: 80, items: { type: 'string', maxLength: 300 } },
-    cornerParts: { type: 'object', additionalProperties: { type: 'string' } },
-  },
-  ['width', 'depth', 'height', 'walls', 'columns', 'doors', 'fixtures'],
-);
+export const bomReviewBody = object({ description: { ...title, maxLength: 500 } }, ['description']);
 
 const basis = object({ rule: text, location: text, formula: text, qty: quantity }, ['rule', 'location', 'formula', 'qty']);
 const row = object(
@@ -92,6 +42,9 @@ const row = object(
 );
 export const designBomSchema = object(
   {
+    issues,
+    engineVersion: text,
+    metrics: { type: 'object', additionalProperties: quantity },
     ruleVersion: int,
     rows: { type: 'array', items: row },
     notes: { type: 'array', items: text },
@@ -201,12 +154,10 @@ export const designModelJobListSchema = object(
   ['items', 'total', 'page', 'pageSize'],
 );
 export const designBomSavedSchema = object({ ...fields, bom: designBomSchema }, [...versionKeys, 'bom']);
-export const designBomDetailSchema = object({ ...fields, username: text, layout, bom: designBomSchema }, [
-  ...versionKeys,
-  'username',
-  'layout',
-  'bom',
-]);
+export const designBomDetailSchema = object(
+  { ...fields, username: text, layout, bom: designBomSchema, review: { anyOf: [bomReviewSchema, { type: 'null' }] } },
+  [...versionKeys, 'username', 'layout', 'bom', 'review'],
+);
 const listRow = object({ ...fields, username: text, frames: int, fixtures: int, area: quantity, bomRuleVersion: int }, [
   ...versionKeys,
   'username',

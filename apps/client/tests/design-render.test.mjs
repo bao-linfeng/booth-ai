@@ -64,6 +64,9 @@ test('draft BOM preview only scopes existing records to their saved design', asy
 
 test('unsupported product systems show an actionable message and unrelated errors keep their own fallback', async () => {
   const { productSystemError } = await server.ssrLoadModule('/src/features/design/product-system.ts')
+  assert.match(productSystemError({ data: { error: { reason: 'DESIGN_BOM_RULES_INVALID' } } }), /算量/)
+  assert.match(productSystemError({ data: { error: { reason: 'DESIGN_BOM_RULES_UNINITIALIZED' } } }), /初始化/)
+  assert.match(productSystemError({ data: { error: { reason: 'DESIGN_PRODUCT_SYSTEM_CONFLICT' } } }), /冲突/)
   assert.match(productSystemError({ data: { error: { reason: 'DESIGN_PRODUCT_SYSTEM_UNSUPPORTED' } } }), /产品体系/)
   assert.equal(productSystemError(new Error('offline')), undefined)
 })

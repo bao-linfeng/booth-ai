@@ -1,8 +1,5 @@
 <script setup lang="ts">
-import type {
-  DesignBomAccessory,
-  DesignBomRuleSettings,
-} from '#/api/core/design/bom-rules';
+import type { DesignBomAccessory, DesignBomRuleSettings } from './types';
 
 import { ref, watch } from 'vue';
 

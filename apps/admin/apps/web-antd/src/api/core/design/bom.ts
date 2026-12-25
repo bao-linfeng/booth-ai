@@ -1,4 +1,13 @@
+import type { RuleIssue } from './bom-rules';
+
 import { requestClient } from '#/api/request';
+
+export interface BomReview {
+  confirmedBy: string;
+  confirmedAt: string;
+  description: string;
+  issues: RuleIssue[];
+}
 
 export interface DesignBomVersion {
   area: number;
@@ -28,10 +37,12 @@ export type DesignBomDetail = Omit<
   DesignBomVersion,
   'area' | 'bomRuleVersion' | 'fixtures' | 'frames'
 > & {
+  review?: BomReview | null;
   bom: Pick<DesignBomVersion, 'area' | 'fixtures' | 'frames'> & {
     ruleVersion: number;
     heightMm: number;
     notes: string[];
+    issues?: RuleIssue[];
     rows: DesignBomRow[];
   };
   layout: { depth: number; height: number; width: number };
@@ -63,5 +74,12 @@ export function downloadDesignBomVersionApi(bomVersionId: string) {
       responseType: 'blob',
       responseReturn: 'body',
     },
+  );
+}
+
+export function confirmDesignBomVersionApi(id: string, description: string) {
+  return requestClient.post<BomReview>(
+    `${base}/${encodeURIComponent(id)}/confirm`,
+    { description },
   );
 }

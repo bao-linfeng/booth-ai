@@ -1,3 +1,5 @@
+import { loadPublished } from '../bom-rules/service.js';
+import { unsupported } from '../product-systems/registry.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,8 +45,10 @@ export async function createDesignModelJob(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { renderer } = await lockDesignSystem(client, designId, userId);
-    const storedLayout = await renderer.prepare(client, layout, artwork);
+    const system = await lockDesignSystem(client, designId, userId);
+    const storedLayout = await (system.provider.renderer ?? unsupported()).prepare(client, layout, artwork, v =>
+      loadPublished(client, system, v),
+    );
     const params = [userId, designId, layout.structureOnly ? 'structure' : 'full', sourceHash, JSON.stringify(storedLayout)];
     // sourceHash 用于客户端查找，不能替代对实际渲染输入的校验。仅复用 latest 接口会返回的同一条记录。
     const existing = await client.query<{ id: string; status: DesignModelJobStatus; matches: boolean }>(
@@ -214,8 +218,8 @@ export async function processDesignModelJob(pool: pg.Pool, storage: RenderStorag
   const work = await mkdtemp(join(tmpdir(), 'design-model-'));
   const objectKeys: string[] = [];
   try {
-    const { renderer } = await getDesignSystem(pool, job.designId, job.userId);
-    await renderer.render(pool, storage, config, job, work);
+    const system = await getDesignSystem(pool, job.designId, job.userId);
+    await (system.provider.renderer ?? unsupported()).render(pool, storage, config, job, work, v => loadPublished(pool, system, v));
     const jobPrefix = `booth-designs/${job.userId}/fs62-models/${job.designId}/${job.id}`;
     const model = await readFile(join(work, job.modelType === 'structure' ? 'structure.glb' : 'model.glb'));
     const modelKey = `${jobPrefix}/${job.modelType === 'structure' ? 'structure.glb' : 'model.glb'}`;

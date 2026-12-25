@@ -1,7 +1,4 @@
-import type {
-  DesignBomRuleSettings,
-  DesignRuleScope,
-} from '#/api/core/design/bom-rules';
+import type { DesignBomRuleSettings, DesignRuleScope } from './types';
 
 export const parameters = [
   { key: 'deckMm', label: '地面厚度', min: 0, max: 100, precision: 0 },
