@@ -161,6 +161,9 @@ test(
     assert.equal(original.rows[0].schema_version, 1);
     assert.equal(original.rows[0].settings.frames, undefined);
     await addItem(packs.code);
+    const conflicted = await listSystems(pool, providers);
+    assert.equal(conflicted.filter(item => item.productSystemCode === packs.code).length, 2);
+    assert.equal(conflicted.filter(item => item.productSystemCode === fs62.code).length, 1);
     await assert.rejects(systemByCode(pool, packs.code, providers), { reason: 'DESIGN_PRODUCT_SYSTEM_CONFLICT' });
   },
 );

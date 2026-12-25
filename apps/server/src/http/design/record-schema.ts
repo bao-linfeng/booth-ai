@@ -15,7 +15,16 @@ export const designBody = {
 export const designQuery = { type: 'object', additionalProperties: false, properties: { page, pageSize, keyword } } as const;
 export const adminDesignQuery = {
   ...designQuery,
-  properties: { page, pageSize, keyword, username: keyword, designId, conceptJobId: designId, backgroundJobId: designId },
+  properties: {
+    page,
+    pageSize,
+    keyword,
+    username: keyword,
+    designId,
+    productSystemId: designId,
+    conceptJobId: designId,
+    backgroundJobId: designId,
+  },
 } as const;
 export const savedDesign = {
   type: 'object',

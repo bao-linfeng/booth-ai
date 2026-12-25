@@ -26,6 +26,7 @@ type Filter = {
   conceptJobId?: string;
   backgroundJobId?: string;
   designId?: string;
+  productSystemId?: string;
 };
 const missing = () => Object.assign(new Error('Design or linked task unavailable'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 
@@ -111,11 +112,20 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
  AND ($2::uuid IS NULL OR d.id=$2) AND ($3::uuid IS NULL OR d.concept_job_id=$3)
  AND ($4::uuid IS NULL OR d.background_job_id=$4)
  AND ($5::text IS NULL OR strpos(lower(u.username),lower($5))>0)
- AND ($6::text IS NULL OR strpos(lower(${nameSql}),lower($6))>0 OR d.id::text=$6)`;
-  const params = [userId, q.designId, q.conceptJobId, q.backgroundJobId, q.username?.trim() || null, q.keyword?.trim() || null];
+ AND ($6::text IS NULL OR strpos(lower(${nameSql}),lower($6))>0 OR d.id::text=$6)
+ AND ($7::uuid IS NULL OR d.product_system_id=$7)`;
+  const params = [
+    userId,
+    q.designId,
+    q.conceptJobId,
+    q.backgroundJobId,
+    q.username?.trim() || null,
+    q.keyword?.trim() || null,
+    q.productSystemId,
+  ];
   const [list, count] = await Promise.all([
     pool.query<Summary & { preview?: Preview | null }>(
-      `SELECT ${fields}${userId ? previewSql : ''} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $7 OFFSET $8`,
+      `SELECT ${fields}${userId ? previewSql : ''} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $8 OFFSET $9`,
       [...params, pageSize, (page - 1) * pageSize],
     ),
     pool.query<{ total: number }>(`SELECT count(*)::int AS total ${where}`, params),

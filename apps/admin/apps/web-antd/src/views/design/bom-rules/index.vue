@@ -49,10 +49,18 @@ async function load() {
   failed.value = false;
   try {
     systems.value = await listRuleSystems();
+    const counts = new Map<string, number>();
+    for (const item of systems.value) {
+      counts.set(
+        item.productSystemCode,
+        (counts.get(item.productSystemCode) ?? 0) + 1,
+      );
+    }
     if (!system.value)
       selected.value = (
         systems.value.find(
           (s) =>
+            (counts.get(s.productSystemCode) ?? 0) === 1 &&
             s.initialized &&
             s.capabilities.bomRules &&
             editors.has(s.productSystemCode),

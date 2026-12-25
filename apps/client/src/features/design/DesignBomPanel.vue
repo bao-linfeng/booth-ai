@@ -16,6 +16,10 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ download: []; retry: [] }>()
 
+const errorIssues = computed(() =>
+  (props.result?.issues ?? []).filter(issue => issue.severity === 'error'),
+)
+
 const groups = computed(() => {
   const grouped = new Map<string, DesignBomRow[]>()
   for (const row of props.result?.rows ?? []) {
@@ -44,6 +48,16 @@ const groups = computed(() => {
         <Button size="sm" variant="outline" @click="emit('retry')">重新计算</Button>
       </div>
       <p v-if="exportError" class="mb-2 text-sm text-destructive" role="alert">{{ exportError }}</p>
+      <div
+        v-if="errorIssues.length"
+        class="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+        role="alert"
+      >
+        <p class="font-medium">以下部件暂未计入物料清单，请先调整设计后再保存或导出：</p>
+        <ul class="mt-1 list-disc space-y-1 pl-5">
+          <li v-for="(issue, index) in errorIssues" :key="index">{{ issue.message }}</li>
+        </ul>
+      </div>
       <template v-if="result">
         <div class="overflow-auto rounded-md border" role="region" aria-label="方案物料与规格">
           <table class="w-full text-left text-sm" aria-label="方案物料与规格">

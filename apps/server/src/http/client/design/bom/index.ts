@@ -69,7 +69,9 @@ export async function registerClientDesignBomRoutes(
     },
     async (request, reply) => {
       const { designId, name, layout } = request.body;
-      const bom = await previewDesignBom(pool, layout, designId ? { id: designId, userId: clientUserId(request) } : undefined);
+      const bom = await previewDesignBom(pool, layout, designId ? { id: designId, userId: clientUserId(request) } : undefined, {
+        strict: true,
+      });
       return reply
         .type(DESIGN_BOM_XLSX)
         .header('Content-Disposition', 'attachment; filename="design-bom.xlsx"')

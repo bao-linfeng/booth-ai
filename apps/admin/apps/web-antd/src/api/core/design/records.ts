@@ -70,6 +70,7 @@ export interface Filters {
   conceptJobId?: string;
   backgroundJobId?: string;
   designId?: string;
+  productSystemId?: string;
 }
 const base = '/v1/admin/design/records';
 export function listDesigns(

@@ -6,9 +6,15 @@ import type { BomReview, DesignBom } from './types.js';
 import type { DesignLayout } from '../layouts/types.js';
 import { systemByCode, defaultDesignSystem, getDesignSystem, lockDesignSystem } from '../product-systems/index.js';
 
-export async function previewDesignBom(pool: pg.Pool, layout: DesignLayout, design?: { id: string; userId: string }) {
+export async function previewDesignBom(
+  pool: pg.Pool,
+  layout: DesignLayout,
+  design?: { id: string; userId: string },
+  options?: { strict?: boolean },
+) {
   const system = design ? await getDesignSystem(pool, design.id, design.userId) : await systemByCode(pool, defaultDesignSystem.code);
-  return (await loadCalculator(pool, system)).calculate(layout);
+  const calculator = await loadCalculator(pool, system);
+  return options?.strict ? calculator.calculate(layout) : calculator.preview(layout);
 }
 
 type Version = {
@@ -88,20 +94,23 @@ export async function confirmDesignBom(pool: pg.Pool, id: string, adminId: strin
 
 export async function listDesignBomVersions(
   pool: pg.Pool,
-  query: { page?: number; pageSize?: number; keyword?: string; designId?: string },
+  query: { page?: number; pageSize?: number; keyword?: string; designId?: string; productSystemId?: string },
 ) {
   const { page = 1, pageSize = 20 } = query;
   const keyword = query.keyword?.trim() || null;
   const from = `FROM design_bom_versions v JOIN design_records d ON d.id = v.design_id JOIN users u ON u.id = d.user_id
-    WHERE ($2::uuid IS NULL OR d.id = $2) AND ($1::text IS NULL OR strpos(lower(v.name), lower($1)) > 0 OR strpos(lower(u.username), lower($1)) > 0 OR d.id::text = $1)`;
+    WHERE ($2::uuid IS NULL OR d.id = $2)
+      AND ($3::uuid IS NULL OR d.product_system_id = $3)
+      AND ($1::text IS NULL OR strpos(lower(v.name), lower($1)) > 0 OR strpos(lower(u.username), lower($1)) > 0 OR d.id::text = $1)`;
+  const filters = [keyword, query.designId ?? null, query.productSystemId ?? null];
   const [result, count] = await Promise.all([
     pool.query<Version & { username: string; frames: number; fixtures: number; area: number; bomRuleVersion: number }>(
       `SELECT ${versionFields}, u.username, (v.bom->>'frames')::int AS frames, (v.bom->>'fixtures')::int AS fixtures,
        (v.bom->>'area')::float AS area, (v.bom->>'ruleVersion')::int AS "bomRuleVersion" ${from}
-       ORDER BY v.created_at DESC, v.id DESC LIMIT $3 OFFSET $4`,
-      [keyword, query.designId ?? null, pageSize, (page - 1) * pageSize],
+       ORDER BY v.created_at DESC, v.id DESC LIMIT $4 OFFSET $5`,
+      [...filters, pageSize, (page - 1) * pageSize],
     ),
-    pool.query<{ total: number }>(`SELECT count(*)::int AS total ${from}`, [keyword, query.designId ?? null]),
+    pool.query<{ total: number }>(`SELECT count(*)::int AS total ${from}`, filters),
   ]);
   return { items: result.rows, total: count.rows[0]?.total ?? 0 };
 }

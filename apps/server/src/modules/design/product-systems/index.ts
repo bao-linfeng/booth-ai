@@ -16,12 +16,9 @@ export async function listSystems(db: pg.Pool | pg.PoolClient, providers = regis
  EXISTS(SELECT 1 FROM design_bom_rule_versions WHERE product_system_id=i.id) AS initialized
  FROM dictionary_items i JOIN dictionaries dict ON dict.id=i.dictionary_id
  WHERE dict.code='product_system' AND dict.enabled AND i.enabled ORDER BY i.sort_order,i.id`);
-  const seen = new Set<string>();
   return rows.map(({ id, value, name, initialized }) => {
     const provider = providers.lookup(value);
     const productSystemCode = provider?.code ?? value;
-    if (seen.has(productSystemCode)) ambiguous();
-    seen.add(productSystemCode);
     const rules = provider?.bomRules;
     return {
       id,

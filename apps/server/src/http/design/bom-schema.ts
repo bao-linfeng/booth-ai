@@ -168,7 +168,7 @@ const listRow = object({ ...fields, username: text, frames: int, fixtures: int, 
 ]);
 export const designBomListSchema = object({ items: { type: 'array', items: listRow }, total: int }, ['items', 'total']);
 export const designBomListQuery = object(
-  { designId: uuid, keyword: { type: 'string', maxLength: 100 }, page: mm(1, 100000), pageSize: mm(1, 100) },
+  { designId: uuid, productSystemId: uuid, keyword: { type: 'string', maxLength: 100 }, page: mm(1, 100000), pageSize: mm(1, 100) },
   [],
 );
 

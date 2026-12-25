@@ -64,4 +64,18 @@ describe('asset upload error reasons', () => {
     expect(messages.every(Boolean)).toBe(true);
     expect(new Set(messages).size).toBe(reasons.length);
   });
+
+  it('expands DESIGN_BOM_RULES_INVALID error details when present', () => {
+    expect(
+      reasonMessage('DESIGN_BOM_RULES_INVALID', {
+        errors: [
+          { message: '标准框规格不完整或重复' },
+          { message: '立柱料号不能为空' },
+        ],
+      }),
+    ).toBe('标准框规格不完整或重复；立柱料号不能为空');
+    expect(reasonMessage('DESIGN_BOM_RULES_INVALID')).toBe(
+      '物料计算规则无效，请检查规格、物料和待核事项',
+    );
+  });
 });

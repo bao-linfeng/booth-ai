@@ -98,6 +98,7 @@ function accept(value: null | RuleDraft) {
   description.value = value?.description ?? '';
   settings.value = cloneDeep(value?.settings ?? active.value?.settings);
   validation.value = value?.validation;
+  history.value = undefined;
   publishOpen.value = false;
 }
 function load() {
@@ -143,6 +144,7 @@ function replaceDraft(version?: number) {
 }
 function inspect(version: number) {
   void perform('inspect', async () => {
+    publishOpen.value = false;
     history.value = await api.version(version);
     onlyChanges.value = false;
   });
@@ -153,6 +155,7 @@ function validate(publishing = false) {
     validation.value = await api.validate(lock.value);
     if (validation.value.errors.length > 0) return;
     if (publishing) {
+      history.value = undefined;
       onlyChanges.value = true;
       publishOpen.value = true;
     } else message.success('校验通过');

@@ -37,6 +37,9 @@ export async function loadCalculator(db: repo.Db, system: ProductSystemContext) 
   const calculator = bind(system, row.version, rules);
   return {
     version: row.version,
+    preview(layout: DesignLayout) {
+      return calculator.calculate(layout);
+    },
     calculate(layout: DesignLayout) {
       const result = calculator.calculate(layout);
       ensureValid(result.issues.filter(i => i.severity === 'error'));

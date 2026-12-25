@@ -172,6 +172,14 @@ export const REASON_DETAIL_MESSAGES: Record<
       .filter((message): message is string => !!message);
     return messages?.length ? messages.join('；') : undefined;
   },
+  DESIGN_BOM_RULES_INVALID: (details) => {
+    const errors = (details as null | { errors?: { message?: string }[] })
+      ?.errors;
+    const messages = errors
+      ?.map((issue) => issue.message)
+      .filter((message): message is string => !!message);
+    return messages?.length ? messages.join('；') : undefined;
+  },
   IMPORT_TEMPLATE_MISMATCH: (details) => {
     const mismatch = details as null | {
       actual?: string;

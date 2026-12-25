@@ -114,6 +114,7 @@ async function load(next = 1) {
       page: next,
       pageSize: 20,
       keyword: keyword.value.trim() || undefined,
+      productSystemId: props.system.id,
     };
     const data =
       source.value === 'bom'
@@ -144,15 +145,16 @@ watch(
   () => [id.value, source.value, props.lock, props.disabled],
   () => {
     generation++;
+    running.value = false;
     result.value = undefined;
     selected.value = undefined;
   },
 );
 async function run() {
   if (!id.value || props.disabled) return;
+  const token = ++generation;
   running.value = true;
   result.value = undefined;
-  const token = generation;
   try {
     const data = await api.simulate(props.lock, source.value, id.value);
     if (token === generation) {
@@ -162,7 +164,7 @@ async function run() {
   } catch {
     /* requestClient reports errors */
   } finally {
-    running.value = false;
+    if (token === generation) running.value = false;
   }
 }
 </script>

@@ -55,6 +55,7 @@ export function listDesignBomVersionsApi(params: {
   keyword?: string;
   page: number;
   pageSize: number;
+  productSystemId?: string;
 }) {
   return requestClient.get<{ items: DesignBomVersion[]; total: number }>(base, {
     params,

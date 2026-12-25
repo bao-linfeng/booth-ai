@@ -440,6 +440,27 @@ test(
     const savedPreview = await app.inject({ method: 'POST', url: `${client}/preview`, headers, payload: { designId, layout } });
     assert.equal(savedPreview.statusCode, 200, savedPreview.body);
     assert.deepEqual(savedPreview.json().data, preview.json().data);
+    const nonStandardLayout = { ...layout, walls: [{ ...layout.walls[0], length: 1000 }] };
+    const nonStandardPreview = await app.inject({
+      method: 'POST',
+      url: `${client}/preview`,
+      headers,
+      payload: { designId, layout: nonStandardLayout },
+    });
+    assert.equal(nonStandardPreview.statusCode, 200, nonStandardPreview.body);
+    assert.equal(
+      nonStandardPreview.json().data.issues.find((i: { severity: string }) => i.severity === 'error')?.code,
+      'FS62_WALL_UNSUPPORTED',
+    );
+    for (const [url, payload] of [
+      [`${client}/versions`, { designId, name: '非标方案', layout: nonStandardLayout }],
+      [`${client}/export`, { designId, name: '非标方案', layout: nonStandardLayout }],
+    ] as const) {
+      const blocked = await app.inject({ method: 'POST', url, headers, payload });
+      assert.equal(blocked.statusCode, 400, blocked.body);
+      assert.equal(blocked.json().error.reason, 'DESIGN_BOM_RULES_INVALID');
+      assert.equal(blocked.json().error.details.errors[0].code, 'FS62_WALL_UNSUPPORTED');
+    }
     const denied = await app.inject({ method: 'POST', url: `${client}/preview`, headers: stranger, payload: { designId, layout } });
     assert.equal(denied.statusCode, 404);
     const save = (actor?: string, depth = 3000) =>
@@ -524,6 +545,31 @@ test(
     assert.equal(fabric.schemaVersion, 2);
     assert.equal(fabric.cases.length, 12);
     assert.equal(fabric.initialized, true);
+    const fabricSystemId = fabric.id as string;
+    const filteredRecords = await app.inject({
+      url: `/admin/design/records?productSystemId=${fabricSystemId}`,
+      headers: adminHeaders,
+    });
+    assert.equal(filteredRecords.statusCode, 200, filteredRecords.body);
+    assert.ok(filteredRecords.json().data.items.some((item: { designId: string }) => item.designId === designId));
+    const foreignRecords = await app.inject({
+      url: `/admin/design/records?productSystemId=${randomUUID()}`,
+      headers: adminHeaders,
+    });
+    assert.equal(foreignRecords.statusCode, 200, foreignRecords.body);
+    assert.equal(foreignRecords.json().data.total, 0);
+    const filteredBoms = await app.inject({
+      url: `${admin}?productSystemId=${fabricSystemId}`,
+      headers: adminHeaders,
+    });
+    assert.equal(filteredBoms.statusCode, 200, filteredBoms.body);
+    assert.equal(filteredBoms.json().data.total, 2);
+    const foreignBoms = await app.inject({
+      url: `${admin}?productSystemId=${randomUUID()}`,
+      headers: adminHeaders,
+    });
+    assert.equal(foreignBoms.statusCode, 200, foreignBoms.body);
+    assert.equal(foreignBoms.json().data.total, 0);
     assert.equal((await app.inject({ url: rulesUrl + '?productSystem=missing', headers: adminHeaders })).statusCode, 409);
     const readRules = await app.inject({ url: urlFor(), headers: { 'x-test-actor': 'viewer' } });
     assert.equal(readRules.statusCode, 200, readRules.body);

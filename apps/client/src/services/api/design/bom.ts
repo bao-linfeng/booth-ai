@@ -26,10 +26,18 @@ export interface DesignBomRow {
   location: string
 }
 
+export interface DesignBomIssue {
+  code: string
+  severity: 'error' | 'warning'
+  message: string
+  path?: string
+}
+
 export interface DesignBom {
   ruleVersion: number
   rows: DesignBomRow[]
   notes: string[]
+  issues?: DesignBomIssue[]
   frames: number
   columns: number
   fixtures: number

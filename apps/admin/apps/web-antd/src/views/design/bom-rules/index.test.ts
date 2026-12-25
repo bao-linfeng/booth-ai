@@ -103,7 +103,10 @@ vi.mock('ant-design-vue', async () => {
     message: { success: vi.fn() },
     Modal: { confirm: api.confirm },
     Select: defineComponent({
-      props: { value: String },
+      props: {
+        value: String,
+        options: Array,
+      },
       emits: ['change'],
       setup: (props, ctx) => () =>
         h(
@@ -113,9 +116,9 @@ vi.mock('ant-design-vue', async () => {
             onChange: (e: Event) =>
               ctx.emit('change', (e.target as HTMLSelectElement).value),
           },
-          ['fs', 'demo', 'unsupported', 'missing', 'pending'].map((value) =>
-            h('option', { value }, value),
-          ),
+          (
+            (props.options as Array<{ label: string; value: string }>) ?? []
+          ).map((option) => h('option', { value: option.value }, option.label)),
         ),
     }),
     Spin: wrapper,
@@ -306,4 +309,38 @@ it('取消切换时保留未保存的修改和当前工作区', async () => {
   expect(container.querySelector('input')?.value).toBe('保留本地内容');
   expect(container.textContent).toContain('未保存');
   expect(button('保存草稿')?.disabled).toBe(false);
+});
+
+it('存在字典映射冲突时优先选中正常体系，切到冲突体系时展示冲突提示', async () => {
+  codes.add('design-bom-rules.write');
+  editors.set('demo', {
+    sections: { demo: '长度' },
+    component: () => h('div', '示例组件'),
+    labels: {},
+    description: '示例流程',
+    summaries: (value) => ({ demo: JSON.stringify(value) }),
+  });
+  api.systems.mockResolvedValue([
+    { ...system, id: 'dup-1', name: '布框旧值' },
+    { ...system, id: 'dup-2', name: '布框新值' },
+    {
+      ...system,
+      id: 'demo',
+      productSystemCode: 'demo',
+      name: '正常体系',
+      cases: [{ id: 'sample', name: '示例' }],
+    },
+  ]);
+  api.select.mockImplementation(() => ({
+    current: async () => ({ version: 7, settings: { length: 45 } }),
+    draft: async () => null,
+  }));
+  app = createApp(Page);
+  app.mount(container);
+  await flush();
+  expect(container.textContent).toContain('长度');
+  expect(container.textContent).not.toContain('重复映射');
+  await switchTo('dup-1');
+  expect(container.textContent).toContain('产品体系字典存在重复映射');
+  expect(button('保存草稿')).toBeUndefined();
 });
