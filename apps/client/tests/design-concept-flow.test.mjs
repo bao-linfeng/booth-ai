@@ -456,6 +456,73 @@ test('background history and model previews subscribe with tickets, ignore pings
   }
 })
 
+test('structure preview reads details only on completion or SSE recovery', async t => {
+  const { useAsyncJob } = await server.ssrLoadModule('/src/composables/useAsyncJob.ts')
+  const { structureJobEvents } = await server.ssrLoadModule('/src/services/api/design/job-events.ts')
+  const original = globalThis.EventSource
+  let stream, watcher
+  globalThis.EventSource = class extends window.EventTarget {
+    constructor() { super(); stream = this }
+    close() { this.closed = true }
+  }
+  const reads = []
+  let status = 'running'
+  globalThis.__fs62ConceptFetch = async url => {
+    if (url.endsWith('/events-ticket')) return { data: { ticket: 'test' } }
+    reads.push(url.split('/').at(-1))
+    return { data: { status } }
+  }
+  const app = createApp({
+    setup() {
+      watcher = useAsyncJob({ ...structureJobEvents, onData() {}, onError: assert.fail })
+      return () => null
+    },
+  })
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const update = status => stream.dispatchEvent(new window.MessageEvent('update', { data: JSON.stringify({ status }) }))
+  try {
+    app.mount(document.createElement('div'))
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    watcher.subscribe('structure')
+    await flush()
+    for (const state of ['pending', 'queued', 'running']) {
+      update(state)
+      await flush()
+    }
+    t.mock.timers.tick(10_000)
+    await flush()
+    assert.deepEqual(reads, [])
+    status = 'succeeded'
+    update(status)
+    await flush()
+    assert.deepEqual(reads, ['structure'])
+    assert.equal(stream.closed, true)
+
+    watcher.subscribe('cached')
+    await flush()
+    status = 'failed'
+    update(status)
+    await flush()
+    assert.deepEqual(reads, ['structure', 'cached'])
+    assert.equal(stream.closed, true)
+
+    status = 'running'
+    watcher.subscribe('recovery')
+    await flush()
+    t.mock.timers.tick(10_000)
+    await flush()
+    assert.equal(reads.at(-1), 'recovery')
+    stream.onerror()
+    status = 'succeeded'
+    t.mock.timers.tick(3000)
+    await flush()
+    assert.deepEqual(reads, ['structure', 'cached', 'recovery', 'recovery'])
+  } finally {
+    app.unmount()
+    globalThis.EventSource = original
+  }
+})
+
 test('background history lets users explicitly target a new, local or saved design', async () => {
   globalThis.__fs62ConceptFetch = async url => {
     const data = url.endsWith('/design/background-jobs')

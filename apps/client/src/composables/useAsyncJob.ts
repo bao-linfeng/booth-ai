@@ -7,7 +7,8 @@ const HEARTBEAT_TIMEOUT_MS = 45_000
 interface AsyncJobOptions<T> {
   fetch: (id: string) => Promise<T>
   createEventsTicket: (id: string) => Promise<string>
-  openEvents: (id: string, ticket: string, onUpdate: () => void, onError: () => void) => EventSource
+  openEvents: (id: string, ticket: string, onUpdate: (event?: MessageEvent) => void, onError: () => void) => EventSource
+  shouldRefresh?: (event?: MessageEvent) => boolean
   isPending: (data: T) => boolean
   onData: (data: T) => void
   onError: (error: unknown, initial: boolean) => void
@@ -80,11 +81,11 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
         }, delay)
       }
       let replayed = false
-      const source = options.openEvents(id, ticket, () => {
+      const source = options.openEvents(id, ticket, event => {
         if (!active()) return
         replayed = true
         watchSilence(HEARTBEAT_TIMEOUT_MS)
-        void refresh()
+        if (!options.shouldRefresh || options.shouldRefresh(event)) void refresh()
       }, () => {
         if (active()) scheduleReconnect(version, id, 3000)
       })
@@ -160,11 +161,17 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
     return refresh(initial)
   }
 
-  function startWithData(id: string, data: T) {
+  function subscribe(id: string) {
     stop()
     activeId = id
-    pending = options.isPending(data)
-    if (pending) void connectEvents(generation, id)
+    pending = true
+    void connectEvents(generation, id)
+  }
+
+  function startWithData(id: string, data: T) {
+    if (options.isPending(data)) return subscribe(id)
+    stop()
+    activeId = id
   }
 
   onUnmounted(() => {
@@ -172,5 +179,5 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
     stop()
   })
 
-  return { start, startWithData, refresh, stop }
+  return { start, startWithData, subscribe, refresh, stop }
 }

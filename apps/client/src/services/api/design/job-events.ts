@@ -11,7 +11,7 @@ function designJobEvents(resource: 'background-jobs' | 'model-jobs') {
       )
       return response.data.ticket
     },
-    openEvents(id: string, ticket: string, onUpdate: () => void, onError: () => void) {
+    openEvents(id: string, ticket: string, onUpdate: (event?: MessageEvent) => void, onError: () => void) {
       const events = new EventSource(
         `${API_BASE_URL.replace(/\/+$/, '')}${path(id)}/events?ticket=${encodeURIComponent(ticket)}`,
       )
@@ -32,4 +32,17 @@ export const modelJobEvents = {
   ...designJobEvents('model-jobs'),
   fetch: getDesignModelJob,
   isPending: (job: DesignModelJob) => job.status !== 'succeeded' && job.status !== 'failed',
+}
+
+export const structureJobEvents = {
+  ...modelJobEvents,
+  // 结构预览只需要最终模型地址或错误信息，未知消息仍回查详情。
+  shouldRefresh(event?: MessageEvent) {
+    try {
+      const status = JSON.parse(event?.data)?.status
+      return !['pending', 'queued', 'running'].includes(status)
+    } catch {
+      return true
+    }
+  },
 }

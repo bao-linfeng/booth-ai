@@ -23,7 +23,7 @@ import DesignWorkbenchFrameworkView from '@/features/design/DesignWorkbenchFrame
 import DesignModelViewer from '@/features/design/DesignModelViewer.vue'
 import { useDesign } from '@/features/design/design'
 import { useAsyncJob } from '@/composables/useAsyncJob'
-import { backgroundJobEvents, modelJobEvents } from '@/services/api/design/job-events'
+import { backgroundJobEvents, modelJobEvents, structureJobEvents } from '@/services/api/design/job-events'
 import { useDesignBom } from '@/features/design/useDesignBom'
 import { useAuthStore } from '@/stores/auth'
 import { fetchCanvasTemplates } from '@/services/api/design/canvas-templates'
@@ -344,7 +344,7 @@ function showStructureError(error: unknown) {
 }
 
 const structureWatcher = useAsyncJob({
-  ...modelJobEvents,
+  ...structureJobEvents,
   onData(job) {
     if (modelJobEvents.isPending(job)) return
     if (job.status === 'failed') return showStructureError(new Error(job.errorMessage || '实体框架生成失败。'))
@@ -383,7 +383,7 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
         await sync()
         if (cancelled) return
         const jobId = await submitDesignModelJob(designId, payload, sourceHash, 'structure')
-        if (!cancelled) await structureWatcher.start(jobId)
+        if (!cancelled) structureWatcher.subscribe(jobId)
       } catch (error) {
         if (!cancelled) showStructureError(error)
       }
