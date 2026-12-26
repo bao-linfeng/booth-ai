@@ -6,12 +6,15 @@ import type {
   MatchRecord,
 } from '#/api/core/match/records';
 
-import { onMounted, ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
+import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
 import {
+  Alert,
   Button,
   Descriptions,
   DescriptionsItem,
@@ -29,6 +32,19 @@ import {
 import { getSchemeListApi, getSchemeOptionsApi } from '#/api/core/schemes';
 import { getUserListApi } from '#/api/core/user-manage';
 
+import {
+  dimensionLabels,
+  readDrilldown,
+  reasonLabels,
+  recommendedCodes,
+} from '../analysis';
+
+const { hasAccessByCodes } = useAccess();
+const canDetail = hasAccessByCodes(['match-records.detail']);
+const canReadUsers = hasAccessByCodes(['users.read']);
+const canReadSchemes = hasAccessByCodes(['schemes.read']);
+const router = useRouter();
+const { filters, gap } = readDrilldown(useRoute().query);
 const detailOpen = ref(false);
 const detail = ref<MatchDetail>();
 const detailLoading = ref(false);
@@ -52,6 +68,12 @@ const [Grid, GridApi] = useVbenVxeGrid<MatchRecord>({
   formOptions: {
     schema: [
       {
+        component: 'RangePicker',
+        fieldName: 'range',
+        label: '请求日期',
+        componentProps: { valueFormat: 'YYYY-MM-DD' },
+      },
+      {
         component: 'Select',
         fieldName: 'visitorId',
         label: '匿名访客',
@@ -65,6 +87,7 @@ const [Grid, GridApi] = useVbenVxeGrid<MatchRecord>({
       {
         component: 'Select',
         fieldName: 'userId',
+        dependencies: { triggerFields: [], show: () => canReadUsers },
         label: '用户',
         componentProps: {
           placeholder: '请选择用户',
@@ -74,7 +97,7 @@ const [Grid, GridApi] = useVbenVxeGrid<MatchRecord>({
         },
       },
       {
-        component: 'Select',
+        component: canReadSchemes ? 'Select' : 'Input',
         fieldName: 'schemeCode',
         label: '方案 Code',
         componentProps: {
@@ -87,6 +110,7 @@ const [Grid, GridApi] = useVbenVxeGrid<MatchRecord>({
       {
         component: 'Select',
         fieldName: 'status',
+        dependencies: { triggerFields: [], disabled: () => Boolean(gap) },
         label: '结果状态',
         componentProps: {
           allowClear: true,
@@ -133,6 +157,19 @@ const [Grid, GridApi] = useVbenVxeGrid<MatchRecord>({
         width: 120,
         slots: { default: 'status' },
       },
+      {
+        field: 'inputText',
+        title: '原始需求',
+        minWidth: 200,
+        formatter: ({ cellValue }) =>
+          canDetail ? cellValue || '未输入文字' : '无权限',
+      },
+      {
+        field: 'matchDiagnostics',
+        title: '可用候选',
+        width: 100,
+        slots: { default: 'candidates' },
+      },
       { field: 'resultCount', title: '结果', width: 80 },
       {
         field: 'schemeCodes',
@@ -169,11 +206,12 @@ const [Grid, GridApi] = useVbenVxeGrid<MatchRecord>({
     pagerConfig: { total: 0, currentPage: 1, pageSize: 20, enabled: true },
     proxyConfig: {
       enabled: true,
-      autoLoad: true,
+      autoLoad: false,
       ajax: {
         query: async (
           { page }: { page: { currentPage: number; pageSize: number } },
           formValues: {
+            range?: [string, string];
             mode?: MatchRecord['mode'];
             status?: MatchRecord['status'];
             visitorId?: string;
@@ -184,8 +222,12 @@ const [Grid, GridApi] = useVbenVxeGrid<MatchRecord>({
           const result = await getMatchListApi({
             page: page.currentPage,
             pageSize: page.pageSize,
+            from: formValues.range?.[0],
+            to: formValues.range?.[1],
+            gapDimension: gap?.dimension,
+            gapValue: gap?.value,
             mode: formValues.mode,
-            status: formValues.status,
+            status: gap ? 'no_match' : formValues.status,
             visitorId: formValues.visitorId?.trim() || undefined,
             userId: formValues.userId,
             schemeCode: formValues.schemeCode,
@@ -202,9 +244,13 @@ async function loadFilterOptions() {
   const [visitors, firstUsers, firstSchemes, schemeOptions] = await Promise.all(
     [
       getMatchVisitorsApi(),
-      getUserListApi({ page: 1, pageSize }),
-      getSchemeListApi({ page: 1, pageSize }),
-      getSchemeOptionsApi(),
+      canReadUsers
+        ? getUserListApi({ page: 1, pageSize })
+        : { total: 0, data: [] },
+      canReadSchemes
+        ? getSchemeListApi({ page: 1, pageSize })
+        : { total: 0, data: [] },
+      canReadSchemes ? getSchemeOptionsApi() : undefined,
     ],
   );
   const userPages = Math.ceil(firstUsers.total / pageSize);
@@ -240,7 +286,7 @@ async function loadFilterOptions() {
     })),
   };
   optionLabels.value = Object.fromEntries(
-    Object.values(schemeOptions)
+    Object.values(schemeOptions ?? {})
       .flat()
       .flatMap((option) => [
         [option.id, option.label],
@@ -256,15 +302,23 @@ async function loadFilterOptions() {
       fieldName: 'userId',
       componentProps: { options: filterOptions.value.users },
     },
-    {
-      fieldName: 'schemeCode',
-      componentProps: { options: filterOptions.value.schemes },
-    },
+    ...(canReadSchemes
+      ? [
+          {
+            fieldName: 'schemeCode',
+            componentProps: { options: filterOptions.value.schemes },
+          },
+        ]
+      : []),
   ]);
 }
 
-onMounted(() => {
+onMounted(async () => {
   void loadFilterOptions();
+  await nextTick();
+  await GridApi.formApi.setValues(filters);
+  GridApi.formApi.setLatestSubmissionValues(filters);
+  await GridApi.query(filters);
 });
 
 async function openDetail(id: string) {
@@ -341,7 +395,22 @@ function requirementOptionLabel(value: unknown): string {
 
 <template>
   <Page auto-content-height>
+    <Alert
+      v-if="gap"
+      type="info"
+      class="mb-2"
+      :message="`零命中分析 · ${dimensionLabels[gap.dimension]} · ${gap.label}`"
+    >
+      <template #action>
+        <Button size="small" @click="router.push({ name: 'MatchRecords' })">
+          清除分析条件
+        </Button>
+      </template>
+    </Alert>
     <Grid>
+      <template #candidates="{ row }">
+        {{ row.matchDiagnostics?.ready ?? '未知' }}
+      </template>
       <template #createdAt="{ row }">
         {{ formatDateTime(row.createdAt) }}
       </template>
@@ -398,6 +467,22 @@ function requirementOptionLabel(value: unknown): string {
         <DescriptionsItem label="visitorId">
           {{ detail.visitorId }}
         </DescriptionsItem>
+        <DescriptionsItem label="模式与结果">
+          {{ detail.mode === 'random' ? '随机推荐' : '条件匹配' }} ·
+          {{
+            detail.status === 'matched'
+              ? '已命中'
+              : detail.status === 'no_match'
+                ? '零命中'
+                : '待澄清'
+          }}
+        </DescriptionsItem>
+        <DescriptionsItem label="最终推荐">
+          {{ recommendedCodes(detail.resultSnapshot) || '无' }}（{{
+            detail.resultCount
+          }}
+          套）
+        </DescriptionsItem>
         <DescriptionsItem label="原始需求">
           <span class="whitespace-pre-wrap break-words">{{
             detail.inputText || '未输入文字'
@@ -442,21 +527,35 @@ function requirementOptionLabel(value: unknown): string {
         <DescriptionsItem label="需求词">
           {{ detail.demandTerms.join('、') || '—' }}
         </DescriptionsItem>
-        <DescriptionsItem label="零命中原因">
-          {{ detail.zeroMatchReasons.join('；') || '—' }}
+        <DescriptionsItem
+          v-if="detail.status === 'no_match'"
+          label="零命中原因"
+        >
+          {{
+            detail.matchDiagnostics?.gapReasons
+              ?.map((key) => reasonLabels[key] ?? key)
+              .join('、') || '未知'
+          }}
+          <div v-if="detail.zeroMatchReasons.length">
+            {{ detail.zeroMatchReasons.join('；') }}
+          </div>
         </DescriptionsItem>
         <DescriptionsItem label="匹配诊断">
-          <div v-if="detail.matchDiagnostics" class="space-y-1">
+          <div v-if="detail.matchDiagnostics?.exclusions" class="space-y-1">
             <div>
               已发布且审核有效
               {{ detail.matchDiagnostics.reviewedPublished }} 套；可用
               {{ detail.matchDiagnostics.ready }} 套
             </div>
+            <div>
+              标签失效 {{ detail.matchDiagnostics.invalidTags ?? '未知' }} 套 ·
+              资源变更 {{ detail.matchDiagnostics.changedAssets ?? '未知' }} 套
+            </div>
             <div v-for="(label, key) in diagnosticLabels" :key="key">
               {{ label }}：{{
                 detail.matchDiagnostics.exclusions[
                   key as keyof typeof detail.matchDiagnostics.exclusions
-                ] ?? 0
+                ] ?? '未知'
               }}
               套
             </div>
@@ -464,7 +563,7 @@ function requirementOptionLabel(value: unknown): string {
               各原因独立计数，可能重叠；条件筛选仅统计可用方案。
             </div>
           </div>
-          <span v-else>—</span>
+          <span v-else>未知（未记录诊断）</span>
         </DescriptionsItem>
         <DescriptionsItem label="返回方案快照">
           <pre class="whitespace-pre-wrap break-words">{{

@@ -1,3 +1,4 @@
+import type { BlockedCandidate } from './repository.js';
 import { randomInt } from 'node:crypto';
 import { DEFAULT_MESSAGE_LOCALE, message, type MessageKey, type MessageLocale } from '../messages/index.js';
 import {
@@ -165,8 +166,21 @@ function rankCandidates(
     .map(row => row.item);
 }
 
+/** 只归因到同时满足本次硬条件的受阻方案，避免把无关尺寸的资源缺失归给当前请求。 */
+export function gapReasons(blocked: BlockedCandidate[], requirement: Requirement, boothSpaces: BoothSpace[]) {
+  const selectedSize = boothSpaces.find(space => space.id === requirement.boothSpaceId);
+  const reasons = new Set<string>();
+  for (const entry of blocked) {
+    const { misses } = evaluateCandidate(entry.candidate, requirement, selectedSize);
+    if (!Object.values(misses).some(Boolean)) {
+      for (const reason of entry.reasons) reasons.add(reason);
+    }
+  }
+  return reasons.size ? [...reasons] : ['uncovered'];
+}
+
 /** 硬条件判定：所有命中的排除项都会被记录（原因可重叠），deviation 为尺寸/面积的最大相对偏差。 */
-function evaluateCandidate(candidate: Candidate, requirement: Requirement, selectedSize?: BoothSpace): Evaluation {
+function evaluateCandidate(candidate: BlockedCandidate['candidate'], requirement: Requirement, selectedSize?: BoothSpace): Evaluation {
   const s = candidate.specifications;
   const deviation = dimensionDeviation(candidate, requirement);
   return {
@@ -182,7 +196,7 @@ function evaluateCandidate(candidate: Candidate, requirement: Requirement, selec
   };
 }
 
-function hasTagMiss(candidate: Candidate, requirement: Requirement): boolean {
+function hasTagMiss(candidate: BlockedCandidate['candidate'], requirement: Requirement): boolean {
   return (
     requirement.requiredZoneIds.some(id => !candidate.zoneIds.includes(id)) ||
     requirement.requiredFeatureIds.some(id => !candidate.featureIds.includes(id)) ||
@@ -191,7 +205,7 @@ function hasTagMiss(candidate: Candidate, requirement: Requirement): boolean {
   );
 }
 
-function dimensionDeviation(candidate: Candidate, requirement: Requirement): number {
+function dimensionDeviation(candidate: BlockedCandidate['candidate'], requirement: Requirement): number {
   const s = candidate.specifications;
   const deviations = [
     requirement.areaM2 && Math.abs(s.areaM2 - requirement.areaM2) / requirement.areaM2,

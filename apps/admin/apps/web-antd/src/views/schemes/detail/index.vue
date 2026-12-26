@@ -112,7 +112,7 @@ onMounted(async () => {
 });
 function back() {
   if (
-    window.history.state?.back ===
+    window.history.state?.back?.split('?')[0] ===
     router.resolve({ name: 'SchemeList' }).fullPath
   )
     router.back();

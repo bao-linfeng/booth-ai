@@ -310,6 +310,7 @@ async function loadDetail(renewal = false) {
   try {
     const res = await apiFetch<{ code: number; data: SchemeDetail }>(
       `/api/v1/client/schemes/${encodeURIComponent(route.params.code as string)}`,
+      !renewal && typeof route.query.matchId === 'string' ? { query: { matchId: route.query.matchId } } : {},
     );
     if (res.code === 0) {
       liveData.value = res.data;

@@ -62,7 +62,12 @@ const canBom = canRead('scheme-boms.read');
 const canCover =
   canRead('assets-renderings.read') && canRead('assets-renderings.preview');
 const visibleResources = resources.filter((type) => canRead(readCode(type)));
-const saved = window.history.state?.schemeList as ListState | undefined;
+const code = router.currentRoute.value.query.code;
+const saved: ListState | undefined =
+  window.history.state?.schemeList ??
+  (typeof code === 'string' && code
+    ? { page: 1, pageSize: 20, quickFilter: 'all', filters: { code } }
+    : undefined);
 let current: ListState | undefined;
 const counts = ref<SchemeListResult['counts']>({});
 const quickFilter = ref<SchemeQuickFilter>(saved?.quickFilter ?? 'all');

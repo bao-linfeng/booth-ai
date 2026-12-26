@@ -8,6 +8,7 @@ export const quoteSchema = {
   required: ['requestKey', 'schemeCode', 'entryPoint', 'exhibition', 'scopeCodes', 'materialBudget', 'customerType', 'contact'],
   properties: {
     requestKey: keySchema,
+    matchId: { type: 'string' },
     schemeCode: text(200, 1),
     schemeRevision: revisionSchema,
     bomRevision: revisionSchema,

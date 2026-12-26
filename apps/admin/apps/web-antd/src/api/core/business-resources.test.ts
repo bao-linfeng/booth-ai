@@ -10,7 +10,11 @@ import { downloadDesignBomVersionApi } from './design/bom';
 import { getCanvasTemplateApi } from './design/canvas-templates';
 import { listDesignModelJobsApi } from './design/model-jobs';
 import { listDesigns } from './design/records';
-import { getMatchDetailApi, getMatchStatisticsApi } from './match/records';
+import {
+  getMatchDetailApi,
+  getMatchListApi,
+  getMatchStatisticsApi,
+} from './match/records';
 import { getGenerationJobApi } from './scheme-generation-jobs';
 
 const get = vi.hoisted(() => vi.fn());
@@ -67,9 +71,19 @@ describe('admin resource contracts', () => {
   it('reads match records, analytics and scheme generation jobs separately', async () => {
     await getMatchDetailApi('match');
     expect(get).toHaveBeenLastCalledWith('/v1/admin/match/records/match');
-    await getMatchStatisticsApi({ granularity: 'hour' });
+    const filters = { from: '2026-01-01', to: '2026-01-31' };
+    const gap = { ...filters, gapDimension: 'reason', gapValue: 'unknown' };
+    await getMatchListApi(gap);
+    expect(get).toHaveBeenLastCalledWith('/v1/admin/match/records', {
+      params: gap,
+    });
+    await getMatchStatisticsApi({
+      ...filters,
+      schemeCode: 'A',
+      granularity: 'hour',
+    });
     expect(get).toHaveBeenLastCalledWith('/v1/admin/match/analytics', {
-      params: { granularity: 'hour' },
+      params: { ...filters, schemeCode: 'A', granularity: 'hour' },
     });
     await getGenerationJobApi('job');
     expect(get).toHaveBeenLastCalledWith(

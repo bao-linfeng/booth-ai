@@ -12,7 +12,8 @@ import {
   parseMatchRequirement,
 } from '../../../modules/match/service.js';
 import { requestMessageLocale } from '../../locale.js';
-import { getVisitorId } from './identity.js';
+import { recordMatchEvent } from '../../../modules/match/analytics/events.js';
+import { getProvidedVisitorId, getVisitorId } from './identity.js';
 import { rateLimit } from '../../rate-limits.js';
 import { catalogRouteSchema, coverRouteSchema, matchRouteSchema, parseRouteSchema, schemeRouteSchema } from './schema.js';
 
@@ -73,6 +74,16 @@ export async function registerMatchRoutes(
 
     routes.get('/schemes/:code', { schema: schemeRouteSchema }, async request => {
       const { candidate, availability } = await getMatchScheme(pool, storage, request.params.code);
+      if (request.query.matchId) {
+        await recordMatchEvent(
+          pool,
+          request.query.matchId,
+          candidate.code,
+          'detail',
+          request.principal?.localId ?? null,
+          getProvidedVisitorId(request),
+        ).catch(() => request.log.warn('Match detail tracking failed'));
+      }
 
       return {
         code: 0,

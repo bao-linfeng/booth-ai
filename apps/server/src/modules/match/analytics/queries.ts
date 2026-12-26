@@ -88,8 +88,8 @@ export async function listMatchRecords(pool: pg.Pool, query: MatchQuery) {
     (s.user_id IS NOT NULL) AS "loggedIn",COALESCE(NULLIF(u.nickname,''),u.username) AS username,s.mode,s.status,s.input_text AS "inputText",s.direct_count AS "directCount",
     s.reference_count AS "referenceCount",s.random_count AS "randomCount",s.result_count AS "resultCount",
     ARRAY(SELECT item->>'code' FROM jsonb_array_elements(s.result_snapshot) AS item) AS "schemeCodes",
-    s.degraded_parse AS "degradedParse",s.duration_ms AS "durationMs",s.created_at AS "createdAt"
-    FROM match_records s LEFT JOIN users u ON u.id=s.user_id ${where} ORDER BY s.created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
+    s.match_diagnostics AS "matchDiagnostics",s.degraded_parse AS "degradedParse",s.duration_ms AS "durationMs",s.created_at AS "createdAt"
+    FROM match_records s LEFT JOIN users u ON u.id=s.user_id ${where} ORDER BY s.created_at DESC, s.id DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
     values,
   );
   return { data: rows.rows, total: Number(count.rows[0]?.total ?? 0), page: query.page, pageSize: query.pageSize };

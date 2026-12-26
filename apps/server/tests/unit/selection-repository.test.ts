@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type pg from 'pg';
 import { emptyRequirement, type Catalog } from '../../src/modules/match/domain.js';
-import { matchSchemes } from '../../src/modules/match/records/match.js';
+import { gapReasons, matchSchemes } from '../../src/modules/match/records/match.js';
 import { loadCandidatePool, signMatchItems } from '../../src/modules/match/records/repository.js';
 
 test('public pool diagnoses checklist and asset exclusions even when no candidates can be loaded', async () => {
@@ -27,7 +27,9 @@ test('public pool diagnoses checklist and asset exclusions even when no candidat
   }));
   const pool = { query: async (sql: string) => ({ rows: sql.includes('FROM schemes s') ? rows : [] }) } as unknown as pg.Pool;
   const catalog = { productSystems: [{ id: 'fs62', label: 'FS62' }] } as unknown as Catalog;
-  const { candidates, diagnostics } = await loadCandidatePool(pool, catalog);
+  const { candidates, diagnostics, blocked } = await loadCandidatePool(pool, catalog);
+  assert.deepEqual(gapReasons(blocked, emptyRequirement(), []), ['incompleteAssets', 'unverifiedChecklist']);
+  assert.deepEqual(gapReasons(blocked, { ...emptyRequirement(), widthMm: 9000 }, []), ['uncovered']);
   assert.deepEqual(candidates, []);
   assert.equal(diagnostics.reviewedPublished, 3);
   assert.equal(diagnostics.exclusions.unverifiedChecklist, 2);
@@ -112,6 +114,24 @@ test('candidate pool groups assets per scheme and only returned items get signed
     ['id-B/r0', 'id-B/r1', 'id-B/r2'],
   );
 
+  const filtered = await loadCandidatePool(
+    {
+      query: async (sql: string) => ({
+        rows: sql.includes('FROM schemes s')
+          ? [
+              { ...schemes[0], invalidTags: true },
+              { ...schemes[1], changedAssets: true },
+            ]
+          : assets,
+      }),
+    } as unknown as pg.Pool,
+    catalog,
+  );
+  assert.equal(filtered.candidates.length, 0);
+  assert.equal(filtered.diagnostics.reviewedPublished, 0);
+  assert.equal(filtered.invalidTags, 1);
+  assert.equal(filtered.changedAssets, 1);
+  assert.deepEqual(gapReasons(filtered.blocked, emptyRequirement(), []), ['invalidTags', 'incompleteAssets']);
   const firstAsset = assets[0]!;
   firstAsset.byteSize = '0';
   const invalid = await loadCandidatePool(pool, catalog);

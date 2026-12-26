@@ -88,7 +88,13 @@ test('selection service records no-match diagnostics and links search to parse a
     '需要六米展台',
   ]);
   assert.equal(recorded.params[17], true);
-  assert.deepEqual(JSON.parse(String(recorded.params[19])), result.diagnostics);
+  assert.equal('gapReasons' in result.diagnostics, false);
+  assert.deepEqual(JSON.parse(String(recorded.params[19])), {
+    ...result.diagnostics,
+    invalidTags: 0,
+    changedAssets: 0,
+    gapReasons: ['uncovered'],
+  });
 });
 
 test('selection service replaces an attempt owned by another visitor instead of failing on the primary key', async () => {

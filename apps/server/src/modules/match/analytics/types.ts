@@ -49,7 +49,7 @@ export interface MatchRecordInput {
     requirement: Requirement;
     counts: { direct: number; reference: number; random: number; total: number };
     reasons: string[];
-    diagnostics: MatchDiagnostics;
+    diagnostics: MatchDiagnostics & { invalidTags?: number; changedAssets?: number; gapReasons?: string[] };
     items: RecordedMatchItem[];
     rulesVersion: string;
     dictionaryVersion: string;
@@ -69,4 +69,6 @@ export interface MatchQuery {
   visitorId?: string;
   userId?: string;
   schemeCode?: string;
+  gapDimension?: string;
+  gapValue?: string;
 }

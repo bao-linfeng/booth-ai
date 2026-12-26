@@ -35,6 +35,8 @@ interface CandidateRow {
   description: string | null;
   verificationStatus: string;
   bomVerified: boolean;
+  invalidTags: boolean;
+  changedAssets: boolean;
 }
 
 interface AssetRow {
@@ -110,11 +112,22 @@ export async function loadCatalog(
   };
 }
 
+export interface BlockedCandidate {
+  candidate: Pick<Candidate, 'specifications' | 'zoneIds' | 'featureIds'>;
+  reasons: ('invalidTags' | 'incompleteAssets' | 'unverifiedChecklist' | 'invalidData')[];
+}
+
 export async function loadCandidatePool(
   pool: pg.Pool | pg.PoolClient,
   catalog: Catalog,
   code?: string,
-): Promise<{ candidates: Candidate[]; diagnostics: MatchDiagnostics }> {
+): Promise<{
+  candidates: Candidate[];
+  diagnostics: MatchDiagnostics;
+  blocked: BlockedCandidate[];
+  invalidTags: number;
+  changedAssets: number;
+}> {
   const result = await pool.query<CandidateRow>(
     `
     SELECT s.id, s.code, s.length_mm AS "lengthMm", s.width_mm AS "widthMm",
@@ -122,27 +135,30 @@ export async function loadCandidatePool(
       s.product_system_id::text AS "productSystemId", s.style_id::text AS "styleId",
       s.industry_ids::text[] AS "industryIds", s.budget_tier_id::text AS "budgetTierId", s.zone_ids::text[] AS "zoneIds",
       s.feature_ids::text[] AS "featureIds", s.verification_status AS "verificationStatus", s.keywords, s.description,
-      EXISTS (SELECT 1 FROM scheme_boms b WHERE b.scheme_id = s.id AND b.status = 'verified') AS "bomVerified"
+      EXISTS (SELECT 1 FROM scheme_boms b WHERE b.scheme_id = s.id AND b.status = 'verified') AS "bomVerified",
+      EXISTS (SELECT 1 FROM scheme_baseline_assets a WHERE a.scheme_id = s.id AND a.is_active AND a.updated_at >
+        (SELECT max(r.created_at) FROM scheme_reviews r WHERE r.scheme_id = s.id AND r.scheme_revision = s.revision AND r.phase = 'overall')) AS "changedAssets",
+      EXISTS (SELECT 1 FROM unnest(array_remove(ARRAY[s.product_system_id, s.style_id, s.budget_tier_id] || s.industry_ids || s.zone_ids || s.feature_ids, NULL)) AS selected(id)
+         LEFT JOIN dictionary_items di ON di.id = selected.id AND di.enabled
+         LEFT JOIN dictionaries d ON d.id = di.dictionary_id AND d.enabled WHERE d.id IS NULL) AS "invalidTags"
     FROM schemes s
     WHERE s.publish_status = 'published'
       AND (SELECT r.decision FROM scheme_reviews r WHERE r.scheme_id = s.id AND r.scheme_revision = s.revision
         AND r.phase = 'overall' ORDER BY r.created_at DESC, r.id DESC LIMIT 1) = 'pass'
-      AND NOT EXISTS (SELECT 1 FROM scheme_baseline_assets a WHERE a.scheme_id = s.id AND a.is_active AND a.updated_at >
-        (SELECT max(r.created_at) FROM scheme_reviews r WHERE r.scheme_id = s.id AND r.scheme_revision = s.revision AND r.phase = 'overall'))
-      AND NOT EXISTS (SELECT 1 FROM unnest(array_remove(ARRAY[s.product_system_id, s.style_id, s.budget_tier_id] || s.industry_ids || s.zone_ids || s.feature_ids, NULL)) AS selected(id)
-         LEFT JOIN dictionary_items di ON di.id = selected.id AND di.enabled
-         LEFT JOIN dictionaries d ON d.id = di.dictionary_id AND d.enabled WHERE d.id IS NULL)
       ${code === undefined ? '' : 'AND s.code = $1'}
     ORDER BY s.code`,
     code === undefined ? [] : [code],
   );
 
+  const blocked: BlockedCandidate[] = [];
+  const invalidTags = result.rows.filter(row => row.invalidTags).length;
+  const changedAssets = result.rows.filter(row => row.changedAssets).length;
   const diagnostics: MatchDiagnostics = {
-    reviewedPublished: result.rows.length,
+    reviewedPublished: result.rows.filter(row => !row.invalidTags && !row.changedAssets).length,
     ready: 0,
     exclusions: { unverifiedChecklist: 0, incompleteAssets: 0, invalidData: 0, productSystem: 0, height: 0, tags: 0, dimensions: 0 },
   };
-  if (!result.rows.length) return { candidates: [], diagnostics };
+  if (!result.rows.length) return { candidates: [], diagnostics, blocked, invalidTags, changedAssets };
 
   const assets = await pool.query<AssetRow>(
     `
@@ -180,23 +196,34 @@ export async function loadCandidatePool(
     );
     const invalidData =
       !product || blockers.some(code => ['VERIFICATION_FAILED', 'DIMENSION_INCOMPLETE', 'OPENING_COUNT_INVALID'].includes(code));
-    if (!row.bomVerified) diagnostics.exclusions.unverifiedChecklist++;
-    if (incompleteAssets) diagnostics.exclusions.incompleteAssets++;
-    if (invalidData) diagnostics.exclusions.invalidData++;
-    if (!row.bomVerified || incompleteAssets || invalidData || !product) continue;
-
+    const specifications = {
+      lengthMm: row.lengthMm,
+      widthMm: row.widthMm,
+      heightMm: row.heightMm,
+      areaM2: row.areaM2,
+      openingCount: row.openingCount,
+      productSystemId: row.productSystemId,
+      productSystemLabel: product?.label ?? '',
+    };
+    const reasons: BlockedCandidate['reasons'] = [];
+    if (row.invalidTags) reasons.push('invalidTags');
+    if (row.changedAssets || incompleteAssets) reasons.push('incompleteAssets');
+    if (!row.bomVerified) reasons.push('unverifiedChecklist');
+    if (invalidData && (!row.invalidTags || product)) reasons.push('invalidData');
+    // 保留公开诊断原来的统计范围。额外的排除原因只进入后台快照。
+    if (!row.invalidTags && !row.changedAssets) {
+      if (!row.bomVerified) diagnostics.exclusions.unverifiedChecklist++;
+      if (incompleteAssets) diagnostics.exclusions.incompleteAssets++;
+      if (invalidData) diagnostics.exclusions.invalidData++;
+    }
+    if (reasons.length) {
+      blocked.push({ candidate: { specifications, zoneIds: row.zoneIds ?? [], featureIds: row.featureIds ?? [] }, reasons });
+      continue;
+    }
     diagnostics.ready++;
     candidates.push({
       code: row.code,
-      specifications: {
-        lengthMm: row.lengthMm,
-        widthMm: row.widthMm,
-        heightMm: row.heightMm,
-        areaM2: row.areaM2,
-        openingCount: row.openingCount,
-        productSystemId: product.id,
-        productSystemLabel: product.label,
-      },
+      specifications,
       images: images.map(image => ({
         assetId: image.id,
         objectKey: image.objectKey,
@@ -214,7 +241,7 @@ export async function loadCandidatePool(
       description: row.description ?? '',
     });
   }
-  return { candidates, diagnostics };
+  return { candidates, diagnostics, blocked, invalidTags, changedAssets };
 }
 
 type Signer = Pick<ReturnType<typeof createStorage>, 'signDownload'>;

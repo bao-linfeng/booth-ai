@@ -5,7 +5,8 @@ import test from 'node:test';
 import pg from 'pg';
 import { emptyRequirement, type Catalog } from '../../src/modules/match/domain.js';
 import type { ExtractionAttempt } from '../../src/modules/match/requirements/llm.js';
-import { getMatchRecord } from '../../src/modules/match/analytics/queries.js';
+import { listMatchGaps } from '../../src/modules/match/records/gaps.js';
+import { getMatchRecord, listMatchRecords } from '../../src/modules/match/analytics/queries.js';
 import { ensureAttempt, recordParse, recordMatch } from '../../src/modules/match/analytics/recording.js';
 
 const catalog: Catalog = {
@@ -87,6 +88,32 @@ test(
 
     assert.deepEqual((await record(attempts)).llmAttempts, attempts);
     assert.equal((await record(null)).llmAttempts, null);
+
+    await t.test('zero matches group and drill down using the same request dimensions and recorded causes', async () => {
+      const requirement = { ...emptyRequirement(), styleIds: ['a', 'a', 'b'], lengthMm: 9000, widthMm: 3000, openingCount: 2 };
+      await pool.query(
+        `UPDATE match_records SET final_requirement=$1,match_diagnostics=$2
+        WHERE id=(SELECT id FROM match_records LIMIT 1)`,
+        [requirement, { gapReasons: ['invalidTags', 'incompleteAssets'] }],
+      );
+      const rows = await listMatchGaps(pool, {});
+      assert.deepEqual(
+        rows.filter(row => row.dimension === 'reason').map(row => [row.value, row.count]),
+        [
+          ['incompleteAssets', 1],
+          ['invalidTags', 1],
+          ['unknown', 1],
+        ],
+      );
+      assert.equal(rows.find(row => row.dimension === 'style' && row.value === 'a')?.count, 1);
+      assert.equal(rows.find(row => row.dimension === 'size' && row.value === '9000 × 3000 mm')?.count, 1);
+      for (const row of rows) {
+        const records = await listMatchRecords(pool, { page: 1, pageSize: 10, gapDimension: row.dimension, gapValue: row.value });
+        assert.equal(records.total, row.count);
+        assert.ok(records.data.every(record => record.matchDiagnostics));
+      }
+      assert.deepEqual(await listMatchGaps(pool, { to: '2000-01-01' }), []);
+    });
   },
 );
 

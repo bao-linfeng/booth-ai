@@ -6,6 +6,7 @@ export interface QuoteContext {
   materialsStatus: { bom: string; drawings: string; artworks: string }
 }
 export interface QuoteRequest {
+  matchId?: string;
   requestKey: string; schemeCode: string; schemeRevision: number; bomRevision?: number; drawingRevision?: number; artworkRevision?: number;
   themeSelection?: { themeJobId: string; resultId: string; selectionRevision: number };
   artworkJobId?: string;

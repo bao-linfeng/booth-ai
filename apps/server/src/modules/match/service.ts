@@ -10,7 +10,7 @@ import { ensureAttempt, recordParse, recordMatch } from './analytics/recording.j
 import type { MatchIdentity } from './analytics/types.js';
 import { validateRequirement, type Requirement } from './domain.js';
 import { parseWithModels } from './requirements/llm.js';
-import { matchSchemes } from './records/match.js';
+import { gapReasons, matchSchemes } from './records/match.js';
 import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from './messages/index.js';
 import { parseRequirement } from './requirements/parse.js';
 import { buildSelectionMessages } from './requirements/prompt.js';
@@ -93,7 +93,7 @@ export async function createMatchRecord(
   const attemptId = await ensureAttempt(pool, input.attemptId, identity);
   const catalog = await getMatchCatalog(pool);
   const requirement = validateRequirement(input.requirement, catalog);
-  const { candidates, diagnostics } = await matchDependency(() => loadCandidatePool(pool, catalog));
+  const { candidates, diagnostics, blocked, invalidTags, changedAssets } = await matchDependency(() => loadCandidatePool(pool, catalog));
   const result = matchSchemes(
     candidates,
     requirement,
@@ -121,7 +121,15 @@ export async function createMatchRecord(
     mode: input.mode,
     inputText: input.inputContext.text ?? '',
     catalog,
-    result: data,
+    result: {
+      ...data,
+      diagnostics: {
+        ...data.diagnostics,
+        invalidTags,
+        changedAssets,
+        gapReasons: data.status === 'no_match' ? gapReasons(blocked, requirement, catalog.boothSpaces) : [],
+      },
+    },
     degradedParse: input.inputContext.degradedParse ?? false,
     durationMs: performance.now() - startedAt,
   });

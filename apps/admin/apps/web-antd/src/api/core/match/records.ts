@@ -2,6 +2,14 @@ import { requestClient } from '#/api/request';
 
 export interface MatchRecord {
   id: string;
+  matchDiagnostics: null | {
+    reviewedPublished?: number;
+    ready?: number;
+    invalidTags?: number;
+    changedAssets?: number;
+    gapReasons?: string[];
+    exclusions?: Record<string, number>;
+  };
   attemptId: string;
   parseId: null | string;
   visitorId: string;
@@ -21,6 +29,8 @@ export interface MatchRecord {
 }
 
 export interface MatchListParams {
+  gapDimension?: string;
+  gapValue?: string;
   page?: number;
   pageSize?: number;
   from?: string;
@@ -44,23 +54,12 @@ export interface MatchListResult {
   pageSize: number;
 }
 
-export interface MatchDetail extends MatchRecord {
+export interface MatchDetail extends Omit<
+  MatchRecord,
+  'schemeCodes' | 'username'
+> {
   finalRequirement: Record<string, unknown>;
   zeroMatchReasons: string[];
-  matchDiagnostics: null | {
-    reviewedPublished: number;
-    ready: number;
-    exclusions: Record<
-      | 'dimensions'
-      | 'height'
-      | 'incompleteAssets'
-      | 'invalidData'
-      | 'productSystem'
-      | 'tags'
-      | 'unverifiedChecklist',
-      number
-    >;
-  };
   demandTerms: string[];
   resultSnapshot: Record<string, unknown>[];
   rulesVersion: string;
@@ -94,8 +93,30 @@ export interface MatchLlmAttempt {
   field?: string;
 }
 
+export interface MatchGroup {
+  dimension: string;
+  value: string;
+  label: string;
+  count: number;
+}
+export interface MatchRank {
+  schemeCode: string;
+  recommendations: number;
+  trackedRecommendations: number;
+  detailClicks: null | number;
+  clickRate: null | number;
+  brandAdjustments: null | number;
+  projectSaves: null | number;
+  inquiries: null | number;
+  conversionRate: null | number;
+}
 export interface MatchStatistics {
+  trackingStartedAt: string;
+  ranking: MatchRank[];
+  gaps: MatchGroup[];
+  coverage: (MatchGroup & { codes: string[] })[];
   overview: {
+    clarificationSearches: number;
     searches: number;
     uniqueVisitors: number;
     schemeCount: number;
@@ -145,7 +166,7 @@ export async function getMatchVisitorsApi() {
 }
 
 export async function getMatchStatisticsApi(
-  params?: Pick<MatchListParams, 'from' | 'to'> & {
+  params?: Pick<MatchListParams, 'from' | 'schemeCode' | 'to'> & {
     granularity?: 'date' | 'hour';
   },
 ) {

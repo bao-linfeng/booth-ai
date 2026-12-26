@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
+import { requirePrincipal } from '../../authentication.js';
+import { gapDimensions } from '../../../modules/match/records/gaps.js';
 import type { TypeProvider } from '../../type-provider.js';
 import { getMatchRecord, listMatchVisitors, listMatchRecords } from '../../../modules/match/analytics/queries.js';
 import { getStatistics } from '../../../modules/match/analytics/statistics.js';
@@ -31,6 +33,7 @@ const searchListItem = {
     'randomCount',
     'resultCount',
     'schemeCodes',
+    'matchDiagnostics',
     'degradedParse',
     'durationMs',
     'createdAt',
@@ -50,6 +53,7 @@ const searchListItem = {
     randomCount: integer,
     resultCount: integer,
     schemeCodes: { type: 'array', items: nullableString },
+    matchDiagnostics: recorded('候选池过滤统计'),
     degradedParse: { type: 'boolean' },
     durationMs: nullableInteger,
     createdAt: dateTime,
@@ -130,11 +134,56 @@ const searchDetail = {
   },
 } as const;
 
+const nullableRate = { type: ['number', 'null'] } as const;
+const groupFields = { dimension: string, value: string, label: string, count: integer } as const;
 const statisticsSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['overview', 'trend', 'popularTerms', 'conversion'],
+  required: ['overview', 'trend', 'popularTerms', 'conversion', 'gaps', 'coverage', 'trackingStartedAt', 'ranking'],
   properties: {
+    gaps: {
+      type: 'array',
+      items: { type: 'object', additionalProperties: false, required: ['dimension', 'value', 'label', 'count'], properties: groupFields },
+    },
+    coverage: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['dimension', 'value', 'label', 'count', 'codes'],
+        properties: { ...groupFields, codes: { type: 'array', items: string } },
+      },
+    },
+    trackingStartedAt: dateTime,
+    ranking: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'schemeCode',
+          'recommendations',
+          'trackedRecommendations',
+          'detailClicks',
+          'clickRate',
+          'brandAdjustments',
+          'projectSaves',
+          'inquiries',
+          'conversionRate',
+        ],
+        properties: {
+          schemeCode: string,
+          recommendations: integer,
+          trackedRecommendations: integer,
+          detailClicks: nullableInteger,
+          clickRate: nullableRate,
+          brandAdjustments: nullableInteger,
+          projectSaves: nullableInteger,
+          inquiries: nullableInteger,
+          conversionRate: nullableRate,
+        },
+      },
+    },
     overview: {
       type: 'object',
       additionalProperties: false,
@@ -143,6 +192,7 @@ const statisticsSchema = {
         'uniqueVisitors',
         'matchedSearches',
         'noMatchSearches',
+        'clarificationSearches',
         'directMatches',
         'referenceMatches',
         'randomMatches',
@@ -158,6 +208,7 @@ const statisticsSchema = {
         uniqueVisitors: integer,
         matchedSearches: integer,
         noMatchSearches: integer,
+        clarificationSearches: integer,
         directMatches: integer,
         referenceMatches: integer,
         randomMatches: integer,
@@ -222,6 +273,8 @@ export async function registerAdminMatchRecordsRoutes(app: FastifyInstance, pool
             from: { type: 'string', format: 'date' },
             to: { type: 'string', format: 'date' },
             status: { type: 'string', enum: ['matched', 'no_match', 'needs_clarification'] },
+            gapDimension: { type: 'string', enum: gapDimensions },
+            gapValue: { type: 'string', minLength: 1, maxLength: 200 },
             mode: { type: 'string', enum: ['random', 'filtered'] },
             visitorId: { type: 'string', minLength: 1, maxLength: 128 },
             userId: { type: 'string', format: 'uuid' },
@@ -231,11 +284,17 @@ export async function registerAdminMatchRecordsRoutes(app: FastifyInstance, pool
         response: { 200: successResponse(pageSchema(searchListItem)) },
       },
     },
-    async request =>
-      ({
-        code: 0,
-        data: await listMatchRecords(pool, { ...request.query, page: request.query.page ?? 1, pageSize: request.query.pageSize ?? 20 }),
-      }) as const,
+    async request => {
+      const data = await listMatchRecords(pool, {
+        ...request.query,
+        page: request.query.page ?? 1,
+        pageSize: request.query.pageSize ?? 20,
+      });
+      if (!requirePrincipal(request, 'admin').permissions.includes('match-records.detail')) {
+        for (const row of data.data) row.inputText = '';
+      }
+      return { code: 0, data } as const;
+    },
   );
 
   routes.get(
@@ -273,6 +332,7 @@ export async function registerAdminMatchRecordsRoutes(app: FastifyInstance, pool
             from: { type: 'string', format: 'date' },
             to: { type: 'string', format: 'date' },
             granularity: { type: 'string', enum: ['date', 'hour'] },
+            schemeCode: { type: 'string', minLength: 1, maxLength: 200 },
           },
         },
         response: { 200: successResponse(statisticsSchema) },

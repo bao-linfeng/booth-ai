@@ -101,7 +101,7 @@ async function mount() {
     auth: { isLoggedIn: true, currentUser: user },
     dictionary: async path => ({ data: path.endsWith('queryCountries') ? [{ dictKey: 'CN', dictValue: '中国' }] : [{ dictKey: 'SH', dictValue: '上海' }] }),
     apiFetch: async (path, options) => {
-      const call = JSON.parse(JSON.stringify({ path, method: options?.method ?? 'GET', body: options?.body }))
+      const call = JSON.parse(JSON.stringify({ path, method: options?.method ?? 'GET', query: options?.query, body: options?.body }))
       calls.push(call)
       if (path.startsWith('/api/v1/client/catalog/options')) return { code: 0, data: structuredClone(catalog) }
       if (path === '/api/v1/client/match/requirements/parse') return { code: 0, data: {
@@ -178,6 +178,8 @@ test('selection → detail → quote: the quote carries the original description
     assert.match(mounted.container.textContent, /开口方向待确认/)
     const body = await submitQuote(mounted)
     assert.deepEqual(body.requirementContext, { originalDescription: description, confirmedRequirements: parsedRequirement(mounted) })
+    assert.equal(mounted.calls.find(call => call.path === '/api/v1/client/schemes/SC-6030').query.matchId, 'search-1')
+    assert.equal(body.matchId, 'search-1')
     assert.equal(body.schemeCode, 'SC-6030')
     assert.equal(body.entryPoint, 'scheme_detail')
   } finally { await mounted.close() }

@@ -322,6 +322,7 @@ export const coverRouteSchema = {
 const availability = { type: 'string', enum: ['available', 'unavailable'] } as const;
 
 export const schemeRouteSchema = {
+  querystring: { type: 'object', properties: { matchId: { type: 'string' } } },
   tags: ['AI 智选'],
   summary: '读取最新公开方案详情',
   params: codeParams,

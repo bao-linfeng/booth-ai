@@ -1,10 +1,13 @@
 import type pg from 'pg';
+import { getCoverage } from './coverage.js';
+import { getMatchRanking } from './events.js';
+import { listMatchGaps } from '../records/gaps.js';
 import { matchFilter } from './filters.js';
 import type { MatchQuery } from './types.js';
 
-export async function getStatistics(pool: pg.Pool, query: Pick<MatchQuery, 'from' | 'to' | 'granularity'>) {
+export async function getStatistics(pool: pg.Pool, query: Pick<MatchQuery, 'from' | 'to' | 'granularity' | 'schemeCode'>) {
   const values: unknown[] = [];
-  const where = matchFilter(query as MatchQuery, values);
+  const where = matchFilter(query, values);
   const granularity = query.granularity === 'hour' ? 'hour' : 'day';
   const trendFormat = granularity === 'hour' ? 'YYYY-MM-DD HH24:00' : 'YYYY-MM-DD';
   const overview = (
@@ -12,6 +15,7 @@ export async function getStatistics(pool: pg.Pool, query: Pick<MatchQuery, 'from
       `WITH filtered_searches AS (SELECT s.* FROM match_records s ${where})
     SELECT count(*)::int AS searches,count(DISTINCT visitor_id)::int AS "uniqueVisitors",
     count(*) FILTER (WHERE status='matched')::int AS "matchedSearches",count(*) FILTER (WHERE status='no_match')::int AS "noMatchSearches",
+    count(*) FILTER (WHERE status='needs_clarification')::int AS "clarificationSearches",
     coalesce(sum(direct_count),0)::int AS "directMatches",coalesce(sum(reference_count),0)::int AS "referenceMatches",coalesce(sum(random_count),0)::int AS "randomMatches",
     count(*) FILTER (WHERE user_id IS NOT NULL)::int AS "loggedInSearches",
     coalesce(round(avg(duration_ms)),0)::int AS "avgDurationMs",coalesce(round(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)::numeric),0)::int AS "p95DurationMs",
@@ -57,7 +61,15 @@ export async function getStatistics(pool: pg.Pool, query: Pick<MatchQuery, 'from
   ).rows[0];
   const anonymousVisitors = Number(conversion?.anonymousVisitors ?? 0);
   const convertedVisitors = Number(conversion?.convertedVisitors ?? 0);
+  const [coverage, gaps, ranking] = await Promise.all([
+    getCoverage(pool),
+    listMatchGaps(pool, { from: query.from, to: query.to }),
+    getMatchRanking(pool, query),
+  ]);
   return {
+    coverage,
+    gaps,
+    ...ranking,
     overview: { ...overview, conversionRate: anonymousVisitors ? Number(((convertedVisitors / anonymousVisitors) * 100).toFixed(2)) : 0 },
     trend,
     popularTerms,

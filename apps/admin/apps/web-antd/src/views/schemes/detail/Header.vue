@@ -49,6 +49,17 @@ const actions: Record<string, string> = {
       </div>
       <div class="text-muted-foreground">{{ spec(scheme, options) }}</div>
     </div>
+    <Button
+      v-access:code="['match-analytics.read']"
+      @click="
+        $router.push({
+          name: 'MatchAnalytics',
+          query: { schemeCode: scheme.code },
+        })
+      "
+    >
+      匹配表现
+    </Button>
     <Button @click="$emit('back')">返回列表</Button>
     <Button v-if="allowed(next)" type="primary" @click="$emit('go', next)">
       {{ actions[next] }}

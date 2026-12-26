@@ -44,7 +44,8 @@ const currentUserId = () => auth.currentUser?.id ?? null
 
 function buildQuote(requestKey: string): QuoteRequest {
   const current = context.value!
-  return { requestKey, schemeCode: code, schemeRevision: current.schemeRevision,
+  const matchId = theme.value ? themeMatchId.value : route.query.matchId
+  return { requestKey, ...(typeof matchId === 'string' ? { matchId } : {}), schemeCode: code, schemeRevision: current.schemeRevision,
     ...(current.bomRevision ? { bomRevision: current.bomRevision } : {}), ...(current.drawingRevision ? { drawingRevision: current.drawingRevision } : {}),
     ...(!theme.value && current.artworkRevision ? { artworkRevision: current.artworkRevision } : {}), ...(theme.value ? { themeSelection: theme.value } : {}),
     ...(artworkJobId.value ? { artworkJobId: artworkJobId.value } : {}),

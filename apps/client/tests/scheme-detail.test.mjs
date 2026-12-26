@@ -149,7 +149,7 @@ test('detail presents facts and quote before optional theme; quote links track l
       assert.equal(url.pathname, '/schemes/SC-6030/theme')
       assert.equal(url.searchParams.get('matchId'), 'search-42')
     }
-    assert.deepEqual(mounted.calls, [{ name: 'apiFetch', args: ['/api/v1/client/schemes/SC-6030'] }])
+    assert.deepEqual(mounted.calls, [{ name: 'apiFetch', args: ['/api/v1/client/schemes/SC-6030', { query: { matchId: 'search-42' } }] }])
     await selectTab(mounted.container, '图纸与素材')
     assert.equal(mounted.calls.filter(call => call.name === 'getClientBomApi').length, 0)
     await selectTab(mounted.container, '物料清单')
