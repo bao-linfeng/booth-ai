@@ -37,7 +37,10 @@ import {
 } from '#/api/core/dictionaries';
 import { randomUuid } from '#/utils/random-uuid';
 
+import { compareRows } from './summary';
+const props = defineProps<{ published?: boolean }>();
 const emit = defineEmits<{ reload: [] }>();
+const warning = '该操作会使已发布方案下线，需重新审核并发布。';
 const AFormItem = AForm.Item;
 const ADescriptionsItem = ADescriptions.Item;
 const ARadioGroup = ARadio.Group;
@@ -300,7 +303,7 @@ function handleItemDelete(id: string) {
   const requestSequence = bomRequestSequence;
   AModal.confirm({
     title: '确认删除条目',
-    content: `确定删除「${item.productName}」吗？清单需要重新核验。`,
+    content: `确定删除「${item.productName}」吗？清单需要重新核验。${props.published ? warning : ''}`,
     okText: '删除',
     okType: 'danger',
     cancelText: '取消',
@@ -431,6 +434,9 @@ function open(code: string, action: 'detail' | 'edit') {
     if (sequence === bomRequestSequence) message.error('加载计量类型字典失败');
   });
 }
+const differences = computed(() =>
+  compareRows(bomData.value?.items ?? [], bomImportResult.value?.items ?? []),
+);
 defineExpose({ open });
 </script>
 
@@ -523,6 +529,14 @@ defineExpose({ open });
           <div>基础修订：{{ bomImportResult.baseRevision }}</div>
           <div>可提交：{{ bomImportResult.canCommit ? '是' : '否' }}</div>
         </div>
+        <p v-if="published" class="text-destructive">{{ warning }}</p>
+        <details v-if="bomData" open>
+          <summary>与当前清单差异（按序号对比）</summary>
+          <div class="max-h-44 overflow-auto">
+            <div v-for="line in differences" :key="line">{{ line }}</div>
+            <span v-if="!differences.length">无变化</span>
+          </div>
+        </details>
         <!-- 错误列表 -->
         <div v-if="bomImportResult.errors.length > 0" class="space-y-1">
           <div class="text-destructive text-sm font-medium">
@@ -705,6 +719,7 @@ defineExpose({ open });
     @ok="saveBomDraft"
   >
     <AForm v-if="itemDraft" layout="vertical">
+      <p v-if="published" class="text-destructive">{{ warning }}</p>
       <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <AFormItem label="产品名称" required>
           <AInput v-model:value="itemDraft.productName" />
@@ -834,6 +849,12 @@ defineExpose({ open });
   >
     <div class="space-y-4">
       <AForm layout="vertical">
+        <p
+          v-if="published && verifyForm.decision === 'reject'"
+          class="text-destructive"
+        >
+          {{ warning }}
+        </p>
         <AFormItem label="核验结论">
           <ARadioGroup v-model:value="verifyForm.decision">
             <ARadio value="pass">通过</ARadio>

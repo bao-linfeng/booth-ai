@@ -4,6 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
 import { createScheme, listSchemes, updateScheme } from '../../src/modules/schemes/service.js';
+import { importDetails, importBatches } from '../../src/modules/schemes/imports/history.js';
 import { previewImport } from '../../src/modules/schemes/imports/preview.js';
 import { commitImport } from '../../src/modules/schemes/imports/commit.js';
 import { loadImportDictionaries, validateImportRow } from '../../src/modules/schemes/imports/validation.js';
@@ -69,6 +70,10 @@ test(
     assert.deepEqual(imported.failed, []);
     assert.equal((await sizeValues()).length, 5);
     assert.deepEqual(await commitImport(pool, adminId, preview.importId, { duplicateStrategy: 'skip' }), imported);
+    const history = await importBatches(pool, 1);
+    assert.equal(history[0]?.created, 48);
+    assert.equal(history[0]?.operator, 'test');
+    assert.equal((await importDetails(pool, preview.importId)).codes?.length, 48);
     const repeated = await previewImport(pool, adminId, buffer, 'template.xlsx');
     assert.deepEqual([repeated.summary.duplicate, repeated.summary.unchanged, repeated.summary.unpublish], [0, 48, 0]);
     assert.equal((await commitImport(pool, adminId, repeated.importId, { duplicateStrategy: 'skip' })).dictionaryItemsCreated, 0);
@@ -78,6 +83,16 @@ test(
     const revisions = async () =>
       (await pool.query<{ code: string; revision: number }>('SELECT code, revision FROM schemes ORDER BY code')).rows;
     const beforeOverwrite = await revisions();
+    const stale = await previewImport(pool, adminId, buffer, 'stale.xlsx');
+    await pool.query("UPDATE schemes SET notes='其他编辑' WHERE code=$1", [sample]);
+    await assert.rejects(commitImport(pool, randomUUID(), stale.importId, { duplicateStrategy: 'update' }), { statusCode: 410 });
+    const conflict = await commitImport(pool, adminId, stale.importId, { duplicateStrategy: 'update' });
+    assert.equal(conflict.failed[0]?.code, sample);
+    const retry = await previewImport(pool, adminId, buffer, 'retry.xlsx', stale.importId);
+    assert.deepEqual(
+      retry.rows.map(row => row.code),
+      [sample],
+    );
     const overwrite = await previewImport(pool, adminId, buffer, 'template.xlsx');
     assert.deepEqual([overwrite.summary.duplicate, overwrite.summary.unchanged, overwrite.summary.unpublish], [1, 47, 0]);
     assert.deepEqual(overwrite.rows.find(row => row.code === sample)?.clearedFields, ['notes']);

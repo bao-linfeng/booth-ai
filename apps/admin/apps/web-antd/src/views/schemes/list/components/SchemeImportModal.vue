@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { Batch, Detail } from './import-history';
+
 import type {
   ImportCommitResult,
   ImportPreviewResult,
@@ -39,10 +41,48 @@ import {
   pendingDictionaryItems,
   previewRemainingMs,
 } from '../import-preview';
+import { batches, details, failureReport } from './import-history';
 
 const emit = defineEmits(['reload']);
+const history = ref<Batch[]>([]);
+const page = ref(1);
+const active = ref('');
+const detail = ref<Detail>();
+const retryOf = ref('');
+const statusText = {
+  pending: '待提交',
+  committed: '已提交',
+  expired: '已过期',
+};
 
-type Step = 'preview' | 'result' | 'upload';
+async function browse(next: number) {
+  loading.value = true;
+  try {
+    const list = await batches(next);
+    if (next > 1 && list.length === 0) {
+      message.info('已到最后一页');
+      return;
+    }
+    history.value = list;
+    page.value = next;
+    detail.value = undefined;
+    step.value = 'history';
+    modalApi.setState({ title: '方案导入记录', confirmText: '完成' });
+  } finally {
+    loading.value = false;
+  }
+}
+async function inspect(id: string) {
+  loading.value = true;
+  try {
+    detail.value = await details(id);
+    active.value = id;
+  } finally {
+    loading.value = false;
+  }
+}
+
+type Step = 'history' | 'preview' | 'result' | 'upload';
 
 const step = ref<Step>('upload');
 const selectedFile = ref<File | null>(null);
@@ -130,7 +170,10 @@ async function doPreview() {
   loading.value = true;
   modalApi.setState({ confirmLoading: true });
   try {
-    const res = await previewImportApi(selectedFile.value);
+    const res = await previewImportApi(
+      selectedFile.value,
+      retryOf.value || undefined,
+    );
     previewResult.value = res;
     expiredByServer.value = false;
     step.value = 'preview';
@@ -180,7 +223,9 @@ async function doCommit() {
   }
 }
 
-const open = () => {
+const open = (id = '') => {
+  retryOf.value = id;
+  detail.value = undefined;
   step.value = 'upload';
   selectedFile.value = null;
   previewResult.value = null;
@@ -220,12 +265,12 @@ const beforeUpload = (file: File) => {
 };
 
 function exportFailedRows() {
-  if (!commitResult.value?.failed.length) return;
-  const header = '工作表\t行号\t方案编号\t失败原因\n';
-  const rows = commitResult.value.failed
-    .map((r) => `${r.sheetName}\t${r.rowNumber}\t${r.code}\t${r.reason}`)
-    .join('\n');
-  const content = header + rows;
+  const failures =
+    step.value === 'history'
+      ? detail.value?.failed
+      : commitResult.value?.failed;
+  if (!failures?.length) return;
+  const content = failureReport(failures);
   const blob = new Blob([`\uFEFF${content}`], {
     type: 'text/tab-separated-values;charset=utf-8',
   });
@@ -281,7 +326,99 @@ defineExpose({ open });
 
 <template>
   <Modal class="w-200">
-    <!-- 步骤1：上传 -->
+    <template v-if="step === 'history'">
+      <div class="mb-3 flex gap-2">
+        <Button :disabled="loading" @click="open()">返回上传</Button>
+        <Button :disabled="loading || page === 1" @click="browse(page - 1)">
+          上一页
+        </Button>
+        <span>第 {{ page }} 页</span>
+        <Button
+          :disabled="loading || history.length < 10"
+          @click="browse(page + 1)"
+        >
+          下一页
+        </Button>
+      </div>
+      <Table
+        size="small"
+        :loading="loading"
+        :pagination="false"
+        row-key="id"
+        :data-source="history"
+        :columns="[
+          { title: '文件 / 批次', key: 'file' },
+          { title: '操作人', dataIndex: 'operator' },
+          { title: '预览 / 提交时间', key: 'time' },
+          { title: '状态', key: 'state' },
+          { title: '新增 / 更新 / 失败', key: 'counts' },
+        ]"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'file'">
+            <Button type="link" size="small" @click="inspect(record.id)">
+              {{ record.filename }}
+            </Button>
+            <div class="text-xs">{{ record.id }}</div>
+            <div v-if="record.retryOf" class="text-xs">
+              重试自 {{ record.retryOf }}
+            </div>
+          </template>
+          <template v-if="column.key === 'time'">
+            {{ new Date(record.createdAt).toLocaleString() }}
+            <div v-if="record.committedAt">
+              {{ new Date(record.committedAt).toLocaleString() }}
+            </div>
+          </template>
+          <template v-if="column.key === 'state'">
+            {{ statusText[record.status as Batch['status']] }}
+          </template>
+          <template v-if="column.key === 'counts'">
+            {{ record.created }} / {{ record.updated }} /
+            {{ record.failed }}
+          </template>
+        </template>
+      </Table>
+      <section v-if="detail" class="mt-4">
+        <h3>批次 {{ active }}</h3>
+        <div v-if="detail.codes" class="max-h-36 overflow-auto">
+          已写入 {{ detail.codes.length }} 套
+          <RouterLink
+            v-for="code in detail.codes"
+            :key="code"
+            class="mx-2 text-primary"
+            :to="{ name: 'SchemeDetail', params: { code } }"
+            target="_blank"
+          >
+            {{ code }}
+          </RouterLink>
+        </div>
+        <div v-else>
+          {{
+            detail.status === 'committed'
+              ? '历史批次无逐行写入记录'
+              : '尚未写入'
+          }}
+        </div>
+        <template v-if="detail.failed.length">
+          <Button size="small" @click="exportFailedRows">导出失败行</Button>
+          <Button
+            v-if="detail.codes"
+            size="small"
+            type="primary"
+            @click="open(active)"
+          >
+            修正重试
+          </Button>
+          <Table
+            :columns="errorColumns"
+            :data-source="detail.failed"
+            size="small"
+            row-key="rowId"
+          />
+        </template>
+      </section>
+    </template>
     <template v-if="step === 'upload'">
       <Alert
         type="info"
@@ -290,7 +427,16 @@ defineExpose({ open });
         description="请使用标准模板（.xlsx）填写，每个数据工作表第 1 行为表头且列顺序须与模板一致，从第 2 行开始为数据行（名称含“说明”“选项”的工作表不导入），单次最多 10 个数据工作表、2000 行。方案编号（B列）和方案名称（C列）为必填项。确认导入后会按写入的方案自动补齐开口面数和方案尺寸字典；产品体系、风格、适用行业、预算档位、功能分区、关键特征填写字典中没有的名称时，会自动新建对应字典项。"
         show-icon
       />
+      <Alert
+        v-if="retryOf"
+        type="warning"
+        :message="`重试批次 ${retryOf}`"
+        description="请在原工作簿中修正所有失败行，保留工作表名与行号。仅处理失败位置，方案编号不能与已写入项重复。"
+      />
       <div class="mb-3 flex justify-end">
+        <Button type="link" size="small" :loading="loading" @click="browse(1)">
+          导入记录
+        </Button>
         <Button
           type="link"
           size="small"
@@ -494,7 +640,13 @@ defineExpose({ open });
       >
         <template #title>
           <div class="flex items-center justify-between">
-            <span class="text-red-500 font-medium">失败明细</span>
+            <span class="text-red-500 font-medium">失败明细</span><Button
+              v-if="previewResult"
+              size="small"
+              @click="open(previewResult.importId)"
+            >
+              修正重试
+            </Button>
             <Button size="small" @click="exportFailedRows">
               <span class="icon-[ant-design--download-outlined] mr-1"></span>
               导出失败行

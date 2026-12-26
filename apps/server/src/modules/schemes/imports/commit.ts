@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
+import { writeAuditLog } from '../../../infra/audit.js';
 import { transaction } from '../../../infra/database.js';
 import { domainError } from '../../../lib/errors.js';
 import { validateSchemeDictionaryIds } from '../dictionary-ids.js';
@@ -59,6 +60,7 @@ type RowOutcome = { kind: 'created' | 'updated' | 'unchanged' } | { kind: 'faile
 
 interface ImportRecord {
   preview: unknown;
+  retry_of?: string;
   status: string;
   commit_request_hash: string | null;
   committed_result: CommitImportResult | null;
@@ -109,15 +111,16 @@ async function lockPendingImport(
   client: pg.PoolClient,
   importId: string,
   requestHash: string,
+  adminId: string | null,
 ): Promise<{ replay: CommitImportResult } | { preview: unknown[] }> {
   const imported = await client.query<ImportRecord>(
     `
-    SELECT preview, status, commit_request_hash, committed_result
+    SELECT preview, status, commit_request_hash, committed_result,retry_of
     FROM scheme_imports
-    WHERE id = $1 AND expires_at > now()
+    WHERE id = $1 AND expires_at > now() AND created_by IS NOT DISTINCT FROM $2::uuid
     FOR UPDATE
   `,
-    [importId],
+    [importId, adminId],
   );
   const record = imported.rows[0];
   if (!record) throw domainError('IMPORT_PREVIEW_EXPIRED', 410);
@@ -127,6 +130,11 @@ async function lockPendingImport(
   }
   if (record.status !== 'pending') throw domainError('IMPORT_PREVIEW_EXPIRED', 410);
   if (!Array.isArray(record.preview)) throw domainError('IMPORT_PREVIEW_INVALID', 400);
+  if (record.retry_of) {
+    await client.query('SELECT id FROM scheme_imports WHERE id=$1 FOR UPDATE', [record.retry_of]);
+    const retry = await client.query("SELECT id FROM scheme_imports WHERE retry_of=$1 AND status='committed'", [record.retry_of]);
+    if (retry.rowCount) throw domainError('IMPORT_ALREADY_COMMITTED', 409);
+  }
   return { preview: record.preview };
 }
 
@@ -160,12 +168,31 @@ async function overwriteRow(
 ): Promise<RowOutcome> {
   if (row.snapshotRevision == null) return { kind: 'failed', reason: '预览数据缺少版本信息' };
   const [current] = await findSchemesByCodes(client, [row.code], true);
-  if (!current || current.editRevision !== row.snapshotRevision) return { kind: 'failed', reason: '方案已被他人修改，请重新导入' };
+  if (
+    !current ||
+    current.archived ||
+    current.editRevision !== row.snapshotRevision ||
+    (row.published !== undefined && row.published !== (current.publishStatus === 'published')) ||
+    (row.snapshotUpdatedAt !== undefined && (current.updatedAt !== row.snapshotUpdatedAt || current.notes !== row.snapshotNotes))
+  )
+    return { kind: 'failed', reason: '方案已被他人修改，请重新导入' };
   const { changedFields } = importRowChanges(current, row.data);
   if (changedFields.length === 0) return { kind: 'unchanged' };
   const updated = onlyNotesChanged(changedFields)
     ? await client.query(notesSql, [row.code, row.data.notes, adminId, row.snapshotRevision])
     : await client.query(updateSql, [...schemeValues(row.data), adminId, row.snapshotRevision]);
+  if (updated.rowCount && adminId)
+    await writeAuditLog(client, {
+      adminId,
+      action: 'scheme.update',
+      targetType: 'scheme',
+      targetId: row.code,
+      detail: {
+        revision: current.editRevision + (onlyNotesChanged(changedFields) ? 0 : 1),
+        fields: changedFields,
+        autoUnpublished: current.publishStatus === 'published' && !onlyNotesChanged(changedFields),
+      },
+    });
   return updated.rowCount === 0 ? { kind: 'failed', reason: '方案已被他人修改，请重新导入' } : { kind: 'updated' };
 }
 
@@ -173,7 +200,19 @@ async function writeRow(client: pg.PoolClient, adminId: string | null, row: Impo
   validateImportedSize(row.data);
   await validateSchemeDictionaryIds(client, row.data);
   if (row.status === 'valid') {
-    await client.query(insertSql, [...schemeValues(row.data), adminId, adminId]);
+    const created = await client.query<{ revision: number }>(insertSql + ' RETURNING revision', [
+      ...schemeValues(row.data),
+      adminId,
+      adminId,
+    ]);
+    if (adminId && created.rows[0])
+      await writeAuditLog(client, {
+        adminId,
+        action: 'scheme.create',
+        targetType: 'scheme',
+        targetId: row.code,
+        detail: { revision: created.rows[0].revision },
+      });
     return { kind: 'created' };
   }
   return overwriteRow(client, adminId, row);
@@ -189,11 +228,15 @@ export async function commitImport(
     const requestHash = createHash('sha256')
       .update(JSON.stringify([importId, options.duplicateStrategy, options.selectedRowIds ?? null]))
       .digest('hex');
-    const locked = await lockPendingImport(client, importId, requestHash);
+    const locked = await lockPendingImport(client, importId, requestHash, adminId);
     if ('replay' in locked) return locked.replay;
 
     const { rows, unchanged } = rowsToCommit(locked.preview, options);
     const result: CommitImportResult = { created: 0, updated: 0, unchanged, dictionaryItemsCreated: 0, failed: [] };
+    for (const value of locked.preview) {
+      const row = importRowFromJson(value);
+      if (row?.status === 'error') result.failed.push({ ...failedSource(row), reason: row.reason ?? '预览校验失败' });
+    }
     const committedRows: ImportRow[] = [];
     const dictionaries = rows.some(row => hasNewDictionaryItems(row.data)) ? await loadImportDictionaries(client) : null;
     // 每行独立 SAVEPOINT：单行失败只回滚该行（含该行新建的字典项），整批仍在同一事务内提交。
@@ -221,8 +264,8 @@ export async function commitImport(
     }
     result.dictionaryItemsCreated += await ensureSelectionSizes(client, committedRows);
     await client.query(
-      "UPDATE scheme_imports SET status = 'committed', committed_at = now(), commit_request_hash = $2, committed_result = $3 WHERE id = $1",
-      [importId, requestHash, JSON.stringify(result)],
+      "UPDATE scheme_imports SET status = 'committed', committed_at = now(), commit_request_hash = $2, committed_result = $3, written_codes=$4 WHERE id = $1",
+      [importId, requestHash, JSON.stringify(result), committedRows.map(row => row.code)],
     );
     return result;
   });

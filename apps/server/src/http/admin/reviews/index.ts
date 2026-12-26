@@ -135,9 +135,20 @@ export async function registerAdminReviewsRoutes(app: FastifyInstance, pool: pg.
     '/schemes/:code/publish',
     {
       config: { permissions: ['schemes.publish'] },
-      schema: { tags: ['admin-reviews'], params: codeParams, response: { 200: successResponse(publishedSchemeSchema) } },
+      schema: {
+        tags: ['admin-reviews'],
+        params: codeParams,
+        body: {
+          type: 'object',
+          required: ['schemeRevision'],
+          additionalProperties: false,
+          properties: { schemeRevision: { type: 'integer', minimum: 0 } },
+        },
+        response: { 200: successResponse(publishedSchemeSchema) },
+      },
     },
-    async request => ({ code: 0, data: await publishScheme(pool, request.params.code, adminUserId(request)) }) as const,
+    async request =>
+      ({ code: 0, data: await publishScheme(pool, request.params.code, adminUserId(request), request.body.schemeRevision) }) as const,
   );
   routes.post(
     '/schemes/:code/unpublish',
@@ -146,14 +157,19 @@ export async function registerAdminReviewsRoutes(app: FastifyInstance, pool: pg.
       schema: {
         tags: ['admin-reviews'],
         params: codeParams,
-        body: { type: 'object', additionalProperties: false, properties: { reason: { type: 'string' } } },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['schemeRevision'],
+          properties: { schemeRevision: { type: 'integer', minimum: 0 }, reason: { type: 'string' } },
+        },
         response: { 200: successResponse(publishedSchemeSchema) },
       },
     },
     async request =>
       ({
         code: 0,
-        data: await unpublishScheme(pool, request.params.code, adminUserId(request), request.body?.reason),
+        data: await unpublishScheme(pool, request.params.code, adminUserId(request), request.body.reason, request.body.schemeRevision),
       }) as const,
   );
 }

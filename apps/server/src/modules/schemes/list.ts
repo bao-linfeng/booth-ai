@@ -14,7 +14,7 @@ export const maintenanceStatuses = [
   'unpublished',
   'abnormal',
 ] as const;
-export const quickFilters = ['all', 'draft', 'resources', 'verify', 'review', 'ready', 'published'] as const;
+export const quickFilters = ['all', 'draft', 'resources', 'verify', 'rejected', 'review', 'ready', 'published'] as const;
 type AssetType = keyof SchemeReadiness['assets'];
 export interface SummaryFilters {
   lengthMm?: number;
@@ -106,7 +106,7 @@ export async function selectSchemePage(
     all: 0,
     draft: 0,
     published: 0,
-    ...(access.readiness ? { resources: 0, verify: 0, review: 0, ready: 0 } : {}),
+    ...(access.readiness ? { resources: 0, verify: 0, rejected: 0, review: 0, ready: 0 } : {}),
   };
   const offset = (options.page - 1) * options.pageSize;
   let total = 0;
@@ -136,7 +136,7 @@ export async function selectSchemePage(
     if (options.canPublish !== undefined && options.canPublish !== ready.canPublish) continue;
     const quick = ['all'];
     if (row.publishStatus === 'draft' || row.publishStatus === 'published') quick.push(row.publishStatus);
-    if (access.readiness && ['resources', 'verify', 'review', 'ready'].includes(status)) quick.push(status);
+    if (access.readiness && ['resources', 'verify', 'rejected', 'review', 'ready'].includes(status)) quick.push(status);
     for (const key of quick) counts[key] = (counts[key] ?? 0) + 1;
     if (options.quickFilter && !quick.includes(options.quickFilter)) continue;
     total++;

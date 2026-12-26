@@ -3,6 +3,7 @@ import type { TypeProvider } from '../../type-provider.js';
 import type pg from 'pg';
 import { adminUserId } from '../../authentication.js';
 import { readUploadedFile, workbookUploadMaxBytes } from '../../uploads.js';
+import { importBatches, importDetails } from '../../../modules/schemes/imports/history.js';
 import { commitImport } from '../../../modules/schemes/imports/commit.js';
 import { previewImport } from '../../../modules/schemes/imports/preview.js';
 import { buildImportTemplate } from '../../../modules/schemes/imports/template.js';
@@ -149,6 +150,65 @@ const commitResultSchema = {
 
 export async function registerAdminSchemeImportsRoutes(app: FastifyInstance, pool: pg.Pool): Promise<void> {
   const routes = app.withTypeProvider<TypeProvider>();
+  const config = { permissions: ['schemes.import'] } as const;
+  const tags = ['admin-scheme-imports'];
+  const uuid = { type: 'string', format: 'uuid' } as const;
+  routes.get(
+    '/scheme-imports',
+    {
+      config,
+      schema: {
+        tags,
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { page: { type: 'integer', minimum: 1, maximum: 1000000 } },
+        },
+        response: {
+          200: successResponse({
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'filename', 'operator', 'createdAt', 'committedAt', 'status', 'created', 'updated', 'failed', 'retryOf'],
+              properties: {
+                id: string,
+                filename: string,
+                operator: string,
+                createdAt: string,
+                committedAt: nullableString,
+                status: string,
+                created: integer,
+                updated: integer,
+                failed: integer,
+                retryOf: nullableString,
+              },
+            },
+          } as const),
+        },
+      },
+    },
+    async request => ({ code: 0, data: await importBatches(pool, request.query.page ?? 1) }) as const,
+  );
+  routes.get(
+    '/scheme-imports/:id',
+    {
+      config,
+      schema: {
+        tags,
+        params: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: uuid } },
+        response: {
+          200: successResponse({
+            type: 'object',
+            additionalProperties: false,
+            required: ['codes', 'failed', 'status'],
+            properties: { codes: nullableStrings, failed: commitResultSchema.properties.failed, status: string },
+          } as const),
+        },
+      },
+    },
+    async request => ({ code: 0, data: await importDetails(pool, request.params.id) }) as const,
+  );
   app.get(
     '/scheme-imports/template',
     {
@@ -169,7 +229,11 @@ export async function registerAdminSchemeImportsRoutes(app: FastifyInstance, poo
     '/scheme-imports',
     {
       config: { permissions: ['schemes.import'] },
-      schema: { tags: ['admin-scheme-imports'], response: { 200: successResponse(previewSchema) } },
+      schema: {
+        tags: ['admin-scheme-imports'],
+        querystring: { type: 'object', additionalProperties: false, properties: { retryOf: uuid } },
+        response: { 200: successResponse(previewSchema) },
+      },
     },
     async request => {
       const data = await request.file({ limits: { fileSize: workbookUploadMaxBytes } });
@@ -178,7 +242,7 @@ export async function registerAdminSchemeImportsRoutes(app: FastifyInstance, poo
       if (!lowerFilename.endsWith('.xlsx')) throw domainError('UNSUPPORTED_FILE_TYPE', 400);
       const buffer = await readUploadedFile(data);
       const adminId = adminUserId(request);
-      const result = await previewImport(pool, adminId, buffer, data.filename);
+      const result = await previewImport(pool, adminId, buffer, data.filename, request.query.retryOf);
       return { code: 0, data: result } as const;
     },
   );

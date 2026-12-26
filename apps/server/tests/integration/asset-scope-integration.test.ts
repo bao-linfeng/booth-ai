@@ -5,7 +5,8 @@ import { migrateTestSchema } from '../helpers/migrate-test-schema.js';
 import test from 'node:test';
 import pg from 'pg';
 import { listSchemes } from '../../src/modules/schemes/service.js';
-import { getSchemeReadiness, publishScheme } from '../../src/modules/schemes/reviews.js';
+import { schemeHistory } from '../../src/modules/schemes/history.js';
+import { getSchemeReadiness, publishScheme, unpublishScheme, createReview } from '../../src/modules/schemes/reviews.js';
 import { loadCandidatePool, loadCatalog } from '../../src/modules/match/records/repository.js';
 import { deliverableAvailability, listDeliverables, signDeliverable } from '../../src/modules/assets/deliverables.js';
 import { addAssetVersion, createAssetWithVersion, deleteAsset, updateAsset } from '../../src/modules/assets/service.js';
@@ -161,10 +162,13 @@ test(
       await assert.rejects(pool.query('UPDATE scheme_assets SET owner_user_id=$1 WHERE id=$2', [user, images[0]!.id]), { code: '23514' });
     });
 
-    await pool.query("INSERT INTO scheme_reviews(scheme_id,request_key,scheme_revision,phase,decision) VALUES($1,$2,1,'overall','pass')", [
-      scheme,
-      randomUUID(),
-    ]);
+    await createReview(pool, code, admin, {
+      requestKey: randomUUID(),
+      schemeRevision: 1,
+      phase: 'overall',
+      decision: 'pass',
+      checks: { assetsComplete: true, bomVerified: true, renderingsAndMasks: true, drawingsComplete: true },
+    });
     await pool.query("UPDATE scheme_assets SET metadata='{}',updated_at=now() + interval '1 second' WHERE id=ANY($1::uuid[])", [
       [theme.id, artwork.id, metadataOnly.id],
     ]);
@@ -239,6 +243,18 @@ test(
       const catalog = await loadCatalog(pool);
       const candidates = await loadCandidatePool(pool, catalog, code);
       assert.equal(candidates.candidates.length, 1);
+      await assert.rejects(publishScheme(pool, code, admin, 1), { statusCode: 409 });
+      await unpublishScheme(pool, code, admin, 'test withdrawal', 1);
+      assert.equal((await loadCandidatePool(pool, catalog, code)).candidates.length, 0);
+      await publishScheme(pool, code, admin, 1);
+      assert.equal((await loadCandidatePool(pool, catalog, code)).candidates.length, 1);
+      const events = await schemeHistory(pool, code, { readiness: true, reviewNotes: true, bom: true, assets: [] });
+      assert.ok(events.some(event => event.action === '主动下架' && event.reason === 'test withdrawal'));
+      assert.equal(events.filter(event => event.action === '发布').length, 2);
+      assert.deepEqual(
+        (await pool.query('SELECT scheme_snapshot FROM projects WHERE id=$1', [historicalProject])).rows[0]!.scheme_snapshot,
+        historicalSnapshot,
+      );
       assert.deepEqual(new Set(candidates.candidates[0]!.images.map(image => image.assetId)), new Set(images.map(image => image.id)));
       assert.deepEqual(
         (await listDeliverables(pool, code, 'artwork')).map(item => item.assetId),

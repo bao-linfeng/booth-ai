@@ -141,6 +141,14 @@ export async function deleteBom(pool: pg.Pool, adminId: string, code: string, ex
     const bom = await lockedBom(client, scheme.id, expected);
     assertBomEditable(bom);
     await unpublish(client, scheme, adminId);
+    // The BOM deletion cascades to its change logs. Preserve the timeline first.
+    await client.query(
+      `INSERT INTO admin_audit_logs(admin_id,action,target_type,target_id,detail,created_at)
+ SELECT l.admin_id,'bom.'||l.action,'scheme',s.code,jsonb_build_object('revision',l.summary->'schemeRevision','bomRevision',l.after_revision,'reason',l.change_reason),l.created_at
+ FROM scheme_bom_change_logs l JOIN scheme_boms b ON b.id=l.bom_id JOIN schemes s ON s.id=b.scheme_id WHERE b.id=$1
+ UNION ALL SELECT $2::uuid,'bom.delete','scheme',code,jsonb_build_object('revision',revision,'bomRevision',$3::int),now() FROM schemes WHERE id=$4`,
+      [bom.id, adminId, bom.revision, scheme.id],
+    );
     await client.query('DELETE FROM scheme_boms WHERE id = $1', [bom.id]);
   });
 }

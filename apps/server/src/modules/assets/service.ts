@@ -82,7 +82,7 @@ export async function createAsset(pool: pg.Pool, adminId: string | null, input: 
   await transaction(pool, async client => {
     const schemeId = await lockScheme(client, input.schemeCode);
     await insertAsset(client, adminId, schemeId, assetId, input);
-    await invalidatePublication(client, schemeId, adminId);
+    await recordChange(client, schemeId, adminId, assetId, 'asset.create');
   });
   const asset = await findAsset(pool, input.schemeCode, assetId);
   if (!asset) throw requestError('Failed to create asset', 500);
@@ -104,7 +104,7 @@ export async function createAssetWithVersion(
     if (uploadRequest) await recordAssetUploadRequest(client, adminId, schemeId, assetId, uploadRequest);
     if (input.type === 'mask') await ensureMaskMatchesRendering(client, input.relatedAssetId, versionInput);
     await insertVersion(client, adminId, assetId, versionInput);
-    await invalidatePublication(client, schemeId, adminId);
+    await recordChange(client, schemeId, adminId, assetId, 'asset.upload');
     const asset = await findAsset(client, input.schemeCode, assetId);
     if (!asset) throw requestError('Failed to create asset', 500);
     return asset;
@@ -133,7 +133,7 @@ export async function addAssetVersion(
       [adminId, assetId, expectedRevision],
     );
     if (!updated.rowCount) throw requestError('Asset revision conflict', 409, 'ASSET_REVISION_CONFLICT');
-    await invalidatePublication(client, schemeId, adminId);
+    await recordChange(client, schemeId, adminId, assetId, 'asset.replace');
     return version;
   });
 }
@@ -188,7 +188,7 @@ export async function updateAsset(
       await getAsset(client, schemeCode, assetId);
       throw requestError('Asset revision conflict', 409, 'ASSET_REVISION_CONFLICT');
     }
-    await invalidatePublication(client, schemeId, adminId);
+    await recordChange(client, schemeId, adminId, assetId, 'asset.update');
   });
   return getAsset(pool, schemeCode, assetId);
 }
@@ -209,7 +209,7 @@ export async function deleteAsset(
         [adminId, assetId, schemeId, expectedRevision],
       );
       if (!result.rows[0]) throw requestError('Asset revision conflict', 409, 'ASSET_REVISION_CONFLICT');
-      await invalidatePublication(client, schemeId, adminId);
+      await recordChange(client, schemeId, adminId, assetId, 'asset.delete');
       return result.rows[0].revision;
     });
   }
@@ -225,7 +225,18 @@ export async function deleteAsset(
       [adminId, assetId, expectedRevision],
     );
     if (!result.rows[0]) throw requestError('Asset revision conflict', 409, 'ASSET_REVISION_CONFLICT');
-    await invalidatePublication(client, schemeId, adminId);
+    await recordChange(client, schemeId, adminId, assetId, 'asset.delete');
     return result.rows[0].revision;
   });
+}
+
+async function recordChange(client: pg.PoolClient, schemeId: string, adminId: string | null, assetId: string, action: string) {
+  const offline = await invalidatePublication(client, schemeId, adminId);
+  if (!adminId) return;
+  await client.query(
+    `INSERT INTO admin_audit_logs(admin_id,action,target_type,target_id,detail)
+ SELECT $1,$2,'scheme',s.code,jsonb_build_object('revision',s.revision,'assetType',a.type,'assetId',a.id,'autoUnpublished',$5::boolean)
+ FROM schemes s JOIN scheme_baseline_assets a ON a.scheme_id=s.id WHERE s.id=$3 AND a.id=$4`,
+    [adminId, action, schemeId, assetId, offline],
+  );
 }

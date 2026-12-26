@@ -26,6 +26,7 @@ import { useSchemeOptions } from '../../shared/scheme-filter';
 import { createUploadKeys } from '../../shared/upload-key';
 import { defaultAssetName } from '../../shared/upload-name';
 
+const props = defineProps<{ lockScheme?: boolean }>();
 const emit = defineEmits(['reload']);
 
 /** 每个文件各自的资源名称、像素尺寸与配对效果图 */
@@ -296,7 +297,7 @@ const [Modal, modalApi] = useVbenModal({
   onOpenChange: (isOpen) => {
     if (isOpen) {
       uploadKeys.renew();
-      schemes.search();
+      if (!props.lockScheme) schemes.search();
     } else {
       preferredRenderingId = undefined;
       schemeCode.value = undefined;
@@ -328,6 +329,7 @@ function candidateOption(option: unknown): RenderingCandidate {
         <label class="mb-1 block text-sm font-medium">归属方案</label>
         <Select
           v-model:value="schemeCode"
+          :disabled="props.lockScheme"
           :options="schemes.options.value"
           :loading="schemes.loading.value"
           show-search

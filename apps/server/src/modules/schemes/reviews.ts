@@ -13,6 +13,7 @@ function blockerMessage(code: string): string {
 }
 
 interface SchemeRow extends ReadinessSchemeRow {
+  archived?: boolean;
   updatedAt: Date | string;
 }
 
@@ -47,7 +48,7 @@ export interface PublishedScheme {
   updatedAt: string;
 }
 
-const schemeColumns = `id::text AS id, code, revision,
+const schemeColumns = `id::text AS id, code, revision, archived,
   publish_status AS "publishStatus", verification_status AS "verificationStatus",
   updated_at AS "updatedAt",
   length_mm AS "lengthMm", width_mm AS "widthMm", height_mm AS "heightMm",
@@ -90,6 +91,7 @@ async function findScheme(client: DbClient, code: string, lock = false): Promise
   const result = await client.query<SchemeRow>(`SELECT ${schemeColumns} FROM schemes WHERE code = $1${lock ? ' FOR UPDATE' : ''}`, [code]);
   const scheme = result.rows[0];
   if (!scheme) throw requestError('Scheme not found', 404);
+  if (scheme.archived) throw requestError('Archived scheme', 409);
   return scheme;
 }
 
@@ -155,46 +157,69 @@ export async function createReview(pool: pg.Pool, code: string, adminId: string,
   });
 }
 
-export async function publishScheme(pool: pg.Pool, code: string, adminId: string): Promise<PublishedScheme> {
-  return transaction(pool, async client => {
-    const scheme = await findScheme(client, code, true);
-    if (scheme.publishStatus === 'published') throw requestError('Scheme is already published', 409);
-    const readiness = await loadAndEvaluate(client, scheme);
-    if (readiness.blockers.length) throw requestError(blockerMessage(readiness.blockers[0]!), 400);
-    const result = await client.query<SchemeRow>(
-      `UPDATE schemes SET publish_status = 'published', verification_status = 'verified', updated_by = $2, updated_at = now() WHERE id = $1 RETURNING ${schemeColumns}`,
-      [scheme.id, adminId],
-    );
-    const updated = result.rows[0];
-    if (!updated) throw requestError('Scheme not found', 404);
-    await writeAuditLog(client, {
-      adminId,
-      action: 'scheme.publish',
-      targetType: 'scheme',
-      targetId: updated.code,
-      detail: { revision: updated.revision },
-    });
-    return toPublishedScheme(updated);
-  });
+export async function publishScheme(pool: pg.Pool, code: string, adminId: string, expectedRevision?: number): Promise<PublishedScheme> {
+  return transaction(pool, client => publishSchemeInTransaction(client, code, adminId, expectedRevision));
 }
 
-export async function unpublishScheme(pool: pg.Pool, code: string, adminId: string, reason?: string): Promise<PublishedScheme> {
-  return transaction(pool, async client => {
-    const scheme = await findScheme(client, code, true);
-    if (scheme.publishStatus !== 'published') throw requestError('Scheme is not published', 400);
-    const result = await client.query<SchemeRow>(
-      `UPDATE schemes SET publish_status = 'unpublished', updated_by = $2, updated_at = now() WHERE code = $1 AND publish_status = 'published' RETURNING ${schemeColumns}`,
-      [code, adminId],
-    );
-    const updated = result.rows[0];
-    if (!updated) throw requestError('Scheme is not published', 400);
-    await writeAuditLog(client, {
-      adminId,
-      action: 'scheme.unpublish',
-      targetType: 'scheme',
-      targetId: updated.code,
-      detail: { revision: updated.revision, reason },
-    });
-    return toPublishedScheme(updated);
+export async function publishSchemeInTransaction(
+  client: pg.PoolClient,
+  code: string,
+  adminId: string,
+  expectedRevision?: number,
+): Promise<PublishedScheme> {
+  const scheme = await findScheme(client, code, true);
+  if (expectedRevision !== undefined && scheme.revision !== expectedRevision) throw requestError('Scheme revision conflict', 409);
+  if (scheme.publishStatus === 'published') throw requestError('Scheme is already published', 409);
+  const readiness = await loadAndEvaluate(client, scheme);
+  if (readiness.blockers.length) throw requestError(blockerMessage(readiness.blockers[0]!), 400);
+  const result = await client.query<SchemeRow>(
+    `UPDATE schemes SET publish_status = 'published', verification_status = 'verified', updated_by = $2, updated_at = now() WHERE id = $1 RETURNING ${schemeColumns}`,
+    [scheme.id, adminId],
+  );
+  const updated = result.rows[0];
+  if (!updated) throw requestError('Scheme not found', 404);
+  await writeAuditLog(client, {
+    adminId,
+    action: 'scheme.publish',
+    targetType: 'scheme',
+    targetId: updated.code,
+    detail: { revision: updated.revision },
   });
+  return toPublishedScheme(updated);
+}
+
+export async function unpublishScheme(
+  pool: pg.Pool,
+  code: string,
+  adminId: string,
+  reason?: string,
+  expectedRevision?: number,
+): Promise<PublishedScheme> {
+  return transaction(pool, client => unpublishSchemeInTransaction(client, code, adminId, reason, expectedRevision));
+}
+
+export async function unpublishSchemeInTransaction(
+  client: pg.PoolClient,
+  code: string,
+  adminId: string,
+  reason?: string,
+  expectedRevision?: number,
+): Promise<PublishedScheme> {
+  const scheme = await findScheme(client, code, true);
+  if (expectedRevision !== undefined && scheme.revision !== expectedRevision) throw requestError('Scheme revision conflict', 409);
+  if (scheme.publishStatus !== 'published') throw requestError('Scheme is not published', 400);
+  const result = await client.query<SchemeRow>(
+    `UPDATE schemes SET publish_status = 'unpublished', updated_by = $2, updated_at = now() WHERE code = $1 AND publish_status = 'published' RETURNING ${schemeColumns}`,
+    [code, adminId],
+  );
+  const updated = result.rows[0];
+  if (!updated) throw requestError('Scheme is not published', 400);
+  await writeAuditLog(client, {
+    adminId,
+    action: 'scheme.unpublish',
+    targetType: 'scheme',
+    targetId: updated.code,
+    detail: { revision: updated.revision, reason },
+  });
+  return toPublishedScheme(updated);
 }

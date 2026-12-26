@@ -29,6 +29,7 @@ export interface SchemeInput {
 }
 
 export interface ListSchemesOptions extends SummaryFilters {
+  archived?: boolean;
   page: number;
   pageSize: number;
   /** 编号或名称包含该关键词 */
@@ -72,6 +73,7 @@ export interface SchemeRecord {
   publishStatus: string;
   verificationStatus: string;
   notes: string | null;
+  archived?: boolean;
   editRevision: number;
   createdBy: string | null;
   updatedBy: string | null;
@@ -90,7 +92,7 @@ const schemeColumns = `
   opening_count AS "openingCount", product_system_id::text AS "productSystemId",
   style_id::text AS "styleId", industry_ids::text[] AS "industryIds", budget_tier_id::text AS "budgetTierId", zone_ids::text[] AS "zoneIds",
   feature_ids::text[] AS "featureIds", description, keywords, source, visual_theme AS "visualTheme",
-  publish_status AS "publishStatus",
+  archived, publish_status AS "publishStatus",
   verification_status AS "verificationStatus", notes, revision AS "editRevision", created_by::text AS "createdBy",
   updated_by::text AS "updatedBy", created_at AS "createdAt", updated_at AS "updatedAt"
 `;
@@ -180,7 +182,7 @@ function containsPattern(text: string): string {
 
 export async function listSchemes(
   pool: pg.Pool,
-  options: ListSchemesOptions,
+  options: ListSchemesOptions & { exactCode?: string },
   access: SummaryAccess = { readiness: false, assets: [], bom: false, reviewNotes: false },
 ) {
   const conditions: string[] = [];
@@ -189,6 +191,8 @@ export async function listSchemes(
     values.push(value);
     conditions.push(condition.replace('?', `$${values.length}`));
   };
+  if (!options.exactCode) conditions.push(options.archived ? 's.archived' : 'NOT s.archived');
+  if (options.exactCode) add('code = ?', options.exactCode);
   if (options.keyword) {
     values.push(containsPattern(options.keyword));
     conditions.push(`(code ILIKE $${values.length} OR name ILIKE $${values.length})`);
@@ -320,8 +324,8 @@ async function checkDeletion(client: pg.Pool | pg.PoolClient, code: string, lock
   // 先单独锁住方案，等待在途发布及外键写入完成后再用新快照检查引用。
   const {
     rows: [scheme],
-  } = await client.query<{ id: string; status: string }>(
-    `SELECT id, publish_status AS status FROM schemes WHERE code = $1${lock ? ' FOR UPDATE' : ''}`,
+  } = await client.query<{ id: string; archived: boolean; status: string }>(
+    `SELECT id, archived, publish_status AS status FROM schemes WHERE code = $1${lock ? ' FOR UPDATE' : ''}`,
     [code],
   );
   if (!scheme) throw requestError('Scheme not found', 404);
@@ -352,7 +356,7 @@ async function checkDeletion(client: pg.Pool | pg.PoolClient, code: string, lock
     ...references,
     published: scheme.status === 'published',
     previouslyPublished: scheme.status === 'unpublished' || references.previouslyPublished,
-    canDelete: scheme.status === 'draft' && !Object.values(references).some(Boolean),
+    canDelete: !scheme.archived && scheme.status === 'draft' && !Object.values(references).some(Boolean),
   };
 }
 
@@ -389,7 +393,7 @@ export async function updateScheme(
   return transaction(pool, client => updateSchemeRecord(client, code, adminId, input, expectedRevision));
 }
 
-async function updateSchemeRecord(
+export async function updateSchemeRecord(
   pool: pg.PoolClient,
   code: string,
   adminId: string,
@@ -400,7 +404,7 @@ async function updateSchemeRecord(
   const currentResult = await pool.query<SchemeRow>(`SELECT ${schemeColumns} FROM schemes WHERE code = $1 FOR UPDATE`, [code]);
   const current = currentResult.rows[0];
   if (!current) throw requestError('Scheme not found', 404);
-  if (current.editRevision !== expectedRevision) throw requestError('Scheme revision conflict', 409);
+  if (current.archived || current.editRevision !== expectedRevision) throw requestError('Scheme revision conflict', 409);
   if (input.areaM2 !== undefined && input.areaM2 !== null) {
     const lengthMm = hasInput(input, 'lengthMm') ? input.lengthMm : current.lengthMm;
     const widthMm = hasInput(input, 'widthMm') ? input.widthMm : current.widthMm;
@@ -422,7 +426,9 @@ async function updateSchemeRecord(
   for (const key of Object.keys(columnByInput) as (keyof SchemeInput)[]) {
     if (key === 'code' || key === 'areaM2' || !hasInput(input, key)) continue;
     values.push(input[key]);
-    updates.push(`${columnByInput[key]} = $${values.length}`);
+    // 长宽参数还参与面积的 numeric 运算，先明确列的整数类型。
+    const cast = key === 'lengthMm' || key === 'widthMm' ? '::integer' : '';
+    updates.push(`${columnByInput[key]} = $${values.length}${cast}`);
   }
   if (hasInput(input, 'lengthMm') || hasInput(input, 'widthMm') || hasInput(input, 'areaM2')) {
     const requestedArea = `$${values.length + 1}::numeric`;
@@ -461,7 +467,7 @@ async function updateSchemeRecord(
       action: 'scheme.update',
       targetType: 'scheme',
       targetId: row.code,
-      detail: { revision: row.editRevision, fields: changed },
+      detail: { revision: row.editRevision, fields: changed, autoUnpublished: !notesOnly && current.publishStatus === 'published' },
     });
     return toSchemeRecord(row);
   }
@@ -483,4 +489,45 @@ export async function schemeFormOptions(pool: Pick<pg.Pool, 'query'>): Promise<S
     (options[item.code] ??= []).push({ id: item.id, label: item.label, itemValue: item.itemValue });
     return options;
   }, {});
+}
+
+export async function copyDraft(pool: pg.Pool, adminId: string, code: string, newCode: string, expected: number) {
+  return transaction(pool, async client => {
+    const [source] = await findSchemesByCodes(client, [code], true);
+    if (!source) throw requestError('Scheme not found', 404);
+    if (source.editRevision !== expected) throw requestError('Revision conflict', 409);
+    const draft = await createSchemeRecord(client, adminId, {
+      ...source,
+      code: newCode,
+      areaM2: source.areaM2 === null ? null : Number(source.areaM2),
+    });
+    await writeAuditLog(client, {
+      adminId,
+      action: 'scheme.copy',
+      targetType: 'scheme',
+      targetId: draft.code,
+      detail: { source: code, revision: draft.editRevision },
+    });
+    return draft;
+  });
+}
+
+export async function setArchived(pool: pg.Pool, adminId: string, code: string, archived: boolean, expected: number) {
+  return transaction(pool, async client => {
+    const result = await client.query<SchemeRow>(
+      `UPDATE schemes SET archived=$2, revision=revision+1, updated_at=now(), updated_by=$3, verification_status='unverified'
+       WHERE code=$1 AND archived<>$2 AND revision=$4 AND publish_status<>'published' RETURNING ${schemeColumns}`,
+      [code, archived, adminId, expected],
+    );
+    const row = result.rows[0];
+    if (!row) throw requestError('State conflict', 409);
+    await writeAuditLog(client, {
+      adminId,
+      action: archived ? 'scheme.archive' : 'scheme.restore',
+      targetType: 'scheme',
+      targetId: code,
+      detail: { revision: row.editRevision },
+    });
+    return toSchemeRecord(row);
+  });
 }

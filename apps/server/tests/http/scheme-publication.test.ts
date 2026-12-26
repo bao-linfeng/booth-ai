@@ -135,7 +135,13 @@ test('editing a published scheme atomically removes its publication and verifica
   assert.match(recorded.updateSql, /revision = revision \+ 1/);
   assert.match(recorded.updateSql, /publish_status = CASE WHEN publish_status = 'published' THEN 'draft'/);
   assert.match(recorded.updateSql, /verification_status = 'unverified'/);
-  assert.deepEqual(recorded.auditValues, [adminId, 'scheme.update', 'scheme', 'S-1', '{"revision":2,"fields":["name"]}']);
+  assert.deepEqual(recorded.auditValues, [
+    adminId,
+    'scheme.update',
+    'scheme',
+    'S-1',
+    '{"revision":2,"fields":["name"],"autoUnpublished":true}',
+  ]);
 });
 
 test('saving unchanged scheme fields keeps publication and revision without writing', async () => {
@@ -170,7 +176,13 @@ test('notes-only edit keeps publication and review revision', async () => {
   assert.match(recorded.updateSql, /notes = /);
   assert.doesNotMatch(recorded.updateSql, /revision = revision \+ 1|publish_status = |verification_status = /);
   assert.equal(result.editRevision, 1);
-  assert.deepEqual(recorded.auditValues, [adminId, 'scheme.update', 'scheme', 'S-1', '{"revision":1,"fields":["notes"]}']);
+  assert.deepEqual(recorded.auditValues, [
+    adminId,
+    'scheme.update',
+    'scheme',
+    'S-1',
+    '{"revision":1,"fields":["notes"],"autoUnpublished":false}',
+  ]);
 });
 
 test('stale revision is rejected before diffing scheme fields', async () => {

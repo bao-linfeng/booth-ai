@@ -7,14 +7,22 @@ import type {
   SchemeQuickFilter,
 } from '#/api/core/schemes';
 
-import { nextTick, onMounted, ref } from 'vue';
+import { h, nextTick, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
-import { Button, Image, message, Modal, Tag, Tooltip } from 'ant-design-vue';
+import {
+  Button,
+  Image,
+  Input,
+  message,
+  Modal,
+  Tag,
+  Tooltip,
+} from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
@@ -22,9 +30,12 @@ import {
   getSchemeDeletionImpactApi,
   getSchemeOptionsApi,
 } from '#/api/core/schemes';
+import { requestClient } from '#/api/request';
 
+import Bulk from './components/Bulk.vue';
 import SchemeFormModal from './components/SchemeFormModal.vue';
 import SchemeImportModal from './components/SchemeImportModal.vue';
+import ZipImport from './components/ZipImport.vue';
 import { describeDeletionImpact } from './deletion-impact';
 import { createFormOptions, createGridOptions } from './options';
 import {
@@ -41,6 +52,7 @@ import {
 const router = useRouter();
 const schemeFormModalRef = ref<InstanceType<typeof SchemeFormModal>>();
 const schemeImportModalRef = ref<InstanceType<typeof SchemeImportModal>>();
+const dictionaries = ref<Awaited<ReturnType<typeof getSchemeOptionsApi>>>({});
 const optionLabels = ref<Record<string, string>>({});
 
 const { hasAccessByCodes } = useAccess();
@@ -90,6 +102,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
 async function fetchOptions() {
   try {
     const res = await getSchemeOptionsApi();
+    dictionaries.value = res;
     optionLabels.value = Object.fromEntries(
       Object.values(res)
         .flat()
@@ -176,7 +189,7 @@ function handleImport() {
 }
 
 function handleEdit(row: SchemeListRow) {
-  schemeFormModalRef.value?.open(row);
+  handleDetail(row.code, 'basic');
 }
 
 function handleDetail(code: string, tab?: string) {
@@ -227,6 +240,58 @@ async function handleDelete(row: { code: string; name: string }) {
   }
 }
 
+function selection(): SchemeListRow[] {
+  return gridApi.grid.getCheckboxRecords();
+}
+function copy(row: SchemeListRow) {
+  let newCode = '';
+  Modal.confirm({
+    title: '复制为新草稿',
+    content: h('div', [
+      h(
+        'p',
+        '只复制基础资料和标签，保留父方案关系。资源、清单和审核记录不复制。',
+      ),
+      h(Input, {
+        placeholder: '请输入新方案编号',
+        maxlength: 200,
+        onChange: (e: Event) => {
+          newCode = (e.target as HTMLInputElement).value.trim();
+        },
+      }),
+    ]),
+    async onOk() {
+      if (!newCode || newCode === row.code) {
+        message.warning('请填写不同的新编号');
+        throw new Error('Invalid code');
+      }
+      await requestClient.post(
+        `/v1/admin/schemes/${encodeURIComponent(row.code)}/copy`,
+        { newCode, editRevision: row.editRevision },
+      );
+      message.success('草稿已创建');
+      onReload();
+      handleDetail(newCode, 'basic');
+    },
+  });
+}
+function archive(row: SchemeListRow) {
+  if (row.publishStatus === 'published')
+    return message.warning('请先下架，再归档');
+  const action = row.archived ? '恢复' : '归档';
+  Modal.confirm({
+    title: `${action}方案 ${row.code}`,
+    content: '保留资源、清单和历史引用。恢复后保持未发布，需重新审核。',
+    async onOk() {
+      await requestClient.post(
+        `/v1/admin/schemes/${encodeURIComponent(row.code)}/archive`,
+        { archived: !row.archived, editRevision: row.editRevision },
+      );
+      message.success(`已${action}`);
+      onReload();
+    },
+  });
+}
 function onReload() {
   gridApi.reload();
 }
@@ -260,7 +325,14 @@ onMounted(async () => {
     </template>
     <Grid>
       <template #toolbar-actions>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
+          <Bulk
+            :selection="selection"
+            :options="dictionaries"
+            :labels="optionLabels"
+            @done="onReload"
+          />
+          <ZipImport @done="onReload" />
           <Button v-access:code="['schemes.import']" @click="handleImport">
             批量导入
           </Button>
@@ -368,7 +440,10 @@ onMounted(async () => {
         <span v-else>无权限</span>
       </template>
       <template #publishStatus="{ row }">
-        <Tag v-if="row.publishStatus === 'published'" color="green">已发布</Tag>
+        <Tag v-if="row.archived">已归档</Tag>
+        <Tag v-else-if="row.publishStatus === 'published'" color="green">
+          已发布
+        </Tag>
         <Tag v-else-if="row.publishStatus === 'unpublished'" color="orange">
           已下架
         </Tag>
@@ -413,6 +488,16 @@ onMounted(async () => {
         <span v-else>无权限</span>
       </template>
       <template #latestReview="{ row }">
+        <Button
+          v-if="
+            canCheck && ['review', 'ready', 'rejected'].includes(quickFilter)
+          "
+          size="small"
+          type="link"
+          @click="handleDetail(row.code, 'publish')"
+        >
+          查看审核
+        </Button>
         <span v-if="!canCheck">无权限</span>
         <Tooltip
           v-else-if="row.latestReview"
@@ -448,7 +533,35 @@ onMounted(async () => {
             <span class="icon-[lucide--eye]" aria-hidden="true"></span>
           </Button>
         </Tooltip>
-        <Tooltip title="编辑">
+        <Tooltip title="复制为草稿">
+          <Button
+            v-access:code="['schemes.create']"
+            aria-label="复制为草稿"
+            type="link"
+            size="small"
+            @click="copy(row)"
+          >
+            <span class="icon-[lucide--copy]"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip :title="row.archived ? '恢复' : '归档'">
+          <Button
+            v-access:code="['schemes.delete']"
+            :aria-label="row.archived ? '恢复' : '归档'"
+            type="link"
+            size="small"
+            @click="archive(row)"
+          >
+            <span
+              :class="
+                row.archived
+                  ? 'icon-[lucide--archive-restore]'
+                  : 'icon-[lucide--archive]'
+              "
+            ></span>
+          </Button>
+        </Tooltip>
+        <Tooltip v-if="!row.archived" title="编辑">
           <Button
             aria-label="编辑"
             v-access:code="['schemes.update']"
@@ -459,7 +572,18 @@ onMounted(async () => {
             <span class="icon-[lucide--pencil]" aria-hidden="true"></span>
           </Button>
         </Tooltip>
-        <Tooltip title="删除">
+        <Tooltip v-if="!row.archived" title="快捷编辑">
+          <Button
+            aria-label="快捷编辑"
+            v-access:code="['schemes.update']"
+            type="link"
+            size="small"
+            @click="schemeFormModalRef?.open(row)"
+          >
+            <span class="icon-[lucide--square-pen]" aria-hidden="true"></span>
+          </Button>
+        </Tooltip>
+        <Tooltip v-if="!row.archived" title="删除">
           <Button
             aria-label="删除"
             v-access:code="['schemes.delete']"
@@ -474,7 +598,11 @@ onMounted(async () => {
       </template>
     </Grid>
 
-    <SchemeFormModal ref="schemeFormModalRef" @reload="onReload" />
+    <SchemeFormModal
+      ref="schemeFormModalRef"
+      @created="handleDetail"
+      @reload="onReload"
+    />
     <SchemeImportModal ref="schemeImportModalRef" @reload="onReload" />
   </Page>
 </template>

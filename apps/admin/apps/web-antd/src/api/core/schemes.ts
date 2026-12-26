@@ -40,6 +40,7 @@ export interface SchemeRecord {
   publishStatus: 'draft' | 'published' | 'unpublished';
   verificationStatus: 'failed' | 'unverified' | 'verified';
   notes: null | string;
+  archived?: boolean;
   editRevision: number;
   createdAt: string;
   updatedAt: string;
@@ -50,6 +51,7 @@ export type SchemeQuickFilter =
   | 'draft'
   | 'published'
   | 'ready'
+  | 'rejected'
   | 'resources'
   | 'review'
   | 'verify';
@@ -86,6 +88,7 @@ export interface SchemeListRow extends SchemeRecord {
 }
 
 export interface SchemeListParams {
+  archived?: boolean;
   lengthMm?: number;
   widthMm?: number;
   heightMm?: number;
@@ -167,7 +170,7 @@ export async function getSchemeListApi(params?: SchemeListParams) {
 }
 
 export async function getSchemeDetailApi(code: string) {
-  return requestClient.get<SchemeRecord>(
+  return requestClient.get<SchemeListRow>(
     `/v1/admin/schemes/${encodeURIComponent(code)}`,
   );
 }
@@ -317,12 +320,13 @@ export async function downloadImportTemplateApi() {
   });
 }
 
-export async function previewImportApi(file: File) {
+export async function previewImportApi(file: File, retryOf?: string) {
   const formData = new FormData();
   formData.append('file', file);
   return requestClient.post<ImportPreviewResult>(
     '/v1/admin/scheme-imports',
     formData,
+    { params: { retryOf } },
   );
 }
 
@@ -335,5 +339,19 @@ export async function commitImportApi(
     {
       duplicateStrategy,
     },
+  );
+}
+
+export interface SchemeEvent {
+  action: string;
+  adminId: null | string;
+  createdAt: string;
+  revision: null | number;
+  bomRevision: null | number;
+  reason: null | string;
+}
+export function getSchemeHistoryApi(code: string) {
+  return requestClient.get<SchemeEvent[]>(
+    `/v1/admin/schemes/${encodeURIComponent(code)}/history`,
   );
 }

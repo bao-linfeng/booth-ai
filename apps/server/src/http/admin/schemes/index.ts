@@ -3,14 +3,17 @@ import type { TypeProvider } from '../../type-provider.js';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
 import { assetPermissionGroups } from '../../../modules/identity/permissions.js';
+import { registerSchemeBulkRoutes } from './bulk.js';
+import { schemeHistory } from '../../../modules/schemes/history.js';
 import { maintenanceStatuses, quickFilters } from '../../../modules/schemes/list.js';
 import { hasAdminPermission, requireAdminPermission } from '../authorization.js';
 import { adminUserId, requirePrincipal } from '../../authentication.js';
 import {
+  copyDraft,
+  setArchived,
   createScheme,
   deleteScheme,
   getSchemeDeletionImpact,
-  getScheme,
   listSchemes,
   schemeFormOptions,
   updateScheme,
@@ -81,6 +84,7 @@ const listQuerySchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
+    archived: { type: 'boolean' },
     lengthMm: size,
     widthMm: size,
     heightMm: size,
@@ -173,6 +177,7 @@ const schemeSchema = {
     publishStatus: string,
     verificationStatus: string,
     notes: nullableString,
+    archived: { type: 'boolean' },
     editRevision: { type: 'integer' },
     createdBy: nullableString,
     updatedBy: nullableString,
@@ -189,7 +194,7 @@ const optionItem = {
 const schemeResponse = { 200: successResponse(schemeSchema) } as const;
 
 const nullableBoolean = { type: ['boolean', 'null'] } as const;
-const listPage = pageSchema({
+const detailSchema = {
   ...schemeSchema,
   properties: {
     ...schemeSchema.properties,
@@ -208,7 +213,8 @@ const listPage = pageSchema({
     blockerCount: nullableInteger,
     blockers: nullableStringArray,
   },
-} as const);
+} as const;
+const listPage = pageSchema(detailSchema);
 const listResponse = {
   ...listPage,
   properties: { ...listPage.properties, counts: { type: 'object', additionalProperties: { type: 'integer' } } },
@@ -229,7 +235,68 @@ export async function registerAdminSchemesRoutes(
   pool: pg.Pool,
   storage?: Pick<ReturnType<typeof createStorage>, 'signDownload'>,
 ): Promise<void> {
+  registerSchemeBulkRoutes(app, pool);
+  function summaryAccess(permissions: string[]) {
+    const assets = assetTypes.filter(type => hasAdminPermission(permissions, `${assetPermissionGroups[type]}.read`));
+    return {
+      assets,
+      bom: hasAdminPermission(permissions, 'scheme-boms.read'),
+      readiness: hasAdminPermission(permissions, 'schemes.readiness'),
+      reviewNotes: hasAdminPermission(permissions, 'schemes.review'),
+      ...(storage && assets.includes('rendering') && hasAdminPermission(permissions, 'assets-renderings.preview')
+        ? { signCover: (key: string) => storage.signDownload(key, 900) }
+        : {}),
+    };
+  }
   const routes = app.withTypeProvider<TypeProvider>();
+  routes.post(
+    '/schemes/:code/copy',
+    {
+      config: { permissions: ['schemes.create'] },
+      schema: {
+        tags: ['admin-schemes'],
+        params: codeParamsSchema,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['newCode', 'editRevision'],
+          properties: { newCode: schemeProperties.code, editRevision: updateProperties.editRevision },
+        },
+        response: schemeResponse,
+      },
+    },
+    async request => {
+      requireAdminPermission(request, 'schemes.read');
+      return {
+        code: 0,
+        data: await copyDraft(pool, adminUserId(request), request.params.code, request.body.newCode, request.body.editRevision),
+      } as const;
+    },
+  );
+  routes.post(
+    '/schemes/:code/archive',
+    {
+      config: { permissions: ['schemes.delete'] },
+      schema: {
+        tags: ['admin-schemes'],
+        params: codeParamsSchema,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['archived', 'editRevision'],
+          properties: { archived: { type: 'boolean' }, editRevision: updateProperties.editRevision },
+        },
+        response: schemeResponse,
+      },
+    },
+    async request => {
+      requireAdminPermission(request, 'schemes.read');
+      return {
+        code: 0,
+        data: await setArchived(pool, adminUserId(request), request.params.code, request.body.archived, request.body.editRevision),
+      } as const;
+    },
+  );
   routes.get(
     '/schemes/options',
     {
@@ -264,23 +331,59 @@ export async function registerAdminSchemesRoutes(
         (options.quickFilter && !['all', 'draft', 'published'].includes(options.quickFilter))
       )
         requireAdminPermission(request, 'schemes.readiness');
-      const assets = assetTypes.filter(type => hasAdminPermission(permissions, `${assetPermissionGroups[type]}.read`));
-      const data = await listSchemes(pool, options, {
-        assets,
-        bom: hasAdminPermission(permissions, 'scheme-boms.read'),
-        readiness: hasAdminPermission(permissions, 'schemes.readiness'),
-        reviewNotes: hasAdminPermission(permissions, 'schemes.review'),
-        ...(storage && assets.includes('rendering') && hasAdminPermission(permissions, 'assets-renderings.preview')
-          ? { signCover: (key: string) => storage.signDownload(key, 900) }
-          : {}),
-      });
+      const data = await listSchemes(pool, options, summaryAccess(permissions));
       return { code: 0, data } as const;
     },
   );
   routes.get(
+    '/schemes/:code/history',
+    {
+      config: { permissions: ['schemes.read'] },
+      schema: {
+        tags: ['admin-schemes'],
+        params: codeParamsSchema,
+        response: {
+          200: successResponse({
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['action', 'adminId', 'createdAt', 'revision', 'bomRevision', 'reason'],
+              properties: {
+                action: string,
+                adminId: nullableString,
+                createdAt: string,
+                revision: nullableInteger,
+                bomRevision: nullableInteger,
+                reason: nullableString,
+              },
+            },
+          }),
+        },
+      },
+    },
+    async request =>
+      ({
+        code: 0,
+        data: await schemeHistory(pool, request.params.code, summaryAccess(requirePrincipal(request, 'admin').permissions)),
+      }) as const,
+  );
+  routes.get(
     '/schemes/:code',
-    { config: { permissions: ['schemes.read'] }, schema: { tags: ['admin-schemes'], params: codeParamsSchema, response: schemeResponse } },
-    async request => ({ code: 0, data: await getScheme(pool, request.params.code) }) as const,
+    {
+      config: { permissions: ['schemes.read'] },
+      schema: { tags: ['admin-schemes'], params: codeParamsSchema, response: { 200: successResponse(detailSchema) } },
+    },
+    async request => {
+      const result = await listSchemes(
+        pool,
+        { page: 1, pageSize: 1, exactCode: request.params.code },
+        summaryAccess(requirePrincipal(request, 'admin').permissions),
+      );
+      const data = result.data[0];
+      if (!data) throw Object.assign(new Error('Scheme not found'), { statusCode: 404 });
+      return { code: 0, data } as const;
+    },
   );
   routes.post(
     '/schemes',

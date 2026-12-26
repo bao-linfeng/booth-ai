@@ -1,3 +1,4 @@
+import { retryRows } from './history.js';
 import type pg from 'pg';
 import { findSchemesByCodes, type SchemeRecord } from '../service.js';
 import { importRowChanges, onlyNotesChanged } from './changes.js';
@@ -22,6 +23,12 @@ async function findExistingSchemes(pool: pg.Pool, parsedRows: ParsedImportRow[])
  * 同时记录当前版本，提交时据此做乐观并发校验。
  */
 function existingRow(row: ImportPreviewRow & { data: ImportRow }, current: SchemeRecord, summary: ImportSummary): ImportPreviewRow {
+  if (current.archived) {
+    summary.error++;
+    return { ...row, status: 'error', reason: '方案已归档，请先恢复' };
+  }
+  row.snapshotUpdatedAt = current.updatedAt;
+  row.snapshotNotes = current.notes;
   const { changedFields, clearedFields } = importRowChanges(current, row.data);
   const published = current.publishStatus === 'published';
   if (changedFields.length === 0) {
@@ -106,25 +113,33 @@ async function savePreview(
   filename: string,
   rows: ImportPreviewRow[],
   summary: ImportSummary,
+  retryOf?: string,
 ): Promise<{ importId: string; expiresAt: string }> {
   const inserted = await pool.query<{ id: string; expiresAt: Date }>(
     `
-    INSERT INTO scheme_imports (source_filename, preview, summary, expires_at, created_by)
-    VALUES ($1, $2, $3, now() + interval '1 hour', $4)
+    INSERT INTO scheme_imports (source_filename, preview, summary, expires_at, created_by,retry_of)
+    VALUES ($1, $2, $3, now() + interval '1 hour', $4,$5)
     RETURNING id::text AS id, expires_at AS "expiresAt"
   `,
-    [filename, JSON.stringify(rows), JSON.stringify(summary), adminId],
+    [filename, JSON.stringify(rows), JSON.stringify(summary), adminId, retryOf],
   );
   const saved = inserted.rows[0];
   if (!saved) throw Object.assign(new Error('Failed to create import preview'), { statusCode: 500 });
   return { importId: saved.id, expiresAt: new Date(saved.expiresAt).toISOString() };
 }
 
-export async function previewImport(pool: pg.Pool, adminId: string | null, buffer: Buffer, filename: string): Promise<PreviewImportResult> {
-  const parsedRows = await parseWorkbook(buffer);
+export async function previewImport(
+  pool: pg.Pool,
+  adminId: string | null,
+  buffer: Buffer,
+  filename: string,
+  retryOf?: string,
+): Promise<PreviewImportResult> {
+  const parsed = await parseWorkbook(buffer);
+  const parsedRows = retryOf ? await retryRows(pool, retryOf, parsed) : parsed;
   const existing = await findExistingSchemes(pool, parsedRows);
   const dictionaries = await loadImportDictionaries(pool);
   const { rows, summary } = classifyRows(dictionaries, parsedRows, existing);
-  const { importId, expiresAt } = await savePreview(pool, adminId, filename, rows, summary);
+  const { importId, expiresAt } = await savePreview(pool, adminId, filename, rows, summary, retryOf);
   return { importId, expiresAt, rows, summary };
 }

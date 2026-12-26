@@ -18,7 +18,7 @@ const routes: RouteRecordRaw[] = [
       {
         name: 'SchemeCreate',
         path: '/schemes/actions/create',
-        component: () => import('#/views/schemes/detail/index.vue'),
+        component: () => import('#/views/schemes/detail/Create.vue'),
         meta: {
           title: '新建方案',
           hideInMenu: true,

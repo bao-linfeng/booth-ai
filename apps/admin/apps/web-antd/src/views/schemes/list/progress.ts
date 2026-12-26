@@ -27,6 +27,7 @@ export const quickLabels: Record<SchemeQuickFilter, string> = {
   resources: '待补资源',
   verify: '待核验',
   review: '待审核',
+  rejected: '已驳回',
   ready: '待发布',
   published: '已发布',
 };

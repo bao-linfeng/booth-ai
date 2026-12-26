@@ -97,4 +97,7 @@ test('scheme list protects summary filters, omits restricted fields and tolerate
   assert.equal(page.data[0].coverFailed, true);
   assert.equal(page.data[0].coverUrl, null);
   assert.equal(queries, 6);
+  const detail = await app.inject({ url: '/schemes/A' });
+  assert.equal(detail.statusCode, 200, detail.body);
+  assert.deepEqual(detail.json().data, page.data[0]);
 });

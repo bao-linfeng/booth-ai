@@ -21,6 +21,7 @@ test(
     const second = randomUUID();
     t.after(async () => {
       await pool.query('DELETE FROM schemes WHERE id = ANY($1::uuid[])', [[scheme, second]]);
+      await pool.query('DELETE FROM admin_audit_logs WHERE admin_id=$1', [adminId]);
       await pool.query('DELETE FROM admins WHERE id=$1', [adminId]);
       await pool.end();
     });

@@ -71,6 +71,8 @@ export interface ImportPreviewRow extends ImportRowSource {
   /** 字典中尚不存在、提交时将自动新建的条目名称（已包含在 dictionaryLabels 中） */
   newDictionaryLabels?: ImportDictionaryLabels;
   snapshotRevision?: number;
+  snapshotUpdatedAt?: string;
+  snapshotNotes?: string | null;
   /** 仅 duplicate / unchanged：当前方案是否已发布，以及文件相对当前方案变化与将清空的字段 */
   published?: boolean;
   changedFields?: ImportChangedField[];

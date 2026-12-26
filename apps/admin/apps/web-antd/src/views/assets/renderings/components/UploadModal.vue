@@ -17,6 +17,7 @@ import { useSchemeOptions } from '../../shared/scheme-filter';
 import { createUploadKeys } from '../../shared/upload-key';
 import { defaultAssetName } from '../../shared/upload-name';
 
+const props = defineProps<{ lockScheme?: boolean }>();
 const emit = defineEmits(['reload']);
 
 const schemeCode = ref<string | undefined>(undefined);
@@ -174,7 +175,7 @@ const [Modal, modalApi] = useVbenModal({
   onOpenChange: (isOpen) => {
     if (isOpen) {
       uploadKeys.renew();
-      schemes.search();
+      if (!props.lockScheme) schemes.search();
     } else {
       schemeCode.value = undefined;
       schemes.clear();
@@ -199,6 +200,7 @@ defineExpose({ open });
         <label class="mb-1 block text-sm font-medium">归属方案</label>
         <Select
           v-model:value="schemeCode"
+          :disabled="props.lockScheme"
           :options="schemes.options.value"
           :loading="schemes.loading.value"
           show-search

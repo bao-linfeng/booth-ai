@@ -74,17 +74,24 @@ export async function createSchemeReviewApi(
 }
 
 // API-044: 发布
-export async function publishSchemeApi(schemeCode: string) {
+export async function publishSchemeApi(
+  schemeCode: string,
+  schemeRevision: number,
+) {
   return requestClient.post<PublishedScheme>(
     `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/publish`,
-    {},
+    { schemeRevision },
   );
 }
 
 // API-045: 下架
-export async function unpublishSchemeApi(schemeCode: string, reason?: string) {
+export async function unpublishSchemeApi(
+  schemeCode: string,
+  schemeRevision: number,
+  reason?: string,
+) {
   return requestClient.post<PublishedScheme>(
     `/v1/admin/schemes/${encodeURIComponent(schemeCode)}/unpublish`,
-    reason ? { reason } : {},
+    { schemeRevision, reason },
   );
 }

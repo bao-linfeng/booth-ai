@@ -6,11 +6,12 @@ import { registerAdminBomRoutes } from '../../src/http/admin/schemes/bom/index.j
 import { registerAdminReviewsRoutes } from '../../src/http/admin/reviews/index.js';
 import { registerAdminSchemesRoutes } from '../../src/http/admin/schemes/index.js';
 import type { createStorage } from '../../src/infra/storage.js';
+import type { Principal } from '../../src/modules/identity/principal.js';
 import { contractApp } from '../helpers/http-app.js';
 
 // Fastify 已解码路由参数，方案编号不得再解码一次（否则 A%41 会命中 AA，A%B 会被拒绝）
 const codes = ['A%41', 'A%B', '100%', '方案 1', 'A/B'];
-const paths = ['', '/readiness', '/assets', '/bom'];
+const paths = ['', '/history', '/readiness', '/assets', '/bom'];
 
 test('admin scheme routes pass the scheme code to queries exactly as Fastify decoded it', async () => {
   const seen: unknown[][] = [];
@@ -21,6 +22,10 @@ test('admin scheme routes pass the scheme code to queries exactly as Fastify dec
   const pool = { query, connect: async () => ({ query, release: () => {} }) } as unknown as pg.Pool;
   const storage = {} as ReturnType<typeof createStorage>;
   const app = contractApp();
+  app.decorateRequest('principal', null);
+  app.addHook('onRequest', async req => {
+    req.principal = { site: 'admin', localId: 'admin-id', permissions: ['schemes.read'] } as Principal;
+  });
   await registerAdminSchemesRoutes(app, pool);
   await registerAdminReviewsRoutes(app, pool);
   await registerAdminAssetsRoutes(app, pool, storage);

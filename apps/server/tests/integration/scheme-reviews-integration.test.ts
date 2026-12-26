@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
-import { createReview, type CreateReviewInput } from '../../src/modules/schemes/reviews.js';
+import { schemeHistory } from '../../src/modules/schemes/history.js';
+import { createReview, publishScheme, unpublishScheme, type CreateReviewInput } from '../../src/modules/schemes/reviews.js';
 
 test('review request keys only replay the same scheme and payload', { skip: !process.env.BOM_TEST_DATABASE_URL }, async t => {
   const pool = new pg.Pool({ connectionString: process.env.BOM_TEST_DATABASE_URL });
@@ -51,4 +52,14 @@ test('review request keys only replay the same scheme and payload', { skip: !pro
 
   const rows = await pool.query('SELECT scheme_id FROM scheme_reviews WHERE request_key = $1', [requestKey]);
   assert.equal(rows.rowCount, 1);
+  await assert.rejects(publishScheme(pool, code, adminId, revision), { statusCode: 409 });
+  await assert.rejects(unpublishScheme(pool, code, adminId, 'reason', revision), { statusCode: 409 });
+  const access = { assets: [], bom: false, reviewNotes: false, readiness: false };
+  assert.deepEqual(await schemeHistory(pool, code, access), []);
+  access.readiness = true;
+  const history = await schemeHistory(pool, code, access);
+  assert.equal(history.length, 1);
+  assert.equal(history[0]?.reason, null);
+  assert.equal(history[0]?.revision, revision);
+  assert.equal((await schemeHistory(pool, code, { ...access, reviewNotes: true }))[0]?.reason, input.notes);
 });

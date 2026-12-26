@@ -41,6 +41,19 @@ export const createFormOptions = (
 ) => ({
   schema: [
     {
+      component: 'Select' as const,
+      fieldName: 'archived',
+      label: '归档状态',
+      componentProps: {
+        allowClear: true,
+        placeholder: '未归档',
+        options: [
+          { label: '未归档', value: false },
+          { label: '已归档', value: true },
+        ],
+      },
+    },
+    {
       component: 'Input' as const,
       fieldName: 'code',
       label: '方案编号',
@@ -212,6 +225,7 @@ export const createGridOptions = (
   toolbarConfig: { custom: true, refresh: true, zoom: true },
   sortConfig: { trigger: 'cell', remote: true },
   columns: [
+    { type: 'checkbox', width: 44, fixed: 'left' },
     {
       field: 'coverUrl',
       title: '封面',
@@ -307,7 +321,7 @@ export const createGridOptions = (
     {
       field: 'action',
       title: '操作',
-      width: 110,
+      width: 194,
       fixed: 'right',
       slots: { default: 'action' },
     },

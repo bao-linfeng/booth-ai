@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { SchemeAsset } from '#/api/core/assets';
+
 import { ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
@@ -7,6 +9,7 @@ import { Slider, Spin } from 'ant-design-vue';
 
 import { getAssetDownloadUrlApi } from '#/api/core/assets';
 
+let sequence = 0;
 const opacity = ref<number>(60);
 const renderingUrl = ref<string>('');
 const maskUrl = ref<string>('');
@@ -16,6 +19,7 @@ const errorMsg = ref<string>('');
 const [Modal, modalApi] = useVbenModal({
   onOpenChange: (isOpen) => {
     if (!isOpen) {
+      sequence++;
       renderingUrl.value = '';
       maskUrl.value = '';
       opacity.value = 60;
@@ -24,7 +28,8 @@ const [Modal, modalApi] = useVbenModal({
   },
 });
 
-async function open(maskRow: any, renderingRow: any) {
+async function open(maskRow: SchemeAsset, renderingRow: SchemeAsset) {
+  const current = ++sequence;
   modalApi.open();
   loading.value = true;
   errorMsg.value = '';
@@ -39,13 +44,13 @@ async function open(maskRow: any, renderingRow: any) {
       getAssetDownloadUrlApi(maskRow.schemeCode, maskRow.id, 'preview'),
     ]);
 
+    if (current !== sequence) return;
     renderingUrl.value = renderingRes.url;
     maskUrl.value = maskRes.url;
-  } catch (error: any) {
-    console.error('Failed to get asset download URLs:', error);
-    errorMsg.value = error?.message || '获取预览地址失败';
+  } catch {
+    if (current === sequence) errorMsg.value = '获取预览地址失败';
   } finally {
-    loading.value = false;
+    if (current === sequence) loading.value = false;
   }
 }
 
