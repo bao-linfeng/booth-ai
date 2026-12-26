@@ -4,6 +4,8 @@ import type { LayoutBrief, LayoutEntity, GeneratedLayoutDraft, PlanBlock } from 
 import type { TemplateLayout } from '@/features/design/product-system'
 
 export interface DesignDraft {
+  layoutJobId?: string
+  backgroundJobId?: string | null
   config: TemplateLayout
   entities: LayoutEntity[]
   brief: LayoutBrief

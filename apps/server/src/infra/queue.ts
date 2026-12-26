@@ -14,6 +14,8 @@ export const CANVAS_ARTWORK_QUEUE_NAME = 'booth-canvas-artwork';
 export const CANVAS_ARTWORK_TASK_NAME = 'canvas-artwork.generate';
 export const DESIGN_RENDER_QUEUE_NAME = 'booth-fs62-render';
 export const DESIGN_RENDER_TASK_NAME = 'fs62-render.generate';
+export const DESIGN_LAYOUT_QUEUE_NAME = 'booth-design-layout';
+export const DESIGN_LAYOUT_TASK_NAME = 'design-layout.generate';
 export function createQueue(connection: Redis, name: string, backoffDelay = 1000) {
   const queue = new Queue(name, {
     connection,

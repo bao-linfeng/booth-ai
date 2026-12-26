@@ -6,7 +6,6 @@ import { clientUserId } from '../../../authentication.js';
 import { readUploadedFile } from '../../../uploads.js';
 import { rateLimit } from '../../../rate-limits.js';
 import { streamEvents } from '../../../sse.js';
-import { inferBoothPlan } from '../../../../modules/design/layouts/service.js';
 import {
   getConceptJob,
   listConceptJobs,
@@ -26,19 +25,16 @@ import {
   selectResultSchema,
   submitSchema,
   uploadSchema,
-  inferPlanSchema,
   conceptJobEventsSchema,
 } from './schema.js';
 import type { TypeProvider } from '../../../type-provider.js';
 import { assignedAiModels } from '../../../../infra/ai/config.js';
-import { errorCode, logger } from '../../../../infra/logger.js';
 
 export async function registerBoothDesignRoutes(
   app: FastifyInstance,
   pool: pg.Pool,
   redis: Redis,
   storage: ReturnType<typeof createStorage>,
-  config: import('../../../../config.js').Config,
 ) {
   const routes = app.withTypeProvider<TypeProvider>();
   routes.get('/design/capabilities', { schema: { tags: ['design'], ...capabilitiesSchema } }, async (_request, reply) => {
@@ -77,78 +73,6 @@ export async function registerBoothDesignRoutes(
         mimeType: uploaded.mimetype,
       });
       return reply.code(201).send({ code: 0, data });
-    },
-  );
-  routes.post(
-    '/design/layouts/infer',
-    { preHandler: rateLimit(redis, 'generation'), schema: { tags: ['design'], ...inferPlanSchema } },
-    async (request, reply) => {
-      const { assetIds, ...dimensions } = request.body;
-      const response = reply.raw;
-      const controller = new AbortController();
-      let closed = false;
-      let heartbeat: NodeJS.Timeout | undefined;
-      let stage: 'loading_images' | 'preparing_model' | 'generating' | 'validating' = 'loading_images';
-      const close = () => {
-        closed = true;
-        controller.abort();
-      };
-      response.once('close', close);
-      reply.hijack();
-      for (const [name, value] of Object.entries(reply.getHeaders())) {
-        if (value !== undefined) response.setHeader(name, value);
-      }
-      response.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      });
-      heartbeat = setInterval(() => response.write(': keep-alive\n\n'), 15_000);
-      try {
-        const plan = await inferBoothPlan(
-          pool,
-          config,
-          storage,
-          clientUserId(request),
-          assetIds,
-          dimensions,
-          progressStage => {
-            stage = progressStage;
-            response.write(`event: progress\ndata: ${JSON.stringify({ stage: progressStage })}\n\n`);
-          },
-          controller.signal,
-        );
-        if (closed) return;
-        response.write(`event: result\ndata: ${JSON.stringify(plan)}\n\n`);
-        response.end();
-      } catch (error) {
-        if (closed) return;
-        const statusCode = (error as { statusCode?: number }).statusCode;
-        const reason = (error as { reason?: string }).reason ?? boothPlanStageFailureReason(stage);
-        const providerCode = (error as { providerCode?: string }).providerCode;
-        const diagnosticCode = (error as { diagnosticCode?: string }).diagnosticCode;
-        const providerStatus = (error as { providerStatus?: number }).providerStatus;
-        const modelId = (error as { modelId?: string }).modelId;
-        logger.warn(
-          {
-            operation: 'booth_plan_inference',
-            requestId: request.id,
-            stage,
-            reason,
-            code: providerCode ?? diagnosticCode ?? errorCode(error),
-            ...(modelId ? { modelId } : {}),
-            ...(providerStatus ? { providerStatus } : {}),
-            ...(statusCode ? { statusCode } : {}),
-          },
-          'Booth plan inference failed',
-        );
-        response.write(`event: error\ndata: ${JSON.stringify({ reason })}\n\n`);
-        response.end();
-      } finally {
-        clearInterval(heartbeat);
-        response.off('close', close);
-      }
     },
   );
   routes.post(
@@ -224,11 +148,4 @@ export async function registerBoothDesignRoutes(
       return { code: 0, data: await redeemConceptHandoff(pool, storage, request.body.ticket) } as const;
     },
   );
-}
-
-function boothPlanStageFailureReason(stage: 'loading_images' | 'preparing_model' | 'generating' | 'validating') {
-  if (stage === 'loading_images') return 'BOOTH_PLAN_IMAGE_LOADING_FAILED';
-  if (stage === 'preparing_model') return 'BOOTH_PLAN_MODEL_PREPARATION_FAILED';
-  if (stage === 'generating') return 'BOOTH_PLAN_PROVIDER_REQUEST_FAILED';
-  return 'BOOTH_PLAN_VALIDATION_FAILED';
 }

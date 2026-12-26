@@ -1,20 +1,17 @@
 <script setup lang="ts">
 import DesignLayoutChecks from '@/features/design/DesignLayoutChecks.vue'
 import { useLayoutEditing, overHeightFixtures, placementError, type AddOptions } from '@/features/design/useLayoutEditing'
-import { inwardArchSide } from '@/features/design/product-system'
 import { computed, nextTick, toRefs, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ZoomIn, ZoomOut, Undo2, Redo2, Maximize, Minimize, MousePointer2, Hand, Grid3X3, Magnet, Ruler, Scan, PanelRight } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { editorQuery } from '@/router/editor'
 import MainLayout from '@/layouts/MainLayout.vue'
 import DesignEditorHeader, { type ViewTab } from '@/features/design/DesignEditorHeader.vue'
-import type { BoothPlan } from '@/services/api/design/layouts'
 import DesignBomPanel from '@/features/design/DesignBomPanel.vue'
 import DesignPlanCanvas from '@/features/design/DesignPlanCanvas.vue'
 import DesignPreviewPanel from '@/features/design/DesignPreviewPanel.vue'
 import DesignLayoutControls from '@/features/design/DesignLayoutControls.vue'
-import { useAuthStore } from '@/stores/auth'
-import { generatedPlanKey, useDesign } from '@/features/design/design'
+import { useDesign } from '@/features/design/design'
 import { useDesignBom } from '@/features/design/useDesignBom'
 import type { LayoutArch, LayoutEntity, LayoutEntityKind } from '@/features/design/types'
 import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fixtures'
@@ -22,8 +19,7 @@ import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fi
 const route = useRoute()
 const router = useRouter()
 
-const { session, cache: persistDraft, sync, history } = useDesign()
-const GENERATED_KEY = generatedPlanKey(useAuthStore().currentUser?.id, session.id)
+const { session, cache: persistDraft, history } = useDesign()
 const { config } = session.draft
 const { entities: committed, entrance, checks, summary, brief } = toRefs(session.draft)
 const preview = ref<LayoutEntity[] | null>(null)
@@ -63,63 +59,6 @@ const infoLine = computed(() => {
   const size = `${Math.round(config.width * 1000)} × ${Math.round(config.depth * 1000)} mm`
   return `${size} · ${entities.value.filter(entity => entity.kind === 'wall').length} 道墙 · ${entities.value.filter(entity => entity.kind === 'fixture').length} 件展具`
 })
-
-function fromGeneratedPlan(plan: BoothPlan, width: number, depth: number, height: number): LayoutEntity[] {
-  config.width = width; config.depth = depth; config.height = height
-  const toMm = (part: { x: number; y: number; width: number; depth: number }) => ({ x: Math.round(part.x * width), y: Math.round(part.y * depth), width: Math.round(part.width * width), depth: Math.round(part.depth * depth) })
-  const mapped: LayoutEntity[] = []
-  plan.walls.forEach((part, index) => {
-    const footprint = toMm(part)
-    const vertical = footprint.width < footprint.depth
-    if (part.lengthMm) {
-      if (vertical) {
-        footprint.depth = Math.min(part.lengthMm, depth * 1000)
-        footprint.y = Math.min(footprint.y, depth * 1000 - footprint.depth)
-      } else {
-        footprint.width = Math.min(part.lengthMm, width * 1000)
-        footprint.x = Math.min(footprint.x, width * 1000 - footprint.width)
-      }
-      checks.value.push(`「${part.name || '识别墙体'}」墙长按识别到的标注/场地边界 ${part.lengthMm} mm 绘制，来源及现场尺寸待复核。`)
-    }
-    mapped.push({ id: `generated-wall-${index}`, name: part.name || '识别墙体', kind: 'wall', ...footprint, movable: true, unconfirmed: true })
-  })
-  for (const structure of plan.topStructures) {
-    const wall = mapped[structure.hostWall]
-    if (!wall || wall.kind !== 'wall') {
-      checks.value.push(`「${structure.name}」未能匹配依附墙，顶部构件位置待核。`)
-      continue
-    }
-    const vertical = Math.abs(wall.angle ?? (wall.width < wall.depth ? 90 : 0)) === 90
-    const span = Math.min(structure.spanMm, vertical ? wall.depth : wall.width)
-    const reach = structure.reachMm
-    const direction = structure.direction
-    const inward = inwardArchSide(wall, width * 1000, depth * 1000)
-    const side: -1 | 1 = vertical
-      ? direction === 'left' ? 1 : direction === 'right' ? -1 : inward
-      : direction === 'front' ? 1 : direction === 'back' ? -1 : inward
-    wall.arches = [...(wall.arches ?? []), { span, reach, offset: Math.min(structure.offsetMm, Math.max(0, (vertical ? wall.depth : wall.width) - span)), side }]
-    checks.value.push(`「${structure.name}」按图片投影添加至「${wall.name}」，伸出方向、弧段连接及尺寸待复核。`)
-  }
-  plan.storageRooms.forEach((part, index) => mapped.push({ id: `generated-storage-${index}`, name: part.name || '储藏间', kind: 'fixture', color: 'hsl(161 32% 78%)', ...toMm(part), movable: true, unconfirmed: true }))
-  plan.fixtures.forEach((part, index) => mapped.push({ id: `generated-fixture-${index}`, name: part.name || '功能模块', kind: 'fixture', ...toMm(part), movable: true }))
-  return mapped
-}
-
-function restoreDraft() {
-  try {
-    if (route.query.generated !== '1') return
-    const generated = sessionStorage.getItem(GENERATED_KEY)
-    if (generated) {
-      const data = JSON.parse(generated) as { conceptJobId?: string; plan: BoothPlan; width: number; depth: number; height: number }
-      openGeneratedPlan(data.plan, data.width, data.depth, data.height)
-      session.conceptJobId = data.conceptJobId
-      sessionStorage.removeItem(GENERATED_KEY)
-      void router.replace({ query: editorQuery(route.query, 'layout') })
-      void sync().catch(() => {})
-      return
-    }
-  } catch { /* use the existing design */ }
-}
 
 const controls = ref<InstanceType<typeof DesignLayoutControls>>()
 function inspectEntity(id: string) {
@@ -249,12 +188,6 @@ function blur() {
   space.value = false
   finishGesture()
 }
-function openGeneratedPlan(plan: BoothPlan, width: number, depth: number, height: number) {
-  checks.value = [...plan.checks]
-  entities.value = fromGeneratedPlan(plan, width, depth, height)
-  history.reset()
-  summary.value = plan.summary; entrance.value = plan.entrance
-}
 onMounted(async () => {
   window.addEventListener('keydown', keyboard)
   window.addEventListener('keyup', releaseSpace)
@@ -267,7 +200,6 @@ onMounted(async () => {
   }).catch(() => {
     fixtureModelsState.value = 'unavailable'
   })
-  restoreDraft()
   await nextTick()
   ready.value = true
 })

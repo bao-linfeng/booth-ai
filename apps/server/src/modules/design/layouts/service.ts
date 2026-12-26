@@ -15,18 +15,19 @@ export async function inferBoothPlan(
   userId: string,
   assetIds: string[],
   dimensions: { width: number; depth: number; height: number; storageCorner: string },
-  onProgress: (stage: 'loading_images' | 'preparing_model' | 'generating' | 'validating') => void = () => {},
+  onProgress: (stage: 'loading_images' | 'preparing_model' | 'generating' | 'validating') => void | Promise<void> = () => {},
   signal?: AbortSignal,
 ): Promise<BoothPlanResult> {
   if (assetIds.length < 1 || assetIds.length > 6 || new Set(assetIds).size !== assetIds.length)
     throw Object.assign(new Error('请上传 1 至 6 张参考图'), { statusCode: 400, reason: 'BOOTH_PLAN_IMAGE_INVALID' });
   const assets = await pool.query<{ objectKey: string; mimeType: string; byteSize: number }>(
-    'SELECT object_key AS "objectKey", mime_type AS "mimeType", byte_size AS "byteSize" FROM design_concept_assets WHERE id = ANY($1::uuid[]) AND user_id = $2',
+    `SELECT object_key AS "objectKey", mime_type AS "mimeType", byte_size AS "byteSize"
+     FROM design_concept_assets WHERE id = ANY($1::uuid[]) AND user_id = $2 ORDER BY array_position($1::uuid[],id)`,
     [assetIds, userId],
   );
   if (assets.rows.length !== assetIds.length)
     throw Object.assign(new Error('参考图不存在或无权访问'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
-  onProgress('loading_images');
+  await onProgress('loading_images');
   const imageParts = await Promise.all(
     assets.rows.map(async asset => {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) || asset.byteSize > 30 * 1024 * 1024)
@@ -65,13 +66,13 @@ export async function inferBoothPlan(
       return { type: 'image_url' as const, image_url: { url: `data:image/jpeg;base64,${optimized.toString('base64')}` } };
     }),
   );
-  onProgress('preparing_model');
+  await onProgress('preparing_model');
   const models = await activeAiModels(pool, 'design_layout', config.aiModelEncryptionKey);
   const model = models[0];
   if (!model) throw Object.assign(new Error('平面识图模型尚未配置'), { statusCode: 503, reason: 'BOOTH_PLAN_MODEL_UNAVAILABLE' });
   const template = await getActivePromptTemplate(pool, 'design_layout');
   const prompt = buildBoothPlanPrompt(dimensions, template?.body ?? DEFAULT_BOOTH_PLAN_BODY);
-  onProgress('generating');
+  await onProgress('generating');
   let response: string;
   try {
     response = await textAdapter(model).complete(model, {
@@ -92,7 +93,7 @@ export async function inferBoothPlan(
       modelId: model.id,
     });
   }
-  onProgress('validating');
+  await onProgress('validating');
   if (response.length > 100_000)
     throw Object.assign(new Error('平面识图结果过长'), { statusCode: 502, reason: 'BOOTH_PLAN_RESPONSE_TOO_LARGE' });
   let result: unknown;

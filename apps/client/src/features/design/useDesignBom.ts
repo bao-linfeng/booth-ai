@@ -89,6 +89,10 @@ export function useDesignBom(visible: () => boolean, models: () => DesignFixture
       const snapshot = JSON.parse(input.value) as DesignBomLayout
       const issue = productionIssue()
       await sync()
+      if (session.layoutJobId) {
+        saveSuccess.value = true
+        return
+      }
       if (issue) {
         saveError.value = '草稿已保存，未生成清单版本。' + issue
         return
@@ -102,7 +106,7 @@ export function useDesignBom(visible: () => boolean, models: () => DesignFixture
       }
       try { localStorage.setItem(`${scope}.bom-version.${owner}`, JSON.stringify(archive)) } catch { /* server version is saved */ }
     } catch (error) {
-      saveError.value = productSystemError(error) ?? '服务端未保存清单版本，本机草稿已保留。请检查布局后重试。'
+      if (!session.layoutJobId) saveError.value = productSystemError(error) ?? '服务端未保存清单版本，本机草稿已保留。请检查布局后重试。'
     } finally { saving.value = false }
   }
 

@@ -13,6 +13,7 @@ for (const name of ['window', 'document', 'navigator', 'history', 'localStorage'
   Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'].includes(name) ? window[name].bind(window) : window[name] })
 }
 
+Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_, run) => run() } })
 registerTS(() => ts)
 const server = await createServer({
   root: fileURLToPath(new URL('../', import.meta.url)), configFile: false,
@@ -112,15 +113,19 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
   let selection
   let planRequest
   const unexpectedCalls = []
+  const id = crypto.randomUUID()
+  const layoutJobId = crypto.randomUUID()
+  const plan = { summary: '展台平面初稿', entrance: 'bottom', checks: [], walls: [], storageRooms: [], fixtures: [], topStructures: [] }
+  const finished = () => ({
+    ...planRequest, designId: id, revision: 2, referenceUrls: [selectedSecond.imageUrl],
+    layoutJob: { jobId: layoutJobId, status: 'succeeded', result: plan, reason: null, stage: null },
+  })
+  let streams = 0
   globalThis.fetch = async (url, options) => {
-    if (url !== '/api/v1/client/design/layouts/infer') throw new Error(`Unexpected fetch: ${url}`)
-    planRequest = JSON.parse(options.body)
-    const plan = { summary: '展台平面初稿', entrance: 'bottom', checks: [], walls: [], storageRooms: [], fixtures: [], topStructures: [] }
-    const events = [
-      'event: progress\ndata: {"stage":"loading_images"}\n\n',
-      `event: result\ndata: ${JSON.stringify(plan)}\n\n`,
-    ].join('')
-    return new Response(events, { headers: { 'Content-Type': 'text/event-stream' } })
+    if (url !== `${api}/drafts/${id}/layout-jobs/${layoutJobId}/events`) throw new Error(`Unexpected fetch: ${url}`)
+    assert.equal(options.headers.get('X-Design-Browser'), '1')
+    streams++
+    return new Response('event: update\ndata: {"status":"succeeded"}\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
   }
   globalThis.__fs62ConceptFetch = async (url, { method = 'GET', body } = {}) => {
     const ok = data => ({ code: 0, data })
@@ -145,9 +150,15 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
         selection = body
         job = { ...job, selected: body, selectedAssetId, results: [selectedSecond, first] }
         return ok({ jobId, ...body, nextStep: 'client_booth_plan' })
-      case `POST ${api}/infer-plan`:
-        planRequest = JSON.parse(JSON.stringify(body))
-        return ok({ summary: '展台平面初稿', entrance: 'bottom', checks: [], walls: [], storageRooms: [], fixtures: [], topStructures: [] })
+      case `GET ${api}/drafts/current`:
+        return ok(null)
+      case `POST ${api}/drafts/browser`:
+        return ok({ ready: true })
+      case `POST ${api}/drafts`:
+        planRequest = structuredClone(body)
+        return ok({ ...finished(), revision: 1, layoutJob: { jobId: layoutJobId, status: 'pending', result: null } })
+      case `GET ${api}/drafts/${id}`:
+        return ok(finished())
       default:
         unexpectedCalls.push(`${method} ${url}`)
         throw new Error(`Unexpected API: ${method} ${url}`)
@@ -244,7 +255,12 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     assert.equal(find(referenceDialog, 'img').getAttribute('src'), selectedSecond.imageUrl)
     assert.deepEqual([...referenceDialog.querySelectorAll('input[type="number"]')].map(field => field.value), ['7', '4', '3.2'])
     await submitForm(referenceDialog)
-    assert.deepEqual(planRequest, { assetIds: [selectedAssetId], width: 7, depth: 4, height: 3.2, storageCorner: '' })
+    assert.match(planRequest.requestId, /^[0-9a-f-]{36}$/)
+    assert.deepEqual(planRequest, {
+      sourceType: 'concept', conceptJobId: jobId, requestId: planRequest.requestId, referenceAssetIds: [selectedAssetId],
+      generationInput: { width: 7, depth: 4, height: 3.2, storageCorner: '' },
+    })
+    assert.equal(streams, 1)
     taskTrigger.click()
     await nextTick()
     assert.equal(taskTrigger.getAttribute('aria-expanded'), 'false')
@@ -257,21 +273,29 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     assert.deepEqual(unexpectedCalls, [])
     assert.equal(router.currentRoute.value.query.generated, '1')
     const { designId } = router.currentRoute.value.params
-    assert.match(designId, /^[0-9a-f-]{36}$/)
+    assert.equal(designId, id)
+    assert.equal(sessionStorage.length, 0)
     const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
     await server.ssrLoadModule('/src/pages/EditorLayout.vue')
     const editor = document.body.appendChild(document.createElement('div'))
     let snapshot
+    const writes = []
     globalThis.__fs62ConceptFetch = async (url, options) => {
-      if (url.endsWith('/design/records/' + designId) && options.method === 'PUT') snapshot = options.body
+      if (options?.method === 'PUT' || options?.method === 'PATCH') writes.push(url)
+      if (url === `${api}/drafts/${id}`) return { code: 0, data: finished() }
       return { code: 0, data: [] }
     }
     const workbench = createApp({ render: () => h(Editor) }).use(router)
     workbench.mount(editor)
     try {
-      for (let n = 0; n < 100 && !snapshot; n++) await settle()
+      for (let n = 0; n < 100 && !snapshot; n++) {
+        await settle()
+        snapshot = JSON.parse(localStorage.getItem('fs62.draft.v3.test-owner.' + designId))
+      }
+      assert.deepEqual(writes, [])
       assert.equal(snapshot?.conceptJobId, jobId)
-      assert.equal(snapshot?.layout.width, 7000)
+      assert.equal(snapshot?.layoutJobId, layoutJobId)
+      assert.equal(snapshot?.draft.config.width, 7)
       assert.equal(snapshot?.draft.summary, '展台平面初稿')
       assert.equal(sessionStorage.getItem('fs62.generated-plan.v1.test-owner.' + designId), null)
       assert.deepEqual(router.currentRoute.value.query, { view: 'layout' })
@@ -279,6 +303,160 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
       workbench.unmount()
       editor.remove()
     }
+  } finally {
+    globalThis.fetch = originalFetch
+    app.unmount()
+    container.remove()
+  }
+})
+
+test('upload alone never creates a draft and unconfirmed creation retains inputs and the request ID', async () => {
+  const requests = []
+  const assets = []
+  globalThis.__fs62ConceptFetch = async (url, options) => {
+    if (url.endsWith('/capabilities')) return { code: 0, data: { planGenerationAvailable: true } }
+    if (url.endsWith('/drafts/current')) return { code: 0, data: null }
+    if (url.endsWith('/drafts/browser')) return { code: 0, data: { ready: true } }
+    if (url.endsWith('/concept-assets')) {
+      const assetId = crypto.randomUUID()
+      assets.push(assetId)
+      return { code: 0, data: { assetId, previewUrl: '/preview.png' } }
+    }
+    if (url.endsWith('/drafts')) {
+      requests.push(options.body)
+      throw new Error('unconfirmed')
+    }
+    return { code: 0, data: [] }
+  }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/design', component: Design }] })
+  await router.push('/design')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(Design) }).use(router)
+  app.mount(container)
+  async function upload() {
+    find(container, '.design-option--reference button').click()
+    await settle()
+    const dialog = find(document.body, dialogSelector)
+    const input = find(dialog, 'input[type="file"]')
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['data'], 'ref.png', { type: 'image/png' })] })
+    input.dispatchEvent(new Event('change'))
+    await settle()
+    return dialog
+  }
+  try {
+    await settle()
+    const first = await upload()
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    assertNoNode(document.body.querySelector(dialogSelector), 'upload dismissed')
+    assert.equal(assets.length, 1)
+    assert.equal(requests.length, 0)
+    const dialog = await upload()
+    await submitForm(dialog)
+    assert.equal(find(dialog, 'img').getAttribute('src'), '/preview.png')
+    await submitForm(dialog)
+    assert.equal(requests.length, 2)
+    assert.equal(requests[0].sourceType, 'reference')
+    assert.deepEqual(requests[0].referenceAssetIds, [assets[1]])
+    assert.deepEqual(requests[1], requests[0])
+  } finally {
+    app.unmount()
+    container.remove()
+  }
+})
+
+test('restores a pending draft, reads persisted failure after disconnect and retries in place after cancellation', async () => {
+  const id = crypto.randomUUID()
+  const base = '/api/v1/client/design/drafts'
+  const dimensions = { width: 5, depth: 4, height: 2.5, storageCorner: 'rear-left' }
+  const draft = {
+    designId: id, revision: 1, referenceAssetIds: ['saved-image'], referenceUrls: ['/ref.png'],
+    sourceType: 'reference', generationInput: dimensions,
+    layoutJob: { jobId: 'first', status: 'pending', stage: null, result: null },
+  }
+  const retries = []
+  let details = 0
+  let cancels = 0
+  let initialFailure = true
+  globalThis.__fs62ConceptFetch = async (url, { body } = {}) => {
+    if (url.endsWith('/capabilities')) return { code: 0, data: { planGenerationAvailable: true } }
+    if (url.endsWith('/concept-jobs')) return { code: 0, data: [] }
+    if (url === base + '/current') {
+      if (initialFailure) throw new Error('offline')
+      return { code: 0, data: structuredClone(draft) }
+    }
+    if (url === base + '/' + id) {
+      details++
+      draft.layoutJob.status = 'failed'
+      draft.layoutJob.reason = 'BOOTH_PLAN_PROVIDER_TIMEOUT'
+      return { code: 0, data: structuredClone(draft) }
+    }
+    if (url === base + '/' + id + '/layout-jobs') {
+      retries.push(structuredClone(body))
+      draft.layoutJob = { jobId: 'again' + retries.length, status: 'pending', result: null }
+      draft.revision++
+      return { code: 0, data: structuredClone(draft) }
+    }
+    if (url === base + '/' + id + '/layout-jobs/again1/cancel') {
+      assert.deepEqual(body, { revision: 2 })
+      cancels++
+      draft.layoutJob.status = 'cancelled'
+      return { code: 0, data: structuredClone(draft) }
+    }
+    throw new Error('unexpected request ' + url)
+  }
+  globalThis.fetch = async url => {
+    if (url.endsWith('/first/events')) throw new Error('offline')
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: update\ndata: {"status":"generating","stage":"generating"}\n\n'))
+    } }))
+  }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/design', component: Design }] })
+  await router.push('/design')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(Design) }).use(router)
+  app.mount(container)
+  try {
+    await settle()
+    assert.match(find(container, '[role="alert"]').textContent, /暂时无法读取当前草稿/)
+    assert.equal(find(container, '.design-option--reference button').disabled, true)
+    initialFailure = false
+    find(container, '[role="alert"] + button').click()
+    await settle()
+    assert.match(find(container, '[data-layout-draft]').textContent, /等待生成/)
+    await new Promise(resolve => setTimeout(resolve, 2100))
+    await settle()
+    assert.equal(details, 1)
+    find(container, '.design-option--reference button').click()
+    await settle()
+    const existing = find(document.body, dialogSelector)
+    assert.match(existing.textContent, /当前已有未完成的设计/)
+    find(existing, 'button').click()
+    await settle()
+    assert.equal(retries.length, 0)
+    find(container, '[data-layout-draft] button').click()
+    await settle()
+    const dialog = find(document.body, dialogSelector)
+    assert.equal(find(dialog, 'img').getAttribute('src'), '/ref.png')
+    assert.deepEqual([...dialog.querySelectorAll('input[type="number"]')].map(field => field.value), ['5', '4', '2.5'])
+    fill(dialog, 'input[type="number"]', '6')
+    await nextTick()
+    await submitForm(dialog)
+    assert.deepEqual(retries[0].generationInput, { ...dimensions, width: 6 })
+    assert.equal(retries[0].revision, 1)
+    assert.match(find(dialog, '[role="status"]').textContent, /AI 正在分析/)
+    const cancel = [...dialog.querySelectorAll('button')].find(button => button.textContent.includes('取消生成'))
+    cancel.click()
+    await settle()
+    assert.equal(cancels, 1)
+    assert.match(dialog.textContent, /已取消生成/)
+    await submitForm(dialog)
+    assert.equal(retries.length, 2)
+    assert.notEqual(retries[0].requestId, retries[1].requestId)
+    window.dispatchEvent(new window.StorageEvent('storage', { key: 'auth' }))
+    await settle()
+    assertNoNode(container.querySelector('[data-layout-draft]'), 'old account draft')
+    assertNoNode(document.body.querySelector(dialogSelector), 'old account dialog')
   } finally {
     globalThis.fetch = originalFetch
     app.unmount()
@@ -324,6 +502,8 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
     switch (`${method} ${url}`) {
       case `GET ${api}/capabilities`:
         return ok({ mode: 'generated', liveGenerationAvailable: true, planGenerationAvailable: true, unitCredits: 5, limits: {} })
+      case `GET ${api}/drafts/current`:
+        return ok(null)
       case `GET ${jobs}`:
         return ok([structuredClone(currentJob)])
       case 'GET /api/v1/client/design/background-jobs':

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FRAME_WIDTH_MM } from '@/features/design/product-system'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ImageOff, ImagePlus, Loader2, PencilRuler, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAuthStore } from '@/stores/auth'
 import { editorPath } from '@/router/editor'
 import ArtworkTargetDialog from '@/features/design/ArtworkTargetDialog.vue'
-import { generatedPlanKey } from '@/features/design/design'
+import { useLayoutDraft } from '@/features/design/useLayoutDraft'
 import {
   getBoothDesignCapabilities,
   getConceptJob,
@@ -29,7 +29,6 @@ import {
   type ConceptJob,
   type ConceptJobSSEEvent,
 } from '@/services/api/design/concepts'
-import { inferBoothPlan, type BoothPlan } from '@/services/api/design/layouts'
 import { shouldRefreshGeneration, useAsyncJob } from '@/composables/useAsyncJob'
 import { backgroundJobEvents } from '@/services/api/design/job-events'
 import {
@@ -47,6 +46,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 const conceptOpen = ref(false)
 const referenceOpen = ref(false)
+const existingPlanOpen = ref(false)
 const area = ref('18')
 const height = ref('2.5')
 const description = ref('')
@@ -76,19 +76,36 @@ const conceptSlots = computed(() => conceptIndexes.map(index => ({
 const submitting = ref(false)
 const selectedImage = ref<string | null>(null)
 const handingOffIndex = ref<number | null>(null)
-const refFiles = ref<File[]>([])
+const refFiles = ref<(File | null)[]>([])
 const refAssetIds = ref<string[]>([])
 const refPreviews = ref<string[]>([])
 const referenceWidth = ref('6')
 const referenceDepth = ref('3')
 const referenceHeight = ref('2.5')
 const storageCorner = ref('auto')
-const planBusy = ref(false)
-const planStage = ref('')
 const referenceUploadBusy = ref(false)
 const planError = ref('')
-const boothPlan = ref<BoothPlan | null>(null)
-let planController: AbortController | undefined
+const editingDraftId = ref('')
+const layoutDraft = useLayoutDraft(id => {
+  if (referenceOpen.value) openPlan(id)
+}, () => {
+  existingPlanOpen.value = false
+  referenceOpen.value = false
+  resetReferenceDialog()
+})
+const { current: currentDraft, loading: draftLoading, loadFailed: draftLoadFailed, submitting: planSubmitting, cancelling, running } = layoutDraft
+const planBusy = computed(() => planSubmitting.value || running.value || cancelling.value)
+const planJob = computed(() => currentDraft.value?.layoutJob)
+const planStage = computed(() => {
+  if (planSubmitting.value) return t('designStudio.planSubmitting')
+  if (planJob.value?.stage && running.value) return t(`designStudio.planStage.${planJob.value.stage}`)
+  if (running.value) return t('designStudio.planPending')
+  if (planJob.value?.status === 'succeeded') return t('designStudio.planReady')
+  if (planJob.value?.status === 'failed') return boothPlanErrorMessage(planJob.value.reason ?? undefined)
+  if (planJob.value?.status === 'cancelled') return t('designStudio.planCancelled')
+  return t('designStudio.planExists')
+})
+let uploadVersion = 0
 let pollTimer: ReturnType<typeof setInterval> | undefined  // SSE 不可用时的兜底轮询
 let pollingJob: ConceptJob | null = null
 let conceptStopWatcher: (() => void) | undefined
@@ -113,8 +130,17 @@ const canvasJobHistory = ref<{ jobId: string; status: string; deliveryStatus: st
 const canvasJobDetails = ref<Record<string, DesignBackgroundJob>>({})
 const expandedCanvasJobId = ref<string | null>(null)
 
+// 旧标签页不应在账号切换后展示原草稿，也不能用旧登录态重新激活它。
+function onAccountStorage(event: StorageEvent) {
+  if (event.key === 'auth' || event.key === null) layoutDraft.invalidate()
+}
+
+watch(() => authStore.currentUser?.id, () => layoutDraft.invalidate())
+
 onMounted(() => {
+  window.addEventListener('storage', onAccountStorage)
   if (!props.historyTab && artMode.value) openCanvasDialog()
+  if (!artMode.value && authStore.isLoggedIn) void layoutDraft.load()
   void loadHistory()
 })
 
@@ -159,8 +185,8 @@ async function loadHistory() {
 
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('storage', onAccountStorage)
   stopConceptWatcher()
-  planController?.abort()
   if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
   for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
 })
@@ -421,7 +447,8 @@ async function refreshActiveJob() {
 async function chooseConcept(index: number) {
   const job = activeJob.value
   if (job?.status !== 'succeeded' && job?.status !== 'partially_succeeded') return
-  if (handingOffIndex.value !== null) return
+  if (handingOffIndex.value !== null || draftLoading.value || draftLoadFailed.value || planSubmitting.value) return
+  if (currentDraft.value) { existingPlanOpen.value = true; return }
   handingOffIndex.value = index
   conceptJobError.value = ''
   try {
@@ -435,7 +462,7 @@ async function chooseConcept(index: number) {
     resetReferenceDialog()
     refAssetIds.value = [selectedJob.selectedAssetId]
     refPreviews.value = [selectedResult.imageUrl]
-    refFiles.value = []
+    refFiles.value = [null]
     const { area: jobArea, width, depth, height } = selectedJob.input
     estimatedSize.value = width == null || depth == null
     const inferredWidth = width ?? (depth
@@ -454,19 +481,21 @@ async function chooseConcept(index: number) {
 }
 
 function resetReferenceDialog() {
+  uploadVersion++
+  editingDraftId.value = ''
   estimatedSize.value = false
   referenceUploadBusy.value = false
   for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
   refFiles.value = []
   refAssetIds.value = []
   refPreviews.value = []
-  boothPlan.value = null
   planError.value = ''
   storageCorner.value = 'auto'
 }
 
 function openReferenceDialog() {
-  if (!ensureSignedIn()) return
+  if (!ensureSignedIn() || draftLoading.value || draftLoadFailed.value || planSubmitting.value) return
+  if (currentDraft.value) { existingPlanOpen.value = true; return }
   resetReferenceDialog()
   referenceWidth.value = width.value || '6'
   referenceDepth.value = depth.value || '3'
@@ -475,13 +504,14 @@ function openReferenceDialog() {
 }
 
 async function chooseReferenceFiles(newFiles: File[]) {
+  const version = ++uploadVersion
   const allowed = ['image/jpeg', 'image/png', 'image/webp']
   const valid = newFiles.filter(f => allowed.includes(f.type) && f.size <= 30 * 1024 * 1024)
   if (valid.length < newFiles.length) {
     planError.value = t('designStudio.conceptInvalidImage')
     if (!valid.length) return
   }
-  const deduped = valid.filter(f => !refFiles.value.some(e => e.name === f.name && e.size === f.size))
+  const deduped = valid.filter(f => !refFiles.value.some(e => e?.name === f.name && e.size === f.size))
   if (!deduped.length) return
   const toAdd = deduped.slice(0, 6 - refFiles.value.length)
   if (!toAdd.length) return
@@ -492,6 +522,7 @@ async function chooseReferenceFiles(newFiles: File[]) {
   planError.value = ''
   try {
     const uploaded = await Promise.all(toAdd.map(uploadConceptReference))
+    if (disposed || version !== uploadVersion) return
     uploaded.forEach((asset, i) => {
       const idx = start + i
       const prev = refPreviews.value[idx]
@@ -500,12 +531,13 @@ async function chooseReferenceFiles(newFiles: File[]) {
     })
     refAssetIds.value.push(...uploaded.map(a => a.assetId))
   } catch (failure) {
+    if (disposed || version !== uploadVersion) return
     const failedPreviews = refPreviews.value.splice(start)
     for (const p of failedPreviews) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
     refFiles.value.splice(start)
     planError.value = referenceUploadError(failure)
   } finally {
-    referenceUploadBusy.value = false
+    if (version === uploadVersion) referenceUploadBusy.value = false
   }
 }
 
@@ -549,44 +581,65 @@ function boothPlanErrorMessage(reason?: string) {
   return key ? t(key) : t('designStudio.planInferenceError')
 }
 
+function openPlan(id: string) {
+  referenceOpen.value = false
+  void router.push({ path: editorPath(id), query: { view: 'layout', generated: '1', from: props.historyTab ? 'concepts' : undefined } })
+}
+
+function resumePlan() {
+  const draft = currentDraft.value
+  if (!draft || draftLoading.value || draftLoadFailed.value) return
+  existingPlanOpen.value = false
+  if (draft.layoutJob?.status === 'succeeded') return openPlan(draft.designId)
+  if (!draft.layoutJob || !draft.generationInput) {
+    if (draft.layout) void router.push({ path: editorPath(draft.designId), query: { view: 'layout' } })
+    return
+  }
+  resetReferenceDialog()
+  editingDraftId.value = draft.designId
+  refAssetIds.value = [...draft.referenceAssetIds]
+  refPreviews.value = [...draft.referenceUrls]
+  refFiles.value = draft.referenceAssetIds.map(() => null)
+  const dimensions = draft.generationInput
+  referenceWidth.value = String(dimensions.width)
+  referenceDepth.value = String(dimensions.depth)
+  referenceHeight.value = String(dimensions.height)
+  storageCorner.value = dimensions.storageCorner || 'auto'
+  referenceOpen.value = true
+}
+
+async function cancelPlan() {
+  planError.value = ''
+  try {
+    await layoutDraft.cancel()
+  } catch {
+    planError.value = t('designStudio.planCancelFailed')
+  }
+}
+
 async function generatePlan() {
   if (planBusy.value || !refAssetIds.value.length || refAssetIds.value.length !== refPreviews.value.length) return
-  planBusy.value = true
-  planStage.value = t('designStudio.planLoadingImages')
+  if (currentDraft.value && editingDraftId.value !== currentDraft.value.designId) return resumePlan()
   planError.value = ''
-  planController = new AbortController()
+  const conceptJobId = activeJob.value?.selectedAssetId && refAssetIds.value.includes(activeJob.value.selectedAssetId)
+    ? activeJob.value.jobId : undefined
   try {
-    boothPlan.value = await inferBoothPlan({
-      assetIds: refAssetIds.value,
+    await layoutDraft.submit(refAssetIds.value, {
       width: Number(referenceWidth.value),
       depth: Number(referenceDepth.value),
       height: Number(referenceHeight.value),
       storageCorner: storageCorner.value === 'auto' ? '' : storageCorner.value,
-    }, {
-      signal: planController.signal,
-      onProgress: stage => {
-        planStage.value = t(`designStudio.planStage.${stage}`)
-      },
-    })
-    const designId = crypto.randomUUID()
-    sessionStorage.setItem(generatedPlanKey(authStore.currentUser?.id, designId), JSON.stringify({
-      plan: boothPlan.value,
-      conceptJobId: activeJob.value?.selectedAssetId && refAssetIds.value.includes(activeJob.value.selectedAssetId)
-        ? activeJob.value.jobId : undefined,
-      width: Number(referenceWidth.value),
-      depth: Number(referenceDepth.value),
-      height: Number(referenceHeight.value),
-    }))
-    referenceOpen.value = false
-    await router.push({ path: editorPath(designId), query: { view: 'layout', generated: '1', from: props.historyTab ? 'concepts' : undefined } })
+    }, conceptJobId)
+    editingDraftId.value = currentDraft.value?.designId ?? ''
   } catch (failure) {
-    if (planController?.signal.aborted) return
-    const reason = (failure as { reason?: string } | null)?.reason
-    planError.value = boothPlanErrorMessage(reason)
-  } finally {
-    planController = undefined
-    planStage.value = ''
-    planBusy.value = false
+    const response = failure as { data?: { error?: { reason?: string } }; reason?: string }
+    const reason = response.data?.error?.reason ?? response.reason
+    if (reason?.startsWith('DESIGN_DRAFT_')) {
+      editingDraftId.value = ''
+      planError.value = t('designStudio.planExists')
+    } else {
+      planError.value = reason?.startsWith('BOOTH_PLAN_') ? boothPlanErrorMessage(reason) : t('designStudio.planSubmitFailed')
+    }
   }
 }
 
@@ -778,6 +831,21 @@ async function toggleCanvasJob(jobId: string) {
       </header>
 
       <Button v-if="artMode && !historyTab" @click="openCanvasDialog">{{ t('designStudio.canvasAction') }}<Wand2 class="size-4" /></Button>
+      <div v-if="draftLoadFailed" class="flex flex-wrap items-center gap-3">
+        <p role="alert" class="design-error">{{ t('designStudio.planLoadFailed') }}</p>
+        <Button variant="outline" @click="layoutDraft.load()">{{ t('common.retry') }}</Button>
+      </div>
+      <section v-else-if="currentDraft" class="design-reference-preview flex-wrap" data-layout-draft>
+        <img v-if="currentDraft.referenceUrls[0]" :src="currentDraft.referenceUrls[0]" :alt="t('designStudio.referencePreviewAlt')" />
+        <div class="flex-1">
+          <strong class="text-foreground">{{ currentDraft.name || t('designStudio.currentPlan') }}</strong>
+          <p v-if="currentDraft.generationInput">{{ currentDraft.generationInput.width }} × {{ currentDraft.generationInput.depth }} × {{ currentDraft.generationInput.height }} m</p>
+          <p role="status">{{ planStage }}</p>
+        </div>
+        <Button v-if="planJob || currentDraft.layout" variant="outline" :disabled="draftLoading || planSubmitting" @click="resumePlan">
+          {{ t(running ? 'designStudio.viewProgress' : 'designStudio.resumePlan') }}
+        </Button>
+      </section>
       <section v-if="!historyTab && !artMode" class="design-options" :aria-label="t('designStudio.heading')">
         <article class="design-option design-option--reference">
           <div class="design-option__icon"><ImagePlus class="size-5" aria-hidden="true" /></div>
@@ -785,7 +853,7 @@ async function toggleCanvasJob(jobId: string) {
           <h2>{{ t('designStudio.referenceTitle') }}</h2>
           <p>{{ t('designStudio.referenceDescription') }}</p>
           <ul><li>{{ t('designStudio.referenceFeatureOne') }}</li><li>{{ t('designStudio.referenceFeatureTwo') }}</li></ul>
-          <Button class="design-option__button" @click="openReferenceDialog">{{ t('designStudio.referenceAction') }}<Ruler class="size-4" aria-hidden="true" /></Button>
+          <Button class="design-option__button" :disabled="draftLoading || draftLoadFailed || planSubmitting" @click="openReferenceDialog">{{ t('designStudio.referenceAction') }}<Ruler class="size-4" aria-hidden="true" /></Button>
         </article>
 
         <article class="design-option design-option--concept">
@@ -854,6 +922,21 @@ async function toggleCanvasJob(jobId: string) {
         </DialogContent>
       </Dialog>
 
+      <Dialog v-model:open="existingPlanOpen">
+        <DialogContent v-if="currentDraft">
+          <DialogHeader>
+            <DialogTitle>{{ t('designStudio.planExists') }}</DialogTitle>
+            <DialogDescription>{{ currentDraft.name || t('designStudio.currentPlan') }} · {{ planStage }}</DialogDescription>
+          </DialogHeader>
+          <div class="flex justify-end gap-2">
+            <Button variant="outline" @click="existingPlanOpen = false">{{ t('common.close') }}</Button>
+            <Button v-if="planJob || currentDraft.layout" :disabled="draftLoading || draftLoadFailed" @click="resumePlan">
+              {{ t(running ? 'designStudio.viewProgress' : 'designStudio.resumePlan') }}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog v-model:open="referenceOpen">
         <DialogContent class="design-dialog design-dialog--results">
           <DialogHeader>
@@ -867,18 +950,18 @@ async function toggleCanvasJob(jobId: string) {
             <div v-if="refPreviews.length" class="design-reference-grid">
               <div v-for="(preview, i) in refPreviews" :key="preview" class="design-reference-thumb">
                 <img :src="preview" :alt="t('designStudio.referencePreviewAlt')" />
-                <Button type="button" variant="secondary" size="icon" :disabled="referenceUploadBusy || planBusy" class="design-reference-thumb__remove" :aria-label="t('designStudio.removeReference')" @click="removeReferenceFile(i)"><X class="size-3" /></Button>
+                <Button v-if="!currentDraft?.conceptJobId || i !== 0" type="button" variant="secondary" size="icon" :disabled="referenceUploadBusy || planBusy" class="design-reference-thumb__remove" :aria-label="t('designStudio.removeReference')" @click="removeReferenceFile(i)"><X class="size-3" /></Button>
               </div>
             </div>
             <details open class="design-dimensions">
               <summary><ChevronDown class="design-dimensions__icon" aria-hidden="true" />{{ t('designStudio.confirmDimensions') }}</summary>
               <p v-if="estimatedSize" class="text-sm text-muted-foreground">{{ t('designStudio.areaEstimated') }}</p>
               <div class="design-fields design-fields--two">
-                <label>{{ t('designStudio.widthLabel') }}<Input v-model="referenceWidth" type="number" :min="minSize" max="24" step="0.001" required /></label>
-                <label>{{ t('designStudio.depthLabel') }}<Input v-model="referenceDepth" type="number" :min="minSize" max="24" step="0.001" required /></label>
-                <label>{{ t('designStudio.heightLabel') }}<Input v-model="referenceHeight" type="number" min="0.511" max="6" step="0.001" required /></label>
+                <label>{{ t('designStudio.widthLabel') }}<Input v-model="referenceWidth" :disabled="planBusy" type="number" :min="minSize" max="24" step="0.001" required /></label>
+                <label>{{ t('designStudio.depthLabel') }}<Input v-model="referenceDepth" :disabled="planBusy" type="number" :min="minSize" max="24" step="0.001" required /></label>
+                <label>{{ t('designStudio.heightLabel') }}<Input v-model="referenceHeight" :disabled="planBusy" type="number" min="0.511" max="6" step="0.001" required /></label>
                 <label>{{ t('designStudio.storageCornerLabel') }}
-                  <Select v-model="storageCorner">
+                  <Select v-model="storageCorner" :disabled="planBusy">
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="auto">{{ t('designStudio.storageCornerAuto') }}</SelectItem>
@@ -892,43 +975,19 @@ async function toggleCanvasJob(jobId: string) {
               </div>
             </details>
             <p v-if="planError" class="design-error" role="alert">{{ planError }}</p>
-            <p v-if="planBusy" class="design-unavailable" role="status">{{ planStage }}</p>
+            <p v-if="draftLoadFailed" role="alert" class="design-error">{{ t('designStudio.planLoadFailed') }}</p>
+            <p v-else-if="!planError && (planBusy || planJob)" class="design-unavailable" role="status">{{ planStage }}</p>
             <div class="design-dialog-footer">
               <Button type="button" variant="outline" @click="referenceOpen = false">{{ t('common.close') }}</Button>
               <p v-if="capabilitiesLoaded && !planGenerationAvailable" class="design-unavailable">{{ t('designStudio.planModelUnavailable') }}</p>
-              <Button type="submit" :disabled="!planGenerationAvailable || referenceUploadBusy || planBusy || !refAssetIds.length || refAssetIds.length !== refPreviews.length">
-                {{ planBusy ? t('designStudio.planGenerating') : t('designStudio.generatePlan') }}<Ruler class="size-4" aria-hidden="true" />
+              <Button v-if="draftLoadFailed" type="button" variant="outline" @click="layoutDraft.load()">{{ t('common.retry') }}</Button>
+              <Button v-else-if="currentDraft && (currentDraft.designId !== editingDraftId || planJob?.status === 'succeeded')" type="button" @click="resumePlan">{{ t('designStudio.resumePlan') }}</Button>
+              <Button v-else-if="running" type="button" variant="outline" :disabled="cancelling" @click="cancelPlan">{{ t('designStudio.cancelPlan') }}</Button>
+              <Button v-else type="submit" :disabled="draftLoading || !planGenerationAvailable || referenceUploadBusy || planBusy || !refAssetIds.length || refAssetIds.length !== refPreviews.length">
+                {{ t(planBusy ? 'designStudio.planSubmitting' : planJob ? 'designStudio.retryPlan' : 'designStudio.generatePlan') }}<Ruler class="size-4" aria-hidden="true" />
               </Button>
             </div>
           </form>
-          <section v-if="boothPlan" class="design-plan-result">
-            <h3>{{ t('designStudio.planResultTitle') }}</h3>
-            <p>{{ boothPlan.summary }}</p>
-            <svg class="design-plan-canvas" viewBox="0 0 1000 1000" role="img" :aria-label="t('designStudio.planResultTitle')">
-              <rect x="0" y="0" width="1000" height="1000" class="design-plan-floor" />
-              <rect v-for="(part, index) in boothPlan.walls" :key="`wall-${index}`" :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="design-plan-wall" />
-              <rect v-for="(part, index) in boothPlan.storageRooms" :key="`storage-${index}`" :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="design-plan-storage" />
-              <g v-for="(part, index) in boothPlan.fixtures" :key="`fixture-${index}`">
-                <rect :x="part.x" :y="1000 - part.y - part.depth" :width="part.width" :height="part.depth" class="design-plan-fixture" />
-                <text :x="part.x + part.width / 2" :y="1000 - part.y - part.depth / 2" text-anchor="middle" dominant-baseline="middle">{{ part.name }}</text>
-              </g>
-            </svg>
-            <details v-for="group in [
-              { key: 'walls', title: t('designStudio.planWalls'), parts: boothPlan.walls },
-              { key: 'fixtures', title: t('designStudio.planFixtures'), parts: boothPlan.fixtures },
-              { key: 'storageRooms', title: t('designStudio.planStorage'), parts: boothPlan.storageRooms },
-            ]" :key="group.key" class="design-plan-edit-group">
-              <summary>{{ group.title }} · {{ group.parts.length }}</summary>
-              <div v-for="(part, index) in group.parts" :key="`${group.key}-${index}`" class="design-plan-edit-row">
-                <strong>{{ part.name }}</strong>
-                <label>X<Input v-model.number="part.x" type="number" min="0" max="1000" step="1" /></label>
-                <label>Y<Input v-model.number="part.y" type="number" min="0" max="1000" step="1" /></label>
-                <label>宽<Input v-model.number="part.width" type="number" min="1" max="1000" step="1" /></label>
-                <label>深<Input v-model.number="part.depth" type="number" min="1" max="1000" step="1" /></label>
-              </div>
-            </details>
-            <ul v-if="boothPlan.checks.length"><li v-for="(check, index) in boothPlan.checks" :key="index">{{ check }}</li></ul>
-          </section>
         </DialogContent>
       </Dialog>
 
@@ -985,7 +1044,7 @@ async function toggleCanvasJob(jobId: string) {
                       <ImageOff v-else class="size-6" aria-hidden="true" />
                     </div>
                     <div class="design-result__footer">
-                      <Button v-if="result" size="sm" :variant="activeJob.selected?.index === index ? 'secondary' : 'default'" :disabled="conceptInProgress || handingOffIndex !== null" @click="chooseConcept(index)">
+                      <Button v-if="result" size="sm" :variant="activeJob.selected?.index === index ? 'secondary' : 'default'" :disabled="conceptInProgress || handingOffIndex !== null || draftLoading || draftLoadFailed || planSubmitting" @click="chooseConcept(index)">
                         {{ selectConceptButtonLabel(index) }}
                       </Button>
                       <span v-else>{{ direction?.status === 'failed' ? t('designStudio.conceptDirectionFailed') : isConceptDirectionLoading(direction) ? t('designStudio.generating') : t('designStudio.conceptNotGenerated') }}</span>
@@ -1160,20 +1219,7 @@ async function toggleCanvasJob(jobId: string) {
 .design-reference-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .design-reference-thumb { position: relative; }
 .design-reference-thumb img { display: block; width: 100%; aspect-ratio: 4 / 3; border: 1px solid hsl(var(--border)); border-radius: .5rem; object-fit: cover; }
-.design-reference-thumb__remove { position: absolute !important; top: .3rem; right: .3rem; width: 1.5rem !important; height: 1.5rem !important; padding: 0 !important; opacity: .85; }.design-plan-result { display: grid; gap: .8rem; margin-top: 1rem; }
-.design-plan-result h3,.design-plan-result p { margin: 0; }
-.design-plan-canvas { width: min(100%, 620px); max-height: 65vh; margin: 0 auto; border: 1px solid hsl(var(--border)); background: hsl(var(--muted)); }
-.design-plan-floor { fill: hsl(var(--background)); stroke: hsl(var(--border)); stroke-width: 6; }
-.design-plan-wall { fill: hsl(var(--foreground)); }
-.design-plan-storage { fill: hsl(var(--primary) / .22); stroke: hsl(var(--primary)); stroke-width: 4; }
-.design-plan-fixture { fill: hsl(var(--accent)); stroke: hsl(var(--primary)); stroke-width: 3; }
-.design-plan-canvas text { fill: hsl(var(--foreground)); font-size: 24px; }
-.design-plan-edit-group { border: 1px solid hsl(var(--border)); border-radius: .6rem; padding: .65rem; }
-.design-plan-edit-group summary { cursor: pointer; color: hsl(var(--foreground)); font-size: .8rem; font-weight: 600; }
-.design-plan-edit-row { display: grid; grid-template-columns: minmax(5rem, 1.5fr) repeat(4, minmax(3.5rem, 1fr)); gap: .45rem; align-items: center; margin-top: .55rem; }
-.design-plan-edit-row strong { overflow: hidden; color: hsl(var(--muted-foreground)); font-size: .75rem; text-overflow: ellipsis; }
-.design-plan-edit-row label { display: grid; gap: .2rem; color: hsl(var(--muted-foreground)); font-size: .65rem; }
-.design-plan-edit-row :deep(input) { height: 2rem; padding-inline: .35rem; font-size: .75rem; }
+.design-reference-thumb__remove { position: absolute !important; top: .3rem; right: .3rem; width: 1.5rem !important; height: 1.5rem !important; padding: 0 !important; opacity: .85; }
 .design-reference-preview span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .design-dimensions { padding: .8rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--foreground)); font-size: .8rem; }
 .design-dimensions summary { display: flex; align-items: center; gap: .35rem; cursor: pointer; list-style: none; }

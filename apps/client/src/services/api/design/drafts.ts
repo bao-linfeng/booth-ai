@@ -1,3 +1,4 @@
+import type { BoothPlan, LayoutGenerationInput, LayoutJob } from './layouts'
 import { apiFetch } from '@/lib/api-client'
 import type { DesignBomLayout } from './bom'
 import type { DesignDraft } from './records'
@@ -16,7 +17,7 @@ export interface CreateDesignDraft extends DraftFields {
   requestId: string
   sourceType: 'blank' | 'reference' | 'concept' | 'template'
   referenceAssetIds?: string[]
-  generationInput?: Record<string, unknown>
+  generationInput?: LayoutGenerationInput
   conceptJobId?: string
 }
 
@@ -26,10 +27,12 @@ export interface ServerDesignDraft {
   revision: number
   name: string | null
   sourceType: CreateDesignDraft['sourceType']
-  draft: Partial<DesignDraft> | null
+  draft: (Partial<DesignDraft> & { plan?: BoothPlan }) | null
+  layoutJob: LayoutJob | null
+  referenceUrls: string[]
   layout: DesignBomLayout | null
   referenceAssetIds: string[]
-  generationInput: Record<string, unknown> | null
+  generationInput: LayoutGenerationInput | null
   conceptJobId: string | null
   createdAt: string
   updatedAt: string
@@ -74,5 +77,24 @@ export async function getDesignDraft(id: string) {
 export async function updateDesignDraft(id: string, body: DraftFields & { revision: number }) {
   return (await apiFetch<{ data: ServerDesignDraft }>(`${base}/${encodeURIComponent(id)}`, {
     method: 'PATCH', headers, body,
+  })).data
+}
+
+function jobs(id: string) {
+  return `${base}/${encodeURIComponent(id)}/layout-jobs`
+}
+
+export async function retryLayoutJob(id: string, body: {
+  revision: number
+  requestId: string
+  referenceAssetIds: string[]
+  generationInput: LayoutGenerationInput
+}) {
+  return (await apiFetch<{ data: ServerDesignDraft }>(jobs(id), { method: 'POST', headers, body })).data
+}
+
+export async function cancelLayoutJob(id: string, jobId: string, revision: number) {
+  return (await apiFetch<{ data: ServerDesignDraft }>(`${jobs(id)}/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST', headers, body: { revision },
   })).data
 }

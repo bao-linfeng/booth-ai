@@ -34,6 +34,7 @@ const props = defineProps<{
   heightMm?: number
   brief?: LayoutBrief
   rendering?: boolean
+  renderDisabled?: boolean
   hasRender?: boolean
   fixtureModels?: DesignFixture[]
   fixtureModelsState?: 'loading' | 'ready' | 'unavailable'
@@ -571,7 +572,7 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
       <template v-else>
         <p v-if="invalidArchWalls.length" class="design-control-error">{{ invalidArchWalls.map(wall => wall.name).join('、') }}上的顶部造型超出展位边界，请在“布局设置”中调整。</p>
         <Button type="button" variant="outline" @click="emit('renderArtwork')">更新画面稿</Button>
-        <Button type="button" :disabled="rendering || !hasWalls || invalidArchWalls.length > 0 || overLimit.length > 0" @click="emit('generateRender')">{{ rendering ? '正在生成效果图…' : hasRender ? '更新效果图 →' : '生成效果图 →' }}</Button>
+        <Button type="button" :disabled="renderDisabled || rendering || !hasWalls || invalidArchWalls.length > 0 || overLimit.length > 0" @click="emit('generateRender')">{{ rendering ? '正在生成效果图…' : hasRender ? '更新效果图 →' : '生成效果图 →' }}</Button>
       </template>
     </footer>
   </section>

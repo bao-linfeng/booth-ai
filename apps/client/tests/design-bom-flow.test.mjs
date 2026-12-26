@@ -430,6 +430,78 @@ test('a separately loaded layout module injects the parent design session', asyn
   assert.ok(child && child === parent)
 })
 
+test('generated drafts revalidate their job before restoring edits and only PATCH their own revision', async t => {
+  const { createApp, createRouter, createMemoryHistory, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { provideDesign } = await server.ssrLoadModule('/src/features/design/design.ts')
+  const id = 'generated-draft'
+  const key = 'fs62.draft.v3.design-tester.' + id
+  const job = { jobId: 'layout-one', status: 'generating', result: null }
+  const remote = {
+    designId: id, conceptJobId: 'concept-one', revision: 2,
+    generationInput: { width: 7, depth: 4, height: 3.2, storageCorner: '' }, layoutJob: job,
+  }
+  const writes = []
+  globalThis.__designApi = async (url, options) => {
+    if (url.endsWith('/records/' + id)) throw Object.assign(new Error(), { statusCode: 404 })
+    assert.equal(url, '/api/v1/client/design/drafts/' + id)
+    if (options.method === 'PATCH') {
+      writes.push(options.body)
+      remote.draft = options.body.draft
+      remote.revision++
+    }
+    return { code: 0, data: structuredClone(remote) }
+  }
+  async function open(suffix = '') {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/editor/:designId', component: { render: () => null } }] })
+    await router.push('/editor/' + id + suffix)
+    let context
+    const app = createApp({ setup() {
+      context = provideDesign()
+      return () => null
+    } })
+    app.use(router).mount(document.createElement('div'))
+    t.after(() => app.unmount())
+    await context.load(id)
+    return context
+  }
+  t.after(() => { localStorage.removeItem(key); localStorage.removeItem('fs62.active.v3.design-tester') })
+  const pending = await open('?generated=1')
+  assert.equal(pending.ready.value, false)
+  assert.match(pending.error.value, /正在生成/)
+  assert.equal(localStorage.getItem(key), null)
+  job.status = 'succeeded'
+  job.result = {
+    summary: '平面初稿', entrance: 'left', checks: ['复核墙长'],
+    walls: [{ name: '识别后墙', x: 100, y: 900, width: 800, depth: 10 }],
+    topStructures: [], fixtures: [], storageRooms: [],
+  }
+  const generated = await open('?generated=1')
+  assert.equal(generated.ready.value, true)
+  const draft = generated.session.draft
+  assert.equal(draft.entities.length, 1)
+  assert.equal(draft.entities[0].width, 5600)
+  assert.equal(draft.entrance, 'left')
+  assert.equal(draft.config.height, 3.2)
+  draft.brief.theme = '保留手工修改'
+  await nextTick()
+  const reopened = await open()
+  assert.equal(reopened.session.draft.brief.theme, '保留手工修改')
+  assert.equal(writes.length, 0)
+  await reopened.sync()
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].revision, 2)
+  assert.equal(writes[0].draft.layoutJobId, job.jobId)
+  assert.equal(writes[0].layout.width, 7000)
+  localStorage.removeItem(key)
+  const restored = await open()
+  assert.equal(restored.session.draft.brief.theme, '保留手工修改')
+  assert.equal(restored.session.conceptJobId, remote.conceptJobId)
+  job.status = 'failed'
+  const invalid = await open()
+  assert.equal(invalid.ready.value, false)
+  assert.match(invalid.error.value, /尚未生成/)
+})
+
 test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
   const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')

@@ -21,6 +21,8 @@ import {
   BOOTH_CONCEPT_TASK_NAME,
   DESIGN_RENDER_QUEUE_NAME,
   DESIGN_RENDER_TASK_NAME,
+  DESIGN_LAYOUT_QUEUE_NAME,
+  DESIGN_LAYOUT_TASK_NAME,
 } from './infra/queue.js';
 import { settleThemeJob, processThemeJob } from './modules/generation/theme/execution.js';
 import { processArtworkJob, settleArtworkJob } from './modules/generation/artwork/execution.js';
@@ -46,6 +48,8 @@ import { deliverCsEmails } from './workers/cs-emails.js';
 import { runCsRetention, sweepCsAgents } from './workers/cs-maintenance.js';
 import { processPendingRenditions } from './modules/media/sweeper.js';
 import { dispatchConceptOutbox, processConceptJob, recoverConceptJobs, settleConceptJob } from './modules/design/concepts/service.js';
+import { dispatchLayoutJobs, processLayoutJob, recoverLayoutJobs } from './modules/design/layouts/jobs.js';
+import { inferBoothPlan } from './modules/design/layouts/service.js';
 import {
   dispatchDesignModelJobs,
   failDesignModelJob,
@@ -79,6 +83,7 @@ async function main() {
   const csQueue = createQueue(producerRedis, CS_QUEUE_NAME, 2000);
   const conceptQueue = createQueue(producerRedis, BOOTH_CONCEPT_QUEUE_NAME, 2000);
   const designRenderQueue = createQueue(producerRedis, DESIGN_RENDER_QUEUE_NAME, 2000);
+  const layoutQueue = createQueue(producerRedis, DESIGN_LAYOUT_QUEUE_NAME, 2000);
   const jobStats = createJobStats();
   // Aborted on SIGTERM: generation jobs stop at their next checkpoint between provider calls.
   const draining = new AbortController();
@@ -187,6 +192,25 @@ async function main() {
       log.error({ queue: BOOTH_CONCEPT_QUEUE_NAME, jobId: job.id, code: errorCode(error) }, 'Unable to settle failed concept job'),
     );
   });
+  const publishLayoutEvent = async (jobId: string, event: unknown) => {
+    await producerRedis.publish(`design-layout-job:${jobId}`, JSON.stringify(event));
+  };
+  const layoutWorker = new Worker(
+    DESIGN_LAYOUT_QUEUE_NAME,
+    observed(DESIGN_LAYOUT_QUEUE_NAME, async job => {
+      if (job.name !== DESIGN_LAYOUT_TASK_NAME || typeof job.data.jobId !== 'string' || job.data.jobId !== job.id)
+        throw new Error('Invalid design layout job');
+      return processLayoutJob(
+        database,
+        job.data.jobId,
+        (input, progress) => inferBoothPlan(database, config, storage, input.userId, input.assetIds, input.dimensions, progress),
+        publishLayoutEvent,
+        draining.signal,
+      );
+    }),
+    { connection: consumerRedis, concurrency: 2 },
+  );
+  layoutWorker.on('error', () => log.error({ queue: DESIGN_LAYOUT_QUEUE_NAME }, 'Worker connection error'));
   const publishModelEvent = async (jobId: string, status: string) => {
     try {
       await producerRedis.publish(`design-model-job:${jobId}`, JSON.stringify({ status }));
@@ -242,6 +266,7 @@ async function main() {
   await csWorker.waitUntilReady();
   await conceptWorker.waitUntilReady();
   await designRenderWorker.waitUntilReady();
+  await layoutWorker.waitUntilReady();
 
   const generationQueues = { theme: themeQueue, artwork: artworkQueue, canvas_artwork: canvasArtworkQueue };
   const tasks: ScheduledTask[] = [
@@ -268,6 +293,18 @@ async function main() {
       intervalMs: 1000,
       staleAfterMs: 30_000,
       run: () => dispatchConceptOutbox(database, conceptQueue, publishConceptEvent),
+    },
+    {
+      name: 'design-layout-outbox',
+      intervalMs: 1000,
+      staleAfterMs: 30_000,
+      run: () => dispatchLayoutJobs(database, layoutQueue),
+    },
+    {
+      name: 'design-layout-recovery',
+      intervalMs: 60_000,
+      staleAfterMs: 300_000,
+      run: () => recoverLayoutJobs(database, publishLayoutEvent),
     },
     {
       name: 'fs62-model-outbox',
@@ -418,6 +455,7 @@ async function main() {
         artworkWorker: artworkWorker.isRunning(),
         conceptWorker: conceptWorker.isRunning(),
         fs62RenderWorker: designRenderWorker.isRunning(),
+        layoutWorker: layoutWorker.isRunning(),
         csWorker: csWorker.isRunning(),
       });
       // Right after start the first passes are still running; report "unhealthy" only once they had time to finish.
@@ -451,6 +489,7 @@ async function main() {
       artworkWorker.close(),
       conceptWorker.close(),
       designRenderWorker.close(),
+      layoutWorker.close(),
       csWorker.close(),
     ]);
     await healthLoop;
@@ -461,6 +500,7 @@ async function main() {
     await artworkQueue.close();
     await conceptQueue.close();
     await designRenderQueue.close();
+    await layoutQueue.close();
     await csQueue.close();
     consumerRedis.disconnect();
     producerRedis.disconnect();

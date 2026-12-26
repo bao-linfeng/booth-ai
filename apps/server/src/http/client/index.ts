@@ -44,11 +44,11 @@ export async function registerClientModule(
       await registerThemeModelRoutes(client, pool, redis, storage);
       await registerArtworkJobRoutes(client, pool, redis, storage);
       await registerClientCustomerServiceRoutes(client, config, pool, redis, storage);
-      await registerBoothDesignRoutes(client, pool, redis, storage, config);
+      await registerBoothDesignRoutes(client, pool, redis, storage);
       await registerClientCanvasTemplateRoutes(client, pool);
       await registerCanvasArtworkJobRoutes(client, pool, redis, storage);
       await registerClientDesignRecordRoutes(client, pool, redis);
-      await registerDraftRoutes(client, pool, redis, config.nodeEnv === 'production');
+      await registerDraftRoutes(client, pool, redis, config.nodeEnv === 'production', storage);
       await registerClientDesignBomRoutes(client, pool, redis, storage, config);
     },
     { prefix: '/api/v1/client' },

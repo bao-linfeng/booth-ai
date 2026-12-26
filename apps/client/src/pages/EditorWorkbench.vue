@@ -136,7 +136,7 @@ const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 
 async function restoreRenderPreview() {
   const owner = auth.currentUser?.id
-  if (!owner || renderBusy.value) return
+  if (!owner || renderBusy.value || session.layoutJobId) return
   renderWatcher.stop()
   const request = ++renderRequest
   const designId = session.id
@@ -158,7 +158,7 @@ async function restoreRenderPreview() {
 }
 
 async function generateRender() {
-  if (renderBusy.value) return
+  if (renderBusy.value || session.layoutJobId) return
   const invalidWalls = outOfBoundsArchWalls(entities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
   if (invalidWalls.length) {
     switchView('visual')
@@ -333,6 +333,7 @@ const structurePayload = computed(() => buildDesignRenderPayload({
 }))
 const structureLayoutKey = computed(() => JSON.stringify(structurePayload.value))
 const structureHint = computed(() => {
+  if (session.layoutJobId) return '当前草稿暂不支持生成框架模型。'
   if (!auth.currentUser?.id) return '登录后即可查看实体框架。'
   if (!structureEntities.value.length) return '添加已确认的墙体、门或立柱后即可查看框架图。'
   const invalidWalls = outOfBoundsArchWalls(structureEntities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
@@ -740,7 +741,7 @@ onUnmounted(() => {
           :width="layoutConfig.width" :depth="layoutConfig.depth" :height="layoutConfig.height" :wings="layoutConfig.wings"
           :stations="layoutConfig.stations" :entities="entities" :selected="null" :checks="[]" :summary="''"
           :brief="{ theme: artConfig.title, decor: artConfig.subtitle }"
-          active-tab="art" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0"
+          active-tab="art" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0" :render-disabled="!!session.layoutJobId"
           :fixture-models="fixtureModels" :fixture-models-state="fixtureModelsState"
           @render-artwork="persistDraft(); switchView('art'); nextTick(renderArt)"
           @generate-render="generateRender"

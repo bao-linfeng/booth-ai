@@ -105,31 +105,6 @@ export const uploadSchema = {
   },
 } as const;
 
-export const inferPlanSchema = {
-  body: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['assetIds', 'width', 'depth', 'height', 'storageCorner'],
-    properties: {
-      assetIds: { type: 'array', minItems: 1, maxItems: 6, items: uuid },
-      width: { type: 'number', minimum: 0.992, maximum: 24 },
-      depth: { type: 'number', minimum: 0.992, maximum: 24 },
-      height: { type: 'number', minimum: 0.511, maximum: 6 },
-      storageCorner: { type: 'string', enum: ['', 'rear-left', 'rear-right', 'front-left', 'front-right'] },
-    },
-  },
-  response: {
-    200: {
-      description: 'SSE 流，progress 事件报告阶段，result 事件返回平面数据，error 事件报告推理失败',
-      content: {
-        'text/event-stream': {
-          schema: { type: 'string' },
-        },
-      },
-    },
-  },
-} as const;
-
 export const submitSchema = {
   body: {
     type: 'object',

@@ -19,10 +19,12 @@ test('browser drafts serialize creation, edits, claims and account switches', { 
     const localId = request.headers.actor;
     if (localId) request.principal = { site: 'client', localId } as Principal;
   });
-  await registerDraftRoutes(app, pool, { eval: async () => 1 } as unknown as Redis, true);
+  await registerDraftRoutes(app, pool, { eval: async () => 1, publish: async () => 0 } as unknown as Redis, true, {
+    signDownload: async key => `https://storage.test/${key}`,
+  });
   function call(actor: string, cookie: string, suffix: string, payload?: object) {
     return app.inject({
-      method: payload ? (suffix.startsWith('/') && suffix !== '/browser' ? 'PATCH' : 'POST') : 'GET',
+      method: payload ? (/^\/[0-9a-f-]{36}$/.test(suffix) ? 'PATCH' : 'POST') : 'GET',
       url: '/design/drafts' + suffix,
       headers: { actor, cookie, 'x-design-browser': '1' },
       payload,
@@ -44,6 +46,57 @@ test('browser drafts serialize creation, edits, claims and account switches', { 
   const first = await init(a),
     second = await init(a);
   assert.equal((await call(a, first, '', { ...blank(), sourceType: 'reference', referenceAssetIds: [randomUUID()] })).statusCode, 404);
+  const ref = await init(a),
+    concept = await init(a);
+  const asset = randomUUID(),
+    conceptId = randomUUID();
+  await pool.query(
+    `INSERT INTO design_concept_assets(id,user_id,object_key,filename,mime_type,byte_size,width_px,height_px)
+    VALUES($1,$2,'draft-preview','image.png','image/png',100,30,30)`,
+    [asset, a],
+  );
+  await pool.query(
+    `INSERT INTO design_concept_jobs(id,user_id,request_key,input,status,selected_asset_id)
+    VALUES($1,$2,'layout-test','{}','succeeded',$3)`,
+    [conceptId, a, asset],
+  );
+  const generationInput = { width: 6, depth: 3, height: 2.5, storageCorner: '' };
+  const start = { sourceType: 'reference', requestId: randomUUID(), referenceAssetIds: [asset], generationInput };
+  assert.equal((await call(a, ref, '', { ...start, generationInput: { ...generationInput, width: -2 } })).statusCode, 400);
+  assert.equal((await call(b, await init(b), '', start)).statusCode, 404);
+  assert.equal((await pool.query('SELECT id FROM design_layout_jobs')).rowCount, 0);
+  const [initial, replay] = await Promise.all([call(a, ref, '', start), call(a, ref, '', start)]);
+  assert.equal(initial.statusCode, 200, initial.body);
+  const pending = initial.json().data;
+  assert.deepEqual(pending, replay.json().data);
+  assert.equal(pending.layoutJob.status, 'pending');
+  assert.equal(pending.layout, null);
+  assert.deepEqual(pending.referenceUrls, ['https://storage.test/draft-preview']);
+  assert.equal((await call(a, ref, '', { ...start, requestId: randomUUID() })).json().error.reason, 'DESIGN_DRAFT_EXISTS');
+  assert.equal((await pool.query('SELECT job_id FROM design_layout_job_outbox')).rowCount, 1);
+  const target = '/' + pending.designId;
+  const jobs = target + '/layout-jobs';
+  const action = jobs + '/' + pending.layoutJob.jobId;
+  assert.equal((await call(a, second, action + '/events')).statusCode, 404);
+  assert.equal((await call(a, ref, target, { revision: 1, name: 'busy' })).json().error.reason, 'DESIGN_DRAFT_GENERATING');
+  const retry = { revision: 1, requestId: randomUUID(), referenceAssetIds: [asset], generationInput: { ...generationInput, width: 5 } };
+  assert.equal((await call(a, ref, jobs, retry)).json().error.reason, 'DESIGN_DRAFT_GENERATING');
+  assert.equal((await call(a, ref, action + '/cancel', { revision: 2 })).statusCode, 409);
+  assert.equal((await call(a, ref, action + '/cancel', { revision: 1 })).json().data.layoutJob.status, 'cancelled');
+  assert.equal((await pool.query('SELECT job_id FROM design_layout_job_outbox')).rowCount, 0);
+  const resumed = (await call(a, ref, jobs, retry)).json().data;
+  assert.notEqual(resumed.layoutJob.jobId, pending.layoutJob.jobId);
+  assert.equal(resumed.designId, pending.designId);
+  assert.equal(resumed.revision, 2);
+  assert.equal(resumed.generationInput.width, 5);
+  assert.deepEqual((await call(a, ref, jobs, retry)).json().data, resumed);
+  assert.deepEqual((await call(a, ref, '/current')).json().data, resumed);
+  assert.equal((await call(a, ref, action + '/cancel', { revision: 2 })).statusCode, 409);
+  const chosen = { ...start, sourceType: 'concept', conceptJobId: conceptId, requestId: randomUUID() };
+  assert.equal((await call(a, concept, '', { ...chosen, conceptJobId: randomUUID() })).statusCode, 404);
+  const selected = (await call(a, concept, '', chosen)).json().data;
+  assert.equal(selected.conceptJobId, conceptId);
+  assert.equal(selected.layoutJob.status, 'pending');
   const inputs = [blank(), blank()];
   const created = await Promise.all(inputs.map(input => call(a, first, '', input)));
   assert.deepEqual(created.map(r => r.statusCode).sort(), [200, 409]);

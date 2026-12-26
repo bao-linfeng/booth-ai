@@ -1,8 +1,19 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
-import { initializeBrowser, createDraft, getDraft, patchDraft } from '../../../../modules/design/records/drafts.js';
-import { optionalClientUserId } from '../../../authentication.js';
+import type { createStorage } from '../../../../infra/storage.js';
+import { streamEvents } from '../../../sse.js';
+import {
+  presentDraft,
+  retryLayout,
+  cancelLayout,
+  layoutProgress,
+  initializeBrowser,
+  createDraft,
+  getDraft,
+  patchDraft,
+} from '../../../../modules/design/records/drafts.js';
+import { optionalClientUserId, requirePrincipal, sessionHeartbeat } from '../../../authentication.js';
 import { designParams, layout } from '../../../design/bom-schema.js';
 import { designBody } from '../../../design/record-schema.js';
 import { rateLimit } from '../../../rate-limits.js';
@@ -15,17 +26,47 @@ const revision = { type: 'integer', minimum: 1, maximum: 2147483647 } as const;
 const referenceAssetIds = { type: 'array', items: uuid, uniqueItems: true, maxItems: 6 } as const;
 const changes = { name: designBody.properties.name, layout, draft: layout };
 const base = { type: 'object', additionalProperties: false } as const;
+const dimensions = {
+  ...base,
+  required: ['width', 'depth', 'height', 'storageCorner'],
+  properties: {
+    width: { type: 'number', minimum: 0.992, maximum: 24 },
+    depth: { type: 'number', minimum: 0.992, maximum: 24 },
+    height: { type: 'number', minimum: 0.511, maximum: 6 },
+    storageCorner: { type: 'string', enum: ['', 'rear-left', 'rear-right', 'front-left', 'front-right'] },
+  },
+} as const;
+const retry = {
+  ...base,
+  required: ['revision', 'requestId', 'referenceAssetIds', 'generationInput'],
+  properties: { revision, requestId: uuid, referenceAssetIds: { ...referenceAssetIds, minItems: 1 }, generationInput: dimensions },
+} as const;
+const jobParams = { ...base, required: ['designId', 'jobId'], properties: { designId: uuid, jobId: uuid } } as const;
 const create = {
   ...base,
   required: ['requestId', 'sourceType'],
-  properties: { ...changes, requestId: uuid, sourceType, referenceAssetIds, generationInput: layout, conceptJobId: uuid },
+  properties: { ...changes, requestId: uuid, sourceType, referenceAssetIds, generationInput: dimensions, conceptJobId: uuid },
 } as const;
 const patch = { ...base, required: ['revision'], minProperties: 2, properties: { ...changes, revision } } as const;
 const date = { type: 'string', format: 'date-time' } as const;
 const snapshot = { anyOf: [layout, { type: 'null' }] } as const;
+const nullableText = { type: ['string', 'null'] } as const;
+const job = {
+  ...base,
+  required: ['jobId', 'status', 'stage', 'reason', 'result'],
+  properties: {
+    jobId: uuid,
+    status: { type: 'string', enum: ['pending', 'generating', 'succeeded', 'failed', 'cancelled'] },
+    stage: nullableText,
+    reason: nullableText,
+    result: snapshot,
+  },
+} as const;
 const draft = {
   ...base,
   required: [
+    'layoutJob',
+    'referenceUrls',
     'designId',
     'productSystemId',
     'revision',
@@ -40,6 +81,8 @@ const draft = {
     'updatedAt',
   ],
   properties: {
+    layoutJob: { anyOf: [job, { type: 'null' }] },
+    referenceUrls: { type: 'array', items: { type: 'string' } },
     designId: uuid,
     productSystemId: uuid,
     revision,
@@ -62,7 +105,13 @@ function identity(request: FastifyRequest) {
   const cookies = Object.fromEntries((request.headers.cookie ?? '').split(';').map(part => part.trim().split('=')));
   return { browser: cookies.booth_design_browser, guest: cookies.booth_design_guest, userId: optionalClientUserId(request) };
 }
-export async function registerDraftRoutes(app: FastifyInstance, pool: pg.Pool, redis: Redis, secure: boolean) {
+export async function registerDraftRoutes(
+  app: FastifyInstance,
+  pool: pg.Pool,
+  redis: Redis,
+  secure: boolean,
+  storage: Pick<ReturnType<typeof createStorage>, 'signDownload'>,
+) {
   const routes = app.withTypeProvider<TypeProvider>();
   const path = '/design/drafts';
   const write = { bodyLimit: 8 * 1024 * 1024, preHandler: rateLimit(redis, 'designDraftWrite', 'designDraftGuest') };
@@ -90,21 +139,82 @@ export async function registerDraftRoutes(app: FastifyInstance, pool: pg.Pool, r
     { schema: { tags, response: { 200: successResponse({ anyOf: [draft, { type: 'null' }] }) } } },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
-      return { code: 0, data: await getDraft(pool, identity(request)) } as const;
+      const current = await getDraft(pool, identity(request));
+      return { code: 0, data: current ? await presentDraft(storage, current) : null } as const;
     },
   );
   routes.get(path + '/:designId', { schema: { tags, params: designParams, response } }, async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store');
-    return { code: 0, data: (await getDraft(pool, identity(request), request.params.designId))! } as const;
+    return { code: 0, data: await presentDraft(storage, (await getDraft(pool, identity(request), request.params.designId))!) } as const;
   });
-  routes.post(
-    path,
-    { ...write, schema: { tags, body: create, response } },
-    async request => ({ code: 0, data: await createDraft(pool, identity(request), request.body) }) as const,
-  );
+  routes.post(path, { ...write, schema: { tags, body: create, response } }, async (request, reply) => {
+    if (request.principal && ['reference', 'concept'].includes(request.body.sourceType))
+      await rateLimit(redis, 'generation')(request, reply);
+    return { code: 0, data: await presentDraft(storage, await createDraft(pool, identity(request), request.body)) } as const;
+  });
   routes.patch(
     path + '/:designId',
     { ...write, schema: { tags, params: designParams, body: patch, response } },
-    async request => ({ code: 0, data: await patchDraft(pool, identity(request), request.params.designId, request.body) }) as const,
+    async request =>
+      ({
+        code: 0,
+        data: await presentDraft(storage, await patchDraft(pool, identity(request), request.params.designId, request.body)),
+      }) as const,
+  );
+
+  const jobs = path + '/:designId/layout-jobs';
+  routes.post(
+    jobs,
+    { preHandler: rateLimit(redis, 'generation'), schema: { tags, params: designParams, body: retry, response } },
+    async request =>
+      ({
+        code: 0,
+        data: await presentDraft(storage, await retryLayout(pool, identity(request), request.params.designId, request.body)),
+      }) as const,
+  );
+  routes.post(
+    jobs + '/:jobId/cancel',
+    {
+      preHandler: rateLimit(redis, 'designDraftWrite'),
+      schema: { tags, params: jobParams, body: { ...base, required: ['revision'], properties: { revision } }, response },
+    },
+    async request => {
+      const { designId, jobId } = request.params;
+      const data = await cancelLayout(pool, identity(request), designId, jobId, request.body.revision);
+      await redis
+        .publish('design-layout-job:' + jobId, JSON.stringify({ status: 'cancelled', stage: data.layoutJob?.stage, reason: null }))
+        .catch(() => undefined);
+      return { code: 0, data: await presentDraft(storage, data) } as const;
+    },
+  );
+  routes.get(
+    jobs + '/:jobId/events',
+    {
+      schema: {
+        tags,
+        params: jobParams,
+        response: { 200: { description: '平面任务进度与终态', content: { 'text/event-stream': { schema: { type: 'string' } } } } },
+      },
+    },
+    async (request, reply) => {
+      const { designId, jobId } = request.params;
+      const actor = identity(request);
+      const read = () => layoutProgress(pool, actor, designId, jobId);
+      await read();
+      const alive = sessionHeartbeat(pool, redis, requirePrincipal(request, 'client'));
+      await streamEvents(redis, reply, {
+        channels: ['design-layout-job:' + jobId],
+        replay: async () => [await read()],
+        onHeartbeat: async send => {
+          if (!(await alive())) return false;
+          const job = await read().catch(() => null);
+          if (!job) return false;
+          if (!['pending', 'generating'].includes(job.status)) {
+            send(job);
+            return false;
+          }
+        },
+      });
+    },
   );
 }

@@ -3,6 +3,8 @@ import { computed, inject, onScopeDispose, provide, reactive, ref, watch, type I
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { getDesign, saveDesign, type DesignDraft } from '@/services/api/design/records'
+import { getDesignDraft, updateDesignDraft } from '@/services/api/design/drafts'
+import { generatedLayout } from './generated-layout'
 import { templateEntities, toBomLayout, type TemplateLayout } from './product-system'
 
 // 热更新后异步布局页可能加载另一份模块，父子组件仍需使用同一个注入键。
@@ -13,10 +15,7 @@ interface Session {
   draft: DesignDraft
   conceptJobId?: string | null
   backgroundJobId?: string | null
-}
-
-export function generatedPlanKey(owner: string | undefined, id: string) {
-  return `fs62.generated-plan.v1.${owner || 'guest'}.${id}`
+  layoutJobId?: string
 }
 
 const activeKey = (owner: string) => 'fs62.active.v3.' + owner
@@ -31,7 +30,7 @@ export function activeDesignId(owner = 'guest'): string | undefined {
   } catch { /* local storage unavailable */ }
 }
 
-function readDraft(owner: string, id: string): (Session & { synced?: boolean; remoteId?: string }) | undefined {
+function readDraft(owner: string, id: string): (Session & { synced?: boolean; remoteId?: string; draftRevision?: number }) | undefined {
   try {
     const raw = localStorage.getItem(draftKey(owner, id)) ?? localStorage.getItem('fs62.active.v2.' + owner)
     if (!raw) return
@@ -41,9 +40,9 @@ function readDraft(owner: string, id: string): (Session & { synced?: boolean; re
   } catch { /* try the server if the local copy cannot be read */ }
 }
 
-function emptySession(): Session {
+function emptySession(id: string = crypto.randomUUID()): Session {
   const config: TemplateLayout = { width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray', outer: true }
-  return { id: crypto.randomUUID(), draft: {
+  return { id, draft: {
     config, entities: [], checks: [], entrance: 'bottom', summary: '', brief: { theme: '', decor: '' },
   } }
 }
@@ -57,8 +56,10 @@ export function provideDesign() {
   onScopeDispose(() => { disposed = true })
   const synced = ref(false)
   const remoteId = ref<string>()
+  let draftRevision: number | undefined
   let syncedSnapshot = ''
-  const session = reactive(emptySession())
+  const requested = route.params.designId
+  const session = reactive(emptySession(typeof requested === 'string' && requested !== 'new' && !route.query.legacy ? requested : undefined))
   const width = Number(route.query.width)
   const depth = Number(route.query.depth)
   if ([3, 4, 5, 6].includes(width)) session.draft.config.width = width
@@ -70,11 +71,45 @@ export function provideDesign() {
     if (disposed || auth.currentUser?.id !== owner) return
     try {
       synced.value = !!syncedSnapshot && JSON.stringify(session) === syncedSnapshot
-      localStorage.setItem(draftKey(scope, session.id), JSON.stringify({ ...session, synced: synced.value, remoteId: remoteId.value }))
+      localStorage.setItem(draftKey(scope, session.id), JSON.stringify({ ...session, synced: synced.value, remoteId: remoteId.value, draftRevision }))
       localStorage.setItem(activeKey(scope), session.id)
-    } catch { error.value = '本机草稿空间不足，请点击保存方案同步到服务器。' }
+    } catch { error.value = '本机草稿空间不足，请点击保存同步到服务器。' }
+  }
+  async function loadGenerated(id: string, local: ReturnType<typeof readDraft>) {
+    const remote = await getDesignDraft(id)
+    if (disposed || auth.currentUser?.id !== owner || remote.designId !== id) throw new Error()
+    const { layoutJob: job, generationInput, draft } = remote
+    if (!job || job.status !== 'succeeded' || !job.result || !generationInput) {
+      error.value = job?.status === 'pending' || job?.status === 'generating'
+        ? '平面初稿正在生成，请返回展台设计查看进度。'
+        : '平面初稿尚未生成，请返回展台设计重试。'
+      return
+    }
+    session.id = id
+    session.layoutJobId = job.jobId
+    session.conceptJobId = remote.conceptJobId
+    draftRevision = remote.revision
+    // 首先确认当前浏览器仍有权访问此草稿，再恢复同一任务尚未提交的本地修改。
+    if (local?.layoutJobId === job.jobId && !local.synced && local.draftRevision) {
+      session.draft = local.draft
+      session.backgroundJobId = local.backgroundJobId
+      draftRevision = local.draftRevision
+    } else {
+      if (draft?.layoutJobId === job.jobId && draft.config && Array.isArray(draft.entities) && draft.brief) {
+        session.draft = draft as DesignDraft
+        session.backgroundJobId = draft.backgroundJobId
+      } else {
+        const { width, depth, height, ...layout } = generatedLayout(job.result, generationInput)
+        Object.assign(session.draft.config, { width, depth, height })
+        Object.assign(session.draft, layout)
+      }
+      syncedSnapshot = JSON.stringify(session)
+    }
+    cache()
+    ready.value = true
   }
   async function load(id?: string, fresh = false, legacy?: string) {
+    error.value = ''
     try {
       if (route.query.backgroundJobId && !id && !fresh) {
         error.value = '请返回展台设计，选择要应用背景图的展台方案。'
@@ -91,10 +126,9 @@ export function provideDesign() {
         const guest = guestId && readDraft('guest', guestId)
         if (!guest) throw new Error()
         session.draft = guest.draft
-      } else if (id && route.query.generated === '1' && sessionStorage.getItem(generatedPlanKey(owner, id))) {
-        session.id = id
       } else if (target) {
         const local = readDraft(scope, target)
+        if (route.query.generated === '1' || local?.layoutJobId) return await loadGenerated(target, local)
         // Unsynced edits belong to this browser. Refresh clean copies from the server.
         let design: Session | undefined = local
         if (owner && (!local || local.synced)) {
@@ -104,6 +138,8 @@ export function provideDesign() {
             remoteId.value = target
             design = { id: remote.designId, draft: remote.draft, conceptJobId: remote.conceptJobId, backgroundJobId: remote.backgroundJobId }
           } catch (failure) {
+            // A plain editor URL can outlive the local cache and its generated marker.
+            if (!local && (failure as { statusCode?: number })?.statusCode === 404) return await loadGenerated(target, local)
             if (!local) throw failure
           }
         }
@@ -160,13 +196,26 @@ export function provideDesign() {
     }))
     const save = queue.then(async () => {
       if (auth.currentUser?.id !== owner) throw new Error()
-      await saveDesign(id, body)
-      remoteId.value = id
+      if (session.layoutJobId && draftRevision !== undefined) {
+        const updated = await updateDesignDraft(id, {
+          revision: draftRevision, name: body.name, layout: body.layout,
+          draft: { ...body.draft, layoutJobId: session.layoutJobId, backgroundJobId: body.backgroundJobId },
+        })
+        draftRevision = updated.revision
+      } else {
+        await saveDesign(id, body)
+        remoteId.value = id
+      }
       syncedSnapshot = snapshot
-      if (JSON.stringify(session) === snapshot) cache()
+      if (session.layoutJobId || JSON.stringify(session) === snapshot) cache()
       error.value = ''
     })
-    queue = save.catch(() => { error.value = '方案同步失败，请检查网络与素材大小后重新保存。' })
+    queue = save.catch((failure) => {
+      const reason = failure?.data?.error?.reason
+      error.value = reason === 'DESIGN_DRAFT_CONFLICT' || reason === 'DESIGN_DRAFT_NOT_EDITABLE'
+        ? '草稿版本已变化或已不可编辑，本页修改未提交。请返回展台设计查看当前草稿。'
+        : '方案同步失败，请检查网络与素材大小后重新保存。'
+    })
     return save
   }
   watch(session, () => { if (ready.value) cache() }, { deep: true })
