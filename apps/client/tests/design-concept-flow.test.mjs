@@ -456,9 +456,9 @@ test('background history and model previews subscribe with tickets, ignore pings
   }
 })
 
-test('structure preview reads details only on completion or SSE recovery', async t => {
+test('render and structure previews read details only on completion or SSE recovery', async t => {
   const { useAsyncJob } = await server.ssrLoadModule('/src/composables/useAsyncJob.ts')
-  const { structureJobEvents } = await server.ssrLoadModule('/src/services/api/design/job-events.ts')
+  const { modelJobEvents } = await server.ssrLoadModule('/src/services/api/design/job-events.ts')
   const original = globalThis.EventSource
   let stream, watcher
   globalThis.EventSource = class extends window.EventTarget {
@@ -474,7 +474,7 @@ test('structure preview reads details only on completion or SSE recovery', async
   }
   const app = createApp({
     setup() {
-      watcher = useAsyncJob({ ...structureJobEvents, onData() {}, onError: assert.fail })
+      watcher = useAsyncJob({ ...modelJobEvents, onData() {}, onError: assert.fail })
       return () => null
     },
   })
@@ -483,7 +483,7 @@ test('structure preview reads details only on completion or SSE recovery', async
   try {
     app.mount(document.createElement('div'))
     t.mock.timers.enable({ apis: ['setTimeout'] })
-    watcher.subscribe('structure')
+    watcher.subscribe('render')
     await flush()
     for (const state of ['pending', 'queued', 'running']) {
       update(state)
@@ -495,15 +495,15 @@ test('structure preview reads details only on completion or SSE recovery', async
     status = 'succeeded'
     update(status)
     await flush()
-    assert.deepEqual(reads, ['structure'])
+    assert.deepEqual(reads, ['render'])
     assert.equal(stream.closed, true)
 
-    watcher.subscribe('cached')
+    watcher.subscribe('cached-structure')
     await flush()
     status = 'failed'
     update(status)
     await flush()
-    assert.deepEqual(reads, ['structure', 'cached'])
+    assert.deepEqual(reads, ['render', 'cached-structure'])
     assert.equal(stream.closed, true)
 
     status = 'running'
@@ -516,7 +516,7 @@ test('structure preview reads details only on completion or SSE recovery', async
     status = 'succeeded'
     t.mock.timers.tick(3000)
     await flush()
-    assert.deepEqual(reads, ['structure', 'cached', 'recovery', 'recovery'])
+    assert.deepEqual(reads, ['render', 'cached-structure', 'recovery', 'recovery'])
   } finally {
     app.unmount()
     globalThis.EventSource = original

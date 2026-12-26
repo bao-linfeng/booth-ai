@@ -32,11 +32,7 @@ export const modelJobEvents = {
   ...designJobEvents('model-jobs'),
   fetch: getDesignModelJob,
   isPending: (job: DesignModelJob) => job.status !== 'succeeded' && job.status !== 'failed',
-}
-
-export const structureJobEvents = {
-  ...modelJobEvents,
-  // 结构预览只需要最终模型地址或错误信息，未知消息仍回查详情。
+  // 效果预览和结构预览只需要最终结果或错误信息，未知消息仍回查详情。
   shouldRefresh(event?: MessageEvent) {
     try {
       const status = JSON.parse(event?.data)?.status

@@ -23,7 +23,7 @@ import DesignWorkbenchFrameworkView from '@/features/design/DesignWorkbenchFrame
 import DesignModelViewer from '@/features/design/DesignModelViewer.vue'
 import { useDesign } from '@/features/design/design'
 import { useAsyncJob } from '@/composables/useAsyncJob'
-import { backgroundJobEvents, modelJobEvents, structureJobEvents } from '@/services/api/design/job-events'
+import { backgroundJobEvents, modelJobEvents } from '@/services/api/design/job-events'
 import { useDesignBom } from '@/features/design/useDesignBom'
 import { useAuthStore } from '@/stores/auth'
 import { fetchCanvasTemplates } from '@/services/api/design/canvas-templates'
@@ -210,7 +210,9 @@ async function generateRender() {
     const sourceHash = await designSourceHash(designSource.value)
     if (request !== renderRequest) return
     const jobId = await submitDesignModelJob(designId, payload, sourceHash)
-    if (request === renderRequest) await renderWatcher.start(jobId)
+    if (request !== renderRequest) return
+    renderStatus.value = '正在生成三维模型和效果图…'
+    renderWatcher.subscribe(jobId)
   } catch (error) {
     if (request === renderRequest) {
       await switchView('visual')
@@ -344,7 +346,7 @@ function showStructureError(error: unknown) {
 }
 
 const structureWatcher = useAsyncJob({
-  ...structureJobEvents,
+  ...modelJobEvents,
   onData(job) {
     if (modelJobEvents.isPending(job)) return
     if (job.status === 'failed') return showStructureError(new Error(job.errorMessage || '实体框架生成失败。'))
@@ -697,7 +699,7 @@ onUnmounted(() => {
           <div v-if="activeView === 'orbit'" class="wb-orbit-stage">
             <DesignModelViewer v-if="modelUrl" :src="modelUrl" />
             <DesignWorkbenchEmptyView v-else view="orbit" />
-            <p v-if="modelJob && ['pending', 'queued', 'running'].includes(modelJob.status)" class="wb-render-status" role="status">三维模型生成中…</p>
+            <p v-if="renderBusy || (modelJob && modelJobEvents.isPending(modelJob))" class="wb-render-status" role="status">三维模型生成中…</p>
           </div>
 
           <!-- 平面布局 -->
