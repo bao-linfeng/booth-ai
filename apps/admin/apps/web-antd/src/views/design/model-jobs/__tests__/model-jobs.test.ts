@@ -66,6 +66,7 @@ vi.mock('#/adapter/vxe-table', async () => {
 vi.mock('@vben/common-ui', async () => {
   const { defineComponent: defComp, h: render } = await import('vue');
   return {
+    ...(await import('../../bom-rules/__tests__/fake-vben')),
     Page: defComp(
       (_, { slots }) =>
         () =>
@@ -128,18 +129,6 @@ vi.mock('ant-design-vue', async () => {
             render('dt', props.label),
             render('dd', slots.default?.()),
           ]);
-      },
-    }),
-    Drawer: defComp({
-      props: { open: Boolean, title: { default: '', type: String } },
-      setup(props, { slots }) {
-        return () =>
-          props.open
-            ? render('div', { role: 'dialog' }, [
-                props.title,
-                slots.default?.(),
-              ])
-            : null;
       },
     }),
     Image: defComp({

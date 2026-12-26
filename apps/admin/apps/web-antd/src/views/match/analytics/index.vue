@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import type { EchartsUIType } from '@vben/plugins/echarts';
 
-import type { MatchGroup, MatchStatistics } from '#/api/core/match/records';
+import type {
+  MatchGroup,
+  MatchRank,
+  MatchStatistics,
+} from '#/api/core/match/records';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
-import { Page, VbenCountToAnimator } from '@vben/common-ui';
+import { Page, VbenCountToAnimator, VbenSelect } from '@vben/common-ui';
 import {
   SvgBellIcon,
   SvgCakeIcon,
@@ -17,17 +21,10 @@ import {
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
 import { formatDateTime } from '@vben/utils';
 
-import {
-  Button,
-  Card,
-  DatePicker,
-  Divider,
-  Segmented,
-  Select,
-  Table,
-  Tag,
-} from 'ant-design-vue';
+import { Button, Card, Divider, Segmented, Tag } from 'ant-design-vue';
 
+import { useVbenForm } from '#/adapter/form';
+import { localGridProxy, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getMatchStatisticsApi } from '#/api/core/match/records';
 
 import { dimensionLabels, gapQuery, metric } from '../analysis';
@@ -64,7 +61,12 @@ const rankColumns = [
   ['projectSaves', '项目保存'],
   ['inquiries', '询价次数'],
   ['conversionRate', '询价转化率'],
-].map(([key, title]) => ({ key, dataIndex: key, title }));
+].map(([key, title]) => ({
+  field: key,
+  title,
+  minWidth: key === 'schemeCode' ? 195 : 112,
+  slots: { default: key === 'schemeCode' ? 'schemeCode' : 'metric' },
+}));
 function navigate(name: string, query: Record<string, string | undefined>) {
   window.history.replaceState(
     {
@@ -92,6 +94,61 @@ function records(query: Record<string, string>) {
 type Granularity = 'date' | 'hour';
 
 const statistics = ref<MatchStatistics>();
+type AnalysisRow = MatchGroup | MatchRank | MatchStatistics['coverage'][number];
+function displayMetric(row: MatchRank, field: string) {
+  const value = row[field as keyof MatchRank];
+  return typeof value === 'string'
+    ? value
+    : metric(value, field === 'clickRate' || field === 'conversionRate');
+}
+const tableRows = computed<AnalysisRow[]>(() => {
+  const data = statistics.value;
+  if (!data) return [];
+  if (tab.value === 'ranking') return data.ranking;
+  return tab.value === 'gaps'
+    ? data.gaps.filter((item) => item.dimension === gapDimension.value)
+    : data.coverage.filter((item) => item.dimension === dimension.value);
+});
+const columns = computed(() => {
+  if (tab.value === 'ranking') return rankColumns;
+  const gaps = tab.value === 'gaps';
+  return [
+    {
+      field: 'label',
+      title: dimensionLabels[gaps ? gapDimension.value : dimension.value],
+      minWidth: 160,
+    },
+    {
+      field: 'count',
+      title: gaps ? '零命中请求数' : '可匹配方案数',
+      minWidth: 140,
+      slots: { default: 'count' },
+    },
+    ...(gaps
+      ? []
+      : [
+          {
+            field: 'codes',
+            title: '方案编号',
+            minWidth: 320,
+            slots: { default: 'codes' },
+          },
+        ]),
+  ];
+});
+const [Grid, gridApi] = useVbenVxeGrid<AnalysisRow>({
+  gridClass: 'p-0',
+  gridOptions: {
+    columns: columns.value,
+    pagerConfig: { enabled: true, pageSize: 10 },
+    proxyConfig: localGridProxy(() => tableRows.value),
+    showOverflow: false,
+  },
+});
+watch(columns, (value) => gridApi.setGridOptions({ columns: value }));
+watch([statistics, tab, dimension, gapDimension], (_, [previous]) => {
+  if (statistics.value && previous) void gridApi.reload();
+});
 const range = ref<[string, string] | undefined>(saved?.range);
 const granularity = ref<Granularity>(saved?.granularity ?? 'date');
 const trendRef = ref<EchartsUIType>();
@@ -250,11 +307,41 @@ async function load() {
   }
 }
 
-function updateGranularity(value: number | string) {
-  if (value !== 'date' && value !== 'hour') return;
-  granularity.value = value;
-  load();
-}
+const [Filters] = useVbenForm<{
+  granularity: Granularity;
+  range?: [string, string];
+}>({
+  showDefaultActions: false,
+  commonConfig: { hideLabel: true, formItemClass: 'mb-0' },
+  wrapperClass: 'grid-cols-1 gap-3 sm:grid-cols-[auto_18rem]',
+  schema: [
+    {
+      fieldName: 'granularity',
+      component: 'RadioGroup',
+      label: '统计粒度',
+      defaultValue: granularity.value,
+      componentProps: {
+        optionType: 'button',
+        options: [
+          { label: '按日期', value: 'date' },
+          { label: '按小时', value: 'hour' },
+        ],
+      },
+    },
+    {
+      fieldName: 'range',
+      component: 'RangePicker',
+      label: '请求日期',
+      defaultValue: range.value,
+      componentProps: { valueFormat: 'YYYY-MM-DD' },
+    },
+  ],
+  handleValuesChange(values) {
+    granularity.value = values.granularity;
+    range.value = values.range?.length === 2 ? values.range : undefined;
+    void load();
+  },
+});
 
 onMounted(load);
 </script>
@@ -275,26 +362,12 @@ onMounted(load);
           </Tag>
         </p>
       </div>
-      <div class="flex flex-wrap items-center gap-3">
-        <Segmented
-          :value="granularity"
-          :options="[
-            { label: '按日期', value: 'date' },
-            { label: '按小时', value: 'hour' },
-          ]"
-          @change="updateGranularity"
-        />
-        <DatePicker.RangePicker
-          v-model:value="range"
-          value-format="YYYY-MM-DD"
-          @change="load"
-        />
-      </div>
+      <Filters />
     </div>
 
     <div
       v-if="statistics"
-      class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4"
+      class="mb-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4"
     >
       <Card
         v-for="item in overviewItems"
@@ -323,7 +396,7 @@ onMounted(load);
       </Card>
     </div>
 
-    <Card v-if="statistics" class="mt-4">
+    <Card v-if="statistics">
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Segmented
           v-model:value="tab"
@@ -360,122 +433,93 @@ onMounted(load);
           </Button>
         </div>
       </div>
-      <template v-if="tab === 'ranking'">
-        <p class="text-muted-foreground mb-3 text-sm">
-          每次请求对同一方案只计一次推荐，含随机推荐，不代表实际曝光。自
-          {{
-            formatDateTime(statistics.trackingStartedAt)
-          }}（本地时间）起追踪推荐后 7
-          天内的详情访问、品牌调整任务创建、保存与询价，每项按请求和方案去重。标准询价同时保存项目。点击率与询价转化率均以可追踪推荐为分母，—
-          表示无可追踪数据。
-        </p>
-        <Table
-          size="small"
-          row-key="schemeCode"
-          :columns="rankColumns"
-          :data-source="statistics.ranking"
-          :scroll="{ x: 1000 }"
-        >
-          <template #bodyCell="{ column, record, text }">
-            <template v-if="column.key === 'schemeCode'">
-              <Button
-                v-if="canRecords"
-                type="link"
-                size="small"
-                @click="records({ schemeCode: record.schemeCode })"
-              >
-                {{ text }}
-              </Button>
-              <span v-else>{{ text }}</span>
+      <Grid>
+        <template #toolbar-actions>
+          <p
+            v-if="tab === 'ranking'"
+            class="text-muted-foreground whitespace-normal text-sm"
+          >
+            每次请求对同一方案只计一次推荐，含随机推荐，不代表实际曝光。自
+            {{
+              formatDateTime(statistics.trackingStartedAt)
+            }}（本地时间）起追踪推荐后 7
+            天内的详情访问、品牌调整任务创建、保存与询价，每项按请求和方案去重。标准询价同时保存项目。点击率与询价转化率均以可追踪推荐为分母，—
+            表示无可追踪数据。
+          </p>
+          <div
+            v-else
+            class="flex flex-wrap items-center gap-3 whitespace-normal"
+          >
+            <template v-if="tab === 'gaps'">
+              <VbenSelect
+                v-model="gapDimension"
+                class="w-36"
+                :options="gapOptions"
+              />
+              <span class="text-muted-foreground text-sm">统计所选日期内全部零命中请求。同一请求可归入多个原因或风格。</span>
             </template>
             <template v-else>
-              {{
-                metric(
-                  text,
-                  ['clickRate', 'conversionRate'].includes(String(column.key)),
-                )
-              }}
+              <VbenSelect
+                v-model="dimension"
+                class="w-36"
+                :options="dimensions.filter((item) => item.value !== 'reason')"
+              />
+              <span class="text-muted-foreground text-sm">当前全库可匹配方案，独立于请求日期和推荐方案筛选。不同分组可重复计入同一方案。</span>
             </template>
-          </template>
-        </Table>
-      </template>
-      <template v-else-if="tab === 'gaps'">
-        <div class="mb-3 flex flex-wrap items-center gap-3">
-          <Select
-            v-model:value="gapDimension"
-            class="w-36"
-            :options="gapOptions"
-          />
-          <span class="text-muted-foreground text-sm">统计所选日期内全部零命中请求。同一请求可归入多个原因或风格。</span>
-        </div>
-        <Table
-          :key="gapDimension"
-          size="small"
-          row-key="value"
-          :data-source="
-            statistics.gaps.filter((g) => g.dimension === gapDimension)
-          "
-          :columns="[
-            { title: dimensionLabels[gapDimension], dataIndex: 'label' },
-            { title: '零命中请求数', dataIndex: 'count' },
-          ]"
-        >
-          <template #bodyCell="{ column, record, text }">
+          </div>
+        </template>
+        <template #schemeCode="{ row }">
+          <template v-if="'schemeCode' in row">
             <Button
-              v-if="canRecords && column.dataIndex === 'count'"
+              v-if="canRecords"
               type="link"
               size="small"
-              @click="records(gapQuery(record as MatchGroup))"
+              @click="records({ schemeCode: row.schemeCode })"
             >
-              {{ text }}
+              {{ row.schemeCode }}
             </Button>
+            <span v-else>{{ row.schemeCode }}</span>
           </template>
-        </Table>
-      </template>
-      <template v-else>
-        <div class="mb-3 flex flex-wrap items-center gap-3">
-          <Select
-            v-model:value="dimension"
-            class="w-36"
-            :options="dimensions.filter((item) => item.value !== 'reason')"
-          />
-          <span class="text-muted-foreground text-sm">当前全库可匹配方案，独立于请求日期和推荐方案筛选。不同分组可重复计入同一方案。</span>
-        </div>
-        <Table
-          :key="dimension"
-          size="small"
-          row-key="value"
-          :data-source="
-            statistics.coverage.filter((g) => g.dimension === dimension)
-          "
-          :columns="[
-            { title: dimensionLabels[dimension], dataIndex: 'label' },
-            { title: '可匹配方案数', dataIndex: 'count' },
-            { title: '方案编号', dataIndex: 'codes' },
-          ]"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.dataIndex === 'codes'">
-              <Tag v-if="!record.count" color="warning">缺口</Tag>
-              <div
-                v-else-if="canSchemes"
-                class="flex max-h-24 max-w-xl flex-wrap gap-1 overflow-auto"
+        </template>
+        <template #metric="{ row, column }">
+          <span v-if="'schemeCode' in row">{{
+            displayMetric(row, column.field)
+          }}</span>
+        </template>
+        <template #count="{ row }">
+          <template v-if="'count' in row">
+            <Button
+              v-if="canRecords && tab === 'gaps'"
+              type="link"
+              size="small"
+              @click="records(gapQuery(row))"
+            >
+              {{ row.count }}
+            </Button>
+            <span v-else>{{ row.count }}</span>
+          </template>
+        </template>
+        <template #codes="{ row: record }">
+          <template v-if="'codes' in record">
+            <Tag v-if="!record.count" color="warning">缺口</Tag>
+            <div
+              v-else-if="canSchemes"
+              class="flex max-h-24 max-w-xl flex-wrap gap-1 overflow-auto"
+            >
+              <Button
+                v-for="code in record.codes"
+                :key="code"
+                type="link"
+                size="small"
+                @click="navigate('SchemeList', { code })"
               >
-                <Button
-                  v-for="code in record.codes"
-                  :key="code"
-                  type="link"
-                  size="small"
-                  @click="navigate('SchemeList', { code })"
-                >
-                  {{ code }}
-                </Button>
-              </div>
-              <span v-else>{{ record.codes.join('、') }}</span>
-            </template>
+                {{ code }}
+              </Button>
+            </div>
+            <span v-else>{{ record.codes.join('、') }}</span>
           </template>
-        </Table>
-      </template>
+        </template>
+      </Grid>
     </Card>
     <div
       v-show="statistics || loading"

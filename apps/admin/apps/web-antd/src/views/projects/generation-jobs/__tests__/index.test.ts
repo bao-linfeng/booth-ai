@@ -20,8 +20,39 @@ vi.mock('vue-router', () => ({
 }));
 vi.mock('@vben/utils', () => ({ formatDateTime: (value: string) => value }));
 vi.mock('@vben/common-ui', async () => {
-  const { defineComponent, h } = await import('vue');
+  const { defineComponent, h, ref } = await import('vue');
   return {
+    useVbenDrawer({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+      const open = ref(false);
+      return [
+        defineComponent(
+          (_, { slots }) =>
+            () =>
+              open.value
+                ? h('section', { 'data-drawer': '' }, [
+                    h(
+                      'button',
+                      {
+                        'data-close': '',
+                        onClick: () => {
+                          open.value = false;
+                          onOpenChange(false);
+                        },
+                      },
+                      '关闭',
+                    ),
+                    slots.default?.(),
+                  ])
+                : null,
+        ),
+        {
+          open() {
+            open.value = true;
+            onOpenChange(true);
+          },
+        },
+      ];
+    },
     Page: defineComponent(
       (_, { slots }) =>
         () =>
@@ -62,26 +93,6 @@ vi.mock('ant-design-vue', async () => {
     ),
     Descriptions: Pass,
     DescriptionsItem: Pass,
-    Drawer: defineComponent({
-      props: { open: Boolean },
-      emits: ['update:open'],
-      setup(props, { slots, emit }) {
-        return () =>
-          props.open
-            ? h('section', { 'data-drawer': '' }, [
-                h(
-                  'button',
-                  {
-                    'data-close': '',
-                    onClick: () => emit('update:open', false),
-                  },
-                  '关闭',
-                ),
-                slots.default?.(),
-              ])
-            : null;
-      },
-    }),
     Image: Pass,
     Tag: Pass,
     Tooltip: Pass,

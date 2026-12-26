@@ -26,6 +26,71 @@ vi.mock('#/api/core/design/records', () => ({
 vi.mock('#/api/core/design/bom-rules', () => ({
   ruleApi: () => ({ simulate: mocks.simulate }),
 }));
+vi.mock('@vben/common-ui', async () => ({
+  Page: 'div',
+  VbenCheckbox: 'div',
+  ...(await import('./fake-vben')),
+}));
+vi.mock('#/adapter/vxe-table', () => import('./fake-vben'));
+vi.mock('#/adapter/form', async () => {
+  const { defineComponent, reactive } = await import('vue');
+  return {
+    useVbenForm({
+      schema,
+      handleValuesChange,
+    }: {
+      schema: Array<{
+        fieldName: string;
+        defaultValue?: string;
+        component: string;
+        componentProps: () => { options: { value: string; label: string }[] };
+      }>;
+      handleValuesChange: (
+        values: Record<string, string | undefined>,
+        changed: string[],
+      ) => void;
+    }) {
+      const values = reactive(
+        Object.fromEntries(
+          schema.map((field) => [field.fieldName, field.defaultValue]),
+        ),
+      );
+      function setFieldValue(key: string, value: string) {
+        values[key] = value;
+        handleValuesChange(values, [key]);
+      }
+      return [
+        defineComponent({
+          setup: () => () =>
+            h(
+              'div',
+              schema
+                .filter((field) => field.component === 'Select')
+                .map((field) =>
+                  h(
+                    'select',
+                    {
+                      value: values[field.fieldName],
+                      onChange: (event: Event) =>
+                        setFieldValue(
+                          field.fieldName,
+                          (event.target as HTMLSelectElement).value,
+                        ),
+                    },
+                    field
+                      .componentProps()
+                      .options.map((option) =>
+                        h('option', { value: option.value }, option.label),
+                      ),
+                  ),
+                ),
+            ),
+        }),
+        { setFieldValue },
+      ];
+    },
+  };
+});
 vi.mock('ant-design-vue', async () => {
   const { defineComponent } = await import('vue');
   const wrapper = defineComponent({
@@ -47,39 +112,8 @@ vi.mock('ant-design-vue', async () => {
           ctx.slots.default?.(),
         ),
     }),
-    Drawer: wrapper,
     Flex: wrapper,
-    InputSearch: 'input',
     Pagination: 'div',
-    Select: defineComponent({
-      props: {
-        value: String,
-        options: Array,
-      },
-      emits: ['update:value'],
-      setup: (props, ctx) => () =>
-        h(
-          'select',
-          {
-            value: props.value,
-            onChange: (e: Event) =>
-              ctx.emit('update:value', (e.target as HTMLSelectElement).value),
-          },
-          (
-            (props.options as Array<{ label: string; value: string }>) ?? []
-          ).map((option) => h('option', { value: option.value }, option.label)),
-        ),
-    }),
-    Table: defineComponent({
-      props: { dataSource: Array },
-      setup: (props) => () =>
-        h(
-          'div',
-          ((props.dataSource as Array<{ label?: string }>) ?? [])
-            .map((item) => item.label)
-            .join(','),
-        ),
-    }),
     TabPane: defineComponent({
       props: { tab: String },
       setup: (props, ctx) => () => h('div', [props.tab, ctx.slots.default?.()]),

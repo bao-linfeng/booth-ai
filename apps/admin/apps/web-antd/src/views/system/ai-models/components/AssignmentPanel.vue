@@ -17,9 +17,7 @@ import {
   Button,
   Card,
   Empty,
-  InputNumber,
   message,
-  Select,
   Tag,
   Tooltip,
 } from 'ant-design-vue';
@@ -29,6 +27,8 @@ import {
   PURPOSE_LABELS,
   saveAiModelAssignmentsApi,
 } from '#/api/core/ai-models';
+
+import AssignmentFields from './AssignmentFields.vue';
 
 const props = defineProps<{
   assignments: PurposeAssignment[];
@@ -197,10 +197,11 @@ async function save(purpose: AiPurpose) {
         <Tag :color="index === 0 ? 'blue' : 'default'" class="m-0 shrink-0">
           {{ index === 0 ? '主用' : `备用 ${index}` }}
         </Tag>
-        <Select
+        <AssignmentFields
+          :item="item"
           :disabled="!hasAccessByCodes(['ai-models.assign'])"
-          v-model:value="item.modelId"
-          class="min-w-0 flex-1"
+          :unit="UNIT_LABELS[assignment.purpose]"
+          @change="Object.assign(item, $event)"
           :options="
             candidates(assignment.purpose).map((model) => ({
               label: `${model.model} · ${model.provider.name}`,
@@ -212,20 +213,6 @@ async function save(purpose: AiPurpose) {
                 ),
             }))
           "
-        />
-        <InputNumber
-          :disabled="!hasAccessByCodes(['ai-models.assign'])"
-          v-if="!isTextPurpose(assignment.purpose)"
-          :value="item.unitCredits ?? undefined"
-          @update:value="
-            (value) =>
-              (item.unitCredits = typeof value === 'number' ? value : null)
-          "
-          class="w-44 shrink-0"
-          :min="1"
-          :max="100000"
-          :precision="0"
-          :addon-after="UNIT_LABELS[assignment.purpose]"
         />
         <Tooltip
           v-if="inactiveReason(item.modelId)"

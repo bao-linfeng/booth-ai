@@ -29,7 +29,7 @@ vi.mock('@vben/access', () => ({
     hasAccessByCodes: ([code]: string[]) => codes.has(code ?? ''),
   }),
 }));
-vi.mock('@vben/common-ui', () => ({ Page: 'div' }));
+
 vi.mock('@vben/utils', () => ({
   cloneDeep: structuredClone,
   formatDateTime: String,
@@ -74,20 +74,16 @@ vi.mock('./RuleVersions.vue', () => ({
           : null,
   },
 }));
+vi.mock('@vben/common-ui', async () => ({
+  Page: 'div',
+  VbenCheckbox: 'div',
+  ...(await import('./__tests__/fake-vben')),
+}));
+vi.mock('#/adapter/vxe-table', () => import('./__tests__/fake-vben'));
 vi.mock('ant-design-vue', async () => {
   const { defineComponent } = await import('vue');
   const wrapper = defineComponent({
     setup: (_, ctx) => () => h('div', ctx.slots.default?.()),
-  });
-  const Drawer = defineComponent({
-    props: { open: Boolean },
-    setup: (props, ctx) => () =>
-      props.open
-        ? h('div', { 'data-drawer': 'open' }, [
-            ctx.slots.default?.(),
-            ctx.slots.footer?.(),
-          ])
-        : null,
   });
   return {
     Alert: defineComponent({
@@ -109,7 +105,6 @@ vi.mock('ant-design-vue', async () => {
       setup: (props, ctx) => () =>
         h('div', [props.header, ctx.slots.default?.()]),
     }),
-    Drawer,
     Flex: wrapper,
     Input: defineComponent({
       props: { value: String },
@@ -143,16 +138,6 @@ vi.mock('ant-design-vue', async () => {
         ),
     }),
     Spin: wrapper,
-    Table: defineComponent({
-      props: { dataSource: Array },
-      setup: (props) => () =>
-        h(
-          'div',
-          ((props.dataSource as Array<Record<string, unknown>>) ?? [])
-            .map((row) => Object.values(row).join('|'))
-            .join('\n'),
-        ),
-    }),
     TabPane: wrapper,
     Tabs: defineComponent({
       props: { activeKey: String },

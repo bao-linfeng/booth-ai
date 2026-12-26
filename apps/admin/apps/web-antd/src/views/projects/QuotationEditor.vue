@@ -11,6 +11,7 @@ import type {
 import { computed, nextTick, ref, watch } from 'vue';
 
 import { useAccess } from '@vben/access';
+import { useVbenModal } from '@vben/common-ui';
 import { cloneDeep, downloadFileFromBlob, formatDateTime } from '@vben/utils';
 
 import {
@@ -19,14 +20,13 @@ import {
   Card,
   Input,
   message,
-  Modal,
   Select,
-  Table,
   Tag,
   Tooltip,
 } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
+import { localGridProxy, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   quotationApi,
   quotationDownloadApi,
@@ -108,7 +108,11 @@ const canSend = computed(() =>
 );
 /** 报价邮件发到客户联系邮箱 */
 const recipient = computed(() => props.project.request.contact.email?.trim());
-const sendDialog = ref(false);
+const [SendModal, sendDialog] = useVbenModal({
+  onConfirm: confirmSend,
+  confirmText: '保存并发送',
+  title: '保存并发送报价',
+});
 let sendEmail = false;
 const unassigned = computed(() => !props.project.assigneeAdminId);
 /** 终态或待分配项目不能保存报价 */
@@ -336,11 +340,11 @@ function openSendDialog() {
     message.error(`第 ${unpriced.join('、')} 行未填单价，补全价格后才能发送`);
     return;
   }
-  sendDialog.value = true;
+  sendDialog.open();
 }
 /** 在同一次保存中放入邮件发送队列：修订不完整或已过有效期时整体失败，修订不保存 */
 async function confirmSend() {
-  sendDialog.value = false;
+  sendDialog.close();
   sendEmail = true;
   try {
     await formApi.validateAndSubmitForm();
@@ -454,40 +458,83 @@ async function download() {
     fileName: `${props.project.projectNo}-报价-r${displayed.value.revision}.xlsx`,
   });
 }
+type TextField =
+  | 'differenceReason'
+  | 'erpCode'
+  | 'model'
+  | 'name'
+  | 'notes'
+  | 'pricingUnit'
+  | 'specificationMm';
+function isTextField(field: string): field is TextField {
+  return [
+    'differenceReason',
+    'erpCode',
+    'model',
+    'name',
+    'notes',
+    'pricingUnit',
+    'specificationMm',
+  ].includes(field);
+}
+function updateNumber(record: QuotationItem, field: string, value: string) {
+  if (field === 'quantity' || field === 'unitPrice') record[field] = value;
+}
 const columns = [
-  { title: '类别', dataIndex: 'kind', key: 'kind', width: 140 },
-  { title: '名称', dataIndex: 'name', key: 'name', width: 180 },
-  { title: '型号', dataIndex: 'model', key: 'model', width: 140 },
+  { title: '类别', field: 'kind', width: 140 },
+  { title: '名称', field: 'name', width: 180 },
+  { title: '型号', field: 'model', width: 140 },
   {
     title: '规格/mm',
-    dataIndex: 'specificationMm',
-    key: 'specificationMm',
+    field: 'specificationMm',
     width: 160,
   },
-  { title: '数量', dataIndex: 'quantity', key: 'quantity', width: 120 },
+  { title: '数量', field: 'quantity', width: 120 },
   {
     title: '计价单位',
-    dataIndex: 'pricingUnit',
-    key: 'pricingUnit',
+    field: 'pricingUnit',
     width: 100,
   },
-  { title: '单价', dataIndex: 'unitPrice', key: 'unitPrice', width: 140 },
+  { title: '单价', field: 'unitPrice', width: 140 },
   {
     title: '行金额',
-    dataIndex: 'lineAmount',
-    key: 'lineAmount',
+    field: 'lineAmount',
     width: 140,
   },
-  { title: 'ERP编码', dataIndex: 'erpCode', key: 'erpCode', width: 130 },
+  { title: 'ERP编码', field: 'erpCode', width: 130 },
   {
     title: '差异原因',
-    dataIndex: 'differenceReason',
-    key: 'differenceReason',
+    field: 'differenceReason',
     width: 200,
   },
-  { title: '客户备注', dataIndex: 'notes', key: 'notes', width: 200 },
-  { title: '操作', key: 'action', width: 80 },
+  { title: '客户备注', field: 'notes', width: 200 },
 ];
+const [ItemsGrid, itemsGridApi] = useVbenVxeGrid<QuotationItem>({
+  gridClass: 'p-0',
+  gridOptions: {
+    columns: [
+      ...columns.map((column) => ({
+        ...column,
+        slots: { default: 'editor' },
+      })),
+      {
+        title: '操作',
+        slots: { default: 'action' },
+        width: 80,
+        fixed: 'right',
+      },
+    ],
+    rowConfig: { keyField: 'clientLineId' },
+    rowClassName: ({ row }: { row: QuotationItem }) => rowClass(row),
+    pagerConfig: { enabled: true, pageSize: 20 },
+    proxyConfig: localGridProxy(() => items.value),
+    showOverflow: false,
+  },
+});
+watch(
+  () => items.value.map((item) => item.clientLineId),
+  () => itemsGridApi.reload(),
+);
 </script>
 <template>
   <Card title="人工报价 / 不可变修订">
@@ -537,18 +584,10 @@ const columns = [
           新增服务 / 材料行
         </Button>
       </div>
-      <Table
-        :data-source="items"
-        :columns="columns"
-        :row-class-name="rowClass"
-        row-key="clientLineId"
-        :scroll="{ x: 1800 }"
-        :pagination="{ pageSize: 20 }"
-        size="small"
-      >
-        <template #bodyCell="{ column, record }">
+      <ItemsGrid>
+        <template #editor="{ column, row: record }">
           <Select
-            v-if="column.key === 'kind'"
+            v-if="column.field === 'kind'"
             v-model:value="record.kind"
             class="w-full"
             :disabled="!canEdit || locked || viewingHistory || saving"
@@ -562,18 +601,21 @@ const columns = [
             @change="dirty = true"
           />
           <span
-            v-else-if="column.key === 'lineAmount'"
+            v-else-if="column.field === 'lineAmount'"
             data-test="line-amount"
             >{{
               liveAmounts[items.indexOf(record as QuotationItem)] ??
               (blankPrice(record as QuotationItem) ? '缺价' : '格式不正确')
             }}</span>
           <Input
-            v-else-if="column.key === 'quantity' || column.key === 'unitPrice'"
-            v-model:value="record[column.key]"
+            v-else-if="
+              column.field === 'quantity' || column.field === 'unitPrice'
+            "
+            :value="record[column.field] ?? undefined"
+            @update:value="updateNumber(record, column.field, $event)"
             :status="
               (
-                column.key === 'quantity'
+                column.field === 'quantity'
                   ? quantityInvalid(record as QuotationItem)
                   : priceInvalid(record as QuotationItem)
               )
@@ -581,13 +623,22 @@ const columns = [
                 : undefined
             "
             :placeholder="
-              column.key === 'unitPrice' ? '留空表示待补' : undefined
+              column.field === 'unitPrice' ? '留空表示待补' : undefined
             "
             :disabled="!canEdit || locked || viewingHistory || saving"
             :maxlength="20"
             @change="dirty = true"
           />
-          <Tooltip v-else-if="column.key === 'action'" title="删除">
+          <Input
+            v-else-if="isTextField(column.field)"
+            v-model:value="record[column.field as TextField]"
+            :disabled="!canEdit || locked || viewingHistory || saving"
+            :maxlength="column.field === 'notes' ? 2000 : 500"
+            @change="dirty = true"
+          />
+        </template>
+        <template #action="{ row: record }">
+          <Tooltip title="删除">
             <Button
               aria-label="删除"
               v-access:code="['projects.quotation']"
@@ -605,15 +656,8 @@ const columns = [
               <span class="icon-[lucide--trash-2]" aria-hidden="true"></span>
             </Button>
           </Tooltip>
-          <Input
-            v-else-if="column.key !== undefined"
-            v-model:value="record[column.key]"
-            :disabled="!canEdit || locked || viewingHistory || saving"
-            :maxlength="column.key === 'notes' ? 2000 : 500"
-            @change="dirty = true"
-          />
         </template>
-      </Table>
+      </ItemsGrid>
     </fieldset>
     <div class="mt-5 space-y-3">
       <Alert v-if="conflict" type="warning" show-icon :message="conflict">
@@ -665,12 +709,7 @@ const columns = [
         </Button>
       </Tooltip>
     </div>
-    <Modal
-      v-model:open="sendDialog"
-      title="保存并发送报价"
-      ok-text="保存并发送"
-      @ok="confirmSend"
-    >
+    <SendModal>
       <p class="text-sm">
         保存新修订后，系统会把报价单（Excel 附件）通过邮件发送到客户联系邮箱
         <strong data-test="send-recipient">{{ recipient }}</strong>，项目转为「已报价」。
@@ -678,7 +717,7 @@ const columns = [
       <p class="mt-2 text-sm text-muted-foreground">
         邮件进入发送队列，送达或失败都会记录在时间线中；修订已过有效期时整体不保存。
       </p>
-    </Modal>
+    </SendModal>
   </Card>
 </template>
 <style scoped>

@@ -2,12 +2,14 @@
 import type { BomImportResult } from '#/api/core/bom';
 import type { SchemeRecord } from '#/api/core/schemes';
 
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Alert, Button, message, Select, Table, Upload } from 'ant-design-vue';
+import { Alert, Button, message, Upload } from 'ant-design-vue';
 
+import { useVbenForm } from '#/adapter/form';
+import { localGridProxy, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   commitBomImportApi,
   getBomApi,
@@ -17,7 +19,7 @@ import { getSchemeListApi } from '#/api/core/schemes';
 
 const emit = defineEmits<{ reload: [] }>();
 const schemes = ref<SchemeRecord[]>([]);
-const schemeCode = ref('');
+
 const file = ref<File | null>(null);
 const preview = ref<BomImportResult | null>(null);
 const busy = ref(false);
@@ -26,16 +28,25 @@ const schemeLocked = ref(false);
 const templateHint =
   '导入表首行须包含：产品名称、产品型号、尺寸规格(mm)、数量、单价、总价、ERP编码（序号列可选），列顺序不限。分组标题行自动跳过；数量按件导入，长度/面积类条目可在导入后编辑计量类型；总价公式只读取 Excel 已保存的计算结果。';
 const columns = [
-  { title: '产品名称', dataIndex: 'productName' },
-  { title: '产品型号', dataIndex: 'productModel' },
-  { title: '尺寸规格(mm)', dataIndex: 'specificationMm' },
-  { title: '数量', dataIndex: 'sourceQuantity' },
-  { title: '计量类型', dataIndex: 'measurementKind' },
-  { title: '单价', dataIndex: 'unitPrice' },
-  { title: '总价', dataIndex: 'totalPrice' },
-  { title: 'ERP编码', dataIndex: 'erpCode' },
+  { title: '产品名称', field: 'productName' },
+  { title: '产品型号', field: 'productModel' },
+  { title: '尺寸规格(mm)', field: 'specificationMm' },
+  { title: '数量', field: 'sourceQuantity' },
+  { title: '计量类型', field: 'measurementKind' },
+  { title: '单价', field: 'unitPrice' },
+  { title: '总价', field: 'totalPrice' },
+  { title: 'ERP编码', field: 'erpCode' },
 ];
 
+const [PreviewGrid] = useVbenVxeGrid<BomImportResult['items'][number]>({
+  gridClass: 'p-0',
+  gridOptions: {
+    columns: columns.map((column) => ({ ...column, minWidth: 135 })),
+    rowConfig: { keyField: 'ordinal' },
+    pagerConfig: { enabled: true, pageSize: 10 },
+    proxyConfig: localGridProxy(() => preview.value?.items ?? []),
+  },
+});
 async function searchSchemes(keyword: string) {
   try {
     const res = await getSchemeListApi({
@@ -53,9 +64,35 @@ function resetPreview() {
   preview.value = null;
 }
 
-async function submit() {
+const [SchemeForm, schemeApi] = useVbenForm({
+  showDefaultActions: false,
+  wrapperClass: 'grid-cols-1',
+  schema: [
+    {
+      component: 'Select',
+      label: '关联方案',
+      fieldName: 'schemeCode',
+      rules: 'selectRequired',
+      componentProps: () => ({
+        showSearch: true,
+        filterOption: false,
+        placeholder: '搜索方案编号或名称',
+        disabled: schemeLocked.value || !!preview.value || busy.value,
+        options: schemes.value.map((scheme) => ({
+          label: `${scheme.code} · ${scheme.name}`,
+          value: scheme.code,
+        })),
+        onSearch: searchSchemes,
+        onChange: resetPreview,
+      }),
+    },
+  ],
+  handleSubmit: async (values: Record<string, unknown>) =>
+    submit(String(values.schemeCode ?? '')),
+});
+async function submit(schemeCode: string) {
   if (busy.value) return;
-  if (!schemeCode.value || !file.value) {
+  if (!schemeCode || !file.value) {
     message.warning('请先选择方案与 Excel 文件');
     return;
   }
@@ -67,20 +104,20 @@ async function submit() {
         message.warning('文件存在错误，请重新选择文件');
         return;
       }
-      await commitBomImportApi(schemeCode.value, preview.value.importId, {
+      await commitBomImportApi(schemeCode, preview.value.importId, {
         expectedRevision: preview.value.baseRevision,
       });
       message.success('清单已导入，待核验');
       emit('reload');
       modalApi.close();
     } else {
-      const current = await getBomApi(schemeCode.value);
+      const current = await getBomApi(schemeCode);
       if (current.status === 'verified') {
         message.warning('清单已核验，不能重新导入');
         return;
       }
       preview.value = await uploadBomImportApi(
-        schemeCode.value,
+        schemeCode,
         file.value,
         current.revision,
       );
@@ -107,11 +144,12 @@ async function submit() {
 }
 
 const [Modal, modalApi] = useVbenModal({
-  onConfirm: submit,
+  onConfirm: async () => {
+    await schemeApi.validateAndSubmitForm();
+  },
 });
 
-function open(code = '', lockScheme = false) {
-  schemeCode.value = code;
+async function open(code = '', lockScheme = false) {
   schemeLocked.value = lockScheme && !!code;
   file.value = null;
   preview.value = null;
@@ -119,6 +157,9 @@ function open(code = '', lockScheme = false) {
   if (code) searchSchemes(code);
   else searchSchemes('');
   modalApi.open();
+  await nextTick();
+  await schemeApi.resetForm();
+  if (code) await schemeApi.setValues({ schemeCode: code });
 }
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -151,25 +192,7 @@ defineExpose({ open });
         message="一份 Excel 对应一个方案；选择方案后上传并预览。替换清单将使核验失效。"
         :description="templateHint"
       />
-      <div class="mt-2">
-        <div class="mb-1">关联方案</div>
-        <Select
-          v-model:value="schemeCode"
-          show-search
-          :filter-option="false"
-          :options="
-            schemes.map((scheme) => ({
-              label: `${scheme.code} · ${scheme.name}`,
-              value: scheme.code,
-            }))
-          "
-          placeholder="搜索方案编号或名称"
-          class="w-full"
-          :disabled="schemeLocked || !!preview || busy"
-          @search="searchSchemes"
-          @change="resetPreview"
-        />
-      </div>
+      <SchemeForm />
       <Upload.Dragger
         :file-list="
           file ? [{ uid: 'source', name: file.name, status: 'done' }] : []
@@ -210,14 +233,7 @@ defineExpose({ open });
         >
           {{ warning.row ? `第 ${warning.row} 行：` : '' }}{{ warning.message }}
         </div>
-        <Table
-          :columns="columns"
-          :data-source="preview.items"
-          :pagination="{ pageSize: 10 }"
-          row-key="ordinal"
-          size="small"
-          :scroll="{ x: 1100 }"
-        />
+        <PreviewGrid :key="preview.importId" />
       </template>
     </div>
   </Modal>

@@ -3,9 +3,9 @@ import type { DesignBomAccessory, DesignBomRuleSettings } from './types';
 
 import { ref, watch } from 'vue';
 
-import { useVbenModal } from '@vben/common-ui';
+import { useVbenModal, VbenSelect } from '@vben/common-ui';
 
-import { Button, message, Popconfirm, Select, Tooltip } from 'ant-design-vue';
+import { Button, message, Popconfirm, Tooltip } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
@@ -151,8 +151,8 @@ async function edit(index?: number) {
     <template #toolbar-actions>
       <div class="flex flex-wrap items-center gap-3">
         连接方式
-        <Select
-          v-model:value="scene"
+        <VbenSelect
+          v-model="scene"
           class="w-52"
           :options="
             Object.entries(scenes).map(([value, label]) => ({ label, value }))

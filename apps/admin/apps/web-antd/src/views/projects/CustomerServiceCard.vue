@@ -7,8 +7,9 @@ import { useRouter } from 'vue-router';
 import { useAccess } from '@vben/access';
 import { formatDateTime } from '@vben/utils';
 
-import { Card, Table, Tag } from 'ant-design-vue';
+import { Card, Tag } from 'ant-design-vue';
 
+import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   listConversationsApi,
   STATUS_LABELS,
@@ -24,12 +25,33 @@ const visible =
 const items = ref<AdminConversation[]>([]);
 const loading = ref(false);
 
-const columns = [
-  { dataIndex: 'conversationNo', key: 'conversationNo', title: '会话号' },
-  { dataIndex: 'status', key: 'status', title: '状态' },
-  { dataIndex: 'agentName', key: 'agentName', title: '坐席' },
-  { dataIndex: 'lastMessageAt', key: 'lastMessageAt', title: '最后消息' },
-];
+const [Grid] = useVbenVxeGrid<AdminConversation>({
+  gridClass: 'p-0',
+  gridEvents: { cellClick: ({ row }: { row: AdminConversation }) => open(row) },
+  gridOptions: {
+    columns: [
+      { field: 'conversationNo', title: '会话号', minWidth: 160 },
+      { field: 'status', title: '状态', slots: { default: 'status' } },
+      {
+        field: 'agentName',
+        title: '坐席',
+        formatter: ({ row }: { row: AdminConversation }) =>
+          row.agentName ?? '—',
+      },
+      {
+        field: 'lastMessageAt',
+        title: '最后消息',
+        minWidth: 160,
+        formatter: ({ row }: { row: AdminConversation }) =>
+          row.lastMessageAt ? formatDateTime(row.lastMessageAt) : '—',
+      },
+    ],
+    emptyText: '暂无关联的客服会话',
+    rowClassName: 'cursor-pointer',
+    rowConfig: { keyField: 'id' },
+    pagerConfig: { enabled: false },
+  },
+});
 const statusColors = {
   active: 'green',
   closed: 'default',
@@ -60,38 +82,12 @@ function open(row: AdminConversation) {
 
 <template>
   <Card v-if="visible" title="客服会话">
-    <Table
-      :columns="columns"
-      :custom-row="
-        (row: AdminConversation) => ({
-          onClick: () => open(row),
-          style: 'cursor: pointer',
-        })
-      "
-      :data-source="items"
-      :loading="loading"
-      :pagination="false"
-      row-key="id"
-      size="small"
-    >
-      <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'status'">
-          <Tag :color="statusColors[(record as AdminConversation).status]">
-            {{ STATUS_LABELS[(record as AdminConversation).status] }}
-          </Tag>
-        </template>
-        <template v-else-if="column.key === 'agentName'">
-          {{ (record as AdminConversation).agentName ?? '—' }}
-        </template>
-        <template v-else-if="column.key === 'lastMessageAt'">
-          {{
-            (record as AdminConversation).lastMessageAt
-              ? formatDateTime((record as AdminConversation).lastMessageAt!)
-              : '—'
-          }}
-        </template>
+    <Grid v-loading="loading" :table-data="items">
+      <template #status="{ row }">
+        <Tag :color="statusColors[(row as AdminConversation).status]">
+          {{ STATUS_LABELS[(row as AdminConversation).status] }}
+        </Tag>
       </template>
-      <template #emptyText>暂无关联的客服会话</template>
-    </Table>
+    </Grid>
   </Card>
 </template>

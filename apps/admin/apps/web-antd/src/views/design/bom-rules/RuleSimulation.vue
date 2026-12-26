@@ -11,27 +11,26 @@ import type {
 import { computed, ref, shallowRef, watch } from 'vue';
 
 import { useAccess } from '@vben/access';
+import { useVbenDrawer } from '@vben/common-ui';
 
 import {
   Alert,
   Button,
-  Drawer,
   Flex,
-  InputSearch,
   Pagination,
-  Select,
-  Table,
   TabPane,
   Tabs,
   Tag,
   Tooltip,
 } from 'ant-design-vue';
 
+import { useVbenForm } from '#/adapter/form';
+import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { listDesignBomVersionsApi } from '#/api/core/design/bom';
 import { ruleApi } from '#/api/core/design/bom-rules';
 import { listDesigns } from '#/api/core/design/records';
 
-import { differenceKinds } from './comparison';
+import DifferenceGrid from './DifferenceGrid.vue';
 
 const props = defineProps<{
   system: RuleSystem;
@@ -69,24 +68,100 @@ const total = ref(0);
 const result = shallowRef<Simulation>();
 const loading = ref(false);
 const running = ref(false);
+const [FilterForm, filterApi] = useVbenForm<{
+  source: SimulationSource;
+  keyword: string;
+  id?: string;
+}>({
+  showDefaultActions: false,
+  wrapperClass: 'grid-cols-1 gap-x-4 md:grid-cols-3',
+  commonConfig: { formItemClass: 'mb-0', labelWidth: 72 },
+  schema: [
+    {
+      component: 'Select',
+      fieldName: 'source',
+      label: '数据来源',
+      defaultValue: source.value,
+      componentProps: () => ({ options: sources.value, allowClear: false }),
+    },
+    {
+      component: 'Input',
+      fieldName: 'keyword',
+      label: '名称',
+      defaultValue: '',
+      dependencies: {
+        triggerFields: ['source'],
+        show: (values) => values.source !== 'case',
+      },
+      componentProps: { placeholder: '按名称检索', onPressEnter: () => load() },
+    },
+    {
+      component: 'Select',
+      fieldName: 'id',
+      label: '试算数据',
+      defaultValue: id.value,
+      componentProps: () => ({
+        options: options.value,
+        loading: loading.value,
+        placeholder: '请选择试算数据',
+      }),
+    },
+  ],
+  handleValuesChange(values, changed) {
+    if (changed.includes('source')) source.value = values.source;
+    if (changed.includes('keyword')) keyword.value = values.keyword ?? '';
+    if (changed.includes('id')) id.value = values.id;
+  },
+});
 const tab = ref('diff');
 const rows = computed(() => result.value?.materials ?? []);
 const selected = shallowRef<(typeof rows.value)[number]>();
-const columns = [
-  { title: '位置', dataIndex: ['item', 'location'] },
-  { title: '物料', dataIndex: ['item', 'name'] },
-  { title: '料号', dataIndex: ['item', 'sku'] },
-  { title: '规格', dataIndex: ['item', 'spec'] },
-  { title: '单位', dataIndex: ['item', 'unit'] },
-  { title: '生效', dataIndex: 'current' },
-  { title: '草稿', dataIndex: 'draft' },
-  { title: '差异', key: 'delta' },
-  { title: '操作', key: 'detail' },
-];
+const [Drawer, drawerApi] = useVbenDrawer({
+  destroyOnClose: true,
+  footer: false,
+  onOpenChange(open) {
+    if (!open) selected.value = undefined;
+  },
+});
+watch(selected, (row) => {
+  if (row) drawerApi.open();
+  else void drawerApi.close();
+});
+const [MaterialGrid, gridApi] = useVbenVxeGrid<(typeof rows.value)[number]>({
+  gridClass: 'p-0',
+  gridOptions: {
+    columns: [
+      { title: '位置', field: 'item.location', minWidth: 110 },
+      { title: '物料', field: 'item.name', minWidth: 120 },
+      { title: '料号', field: 'item.sku', minWidth: 120 },
+      { title: '规格', field: 'item.spec', minWidth: 110 },
+      { title: '单位', field: 'item.unit', width: 70 },
+      { title: '生效', field: 'current', minWidth: 80 },
+      { title: '草稿', field: 'draft', minWidth: 80 },
+      {
+        title: '差异',
+        field: 'delta',
+        slots: { default: 'delta' },
+        minWidth: 80,
+      },
+      {
+        title: '操作',
+        slots: { default: 'detail' },
+        fixed: 'right',
+        width: 72,
+      },
+    ],
+    rowConfig: { keyField: 'key' },
+    pagerConfig: { enabled: false },
+    proxyConfig: { enabled: false },
+  },
+});
+watch(rows, (data) => gridApi.setGridOptions({ data }), { immediate: true });
 let sequence = 0;
 async function load(next = 1) {
   const request = ++sequence;
-  id.value = undefined;
+  id.value = source.value === 'case' ? cases[0]?.value : undefined;
+  void filterApi.setFieldValue('id', id.value);
   page.value = next;
   total.value = 0;
   options.value = [];
@@ -94,7 +169,6 @@ async function load(next = 1) {
   try {
     if (source.value === 'case') {
       options.value = cases;
-      id.value = cases[0]?.value;
       return;
     }
     const params = {
@@ -125,6 +199,7 @@ async function load(next = 1) {
 }
 watch(source, () => {
   keyword.value = '';
+  void filterApi.setFieldValue('keyword', '');
   void load();
 });
 let generation = 0;
@@ -163,22 +238,11 @@ async function run() {
       show-icon
       message="请先保存草稿并修正校验错误，再对比生效版本与草稿。"
     />
+    <FilterForm />
     <Flex wrap="wrap" align="center" gap="middle">
-      <Select v-model:value="source" class="w-40" :options="sources" />
-      <InputSearch
-        v-if="source !== 'case'"
-        v-model:value="keyword"
-        class="w-56"
-        placeholder="按名称检索"
-        @search="load()"
-      />
-      <Select
-        v-model:value="id"
-        class="w-80 max-w-full"
-        :options="options"
-        :loading="loading"
-        placeholder="请选择试算数据"
-      />
+      <Button v-if="source !== 'case'" :loading="loading" @click="load()">
+        检索
+      </Button>
       <Pagination
         v-if="total > 20"
         simple
@@ -205,25 +269,7 @@ async function run() {
         <TabPane key="all" tab="完整清单" />
         <TabPane key="notes" tab="待核事项" />
       </Tabs>
-      <Table
-        v-if="tab === 'diff'"
-        class="whitespace-pre-line break-words"
-        size="small"
-        :pagination="false"
-        :data-source="
-          result.differences.map((item, key) => ({
-            ...item,
-            key,
-            category: differenceKinds[item.kind],
-          }))
-        "
-        :columns="[
-          { title: '变化类型', dataIndex: 'category' },
-          { title: '项目', dataIndex: 'label' },
-          { title: '生效', dataIndex: 'before' },
-          { title: '草稿', dataIndex: 'after' },
-        ]"
-      />
+      <DifferenceGrid v-if="tab === 'diff'" :rows="result.differences" />
       <div v-else-if="tab === 'notes'" class="grid gap-4 md:grid-cols-2">
         <div
           v-for="(bom, label) in {
@@ -249,41 +295,34 @@ async function run() {
           </template>
         </div>
       </div>
-      <Table
-        v-else
-        size="small"
-        :columns="columns"
-        :data-source="rows"
-        :scroll="{ x: 780 }"
-        :pagination="false"
-      >
-        <template #bodyCell="{ column, record }">
+      <MaterialGrid v-else>
+        <template #delta="{ row: record }">
           <Tag
-            v-if="column.key === 'delta' && record.delta"
+            v-if="record.delta"
             :color="record.delta > 0 ? 'green' : 'orange'"
           >
             {{ record.delta > 0 ? '+' : '' }}{{ record.delta }}
           </Tag>
-          <template v-else-if="column.key === 'delta'">0</template>
-          <Tooltip v-if="column.key === 'detail'" title="计算过程">
+          <template v-else>0</template>
+        </template>
+        <template #detail="{ row: record }">
+          <Tooltip title="计算过程">
             <Button
               type="link"
               size="small"
               aria-label="计算过程"
-              @click="selected = rows.find((r) => r.key === record.key)"
+              @click="selected = record"
             >
               <span class="icon-[lucide--list-tree]"></span>
             </Button>
           </Tooltip>
         </template>
-      </Table>
+      </MaterialGrid>
     </template>
   </Flex>
   <Drawer
-    :open="!!selected"
+    class="w-[540px] max-w-full"
     :title="`${selected?.item.name ?? '物料'} · 计算过程`"
-    width="540"
-    @close="selected = undefined"
   >
     <template v-if="selected">
       <p>

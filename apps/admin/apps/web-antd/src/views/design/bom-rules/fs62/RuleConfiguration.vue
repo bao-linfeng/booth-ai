@@ -1,25 +1,27 @@
 <script setup lang="ts">
 import type { DesignBomRuleSettings } from './types';
 
-import { computed, ref } from 'vue';
+import type { VbenFormSchema } from '#/adapter/form';
+
+import { computed, ref, watch } from 'vue';
 
 import { useMediaQuery } from '@vueuse/core';
 import {
   Alert,
   Descriptions,
   DescriptionsItem,
-  Input,
   InputNumber,
-  Switch,
   Tag,
 } from 'ant-design-vue';
+
+import { useVbenForm } from '#/adapter/form';
 
 import ConnectionRules from './ConnectionRules.vue';
 import FrameSplitting from './FrameSplitting.vue';
 import SpecificationGrid from './SpecificationGrid.vue';
 import SupplementalRules from './SupplementalRules.vue';
 
-defineProps<{ tab: string; disabled: boolean }>();
+const props = defineProps<{ tab: string; disabled: boolean }>();
 const settings = defineModel<DesignBomRuleSettings>({ required: true });
 const compact = useMediaQuery('(max-width: 1023px)');
 const columns = computed(() => (compact.value ? 1 : 2));
@@ -29,6 +31,148 @@ const fixtures = {
   display: '展示柜',
   other: '其他展具',
 };
+type ParameterField = Exclude<VbenFormSchema, { type: 'group' }>;
+type Values = Pick<
+  DesignBomRuleSettings,
+  | 'archInsideGraphicMm'
+  | 'archOutsideGraphicMm'
+  | 'areaDecimals'
+  | 'bottomCaps'
+  | 'capSku'
+  | 'carpetSku'
+  | 'columnCapExposureMm'
+  | 'columnSku'
+  | 'cornerGraphicExtensionMm'
+  | 'deckMm'
+  | 'graphicSku'
+  | 'hemMm'
+  | 'longEdgeThresholdMm'
+  | 'middleBolt'
+  | 'topCaps'
+  | 'trimMm'
+  | 'wastePercent'
+>;
+type NumericField = {
+  [K in keyof Values]: Values[K] extends number ? K : never;
+}[keyof Values];
+function numberField(
+  fieldName: NumericField,
+  label: string,
+  min: number,
+  max: number,
+  addonAfter = 'mm',
+  precision: number | undefined = 0,
+): ParameterField {
+  return {
+    component: 'InputNumber',
+    fieldName,
+    label,
+    componentProps: () => ({
+      min,
+      max,
+      addonAfter,
+      precision: fieldName === 'wastePercent' ? undefined : precision,
+      disabled:
+        props.disabled ||
+        (fieldName === 'longEdgeThresholdMm' && !settings.value.middleBolt),
+    }),
+  };
+}
+function sku(
+  fieldName: 'capSku' | 'carpetSku' | 'columnSku' | 'graphicSku',
+  label: string,
+): ParameterField {
+  return {
+    component: 'Input',
+    fieldName,
+    label,
+    componentProps: () => ({
+      maxlength: 64,
+      disabled: props.disabled,
+      placeholder: fieldName === 'carpetSku' ? '可留空' : undefined,
+    }),
+  };
+}
+const sections: Record<string, ParameterField[]> = {
+  connections: [
+    {
+      component: 'Switch',
+      fieldName: 'middleBolt',
+      label: '追加中间螺栓',
+      componentProps: () => ({ disabled: props.disabled }),
+    },
+    numberField('longEdgeThresholdMm', '有效短边阈值', 992, 6000),
+  ],
+  columns: [
+    sku('columnSku', '立柱料号'),
+    sku('capSku', '封盖料号'),
+    numberField('topCaps', '每根上端封盖', 0, 20, '个'),
+    numberField('bottomCaps', '每根下端封盖', 0, 20, '个'),
+    numberField('columnCapExposureMm', '每端封盖外露', 0, 62),
+  ],
+  graphics: [
+    sku('graphicSku', '画面料号'),
+    numberField('cornerGraphicExtensionMm', '每个有效柱端外延', 0, 62),
+    numberField('archOutsideGraphicMm', '弧形框外侧展开长', 1, 2000, 'mm', 1),
+    numberField('archInsideGraphicMm', '弧形框内侧展开长', 1, 2000, 'mm', 1),
+    numberField('hemMm', '每边包边预留', 0, 200),
+    numberField('trimMm', '每边裁切预留', 0, 200),
+  ],
+  floor: [
+    { ...numberField('deckMm', '地面厚度', 0, 100), help: '计入展台总高度' },
+    sku('carpetSku', '地毯料号'),
+    numberField('wastePercent', '地毯损耗率', 0, 100, '%'),
+    numberField('areaDecimals', '面积保留小数', 0, 6, '位'),
+  ],
+};
+const fields = sections[props.tab] ?? [];
+const [Parameters, parameterApi] = useVbenForm({
+  commonConfig: { labelWidth: 154, formItemClass: 'mb-0' },
+  wrapperClass: 'grid-cols-1 gap-y-4 lg:grid-cols-2',
+  showDefaultActions: false,
+  schema: fields.map((field) => ({
+    ...field,
+    defaultValue: settings.value[field.fieldName as keyof Values],
+  })),
+  handleValuesChange(values, changed) {
+    if (props.disabled) return;
+    for (const field of changed) {
+      Object.assign(settings.value, { [field]: values[field] });
+    }
+  },
+});
+const [Units, unitApi] = useVbenForm({
+  commonConfig: { labelWidth: 154, formItemClass: 'mb-0' },
+  wrapperClass: 'grid-cols-1 gap-y-4 lg:grid-cols-2',
+  showDefaultActions: false,
+  schema: Object.entries(fixtures).map(([fieldName, label]) => ({
+    component: 'Input' as const,
+    fieldName,
+    label,
+    defaultValue:
+      settings.value.fixtureUnits[fieldName as keyof typeof fixtures],
+    componentProps: () => ({ disabled: props.disabled, maxlength: 12 }),
+  })),
+  handleValuesChange(values, changed) {
+    if (props.disabled) return;
+    for (const field of changed) {
+      Object.assign(settings.value.fixtureUnits, { [field]: values[field] });
+    }
+  },
+});
+// 保存、恢复或切换版本时，外层会替换整个草稿对象。
+watch(settings, (value) => {
+  if (fields.length > 0)
+    void parameterApi.setValues(
+      Object.fromEntries(
+        fields.map(({ fieldName }) => [
+          fieldName,
+          value[fieldName as keyof Values],
+        ]),
+      ),
+    );
+  if (props.tab === 'floor') void unitApi.setValues(value.fixtureUnits);
+});
 const columnHeight = ref(2480);
 const cutLength = computed(() => {
   const { topCaps, bottomCaps, columnCapExposureMm } = settings.value;
@@ -98,20 +242,9 @@ const area = computed(() => {
       :disabled="disabled"
     />
     <template v-if="tab === 'connections'">
-      <Descriptions title="螺栓布置" size="small" bordered :column="columns">
-        <DescriptionsItem label="追加中间螺栓">
-          <Switch v-model:checked="settings.middleBolt" :disabled="disabled" />
-        </DescriptionsItem>
-        <DescriptionsItem label="有效短边阈值">
-          <InputNumber
-            v-model:value="settings.longEdgeThresholdMm"
-            :disabled="disabled || !settings.middleBolt"
-            :min="992"
-            :max="6000"
-            :precision="0"
-            addon-after="mm"
-          />
-        </DescriptionsItem>
+      <h3 class="text-base font-semibold">螺栓布置</h3>
+      <Parameters />
+      <Descriptions size="small" bordered :column="columns">
         <DescriptionsItem label="布置方式" :span="columns">
           两端固定。{{
             settings.middleBolt
@@ -125,51 +258,9 @@ const area = computed(() => {
       <ConnectionRules v-model="settings.connections" :disabled="disabled" />
     </template>
     <template v-if="tab === 'columns'">
-      <Descriptions title="立柱与封盖" :column="columns" size="small" bordered>
-        <DescriptionsItem label="立柱料号">
-          <Input
-            v-model:value="settings.columnSku"
-            :maxlength="64"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="封盖料号">
-          <Input
-            v-model:value="settings.capSku"
-            :maxlength="64"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="每根上端封盖">
-          <InputNumber
-            v-model:value="settings.topCaps"
-            :min="0"
-            :max="20"
-            :precision="0"
-            addon-after="个"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="每根下端封盖">
-          <InputNumber
-            v-model:value="settings.bottomCaps"
-            :min="0"
-            :max="20"
-            :precision="0"
-            addon-after="个"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="每端封盖外露">
-          <InputNumber
-            v-model:value="settings.columnCapExposureMm"
-            :min="0"
-            :max="62"
-            :precision="0"
-            addon-after="mm"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
+      <h3 class="text-base font-semibold">立柱与封盖</h3>
+      <Parameters />
+      <Descriptions size="small" bordered :column="columns">
         <DescriptionsItem label="立柱截面">62 × 62 mm</DescriptionsItem>
         <DescriptionsItem label="下料示例" :span="columns">
           <div class="flex flex-wrap items-center gap-3">
@@ -192,64 +283,9 @@ const area = computed(() => {
       />
     </template>
     <template v-if="tab === 'graphics'">
-      <Descriptions title="画面尺寸" :column="columns" size="small" bordered>
-        <DescriptionsItem label="画面料号">
-          <Input
-            v-model:value="settings.graphicSku"
-            :disabled="disabled"
-            :maxlength="64"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="每个有效柱端外延">
-          <InputNumber
-            v-model:value="settings.cornerGraphicExtensionMm"
-            :min="0"
-            :max="62"
-            :precision="0"
-            addon-after="mm"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="弧形框外侧展开长">
-          <InputNumber
-            v-model:value="settings.archOutsideGraphicMm"
-            :min="1"
-            :max="2000"
-            :precision="1"
-            addon-after="mm"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="弧形框内侧展开长">
-          <InputNumber
-            v-model:value="settings.archInsideGraphicMm"
-            :min="1"
-            :max="2000"
-            :precision="1"
-            addon-after="mm"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="每边包边预留">
-          <InputNumber
-            v-model:value="settings.hemMm"
-            :min="0"
-            :max="200"
-            :precision="0"
-            addon-after="mm"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="每边裁切预留">
-          <InputNumber
-            v-model:value="settings.trimMm"
-            :min="0"
-            :max="200"
-            :precision="0"
-            addon-after="mm"
-            :disabled="disabled"
-          />
-        </DescriptionsItem>
+      <h3 class="text-base font-semibold">画面尺寸</h3>
+      <Parameters />
+      <Descriptions size="small" bordered :column="columns">
         <DescriptionsItem label="设计尺寸" :span="columns">
           直框按墙长 × 墙高，厚墙端面按端框及适用外延，弧形框按带宽 ×
           对应展开长。
@@ -265,66 +301,19 @@ const area = computed(() => {
       </Descriptions>
     </template>
     <template v-if="tab === 'floor'">
-      <Descriptions title="地面与地毯" size="small" bordered :column="columns">
-        <DescriptionsItem label="地面厚度">
-          <InputNumber
-            v-model:value="settings.deckMm"
-            :min="0"
-            :max="100"
-            :precision="0"
-            :disabled="disabled"
-            addon-after="mm"
-          />
-          <span class="ml-3 inline-block text-muted-foreground">计入展台总高度</span>
-        </DescriptionsItem>
-        <DescriptionsItem label="地毯料号">
-          <Input
-            v-model:value="settings.carpetSku"
-            :disabled="disabled"
-            :maxlength="64"
-            placeholder="可留空"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="地毯损耗率">
-          <InputNumber
-            v-model:value="settings.wastePercent"
-            :min="0"
-            :max="100"
-            :disabled="disabled"
-            addon-after="%"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem label="面积保留小数">
-          <InputNumber
-            v-model:value="settings.areaDecimals"
-            :min="0"
-            :max="6"
-            :precision="0"
-            :disabled="disabled"
-            addon-after="位"
-          />
-        </DescriptionsItem>
+      <h3 class="text-base font-semibold">地面与地毯</h3>
+      <Parameters />
+      <Descriptions size="small" bordered :column="columns">
         <DescriptionsItem label="备料示例" :span="columns">
           净铺设面积 6 × 3 = 18 m²，备料面积 18 ×（1 +
           {{ settings.wastePercent }}%）= {{ area }} m²
         </DescriptionsItem>
       </Descriptions>
-      <Descriptions title="展具单位" :column="columns" size="small" bordered>
-        <template #extra>
-          <span class="text-muted-foreground">按实际摆放数量计量</span>
-        </template>
-        <DescriptionsItem
-          v-for="(label, key) in fixtures"
-          :key="key"
-          :label="label"
-        >
-          <Input
-            v-model:value="settings.fixtureUnits[key]"
-            :disabled="disabled"
-            :maxlength="12"
-          />
-        </DescriptionsItem>
-      </Descriptions>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-base font-semibold">展具单位</h3>
+        <span class="text-muted-foreground">按实际摆放数量计量</span>
+      </div>
+      <Units />
     </template>
   </div>
 </template>

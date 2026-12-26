@@ -6,16 +6,15 @@ import type {
   ListBackgroundJobsAdminQuery,
 } from '#/api/core/design/background-jobs';
 
-import { ref, watch } from 'vue';
+import { ref } from 'vue';
 
-import { Page } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
 import {
   Button,
   Descriptions,
   DescriptionsItem,
-  Drawer,
   Image,
   Spin,
   Tag,
@@ -160,23 +159,31 @@ const [Grid] = useVbenVxeGrid({
   },
 });
 
-const drawerVisible = ref(false);
 const drawerLoading = ref(false);
 const detail = ref<BackgroundJobDetail | null>(null);
 const selectedJobId = ref<string>('');
 
-watch(drawerVisible, (visible) => {
-  if (!visible) detail.value = null;
+let detailRequestId = 0;
+const [Drawer, drawerApi] = useVbenDrawer({
+  footer: false,
+  destroyOnClose: true,
+  onOpenChange(open) {
+    if (!open) {
+      detailRequestId++;
+      detail.value = null;
+    }
+  },
 });
-
 async function handleView(row: BackgroundJobSummary) {
   selectedJobId.value = row.jobId;
-  drawerVisible.value = true;
+  const current = ++detailRequestId;
+  drawerApi.open();
   drawerLoading.value = true;
   try {
-    detail.value = await getBackgroundJobAdminApi(row.jobId);
+    const result = await getBackgroundJobAdminApi(row.jobId);
+    if (current === detailRequestId) detail.value = result;
   } finally {
-    drawerLoading.value = false;
+    if (current === detailRequestId) drawerLoading.value = false;
   }
 }
 
@@ -246,12 +253,7 @@ function directionStatusColor(status: string) {
       </template>
     </Grid>
 
-    <Drawer
-      v-model:open="drawerVisible"
-      title="背景图任务详情"
-      width="680"
-      :destroy-on-close="true"
-    >
+    <Drawer class="w-[680px] max-w-full" title="背景图任务详情">
       <Spin :spinning="drawerLoading">
         <template v-if="detail">
           <Descriptions bordered :column="2" size="small">

@@ -3,7 +3,7 @@ import type { UploadFile } from 'ant-design-vue';
 
 import type { DrawingViewCode } from '../drawing-views';
 
-import { h, markRaw, onBeforeUnmount, ref } from 'vue';
+import { h, markRaw, nextTick, onBeforeUnmount, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 import { IconifyIcon } from '@vben/icons';
@@ -13,7 +13,10 @@ import { Button, Input, message, Select, Upload } from 'ant-design-vue';
 import { useVbenForm } from '#/adapter/form';
 import { uploadAssetApi } from '#/api/core/assets';
 
-import { useSchemeOptions } from '../../shared/scheme-filter';
+import {
+  createUploadSchemeField,
+  useSchemeOptions,
+} from '../../shared/scheme-filter';
 import { createUploadKeys } from '../../shared/upload-key';
 import { defaultAssetName } from '../../shared/upload-name';
 import {
@@ -83,6 +86,7 @@ const [Form, formApi] = useVbenForm({
       syncFiles(values.file as undefined | UploadFile[]);
   },
   schema: [
+    createUploadSchemeField(schemes, schemeCode, props),
     {
       component: markRaw(Upload.Dragger),
       fieldName: 'file',
@@ -192,10 +196,12 @@ const [Modal, modalApi] = useVbenModal({
   },
 });
 
-function open(defaultSchemeCode?: string) {
+async function open(defaultSchemeCode?: string) {
   schemeCode.value = defaultSchemeCode;
   schemes.pin(defaultSchemeCode);
   modalApi.open();
+  await nextTick();
+  await formApi.setFieldValue('schemeCode', defaultSchemeCode, false);
 }
 defineExpose({ open });
 </script>
@@ -203,21 +209,6 @@ defineExpose({ open });
 <template>
   <Modal class="w-[760px]" title="上传报馆图">
     <div class="px-4 pb-2">
-      <div class="mb-4">
-        <label class="mb-1 block text-sm font-medium">归属方案</label>
-        <Select
-          v-model:value="schemeCode"
-          :disabled="props.lockScheme"
-          :options="schemes.options.value"
-          :loading="schemes.loading.value"
-          show-search
-          :filter-option="false"
-          allow-clear
-          placeholder="搜索方案编号或名称"
-          class="w-full"
-          @search="schemes.onSearch"
-        />
-      </div>
       <Form />
       <div v-if="files.length > 0">
         <div class="mb-2 text-sm font-medium">已选 {{ files.length }} 个</div>

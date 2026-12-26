@@ -5,16 +5,15 @@ import type {
   DesignConceptJobStatus,
 } from '#/api/core/design/concept-jobs';
 
-import { ref, watch } from 'vue';
+import { ref } from 'vue';
 
-import { Page } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
 import {
   Button,
   Descriptions,
   DescriptionsItem,
-  Drawer,
   Image,
   Spin,
   Tag,
@@ -214,30 +213,32 @@ const [Grid] = useVbenVxeGrid({
   },
 });
 
-const detailOpen = ref(false);
 const detail = ref<DesignConceptJob>();
 const fullDetail = ref<DesignConceptJobDetail>();
 const detailLoading = ref(false);
 
-watch(
-  detailOpen,
-  (open) => {
+let detailRequestId = 0;
+const [Drawer, drawerApi] = useVbenDrawer({
+  footer: false,
+  destroyOnClose: true,
+  onOpenChange(open) {
     if (!open) {
+      detailRequestId++;
       detail.value = undefined;
       fullDetail.value = undefined;
     }
   },
-  { flush: 'sync' },
-);
-
+});
 async function openDetail(job: DesignConceptJob) {
   detail.value = job;
-  detailOpen.value = true;
+  const current = ++detailRequestId;
+  drawerApi.open();
   detailLoading.value = true;
   try {
-    fullDetail.value = await getDesignConceptJobDetailApi(job.jobId);
+    const result = await getDesignConceptJobDetailApi(job.jobId);
+    if (current === detailRequestId) fullDetail.value = result;
   } finally {
-    detailLoading.value = false;
+    if (current === detailRequestId) detailLoading.value = false;
   }
 }
 </script>
@@ -327,12 +328,7 @@ async function openDetail(job: DesignConceptJob) {
       </template>
     </Grid>
 
-    <Drawer
-      v-model:open="detailOpen"
-      title="概念图任务详情"
-      :width="680"
-      :destroy-on-close="true"
-    >
+    <Drawer class="w-[680px] max-w-full" title="概念图任务详情">
       <div v-if="detail">
         <!-- 生成图片 -->
         <div style="margin-bottom: 20px">

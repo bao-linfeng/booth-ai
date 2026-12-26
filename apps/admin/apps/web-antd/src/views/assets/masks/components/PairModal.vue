@@ -7,8 +7,9 @@ import { ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Alert, message, Select } from 'ant-design-vue';
+import { Alert, message } from 'ant-design-vue';
 
+import { useVbenForm } from '#/adapter/form';
 import { listSchemeAssetsApi, updateAssetApi } from '#/api/core/assets';
 
 import { renderingPairOptions } from '../../shared/pairing';
@@ -20,23 +21,36 @@ const options = ref<RenderingPairOption[]>([]);
 const loading = ref(false);
 // 关闭弹窗或改为其他蒙版打开时作废进行中的加载，旧回包不能覆盖当前候选
 let loadSequence = 0;
-const renderingId = ref<string>();
-
-const [Modal, modalApi] = useVbenModal({
-  onConfirm: async () => {
-    if (!mask.value) return;
-    if (!renderingId.value) {
-      message.error('请选择配对效果图');
-      return;
-    }
-    if (renderingId.value === mask.value.relatedAssetId) {
+const [Form, formApi] = useVbenForm<{ renderingId: string }>({
+  showDefaultActions: false,
+  layout: 'vertical',
+  wrapperClass: 'grid-cols-1',
+  schema: [
+    {
+      component: 'Select',
+      fieldName: 'renderingId',
+      label: '配对效果图',
+      rules: 'selectRequired',
+      componentProps: () => ({
+        class: 'w-full',
+        options: options.value,
+        loading: loading.value,
+        allowClear: false,
+        placeholder: '选择同方案下尺寸一致且未配对的效果图',
+        notFoundContent: '该方案暂无效果图',
+      }),
+    },
+  ],
+  handleSubmit: async ({ renderingId }) => {
+    if (!mask.value || !renderingId || loading.value) return;
+    if (renderingId === mask.value.relatedAssetId) {
       modalApi.close();
       return;
     }
     try {
       modalApi.setState({ confirmLoading: true });
       await updateAssetApi(mask.value.schemeCode, mask.value.id, {
-        relatedAssetId: renderingId.value,
+        relatedAssetId: renderingId,
         expectedRevision: mask.value.revision,
       });
       message.success('配对已更新，排序已跟随效果图，方案需重新审核');
@@ -49,13 +63,18 @@ const [Modal, modalApi] = useVbenModal({
       modalApi.setState({ confirmLoading: false });
     }
   },
+});
+
+const [Modal, modalApi] = useVbenModal({
+  async onConfirm() {
+    await formApi.validateAndSubmitForm();
+  },
   onOpenChange: (isOpen) => {
     if (!isOpen) {
       loadSequence++;
       loading.value = false;
       mask.value = undefined;
       options.value = [];
-      renderingId.value = undefined;
     }
   },
 });
@@ -63,11 +82,14 @@ const [Modal, modalApi] = useVbenModal({
 async function open(row: SchemeAsset) {
   const current = ++loadSequence;
   mask.value = row;
-  renderingId.value = row.relatedAssetId ?? undefined;
   options.value = [];
   modalApi.open();
   loading.value = true;
   try {
+    await formApi.resetForm();
+    if (current !== loadSequence) return;
+    if (row.relatedAssetId)
+      await formApi.setFieldValue('renderingId', row.relatedAssetId);
     const [renderings, masks] = await Promise.all([
       listSchemeAssetsApi(row.schemeCode, 'rendering'),
       listSchemeAssetsApi(row.schemeCode, 'mask'),
@@ -97,15 +119,7 @@ defineExpose({ open });
         show-icon
         message="该蒙版未配对效果图，无法叠加预览，方案也无法发布"
       />
-      <label class="mb-1 block text-sm font-medium">配对效果图</label>
-      <Select
-        v-model:value="renderingId"
-        :options="options"
-        :loading="loading"
-        class="w-full"
-        placeholder="选择同方案下尺寸一致且未配对的效果图"
-        not-found-content="该方案暂无效果图"
-      />
+      <Form />
     </div>
   </Modal>
 </template>

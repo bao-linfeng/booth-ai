@@ -90,4 +90,24 @@ export const useVbenVxeGrid = <
     ...rest,
   );
 
+/** 已加载完整数据的子表复用 Grid 的分页和刷新机制。 */
+export function localGridProxy<T>(getRows: () => readonly T[]) {
+  return {
+    ajax: {
+      async query({
+        page,
+      }: {
+        page: { currentPage: number; pageSize: number };
+      }) {
+        const rows = getRows();
+        const start = (page.currentPage - 1) * page.pageSize;
+        return {
+          items: rows.slice(start, start + page.pageSize),
+          total: rows.length,
+        };
+      },
+    },
+  };
+}
+
 export type * from '@vben/plugins/vxe-table';

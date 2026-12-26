@@ -10,7 +10,7 @@ import { nextTick, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
-import { Page } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
 import {
@@ -18,7 +18,6 @@ import {
   Button,
   Descriptions,
   DescriptionsItem,
-  Drawer,
   Tag,
   Tooltip,
 } from 'ant-design-vue';
@@ -45,7 +44,15 @@ const canReadUsers = hasAccessByCodes(['users.read']);
 const canReadSchemes = hasAccessByCodes(['schemes.read']);
 const router = useRouter();
 const { filters, gap } = readDrilldown(useRoute().query);
-const detailOpen = ref(false);
+let detailRequest = 0;
+const [Drawer, drawerApi] = useVbenDrawer({
+  title: '匹配记录详情',
+  footer: false,
+  destroyOnClose: true,
+  onOpenChange(open) {
+    if (!open) detailRequest++;
+  },
+});
 const detail = ref<MatchDetail>();
 const detailLoading = ref(false);
 const diagnosticLabels: Record<string, string> = {
@@ -322,13 +329,15 @@ onMounted(async () => {
 });
 
 async function openDetail(id: string) {
-  detailOpen.value = true;
+  const current = ++detailRequest;
+  drawerApi.open();
   detailLoading.value = true;
   detail.value = undefined;
   try {
-    detail.value = await getMatchDetailApi(id);
+    const result = await getMatchDetailApi(id);
+    if (current === detailRequest) detail.value = result;
   } finally {
-    detailLoading.value = false;
+    if (current === detailRequest) detailLoading.value = false;
   }
 }
 
@@ -454,7 +463,7 @@ function requirementOptionLabel(value: unknown): string {
       </template>
     </Grid>
 
-    <Drawer v-model:open="detailOpen" title="匹配记录详情" width="720">
+    <Drawer class="w-[720px] max-w-full">
       <div v-if="detailLoading" class="py-8 text-center">正在加载匹配详情…</div>
       <Descriptions v-else-if="detail" bordered :column="1" size="small">
         <DescriptionsItem label="匹配 ID">{{ detail.id }}</DescriptionsItem>

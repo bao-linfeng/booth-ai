@@ -230,6 +230,7 @@ export const createGridOptions = (
       field: 'coverUrl',
       title: '封面',
       width: 104,
+      showOverflow: false,
       slots: { default: 'cover' },
     },
     {
@@ -237,6 +238,7 @@ export const createGridOptions = (
       title: '方案名称 / 编号',
       minWidth: 165,
       align: 'left',
+      showOverflow: false,
       slots: { default: 'scheme' },
     },
     {
@@ -274,6 +276,7 @@ export const createGridOptions = (
       field: 'maintenanceStatus',
       title: '维护进度',
       width: 126,
+      showOverflow: false,
       slots: { default: 'progress' },
     },
     {

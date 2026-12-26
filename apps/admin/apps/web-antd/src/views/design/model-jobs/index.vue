@@ -7,14 +7,13 @@ import type {
 
 import { ref } from 'vue';
 
-import { Page } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
 import {
   Button,
   Descriptions,
   DescriptionsItem,
-  Drawer,
   Image,
   Spin,
   Tag,
@@ -144,10 +143,19 @@ const [Grid] = useVbenVxeGrid<DesignModelJob>({
     },
   },
 });
-const open = ref(false);
 const busy = ref(false);
 const detail = ref<DesignModelJob>();
 let detailRequestId = 0;
+const [Drawer, drawerApi] = useVbenDrawer({
+  footer: false,
+  destroyOnClose: true,
+  onOpenChange(open) {
+    if (!open) {
+      detailRequestId++;
+      detail.value = undefined;
+    }
+  },
+});
 
 function actionLabel(row: DesignModelJob) {
   return row.status === 'succeeded' ? '预览' : '查看';
@@ -155,7 +163,7 @@ function actionLabel(row: DesignModelJob) {
 
 async function show(id: string) {
   const current = ++detailRequestId;
-  open.value = true;
+  drawerApi.open();
   busy.value = true;
   detail.value = undefined;
   try {
@@ -204,10 +212,8 @@ async function show(id: string) {
       </template>
     </Grid>
     <Drawer
-      v-model:open="open"
-      destroy-on-close
+      class="w-[680px] max-w-full"
       :title="props.modelType === 'structure' ? '结构预览' : '三维模型'"
-      width="680"
     >
       <Spin :spinning="busy">
         <Descriptions v-if="detail" bordered :column="1" size="small">
@@ -234,7 +240,7 @@ async function show(id: string) {
             {{ detail.completedAt ? formatDateTime(detail.completedAt) : '—' }}
           </DescriptionsItem>
         </Descriptions>
-        <div v-if="open && detail?.modelUrl" class="mt-4 space-y-2">
+        <div v-if="detail?.modelUrl" class="mt-4 space-y-2">
           <div class="flex items-center justify-between">
             <span class="text-sm font-medium">
               {{

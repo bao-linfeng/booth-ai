@@ -6,7 +6,9 @@ import { computed, ref } from 'vue';
 import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 
-import { Alert, Button, message, Table, Upload } from 'ant-design-vue';
+import { Alert, Button, message, Upload } from 'ant-design-vue';
+
+import { localGridProxy, useVbenVxeGrid } from '#/adapter/vxe-table';
 
 import { commitResources, previewResources } from '../resource-import';
 import { extractResources } from '../resource-zip';
@@ -61,6 +63,7 @@ async function preview(file: File) {
         row.status = '无法导入';
       }
       rows.value.push(row);
+      if (rows.value.length > 1) await zipApi.query();
     }
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : 'ZIP 解析失败';
@@ -81,13 +84,22 @@ async function submit() {
     busy.value = false;
   }
 }
-const columns = [
-  { title: '方案编号', dataIndex: 'code', width: 135 },
-  { title: '文件', key: 'files' },
-  { title: '影响', dataIndex: 'impact' },
-  { title: '状态', dataIndex: 'status', width: 105 },
-  { title: '异常', dataIndex: 'issue' },
-];
+const [ZipGrid, zipApi] = useVbenVxeGrid<ImportRow>({
+  gridClass: 'p-0',
+  gridOptions: {
+    showOverflow: false,
+    rowConfig: { keyField: 'code' },
+    pagerConfig: { enabled: true, pageSize: 8, pageSizes: [8, 16, 32] },
+    proxyConfig: localGridProxy(() => rows.value),
+    columns: [
+      { title: '方案编号', field: 'code', width: 135 },
+      { title: '文件', slots: { default: 'files' } },
+      { title: '影响', field: 'impact' },
+      { title: '状态', field: 'status', width: 105 },
+      { title: '异常', field: 'issue' },
+    ],
+  },
+});
 </script>
 <template>
   <Button v-if="allowed" @click="modal.open()">ZIP 资源导入</Button>
@@ -116,22 +128,13 @@ const columns = [
         <Button :loading="busy">选择 ZIP 并预览</Button>
       </Upload>
       <Alert v-if="errorText" type="error" :message="errorText" />
-      <Table
-        v-if="rows.length"
-        size="small"
-        :columns="columns"
-        :data-source="rows"
-        row-key="code"
-        :pagination="{ pageSize: 8 }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'files'">
-            <div v-for="item in record.items" :key="item.key" class="break-all">
-              {{ item.done ? '✓ ' : '' }}{{ item.type }} / {{ item.file.name }}
-            </div>
-          </template>
+      <ZipGrid v-if="rows.length">
+        <template #files="{ row }">
+          <div v-for="item in row.items" :key="item.key" class="break-all">
+            {{ item.done ? '✓ ' : '' }}{{ item.type }} / {{ item.file.name }}
+          </div>
         </template>
-      </Table>
+      </ZipGrid>
     </div>
     <template #footer>
       <span class="mr-3">可提交 {{ ready.length }} 套，其中

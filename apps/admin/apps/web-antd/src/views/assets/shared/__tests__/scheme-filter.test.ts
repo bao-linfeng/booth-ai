@@ -1,12 +1,13 @@
 import type { EffectScope } from 'vue';
 import type { LocationQuery } from 'vue-router';
 
-import { effectScope, nextTick, reactive } from 'vue';
+import { effectScope, nextTick, reactive, ref } from 'vue';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createSchemeFilterFormOptions,
+  createUploadSchemeField,
   readRouteSchemeCode,
   useRouteSchemeCode,
   useSchemeOptions,
@@ -59,6 +60,30 @@ describe('readRouteSchemeCode', () => {
     expect(readRouteSchemeCode({ schemeCode: '  ' })).toBeUndefined();
     expect(readRouteSchemeCode({ schemeCode: [null] })).toBeUndefined();
     expect(readRouteSchemeCode({})).toBeUndefined();
+  });
+});
+
+describe('createUploadSchemeField', () => {
+  it('响应方案锁定、远程选项、切换与清空', async () => {
+    const source = useSchemeOptions();
+    const code = ref<string>('A');
+    const props = reactive({ lockScheme: true });
+    const field = createUploadSchemeField(source, code, props);
+    expect(field.componentProps().disabled).toBe(true);
+    props.lockScheme = false;
+    state.getSchemeListApi.mockResolvedValue(schemes('B'));
+    field.componentProps().onSearch('B');
+    await flush();
+    expect(field.componentProps()).toMatchObject({
+      disabled: false,
+      options: [{ value: 'B' }],
+    });
+    field.componentProps().onChange('B');
+    expect(code.value).toBe('B');
+    field.componentProps().onChange(undefined);
+    expect(code.value).toBeUndefined();
+    source.clear();
+    expect(field.componentProps().options).toEqual([]);
   });
 });
 

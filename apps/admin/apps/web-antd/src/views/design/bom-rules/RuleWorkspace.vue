@@ -9,38 +9,37 @@ import type {
   ValidationResult,
 } from '#/api/core/design/bom-rules';
 
-import { computed, onMounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 
 import { useAccess } from '@vben/access';
+import { useVbenDrawer, VbenCheckbox } from '@vben/common-ui';
 import { cloneDeep, formatDateTime } from '@vben/utils';
 
 import {
   Alert,
   Button,
-  Checkbox,
   Collapse,
   CollapsePanel,
-  Drawer,
   Flex,
   Input,
   message,
   Modal,
   Spin,
-  Table,
   TabPane,
   Tabs,
   Tag,
   Tooltip,
 } from 'ant-design-vue';
 
+import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { ruleApi } from '#/api/core/design/bom-rules';
 
 import {
-  differenceKinds,
   formatIssuePath,
   settingsRows,
   warningDifferences,
 } from './comparison';
+import DifferenceGrid from './DifferenceGrid.vue';
 import RuleSimulation from './RuleSimulation.vue';
 import RuleVersions from './RuleVersions.vue';
 
@@ -88,12 +87,7 @@ const totalWarningDifferences = computed(() =>
     0,
   ),
 );
-const differenceColumns = [
-  { title: '变化类型', dataIndex: 'category', width: 96 },
-  { title: '项目', dataIndex: 'label' },
-  { title: '生效', dataIndex: 'before' },
-  { title: '草稿', dataIndex: 'after' },
-];
+
 const comparison = computed(() => {
   if (!active.value || !settings.value) return [];
   return settingsRows(
@@ -103,6 +97,54 @@ const comparison = computed(() => {
     props.editor.arrayItemKey,
   ).filter((row) => !onlyChanges.value || row.changed);
 });
+const [Drawer, drawerApi] = useVbenDrawer({
+  destroyOnClose: true,
+  onOpenChange(open) {
+    if (!open) {
+      history.value = undefined;
+      publishOpen.value = false;
+    }
+  },
+});
+watch(
+  () => !!history.value || publishOpen.value,
+  (open) => {
+    if (open) drawerApi.open();
+    else void drawerApi.close();
+  },
+);
+const [ComparisonGrid, gridApi] = useVbenVxeGrid({
+  gridClass: 'p-0',
+  gridOptions: {
+    align: 'left',
+    showOverflow: false,
+    pagerConfig: { enabled: false },
+    proxyConfig: { enabled: false },
+    toolbarConfig: { refresh: false },
+  },
+});
+watch(
+  [comparison, history, active],
+  ([data]) => {
+    gridApi.setGridOptions({
+      data,
+      columns: [
+        { title: '参数', field: 'key', minWidth: 160 },
+        {
+          title: `生效 v${active.value?.version}`,
+          field: 'current',
+          minWidth: 160,
+        },
+        {
+          title: history.value ? `v${history.value.version}` : '草稿',
+          field: 'target',
+          minWidth: 160,
+        },
+      ],
+    });
+  },
+  { immediate: true },
+);
 const summary = computed(() => props.editor.summaries(settings.value));
 const writing = computed(() =>
   ['publish', 'replace', 'save'].includes(pending.value),
@@ -133,13 +175,7 @@ function jumpToTab(target: string) {
   history.value = undefined;
   tab.value = target;
 }
-function differenceRows(issue: RuleIssue) {
-  return warningDifferences(issue).map((item, key) => ({
-    ...item,
-    key,
-    category: differenceKinds[item.kind],
-  }));
-}
+
 function extractErrorIssues(error: unknown): RuleIssue[] {
   const raw = (
     error as {
@@ -351,26 +387,22 @@ function publish() {
               </Button>
             </template>
             <template
-              v-if="issueMeta(warning) || differenceRows(warning).length > 0"
+              v-if="
+                issueMeta(warning) || warningDifferences(warning).length > 0
+              "
               #description
             >
               <Flex vertical gap="small">
                 <span v-if="issueMeta(warning)">{{ issueMeta(warning) }}</span>
                 <Collapse
-                  v-if="differenceRows(warning).length > 0"
+                  v-if="warningDifferences(warning).length > 0"
                   size="small"
                 >
                   <CollapsePanel
                     key="diff"
-                    :header="`查看变更明细（${differenceRows(warning).length} 项）`"
+                    :header="`查看变更明细（${warningDifferences(warning).length} 项）`"
                   >
-                    <Table
-                      class="whitespace-pre-line break-words"
-                      size="small"
-                      :pagination="false"
-                      :data-source="differenceRows(warning)"
-                      :columns="differenceColumns"
-                    />
+                    <DifferenceGrid :rows="warningDifferences(warning)" />
                   </CollapsePanel>
                 </Collapse>
               </Flex>
@@ -453,13 +485,8 @@ function publish() {
   </Spin>
 
   <Drawer
-    width="760"
-    :open="!!history || publishOpen"
+    class="w-[760px] max-w-full"
     :title="history ? `查看版本 v${history.version}` : '确认发布草稿'"
-    @close="
-      history = undefined;
-      publishOpen = false;
-    "
   >
     <Flex vertical gap="middle">
       <p>{{ history?.description ?? description }}</p>
@@ -486,13 +513,13 @@ function publish() {
             </Button>
           </template>
           <template
-            v-if="issueMeta(warning) || differenceRows(warning).length > 0"
+            v-if="issueMeta(warning) || warningDifferences(warning).length > 0"
             #description
           >
             <Flex vertical gap="small">
               <span v-if="issueMeta(warning)">{{ issueMeta(warning) }}</span>
               <Collapse
-                v-if="differenceRows(warning).length > 0"
+                v-if="warningDifferences(warning).length > 0"
                 size="small"
                 :default-active-key="
                   totalWarningDifferences <= 20 ? ['diff'] : []
@@ -500,35 +527,20 @@ function publish() {
               >
                 <CollapsePanel
                   key="diff"
-                  :header="`查看变更明细（${differenceRows(warning).length} 项）`"
+                  :header="`查看变更明细（${warningDifferences(warning).length} 项）`"
                 >
-                  <Table
-                    class="whitespace-pre-line break-words"
-                    size="small"
-                    :pagination="false"
-                    :data-source="differenceRows(warning)"
-                    :columns="differenceColumns"
-                  />
+                  <DifferenceGrid :rows="warningDifferences(warning)" />
                 </CollapsePanel>
               </Collapse>
             </Flex>
           </template>
         </Alert>
       </template>
-      <Checkbox v-model:checked="onlyChanges">仅显示差异</Checkbox>
-      <Table
-        size="small"
-        :pagination="false"
-        :data-source="comparison"
-        :columns="[
-          { title: '参数', dataIndex: 'key' },
-          { title: `生效 v${active?.version}`, dataIndex: 'current' },
-          {
-            title: history ? `v${history.version}` : '草稿',
-            dataIndex: 'target',
-          },
-        ]"
-      />
+      <ComparisonGrid>
+        <template #toolbar-actions>
+          <VbenCheckbox v-model="onlyChanges"> 仅显示差异 </VbenCheckbox>
+        </template>
+      </ComparisonGrid>
     </Flex>
     <template #footer>
       <Button

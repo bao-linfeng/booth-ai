@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { CsAgent } from '#/api/core/customer-service';
 
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Form, FormItem, Input, message, Select } from 'ant-design-vue';
+import { message } from 'ant-design-vue';
 
+import { useVbenForm, z } from '#/adapter/form';
 import {
   listAgentsApi,
   transferConversationApi,
@@ -16,33 +17,57 @@ const emit = defineEmits<{ done: [] }>();
 const QUEUE = '__queue__';
 
 const conversationId = ref('');
-const agents = ref<CsAgent[]>([]);
-const target = ref<string>(QUEUE);
-const reason = ref('');
+const [Form, formApi] = useVbenForm<{ target: string; reason: string }>({
+  layout: 'vertical',
+  showDefaultActions: false,
+  wrapperClass: 'grid-cols-1',
+  handleSubmit: submit,
+  schema: [
+    {
+      component: 'Select',
+      fieldName: 'target',
+      label: '改派给',
+      defaultValue: QUEUE,
+      rules: 'selectRequired',
+      componentProps: {
+        showSearch: true,
+        optionFilterProp: 'label',
+        options: agentOptions([]),
+      },
+    },
+    {
+      component: 'Textarea',
+      fieldName: 'reason',
+      label: '原因（仅后台可见）',
+      rules: z.string().trim().min(1, '请填写改派原因').max(500),
+      componentProps: { maxlength: 500, rows: 3, showCount: true },
+    },
+  ],
+});
 
-const options = computed(() => [
-  { label: '退回队列', value: QUEUE },
-  ...agents.value.map((agent) => ({
-    label: `${agent.displayName}（${agent.online ? '在线' : '离线'} · 接待 ${agent.activeCount}）`,
-    value: agent.adminId,
-  })),
-]);
+function agentOptions(agents: CsAgent[]) {
+  return [
+    { label: '退回队列', value: QUEUE },
+    ...agents.map((agent) => ({
+      label: `${agent.displayName}（${agent.online ? '在线' : '离线'} · 接待 ${agent.activeCount}）`,
+      value: agent.adminId,
+    })),
+  ];
+}
 
 const [Modal, modalApi] = useVbenModal({
   title: '改派会话',
-  onConfirm: submit,
+  async onConfirm() {
+    await formApi.validateAndSubmitForm();
+  },
 });
 
-async function submit() {
-  if (!reason.value.trim()) {
-    message.warning('请填写改派原因');
-    return;
-  }
+async function submit({ target, reason }: { target: string; reason: string }) {
   modalApi.setState({ confirmLoading: true });
   try {
     await transferConversationApi(conversationId.value, {
-      adminId: target.value === QUEUE ? null : target.value,
-      reason: reason.value.trim(),
+      adminId: target === QUEUE ? null : target,
+      reason: reason.trim(),
     });
     message.success('已改派');
     emit('done');
@@ -52,13 +77,27 @@ async function submit() {
   }
 }
 
+let request = 0;
 async function open(id: string, currentAgentId: null | string) {
+  const current = ++request;
   conversationId.value = id;
-  target.value = QUEUE;
-  reason.value = '';
   modalApi.open();
+  await formApi.resetForm();
+  formApi.updateSchema([
+    { fieldName: 'target', componentProps: { options: agentOptions([]) } },
+  ]);
   const list = await listAgentsApi();
-  agents.value = list.filter((agent) => agent.adminId !== currentAgentId);
+  if (current !== request) return;
+  formApi.updateSchema([
+    {
+      fieldName: 'target',
+      componentProps: {
+        options: agentOptions(
+          list.filter((agent) => agent.adminId !== currentAgentId),
+        ),
+      },
+    },
+  ]);
 }
 
 defineExpose({ open });
@@ -66,23 +105,6 @@ defineExpose({ open });
 
 <template>
   <Modal>
-    <Form layout="vertical">
-      <FormItem label="改派给" required>
-        <Select
-          v-model:value="target"
-          :options="options"
-          show-search
-          option-filter-prop="label"
-        />
-      </FormItem>
-      <FormItem label="原因（仅后台可见）" required>
-        <Input.TextArea
-          v-model:value="reason"
-          :maxlength="500"
-          :rows="3"
-          show-count
-        />
-      </FormItem>
-    </Form>
+    <Form />
   </Modal>
 </template>

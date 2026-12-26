@@ -9,10 +9,14 @@ import ArtworkPreview from '../ArtworkPreview.vue';
 vi.mock('ant-design-vue', () => ({
   Alert: 'aside',
   Image: 'img',
-  Select: {
-    template: "<button @click=\"$emit('change', 'back')\">切换</button>",
-  },
   Spin: 'span',
+}));
+
+vi.mock('@vben/common-ui', () => ({
+  VbenSelect: {
+    template:
+      "<button @click=\"$emit('update:modelValue', 'back')\">切换</button>",
+  },
 }));
 
 afterEach(() => vi.restoreAllMocks());

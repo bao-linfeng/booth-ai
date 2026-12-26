@@ -7,10 +7,10 @@ import type {
   JobType,
 } from '#/api/core/scheme-generation-jobs';
 
-import { onMounted, ref, watch } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { Page } from '@vben/common-ui';
+import { Page, useVbenDrawer } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
 import {
@@ -18,7 +18,6 @@ import {
   Button,
   Descriptions,
   DescriptionsItem,
-  Drawer,
   Image,
   Tag,
   Tooltip,
@@ -246,26 +245,25 @@ const [Grid] = useVbenVxeGrid({
   },
 });
 
-const detailOpen = ref(false);
 const detail = ref<GenerationJobDetail>();
 const detailLoading = ref(false);
 let detailRequestId = 0;
 
-watch(
-  detailOpen,
-  (open) => {
+const [Drawer, drawerApi] = useVbenDrawer({
+  footer: false,
+  destroyOnClose: true,
+  onOpenChange(open) {
     if (!open) {
       detailRequestId++;
       detail.value = undefined;
       detailLoading.value = false;
     }
   },
-  { flush: 'sync' },
-);
+});
 
 async function openDetail(id: string) {
   const requestId = ++detailRequestId;
-  detailOpen.value = true;
+  drawerApi.open();
   detailLoading.value = true;
   detail.value = undefined;
   try {
@@ -338,12 +336,7 @@ onMounted(() => {
       </template>
     </Grid>
 
-    <Drawer
-      v-model:open="detailOpen"
-      title="生成任务详情"
-      :width="720"
-      :destroy-on-close="true"
-    >
+    <Drawer class="w-[720px]" title="生成任务详情">
       <div v-if="detailLoading" class="py-12 text-center text-gray-400">
         加载中...
       </div>

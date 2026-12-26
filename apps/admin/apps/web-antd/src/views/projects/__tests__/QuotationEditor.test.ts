@@ -22,6 +22,70 @@ const api = vi.hoisted(() => ({
   saveQuotationApi: vi.fn(),
 }));
 
+vi.mock('@vben/common-ui', async () => {
+  const { ref, defineComponent, h } = await import('vue');
+  return {
+    useVbenModal: ({
+      onConfirm,
+      confirmText,
+    }: {
+      onConfirm: () => void;
+      confirmText: string;
+    }) => {
+      const visible = ref(false);
+      return [
+        defineComponent(
+          (_, { slots }) =>
+            () =>
+              visible.value
+                ? h('div', { role: 'dialog' }, [
+                    slots.default?.(),
+                    h('button', { onClick: onConfirm }, confirmText),
+                  ])
+                : null,
+        ),
+        {
+          open: () => (visible.value = true),
+          close: () => (visible.value = false),
+        },
+      ];
+    },
+  };
+});
+vi.mock('#/adapter/vxe-table', async () => {
+  const { defineComponent, h } = await import('vue');
+  type Options = {
+    columns: { field?: string; slots: { default: string } }[];
+    proxyConfig: () => unknown[];
+    rowClassName: (args: { row: unknown }) => string;
+  };
+  return {
+    localGridProxy: (getRows: () => unknown[]) => getRows,
+    useVbenVxeGrid: ({ gridOptions }: { gridOptions: Options }) => [
+      defineComponent(
+        (_, { slots }) =>
+          () =>
+            h(
+              'table',
+              { 'data-rows': gridOptions.proxyConfig().length },
+              gridOptions.proxyConfig().map((row) =>
+                h(
+                  'tr',
+                  {
+                    'data-test': 'row',
+                    class: gridOptions.rowClassName({ row }),
+                  },
+                  gridOptions.columns.map((column) =>
+                    h('td', slots[column.slots.default]?.({ column, row })),
+                  ),
+                ),
+              ),
+            ),
+      ),
+      { reload: vi.fn() },
+    ],
+  };
+});
 vi.mock('#/adapter/form', () => ({ useVbenForm: form.useVbenForm }));
 vi.mock('#/api/core/projects', () => ({
   ...api,

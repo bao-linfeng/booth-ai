@@ -99,6 +99,33 @@ export function useSchemeOptions() {
   return { clear, loading, onSearch, options, pin, search };
 }
 
+// 上传弹窗共用列表检索的远程选项。切换和清空时立即通知配对、尺寸等联动逻辑。
+export function createUploadSchemeField(
+  schemes: ReturnType<typeof useSchemeOptions>,
+  schemeCode: Ref<string | undefined>,
+  props: { lockScheme?: boolean },
+) {
+  return {
+    component: 'Select' as const,
+    fieldName: 'schemeCode',
+    label: '归属方案',
+    rules: 'selectRequired' as const,
+    componentProps: () => ({
+      options: schemes.options.value,
+      loading: schemes.loading.value,
+      disabled: !!props.lockScheme,
+      showSearch: true,
+      filterOption: false,
+      allowClear: true,
+      placeholder: '搜索方案编号或名称',
+      onSearch: schemes.onSearch,
+      onChange: (value: unknown) => {
+        schemeCode.value = typeof value === 'string' ? value : undefined;
+      },
+    }),
+  };
+}
+
 /** 资源列表检索区：归属方案下拉，默认值为进入页面时路由指定的方案。 */
 export function createSchemeFilterFormOptions(config: {
   defaultSchemeCode?: string;

@@ -7,7 +7,7 @@ import type {
   ImportPreviewRow,
 } from '#/api/core/schemes';
 
-import { computed, h, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlob } from '@vben/utils';
@@ -20,11 +20,11 @@ import {
   message,
   Radio,
   RadioGroup,
-  Table,
   Tag,
   Upload,
 } from 'ant-design-vue';
 
+import { localGridProxy, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   commitImportApi,
   downloadImportTemplateApi,
@@ -277,49 +277,92 @@ function exportFailedRows() {
   downloadFileFromBlob({ source: blob, fileName: '导入失败行.tsv' });
 }
 
-const previewColumns = [
-  { title: '工作表', dataIndex: 'sheetName', width: 100, ellipsis: true },
-  { title: '行号', dataIndex: 'rowNumber', width: 60 },
-  { title: '方案编号', dataIndex: 'code', width: 130, ellipsis: true },
-  { title: '方案名称', dataIndex: 'name', width: 150, ellipsis: true },
-  {
-    title: '尺寸（长×宽×高）',
-    key: 'size',
-    width: 150,
-    ellipsis: true,
-    customRender: ({ record }: { record: ImportPreviewRow }) =>
-      formatImportSize(record.data),
-  },
-  {
-    title: '状态',
-    dataIndex: 'status',
-    width: 86,
-    customRender: ({ text }: { text: string }) => {
-      const map: Record<string, { color: string; label: string }> = {
-        valid: { color: 'green', label: '新增' },
-        duplicate: { color: 'blue', label: '有变更' },
-        unchanged: { color: 'default', label: '无需更新' },
-        error: { color: 'red', label: '错误' },
-      };
-      const cfg = map[text] ?? { color: 'default', label: text };
-      return h(Tag, { color: cfg.color }, () => cfg.label);
+const previewStatus = {
+  valid: { color: 'green', label: '新增' },
+  duplicate: { color: 'blue', label: '有变更' },
+  unchanged: { color: 'default', label: '无需更新' },
+  error: { color: 'red', label: '错误' },
+};
+const [PreviewGrid] = useVbenVxeGrid<ImportPreviewRow>({
+  gridClass: 'p-0',
+  gridOptions: {
+    maxHeight: 320,
+    rowConfig: { keyField: 'rowId' },
+    pagerConfig: { enabled: true, pageSize: 10 },
+    proxyConfig: localGridProxy(() => previewResult.value?.rows ?? []),
+    expandConfig: {
+      visibleMethod: ({ row }: { row: ImportPreviewRow }) => !!row.data,
     },
+    columns: [
+      { type: 'expand', width: 42, slots: { content: 'expanded' } },
+      { title: '工作表', field: 'sheetName', width: 100 },
+      { title: '行号', field: 'rowNumber', width: 60 },
+      { title: '方案编号', field: 'code', width: 130 },
+      { title: '方案名称', field: 'name', width: 150 },
+      {
+        title: '尺寸（长×宽×高）',
+        width: 150,
+        formatter: ({ row }: { row: ImportPreviewRow }) =>
+          formatImportSize(row.data),
+      },
+      {
+        title: '状态',
+        field: 'status',
+        width: 86,
+        slots: { default: 'status' },
+      },
+      {
+        title: '说明',
+        minWidth: 140,
+        formatter: ({ row }: { row: ImportPreviewRow }) => importRowNote(row),
+      },
+    ],
   },
-  {
-    title: '说明',
-    key: 'note',
-    ellipsis: true,
-    customRender: ({ record }: { record: ImportPreviewRow }) =>
-      importRowNote(record),
+});
+const [HistoryGrid] = useVbenVxeGrid<Batch>({
+  gridClass: 'p-0',
+  gridOptions: {
+    rowConfig: { keyField: 'id' },
+    pagerConfig: { enabled: false },
+    showOverflow: false,
+    columns: [
+      { title: '文件 / 批次', slots: { default: 'file' }, minWidth: 210 },
+      { title: '操作人', field: 'operator' },
+      { title: '预览 / 提交时间', slots: { default: 'time' }, minWidth: 155 },
+      { title: '状态', slots: { default: 'state' } },
+      {
+        title: '新增 / 更新 / 失败',
+        slots: { default: 'counts' },
+        minWidth: 145,
+      },
+    ],
   },
-];
-
+});
 const errorColumns = [
-  { title: '工作表', dataIndex: 'sheetName', width: 120, ellipsis: true },
-  { title: '行号', dataIndex: 'rowNumber', width: 70 },
-  { title: '方案编号', dataIndex: 'code', width: 140 },
-  { title: '失败原因', dataIndex: 'reason' },
+  { title: '工作表', field: 'sheetName', width: 120 },
+  { title: '行号', field: 'rowNumber', width: 70 },
+  { title: '方案编号', field: 'code', width: 140 },
+  { title: '失败原因', field: 'reason' },
 ];
+const [FailureGrid] = useVbenVxeGrid<Detail['failed'][number]>({
+  gridClass: 'p-0',
+  gridOptions: {
+    columns: errorColumns,
+    showOverflow: false,
+    rowConfig: { keyField: 'rowId' },
+    pagerConfig: { enabled: true, pageSize: 10 },
+    proxyConfig: localGridProxy(() => detail.value?.failed ?? []),
+  },
+});
+const [ResultGrid] = useVbenVxeGrid<Detail['failed'][number]>({
+  gridClass: 'p-0',
+  gridOptions: {
+    columns: errorColumns,
+    showOverflow: false,
+    rowConfig: { keyField: 'rowId' },
+    pagerConfig: { enabled: false },
+  },
+});
 
 defineExpose({ open });
 </script>
@@ -340,45 +383,30 @@ defineExpose({ open });
           下一页
         </Button>
       </div>
-      <Table
-        size="small"
-        :loading="loading"
-        :pagination="false"
-        row-key="id"
-        :data-source="history"
-        :columns="[
-          { title: '文件 / 批次', key: 'file' },
-          { title: '操作人', dataIndex: 'operator' },
-          { title: '预览 / 提交时间', key: 'time' },
-          { title: '状态', key: 'state' },
-          { title: '新增 / 更新 / 失败', key: 'counts' },
-        ]"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'file'">
-            <Button type="link" size="small" @click="inspect(record.id)">
-              {{ record.filename }}
-            </Button>
-            <div class="text-xs">{{ record.id }}</div>
-            <div v-if="record.retryOf" class="text-xs">
-              重试自 {{ record.retryOf }}
-            </div>
-          </template>
-          <template v-if="column.key === 'time'">
-            {{ new Date(record.createdAt).toLocaleString() }}
-            <div v-if="record.committedAt">
-              {{ new Date(record.committedAt).toLocaleString() }}
-            </div>
-          </template>
-          <template v-if="column.key === 'state'">
-            {{ statusText[record.status as Batch['status']] }}
-          </template>
-          <template v-if="column.key === 'counts'">
-            {{ record.created }} / {{ record.updated }} /
-            {{ record.failed }}
-          </template>
+      <HistoryGrid v-loading="loading" :table-data="history">
+        <template #file="{ row: record }">
+          <Button type="link" size="small" @click="inspect(record.id)">
+            {{ record.filename }}
+          </Button>
+          <div class="text-xs">{{ record.id }}</div>
+          <div v-if="record.retryOf" class="text-xs">
+            重试自 {{ record.retryOf }}
+          </div>
         </template>
-      </Table>
+        <template #time="{ row: record }">
+          {{ new Date(record.createdAt).toLocaleString() }}
+          <div v-if="record.committedAt">
+            {{ new Date(record.committedAt).toLocaleString() }}
+          </div>
+        </template>
+        <template #state="{ row: record }">
+          {{ statusText[record.status as Batch['status']] }}
+        </template>
+        <template #counts="{ row: record }">
+          {{ record.created }} / {{ record.updated }} /
+          {{ record.failed }}
+        </template>
+      </HistoryGrid>
       <section v-if="detail" class="mt-4">
         <h3>批次 {{ active }}</h3>
         <div v-if="detail.codes" class="max-h-36 overflow-auto">
@@ -410,12 +438,7 @@ defineExpose({ open });
           >
             修正重试
           </Button>
-          <Table
-            :columns="errorColumns"
-            :data-source="detail.failed"
-            size="small"
-            row-key="rowId"
-          />
+          <FailureGrid :key="active" />
         </template>
       </section>
     </template>
@@ -573,16 +596,17 @@ defineExpose({ open });
         </template>
       </Alert>
 
-      <Table
-        :columns="previewColumns"
-        :data-source="previewResult.rows"
-        size="small"
-        :pagination="{ pageSize: 10, showSizeChanger: false }"
-        row-key="rowId"
-        :row-expandable="(record: ImportPreviewRow) => !!record.data"
-        :scroll="{ y: 320 }"
-      >
-        <template #expandedRowRender="{ record }">
+      <PreviewGrid>
+        <template #status="{ row }">
+          <Tag
+            :color="
+              previewStatus[row.status as ImportPreviewRow['status']].color
+            "
+          >
+            {{ previewStatus[row.status as ImportPreviewRow['status']].label }}
+          </Tag>
+        </template>
+        <template #expanded="{ row: record }">
           <Descriptions size="small" :column="3">
             <DescriptionsItem label="母方案">
               {{ record.data?.parentCode ?? '—' }}
@@ -608,7 +632,7 @@ defineExpose({ open });
             </DescriptionsItem>
           </Descriptions>
         </template>
-      </Table>
+      </PreviewGrid>
     </template>
 
     <!-- 步骤3：结果 -->
@@ -630,15 +654,11 @@ defineExpose({ open });
           <span class="text-purple-600 font-medium">{{ commitResult.dictionaryItemsCreated }} 条</span>
         </DescriptionsItem>
       </Descriptions>
-      <Table
+      <ResultGrid
         v-if="commitResult.failed.length > 0"
-        :columns="errorColumns"
-        :data-source="commitResult.failed"
-        size="small"
-        :pagination="false"
-        row-key="rowId"
+        :table-data="commitResult.failed"
       >
-        <template #title>
+        <template #toolbar-actions>
           <div class="flex items-center justify-between">
             <span class="text-red-500 font-medium">失败明细</span><Button
               v-if="previewResult"
@@ -653,7 +673,7 @@ defineExpose({ open });
             </Button>
           </div>
         </template>
-      </Table>
+      </ResultGrid>
     </template>
   </Modal>
 </template>

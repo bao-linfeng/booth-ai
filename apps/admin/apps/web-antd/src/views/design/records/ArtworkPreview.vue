@@ -4,7 +4,9 @@ import type { DesignArtwork } from '#/api/core/design/records';
 
 import { computed, ref, watch } from 'vue';
 
-import { Alert, Image, Select, Spin } from 'ant-design-vue';
+import { VbenSelect } from '@vben/common-ui';
+
+import { Alert, Image, Spin } from 'ant-design-vue';
 
 import {
   DEFAULT_STYLES,
@@ -99,15 +101,15 @@ watch(
 <template>
   <div class="flex flex-col items-start gap-4">
     <div class="flex flex-wrap items-center gap-4">
-      <Select
+      <VbenSelect
         v-if="face"
         aria-label="选择画面"
-        class="min-w-52"
-        :value="face.id"
+        class="w-auto min-w-52"
+        :model-value="face.id"
         :options="
           config.faces.map((item) => ({ label: item.name, value: item.id }))
         "
-        @change="(value) => (selected = String(value))"
+        @update:model-value="(value) => (selected = String(value))"
       />
       <strong v-if="face?.image">自定义上传</strong>
       <strong v-else-if="background">AI 自定义画面</strong>

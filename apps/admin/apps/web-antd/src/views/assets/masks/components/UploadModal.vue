@@ -4,7 +4,7 @@ import type { UploadFile } from 'ant-design-vue';
 import type { ImageSize } from '../../shared/image-spec';
 import type { RenderingCandidate } from '../../shared/rendering-candidates';
 
-import { h, markRaw, onBeforeUnmount, ref, watch } from 'vue';
+import { h, markRaw, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
@@ -22,7 +22,10 @@ import {
 } from '../../shared/image-spec';
 import { suggestRenderings } from '../../shared/mask-batch';
 import { useRenderingCandidates } from '../../shared/rendering-candidates';
-import { useSchemeOptions } from '../../shared/scheme-filter';
+import {
+  createUploadSchemeField,
+  useSchemeOptions,
+} from '../../shared/scheme-filter';
 import { createUploadKeys } from '../../shared/upload-key';
 import { defaultAssetName } from '../../shared/upload-name';
 
@@ -189,6 +192,7 @@ const [Form, formApi] = useVbenForm({
       syncFiles(values.file as undefined | UploadFile[]);
   },
   schema: [
+    createUploadSchemeField(schemes, schemeCode, props),
     {
       component: markRaw(Upload.Dragger),
       fieldName: 'file',
@@ -309,11 +313,13 @@ const [Modal, modalApi] = useVbenModal({
   },
 });
 
-function open(defaultSchemeCode?: string, defaultRenderingId?: string) {
+async function open(defaultSchemeCode?: string, defaultRenderingId?: string) {
   preferredRenderingId = defaultRenderingId;
   schemeCode.value = defaultSchemeCode;
   schemes.pin(defaultSchemeCode);
   modalApi.open();
+  await nextTick();
+  await formApi.setFieldValue('schemeCode', defaultSchemeCode, false);
 }
 defineExpose({ open });
 
@@ -325,21 +331,6 @@ function candidateOption(option: unknown): RenderingCandidate {
 <template>
   <Modal class="w-[900px]" title="上传蒙版">
     <div class="px-4 pb-2">
-      <div class="mb-4">
-        <label class="mb-1 block text-sm font-medium">归属方案</label>
-        <Select
-          v-model:value="schemeCode"
-          :disabled="props.lockScheme"
-          :options="schemes.options.value"
-          :loading="schemes.loading.value"
-          show-search
-          :filter-option="false"
-          allow-clear
-          placeholder="搜索方案编号或名称"
-          class="w-full"
-          @search="schemes.onSearch"
-        />
-      </div>
       <Form />
       <div v-if="files.length > 0">
         <div class="mb-2 text-sm font-medium">

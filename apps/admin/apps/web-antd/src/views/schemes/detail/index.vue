@@ -120,7 +120,7 @@ function back() {
 }
 </script>
 <template>
-  <div v-loading="busy" class="space-y-4 p-4">
+  <div v-loading="busy" class="flex flex-col gap-4 p-4">
     <Alert
       v-if="failed"
       type="error"

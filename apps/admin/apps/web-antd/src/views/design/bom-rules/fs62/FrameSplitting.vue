@@ -3,7 +3,9 @@ import type { DesignBomRuleSettings } from './types';
 
 import { ref } from 'vue';
 
-import { Alert, Button, Card, InputNumber, Tag, Tooltip } from 'ant-design-vue';
+import { Alert, Button, Card, Tag, Tooltip } from 'ant-design-vue';
+
+import { useVbenForm } from '#/adapter/form';
 
 defineProps<{ disabled: boolean }>();
 type Splitting = DesignBomRuleSettings['splitting'];
@@ -17,6 +19,24 @@ const categories = [
   { key: 'arch', title: '拱带直段', sizes: long },
 ] as const;
 const lengthMm = ref(2976);
+
+const [ExampleForm] = useVbenForm<{ lengthMm: number }>({
+  commonConfig: { formItemClass: 'mb-0' },
+  showDefaultActions: false,
+  wrapperClass: 'grid-cols-1 max-w-xs',
+  schema: [
+    {
+      fieldName: 'lengthMm',
+      component: 'InputNumber',
+      label: '示例长度',
+      defaultValue: lengthMm.value,
+      componentProps: { min: 1, max: 100_000, precision: 0, addonAfter: 'mm' },
+    },
+  ],
+  handleValuesChange(values) {
+    lengthMm.value = values.lengthMm;
+  },
+});
 
 function move(list: number[], index: number, offset: number) {
   const [value] = list.splice(index, 1);
@@ -43,15 +63,7 @@ function preview(sizes: number[]) {
     show-icon
     message="从左到右按优先级拆分，每种尺寸尽量用足。保留 496 mm 以覆盖最小模数。示例只计算长度，请通过计算预览核对实际规格及连接件。"
   />
-  <div class="flex flex-wrap items-center gap-3">
-    示例长度<InputNumber
-      v-model:value="lengthMm"
-      :min="1"
-      :max="100000"
-      :precision="0"
-      addon-after="mm"
-    />
-  </div>
+  <ExampleForm />
   <div class="grid gap-4 xl:grid-cols-2">
     <Card
       v-for="{ key, title, sizes } in categories"

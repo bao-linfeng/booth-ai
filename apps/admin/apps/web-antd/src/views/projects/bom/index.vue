@@ -2,8 +2,9 @@
 import type { BomImportResult, BomItem, BomRecord } from '#/api/core/bom';
 import type { DictionaryItemRecord } from '#/api/core/dictionaries';
 
-import { computed, reactive, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
+import { useAccess } from '@vben/access';
 import { useVbenModal } from '@vben/common-ui';
 import { downloadFileFromBlob, formatDate } from '@vben/utils';
 
@@ -11,17 +12,14 @@ import {
   Button as AButton,
   Descriptions as ADescriptions,
   Empty as AEmpty,
-  Form as AForm,
-  Input as AInput,
   Modal as AModal,
-  Radio as ARadio,
-  Select as ASelect,
-  Table as ATable,
   Tag as ATag,
   Tooltip as ATooltip,
   message,
 } from 'ant-design-vue';
 
+import { useVbenForm } from '#/adapter/form';
+import { localGridProxy, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   commitBomImportApi,
   deleteBomItemApi,
@@ -40,12 +38,10 @@ import { randomUuid } from '#/utils/random-uuid';
 import { compareRows } from './summary';
 const props = defineProps<{ published?: boolean }>();
 const emit = defineEmits<{ reload: [] }>();
+const { hasAccessByCodes } = useAccess();
 const warning = '该操作会使已发布方案下线，需重新审核并发布。';
-const AFormItem = AForm.Item;
+
 const ADescriptionsItem = ADescriptions.Item;
-const ARadioGroup = ARadio.Group;
-const ASelectOption = ASelect.Option;
-const ATextarea = AInput.TextArea;
 
 const currentCode = ref('');
 const mode = ref<'detail' | 'edit'>('detail');
@@ -53,9 +49,9 @@ const [Modal, modalApi] = useVbenModal({
   onOpenChange(isOpen) {
     if (!isOpen) {
       bomRequestSequence++;
-      editingItems.value = false;
-      productDetailVisible.value = false;
-      verifyModalVisible.value = false;
+      editModal.close();
+      productModal.close();
+      verifyModal.close();
     }
   },
 });
@@ -68,9 +64,9 @@ const bomImporting = ref(false);
 const bomCommitting = ref(false);
 const bomSaving = ref(false);
 const bomEditRevision = ref<null | number>(null);
-const editingItems = ref(false);
+
 const itemDraft = ref<BomItem | null>(null);
-const bomChangeReason = ref('');
+
 const measurementKinds = ref<DictionaryItemRecord[]>([]);
 const verifyRequestKey = ref('');
 let verificationAttempt: null | {
@@ -83,7 +79,7 @@ const hasBom = computed(
 );
 const bomLocked = computed(() => bomData.value?.status === 'verified');
 const selectedProduct = ref<BomItem | null>(null);
-const productDetailVisible = ref(false);
+
 const pricingUnits: Record<string, string> = { area: 'm²', length: 'm' };
 const selectedPricingUnit = computed(() => {
   const product = selectedProduct.value;
@@ -115,11 +111,137 @@ async function fetchMeasurementKinds(sequence: number) {
 }
 
 // 核验弹窗
-const verifyModalVisible = ref(false);
+
 const verifySubmitting = ref(false);
-const verifyForm = reactive({
-  decision: 'pass' as 'pass' | 'reject',
-  notes: '',
+const rejecting = ref(false);
+const [VerifyForm, verifyApi] = useVbenForm({
+  handleValuesChange(values) {
+    rejecting.value = values.decision === 'reject';
+  },
+  showDefaultActions: false,
+  wrapperClass: 'grid-cols-1',
+  schema: [
+    {
+      component: 'RadioGroup',
+      label: '核验结论',
+      fieldName: 'decision',
+      defaultValue: 'pass',
+      componentProps: {
+        options: [
+          { label: '通过', value: 'pass' },
+          { label: '不通过', value: 'reject' },
+        ],
+      },
+    },
+    {
+      component: 'Textarea',
+      label: '核验意见',
+      fieldName: 'notes',
+      componentProps: { rows: 3, placeholder: '不通过时请填写具体问题' },
+      dependencies: {
+        triggerFields: ['decision'],
+        resolve: ({ values }) => ({
+          show: values.decision === 'reject',
+          rules: values.decision === 'reject' ? 'required' : undefined,
+        }),
+      },
+    },
+  ],
+  handleSubmit: async (values: Record<string, unknown>) =>
+    handleVerifySubmit({
+      decision: values.decision === 'reject' ? 'reject' : 'pass',
+      notes: String(values.notes ?? ''),
+    }),
+});
+const [VerifyModal, verifyModal] = useVbenModal({
+  title: '提交清单核验',
+  confirmText: '提交',
+  onConfirm: async () => {
+    await verifyApi.validateAndSubmitForm();
+  },
+});
+const [ProductModal, productModal] = useVbenModal({
+  title: '产品详情',
+  footer: false,
+});
+
+const [EditForm, editApi] = useVbenForm({
+  showDefaultActions: false,
+  wrapperClass: 'grid-cols-1 sm:grid-cols-2',
+  schema: [
+    {
+      component: 'Input',
+      label: '产品名称',
+      fieldName: 'productName',
+      rules: 'required',
+    },
+    { component: 'Input', label: '产品型号', fieldName: 'productModel' },
+    { component: 'Input', label: '尺寸规格(mm)', fieldName: 'specificationMm' },
+    {
+      component: 'Input',
+      label: '原数量',
+      fieldName: 'sourceQuantity',
+      rules: 'required',
+    },
+    {
+      component: 'Select',
+      label: '计量类型',
+      fieldName: 'measurementKind',
+      rules: 'selectRequired',
+      componentProps: () => ({
+        options: measurementKinds.value.map((kind) => ({
+          label: kind.itemLabel,
+          value: kind.itemValue,
+        })),
+      }),
+    },
+    { component: 'Input', label: 'ERP编码', fieldName: 'erpCode' },
+    { component: 'Input', label: '单价/¥', fieldName: 'unitPrice' },
+    { component: 'Input', label: '总价/¥', fieldName: 'totalPrice' },
+    { component: 'Input', label: '重量合计/kg', fieldName: 'totalWeightKg' },
+    {
+      component: 'Input',
+      label: '变更原因',
+      fieldName: 'changeReason',
+      rules: 'required',
+      componentProps: { placeholder: '填写变更原因' },
+    },
+  ],
+  handleSubmit: async (values: Record<string, unknown>) => {
+    const item = itemDraft.value;
+    if (!item) return;
+    const kind = values.measurementKind;
+    if (kind !== 'area' && kind !== 'count' && kind !== 'length') return;
+    await saveBomDraft(
+      {
+        ...item,
+        measurementKind: kind,
+        sourceUnit:
+          item.measurementKind === kind ? item.sourceUnit : sourceUnits[kind],
+        productName: String(values.productName ?? ''),
+        productModel:
+          typeof values.productModel === 'string' ? values.productModel : null,
+        specificationMm:
+          typeof values.specificationMm === 'string'
+            ? values.specificationMm
+            : null,
+        sourceQuantity: String(values.sourceQuantity ?? ''),
+        erpCode: typeof values.erpCode === 'string' ? values.erpCode : null,
+        unitPrice: values.unitPrice ? String(values.unitPrice) : null,
+        totalPrice: values.totalPrice ? String(values.totalPrice) : null,
+        totalWeightKg: values.totalWeightKg
+          ? String(values.totalWeightKg)
+          : null,
+      },
+      String(values.changeReason ?? ''),
+    );
+  },
+});
+const [EditModal, editModal] = useVbenModal({
+  confirmText: '保存',
+  onConfirm: async () => {
+    await editApi.validateAndSubmitForm();
+  },
 });
 
 async function fetchBom() {
@@ -203,7 +325,7 @@ async function handleBomCommit() {
     message.success(`导入成功，清单已更新至修订版本 ${result.revision}`);
     if (result.unpublished) message.warning('方案已自动下架，请重新审核后发布');
     bomImportResult.value = null;
-    productDetailVisible.value = false;
+    productModal.close();
     selectedProduct.value = null;
     await fetchBom();
     emit('reload');
@@ -215,16 +337,22 @@ async function handleBomCommit() {
   }
 }
 
-function openVerifyModal() {
+async function openVerifyModal() {
   if (!hasBom.value || bomLoading.value || bomLocked.value) return;
   verifyRequestKey.value = randomUuid();
   verificationAttempt = null;
-  verifyForm.decision = 'pass';
-  verifyForm.notes = '';
-  verifyModalVisible.value = true;
+  rejecting.value = false;
+  verifyModal.open();
+  await nextTick();
+  await verifyApi.resetForm();
+  await verifyApi.setValues({ decision: 'pass', notes: '' });
 }
 
-async function handleVerifySubmit() {
+async function handleVerifySubmit(verifyForm: {
+  decision: 'pass' | 'reject';
+  notes: string;
+}) {
+  if (verifySubmitting.value) return;
   if (!bomData.value || !hasBom.value || bomLocked.value) return;
   if (verifyForm.decision === 'reject' && !verifyForm.notes.trim()) {
     message.warning('不通过时请填写核验意见');
@@ -257,7 +385,7 @@ async function handleVerifySubmit() {
     message.success(
       result.status === 'verified' ? '核验通过' : '核验不通过已记录',
     );
-    verifyModalVisible.value = false;
+    verifyModal.close();
     verificationAttempt = null;
     await fetchBom();
     emit('reload');
@@ -268,28 +396,34 @@ async function handleVerifySubmit() {
   }
 }
 
-function startItemEdit(id: string) {
+async function startItemEdit(id: string) {
   if (!hasBom.value || !bomData.value || bomLocked.value) return;
   const item = bomData.value.items.find((entry) => entry.id === id);
   if (!item) return;
   itemDraft.value = { ...item };
   bomEditRevision.value = bomData.value.revision;
-  editingItems.value = true;
-  bomChangeReason.value = '';
+  editModal.open();
+  await nextTick();
+  await editApi.resetForm();
+  await editApi.setValues({
+    productName: item.productName,
+    productModel: item.productModel ?? undefined,
+    specificationMm: item.specificationMm ?? undefined,
+    sourceQuantity: item.sourceQuantity,
+    measurementKind: item.measurementKind,
+    erpCode: item.erpCode ?? undefined,
+    unitPrice: item.unitPrice ?? undefined,
+    totalPrice: item.totalPrice ?? undefined,
+    totalWeightKg: item.totalWeightKg ?? undefined,
+    changeReason: '',
+  });
 }
 const sourceUnits = { area: 'mm²', count: '件', length: 'mm' } as const;
-function selectMeasurementKind(value: unknown) {
-  if (!itemDraft.value || typeof value !== 'string') return;
-  if (value !== 'count' && value !== 'length' && value !== 'area') return;
-  if (itemDraft.value.measurementKind === value) return;
-  itemDraft.value.measurementKind = value;
-  itemDraft.value.sourceUnit = sourceUnits[value];
-}
 function openProductDetail(id: string) {
   const item = bomData.value?.items.find((entry) => entry.id === id);
   if (!item) return;
   selectedProduct.value = item;
-  productDetailVisible.value = true;
+  productModal.open();
 }
 function handleItemDelete(id: string) {
   const bom = bomData.value;
@@ -320,7 +454,7 @@ function handleItemDelete(id: string) {
           return;
         bomRequestSequence++;
         bomData.value = updated;
-        productDetailVisible.value = false;
+        productModal.close();
         selectedProduct.value = null;
       } catch (error: any) {
         if (
@@ -335,19 +469,18 @@ function handleItemDelete(id: string) {
     },
   });
 }
-async function saveBomDraft() {
+async function saveBomDraft(draft: BomItem, changeReason: string) {
   if (bomSaving.value || bomLocked.value) return;
   if (
     !bomData.value ||
     bomEditRevision.value === null ||
-    !bomChangeReason.value.trim()
+    !changeReason.trim()
   ) {
     message.warning('请填写变更原因');
     return;
   }
   bomSaving.value = true;
   try {
-    const draft = itemDraft.value;
     if (
       !draft?.productName.trim() ||
       !draft.sourceQuantity.trim() ||
@@ -360,7 +493,7 @@ async function saveBomDraft() {
     }
     await updateBomItemsApi(currentCode.value, {
       expectedRevision: bomEditRevision.value,
-      changeReason: bomChangeReason.value.trim(),
+      changeReason: changeReason.trim(),
       items: bomData.value.items.map((original) => {
         const item = original.id === draft.id ? draft : original;
         return {
@@ -381,10 +514,10 @@ async function saveBomDraft() {
         };
       }),
     });
-    editingItems.value = false;
+    editModal.close();
     bomEditRevision.value = null;
     itemDraft.value = null;
-    productDetailVisible.value = false;
+    productModal.close();
     selectedProduct.value = null;
     await fetchBom();
     emit('reload');
@@ -418,12 +551,12 @@ function open(code: string, action: 'detail' | 'edit') {
   mode.value = action;
   bomData.value = null;
   bomImportResult.value = null;
-  productDetailVisible.value = false;
+  productModal.close();
   selectedProduct.value = null;
-  verifyModalVisible.value = false;
+  verifyModal.close();
   verifyRequestKey.value = '';
   verificationAttempt = null;
-  editingItems.value = false;
+  editModal.close();
   bomEditRevision.value = null;
   itemDraft.value = null;
   measurementKinds.value = [];
@@ -437,6 +570,77 @@ function open(code: string, action: 'detail' | 'edit') {
 const differences = computed(() =>
   compareRows(bomData.value?.items ?? [], bomImportResult.value?.items ?? []),
 );
+const [PreviewGrid] = useVbenVxeGrid<BomImportResult['items'][number]>({
+  gridClass: 'p-0',
+  gridOptions: {
+    columns: [
+      { title: '序', field: 'ordinal', width: 50 },
+      { title: '产品名称', field: 'productName' },
+      { title: '型号', field: 'productModel' },
+      { title: '规格(mm)', field: 'specificationMm' },
+      { title: '数量', field: 'sourceQuantity' },
+      {
+        title: '计量类型',
+        field: 'measurementKind',
+        formatter: ({ row }: { row: Pick<BomItem, 'measurementKind'> }) =>
+          measurementKindLabels.value[row.measurementKind] ??
+          row.measurementKind,
+      },
+      { title: '单价/¥', field: 'unitPrice' },
+      { title: '总价/¥', field: 'totalPrice' },
+      { title: '重量合计/kg', field: 'totalWeightKg' },
+      { title: 'ERP', field: 'erpCode' },
+    ],
+    rowConfig: { keyField: 'ordinal' },
+    pagerConfig: { enabled: false },
+  },
+});
+const [ItemsGrid] = useVbenVxeGrid<BomItem>({
+  gridClass: 'p-0',
+  gridOptions: {
+    columns: [
+      { title: '序号', field: 'ordinal', width: 60 },
+      {
+        title: '产品名称',
+        field: 'productName',
+        minWidth: 150,
+      },
+      {
+        title: '产品型号',
+        field: 'productModel',
+        minWidth: 150,
+      },
+      {
+        title: '尺寸规格(mm)',
+        field: 'specificationMm',
+        minWidth: 150,
+      },
+      { title: '数量', field: 'quantity', width: 80 },
+      { title: '原数量', field: 'sourceQuantity', width: 80 },
+      {
+        title: '计量类型',
+        field: 'measurementKind',
+        formatter: ({ row }: { row: Pick<BomItem, 'measurementKind'> }) =>
+          measurementKindLabels.value[row.measurementKind] ??
+          row.measurementKind,
+      },
+      { title: '单价/¥', field: 'unitPrice', width: 100 },
+      { title: '总价/¥', field: 'totalPrice', width: 100 },
+      { title: '重量合计/kg', field: 'totalWeightKg', width: 120 },
+      { title: 'ERP编码', field: 'erpCode', width: 120 },
+      {
+        title: '操作',
+        slots: { default: 'action' },
+        width: 120,
+        fixed: 'right',
+      },
+    ],
+    rowConfig: { keyField: 'id' },
+    maxHeight: 'calc(75vh - 220px)',
+    pagerConfig: { enabled: true, pageSize: 20 },
+    proxyConfig: localGridProxy(() => bomData.value?.items ?? []),
+  },
+});
 defineExpose({ open });
 </script>
 
@@ -444,7 +648,6 @@ defineExpose({ open });
   <Modal
     :title="`${mode === 'detail' ? '清单详情' : '编辑清单'} · ${currentCode}`"
     class="w-[min(1400px,96vw)]"
-    content-class="overflow-hidden"
     :footer="false"
   >
     <div v-loading="bomLoading" class="space-y-4">
@@ -480,22 +683,24 @@ defineExpose({ open });
         </div>
         <div class="flex flex-wrap gap-2">
           <AButton
-            v-if="bomData && bomData.status === 'verified'"
+            v-if="
+              bomData &&
+              bomData.status === 'verified' &&
+              hasAccessByCodes(['scheme-boms.download'])
+            "
             size="small"
             :disabled="bomLoading"
             @click="handleBomDownload"
-            v-access:code="['scheme-boms.download']"
           >
             导出客户清单
           </AButton>
           <AButton
-            v-if="hasBom"
+            v-if="hasBom && hasAccessByCodes(['scheme-boms.verify'])"
             :disabled="bomLoading || bomLocked"
             size="small"
             type="primary"
             ghost
             @click="openVerifyModal"
-            v-access:code="['scheme-boms.verify']"
           >
             提交核验
           </AButton>
@@ -504,7 +709,7 @@ defineExpose({ open });
             :disabled="bomLoading || bomLocked"
             :loading="bomImporting"
             @click="handleBomImport"
-            v-access:code="['scheme-boms.import']"
+            v-if="hasAccessByCodes(['scheme-boms.import'])"
           >
             导入 XLSX/XLSM
           </AButton>
@@ -572,29 +777,7 @@ defineExpose({ open });
           <div class="text-sm font-medium mb-2">
             预览条目（{{ bomImportResult.items.length }} 行）
           </div>
-          <ATable
-            :data-source="bomImportResult.items"
-            :columns="[
-              { title: '序', dataIndex: 'ordinal', width: 50 },
-              { title: '产品名称', dataIndex: 'productName' },
-              { title: '型号', dataIndex: 'productModel' },
-              { title: '规格(mm)', dataIndex: 'specificationMm' },
-              { title: '数量', dataIndex: 'sourceQuantity' },
-              {
-                title: '计量类型',
-                dataIndex: 'measurementKind',
-                customRender: ({ text }: { text: string }) =>
-                  measurementKindLabels[text] ?? text,
-              },
-              { title: '单价/¥', dataIndex: 'unitPrice' },
-              { title: '总价/¥', dataIndex: 'totalPrice' },
-              { title: '重量合计/kg', dataIndex: 'totalWeightKg' },
-              { title: 'ERP', dataIndex: 'erpCode' },
-            ]"
-            :pagination="false"
-            size="small"
-            row-key="ordinal"
-          />
+          <PreviewGrid :table-data="bomImportResult.items" />
         </div>
         <div class="flex justify-end">
           <AButton
@@ -602,7 +785,7 @@ defineExpose({ open });
             :disabled="!bomImportResult.canCommit || bomLoading || bomLocked"
             :loading="bomCommitting"
             @click="handleBomCommit"
-            v-access:code="['scheme-boms.import']"
+            v-if="hasAccessByCodes(['scheme-boms.import'])"
           >
             {{ bomImportResult.canCommit ? '确认导入' : '存在错误，无法导入' }}
           </AButton>
@@ -614,92 +797,51 @@ defineExpose({ open });
         <div class="mb-2 text-sm font-medium">
           当前清单（{{ bomData.items.length }} 行）
         </div>
-        <ATable
-          :data-source="bomData.items"
-          :columns="[
-            { title: '序号', dataIndex: 'ordinal', width: 60 },
-            {
-              title: '产品名称',
-              dataIndex: 'productName',
-              ellipsis: true,
-            },
-            {
-              title: '产品型号',
-              dataIndex: 'productModel',
-              ellipsis: true,
-            },
-            {
-              title: '尺寸规格(mm)',
-              dataIndex: 'specificationMm',
-              ellipsis: true,
-            },
-            { title: '数量', dataIndex: 'quantity', width: 80 },
-            { title: '原数量', dataIndex: 'sourceQuantity', width: 80 },
-            {
-              title: '计量类型',
-              dataIndex: 'measurementKind',
-              customRender: ({ text }: { text: string }) =>
-                measurementKindLabels[text] ?? text,
-            },
-            { title: '单价/¥', dataIndex: 'unitPrice', width: 100 },
-            { title: '总价/¥', dataIndex: 'totalPrice', width: 100 },
-            { title: '重量合计/kg', dataIndex: 'totalWeightKg', width: 120 },
-            { title: 'ERP编码', dataIndex: 'erpCode', width: 120 },
-            {
-              title: '操作',
-              key: 'action',
-              width: mode === 'edit' ? 120 : 70,
-              fixed: 'right',
-            },
-          ]"
-          :pagination="{ pageSize: 20, showSizeChanger: false }"
-          size="small"
-          row-key="id"
-          :scroll="{ x: 1400, y: 'calc(75vh - 220px)' }"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'action'">
-              <ATooltip title="详情">
-                <AButton
-                  aria-label="详情"
-                  type="link"
-                  size="small"
-                  @click="openProductDetail(record.id)"
-                >
-                  <span class="icon-[lucide--eye]" aria-hidden="true"></span>
-                </AButton>
-              </ATooltip>
-              <ATooltip v-if="mode === 'edit'" title="编辑">
-                <AButton
-                  aria-label="编辑"
-                  type="link"
-                  size="small"
-                  :disabled="bomLocked"
-                  @click="startItemEdit(record.id)"
-                  v-access:code="['scheme-boms.update']"
-                >
-                  <span class="icon-[lucide--pencil]" aria-hidden="true"></span>
-                </AButton>
-              </ATooltip>
-              <ATooltip v-if="mode === 'edit'" title="删除">
-                <AButton
-                  aria-label="删除"
-                  type="link"
-                  size="small"
-                  danger
-                  :disabled="bomLocked"
-                  @click="handleItemDelete(record.id)"
-                  v-access:code="['scheme-boms.delete-item']"
-                >
-                  <span
-                    class="icon-[lucide--trash-2]"
-                    aria-hidden="true"
-                  ></span>
-                </AButton>
-              </ATooltip>
-            </template>
+        <ItemsGrid :key="bomData.revision">
+          <template #action="{ row: record }">
+            <ATooltip title="详情">
+              <AButton
+                aria-label="详情"
+                type="link"
+                size="small"
+                @click="openProductDetail(record.id)"
+              >
+                <span class="icon-[lucide--eye]" aria-hidden="true"></span>
+              </AButton>
+            </ATooltip>
+            <ATooltip
+              v-if="mode === 'edit' && hasAccessByCodes(['scheme-boms.update'])"
+              title="编辑"
+            >
+              <AButton
+                aria-label="编辑"
+                type="link"
+                size="small"
+                :disabled="bomLocked"
+                @click="startItemEdit(record.id)"
+              >
+                <span class="icon-[lucide--pencil]" aria-hidden="true"></span>
+              </AButton>
+            </ATooltip>
+            <ATooltip
+              v-if="
+                mode === 'edit' && hasAccessByCodes(['scheme-boms.delete-item'])
+              "
+              title="删除"
+            >
+              <AButton
+                aria-label="删除"
+                type="link"
+                size="small"
+                danger
+                :disabled="bomLocked"
+                @click="handleItemDelete(record.id)"
+              >
+                <span class="icon-[lucide--trash-2]" aria-hidden="true"></span>
+              </AButton>
+            </ATooltip>
           </template>
-        </ATable>
+        </ItemsGrid>
       </div>
 
       <!-- 空状态 -->
@@ -710,86 +852,15 @@ defineExpose({ open });
     </div>
   </Modal>
 
-  <AModal
-    v-model:open="editingItems"
+  <EditModal
+    class="w-[800px]"
     :title="`编辑产品 · ${itemDraft?.productName ?? ''}`"
-    width="800px"
     :confirm-loading="bomSaving"
-    ok-text="保存"
-    @ok="saveBomDraft"
   >
-    <AForm v-if="itemDraft" layout="vertical">
-      <p v-if="published" class="text-destructive">{{ warning }}</p>
-      <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-        <AFormItem label="产品名称" required>
-          <AInput v-model:value="itemDraft.productName" />
-        </AFormItem>
-        <AFormItem label="产品型号">
-          <AInput
-            :value="itemDraft.productModel ?? undefined"
-            @update:value="itemDraft.productModel = $event"
-          />
-        </AFormItem>
-        <AFormItem label="尺寸规格(mm)">
-          <AInput
-            :value="itemDraft.specificationMm ?? undefined"
-            @update:value="itemDraft.specificationMm = $event"
-          />
-        </AFormItem>
-        <AFormItem label="原数量" required>
-          <AInput v-model:value="itemDraft.sourceQuantity" />
-        </AFormItem>
-        <AFormItem label="计量类型" required>
-          <ASelect
-            :value="itemDraft.measurementKind"
-            @change="selectMeasurementKind"
-          >
-            <ASelectOption
-              v-for="kind in measurementKinds"
-              :key="kind.id"
-              :value="kind.itemValue"
-            >
-              {{ kind.itemLabel }}
-            </ASelectOption>
-          </ASelect>
-        </AFormItem>
-        <AFormItem label="ERP编码">
-          <AInput
-            :value="itemDraft.erpCode ?? undefined"
-            @update:value="itemDraft.erpCode = $event"
-          />
-        </AFormItem>
-        <AFormItem label="单价/¥">
-          <AInput
-            :value="itemDraft.unitPrice ?? undefined"
-            @update:value="itemDraft.unitPrice = $event || null"
-          />
-        </AFormItem>
-        <AFormItem label="总价/¥">
-          <AInput
-            :value="itemDraft.totalPrice ?? undefined"
-            @update:value="itemDraft.totalPrice = $event || null"
-          />
-        </AFormItem>
-        <AFormItem label="重量合计/kg">
-          <AInput
-            :value="itemDraft.totalWeightKg ?? undefined"
-            @update:value="itemDraft.totalWeightKg = $event || null"
-          />
-        </AFormItem>
-      </div>
-      <AFormItem label="变更原因" required>
-        <AInput v-model:value="bomChangeReason" placeholder="填写变更原因" />
-      </AFormItem>
-    </AForm>
-  </AModal>
-
-  <AModal
-    v-model:open="productDetailVisible"
-    title="产品详情"
-    :footer="null"
-    width="720px"
-  >
+    <p v-if="published" class="text-destructive">{{ warning }}</p>
+    <EditForm />
+  </EditModal>
+  <ProductModal class="w-[720px]">
     <ADescriptions v-if="selectedProduct" bordered size="small" :column="1">
       <ADescriptionsItem label="序号">
         {{ selectedProduct.ordinal }}
@@ -836,44 +907,9 @@ defineExpose({ open });
         {{ selectedProduct.sourceRow ?? '—' }}
       </ADescriptionsItem>
     </ADescriptions>
-  </AModal>
-
-  <!-- 核验弹窗 -->
-  <AModal
-    v-model:open="verifyModalVisible"
-    title="提交清单核验"
-    :confirm-loading="verifySubmitting"
-    @ok="handleVerifySubmit"
-    ok-text="提交"
-    cancel-text="取消"
-  >
-    <div class="space-y-4">
-      <AForm layout="vertical">
-        <p
-          v-if="published && verifyForm.decision === 'reject'"
-          class="text-destructive"
-        >
-          {{ warning }}
-        </p>
-        <AFormItem label="核验结论">
-          <ARadioGroup v-model:value="verifyForm.decision">
-            <ARadio value="pass">通过</ARadio>
-            <ARadio value="reject">不通过</ARadio>
-          </ARadioGroup>
-        </AFormItem>
-
-        <AFormItem
-          v-if="verifyForm.decision === 'reject'"
-          label="核验意见"
-          required
-        >
-          <ATextarea
-            v-model:value="verifyForm.notes"
-            :rows="3"
-            placeholder="不通过时请填写具体问题"
-          />
-        </AFormItem>
-      </AForm>
-    </div>
-  </AModal>
+  </ProductModal>
+  <VerifyModal :confirm-loading="verifySubmitting">
+    <p v-if="published && rejecting" class="text-destructive">{{ warning }}</p>
+    <VerifyForm />
+  </VerifyModal>
 </template>
