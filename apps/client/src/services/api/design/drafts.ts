@@ -24,6 +24,7 @@ export interface CreateDesignDraft extends DraftFields {
 export interface ServerDesignDraft {
   designId: string
   productSystemId: string
+  productSystemLabel: string
   revision: number
   name: string | null
   sourceType: DraftStart['sourceType']

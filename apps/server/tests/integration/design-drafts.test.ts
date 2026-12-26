@@ -71,6 +71,10 @@ test('browser drafts serialize creation, edits, claims and account switches', { 
   const [initial, replay] = await Promise.all([call(a, ref, '', start), call(a, ref, '', start)]);
   assert.equal(initial.statusCode, 200, initial.body);
   const pending = initial.json().data;
+  assert.equal(
+    pending.productSystemLabel,
+    (await pool.query('SELECT item_label FROM dictionary_items WHERE id=$1', [pending.productSystemId])).rows[0].item_label,
+  );
   assert.deepEqual(pending, replay.json().data);
   assert.equal(pending.layoutJob.status, 'pending');
   assert.equal(pending.layout, null);
@@ -142,6 +146,9 @@ test('browser drafts serialize creation, edits, claims and account switches', { 
   const guest = await init('');
   assert.equal((await call('', guest, '', { ...blank(), sourceType: 'template' })).statusCode, 401);
   const guestDraft = (await call('', guest, '', blank())).json().data;
+  const guestRecords = await listDesigns(pool, { status: 'draft', designId: guestDraft.designId });
+  assert.equal(guestRecords.total, 1);
+  assert.equal(guestRecords.items[0]!.username, '游客');
   assert.equal((await call('', guest.split('; ')[0]!, '/current')).statusCode, 409);
   assert.equal((await call(a, guest, '/browser', activate)).statusCode, 200);
   assert.equal((await call(a, guest, '/current')).json().data.designId, guestDraft.designId);

@@ -193,7 +193,10 @@ test(
     assert.equal((await app.inject({ url: draftPath, headers })).statusCode, 404);
     assert.equal((await app.inject({ method: 'PUT', url: draftPath, headers, payload })).statusCode, 404);
     assert.equal((await app.inject({ url: '/client/design/records', headers })).json().data.total, 0);
-    assert.equal((await app.inject({ url: '/admin/design/records/' + draftId, headers: manager })).statusCode, 404);
+    const draftDetail = await app.inject({ url: '/admin/design/records/' + draftId, headers: manager });
+    assert.equal(draftDetail.statusCode, 200, draftDetail.body);
+    assert.equal(draftDetail.json().data.status, 'draft');
+    assert.equal(draftDetail.json().data.draft, undefined);
     const draftRendering = designRenderingMultipart(draftId);
     for (const request of [
       { url: `${client}/versions`, headers, payload: { designId: draftId, name: '草稿', layout } },
@@ -224,6 +227,28 @@ test(
     assert.equal((await app.inject({ url: adminDesign, headers: { 'x-test-actor': 'viewer' } })).statusCode, 403);
     const inspected = await app.inject({ url: adminDesign, headers: manager });
     assert.equal(inspected.statusCode, 200, inspected.body);
+    assert.equal(inspected.json().data.status, 'saved');
+    const discardedId = randomUUID();
+    await pool.query(
+      "INSERT INTO design_records(id,user_id,status,saved_at,discarded_at,draft) VALUES ($1,$2,'discarded',NULL,now(),'{}')",
+      [discardedId, owner],
+    );
+    for (const [status, id] of [
+      ['saved', designId],
+      ['draft', draftId],
+      ['discarded', discardedId],
+    ]) {
+      const filtered = await app.inject({ url: '/admin/design/records?status=' + status + '&pageSize=1', headers: manager });
+      assert.equal(filtered.statusCode, 200, filtered.body);
+      const { items, total } = filtered.json().data;
+      assert.equal(total, 1);
+      assert.equal(items[0].designId, id);
+      assert.equal(items[0].status, status);
+    }
+    assert.equal((await app.inject({ url: '/admin/design/records?status=unknown', headers: manager })).statusCode, 400);
+    const savedOnly = await app.inject({ url: '/client/design/records?pageSize=1', headers });
+    assert.equal(savedOnly.json().data.total, 1);
+    assert.equal(savedOnly.json().data.items[0].designId, designId);
     assert.deepEqual(inspected.json().data.layout, layout);
     assert.equal(inspected.json().data.draft, undefined);
     assert.equal(inspected.json().data.artwork, null);

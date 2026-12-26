@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { editorPath } from '@/router/editor'
-import { computed, ref, watch } from 'vue'
-import { activeDesignId } from '@/features/design/design'
+import { onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import CurrentDraftCard from './CurrentDraftCard.vue'
+import DraftActions from './DraftActions.vue'
+import { useLayoutDraft } from './useLayoutDraft'
+import { saveNotice } from './save-notice'
 import { listDesigns } from '@/services/api/design/records'
 import { useAuthStore } from '@/stores/auth'
 import { ArrowRight, Box } from 'lucide-vue-next'
@@ -12,7 +16,36 @@ import DesignThumbnail from './DesignThumbnail.vue'
 const props = defineProps<{ recent?: boolean; from?: string }>()
 const { t } = useI18n()
 const auth = useAuthStore()
-const localId = computed(() => activeDesignId(auth.currentUser?.id))
+const router = useRouter()
+const actions = ref<InstanceType<typeof DraftActions>>()
+const state = useLayoutDraft()
+onMounted(() => { void state.load() })
+
+function resume() {
+  const item = state.current.value
+  if (!item) return
+  if (item.layoutJob && item.layoutJob.status !== 'succeeded') {
+    void router.push({ path: '/design', query: { resumeDraft: item.designId } })
+    return
+  }
+  void router.push({ path: editorPath(item.designId), query: { view: 'layout', from: props.from } })
+}
+
+const notice = ref<typeof saveNotice.value>()
+function takeNotice() {
+  notice.value = saveNotice.value
+  saveNotice.value = undefined
+}
+if (!props.recent) takeNotice()
+
+function saved() {
+  if (props.recent) return
+  takeNotice()
+  page.value = 1
+  retry.value++
+  void state.load()
+}
+
 const page = ref(1)
 const pageSize = props.recent ? 3 : 10
 watch(() => auth.currentUser?.id, () => { page.value = 1 })
@@ -37,11 +70,16 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
 
 <template>
   <div class="space-y-4">
+    <p v-if="notice && notice.owner === auth.currentUser?.id" role="status" class="rounded-lg bg-muted p-3">{{ notice.message }}</p>
+    <CurrentDraftCard :state="state" :actions="actions" can-retry @resume="resume" @saved="saved" />
+    <DraftActions ref="actions" />
     <div class="flex flex-wrap gap-3 text-sm text-primary empty:hidden">
-      <RouterLink v-if="localId" :to="{ path: editorPath(localId), query: { view: 'layout', from } }">{{ t('aiWorkbench.localDesign') }}</RouterLink>
       <RouterLink v-if="hasLocalDraft('fs62.layout.draft.v1')" :to="{ path: '/editor/new', query: { view: 'layout', legacy: 'layout', from } }">{{ t('aiWorkbench.oldLayout') }}</RouterLink>
       <RouterLink v-if="hasLocalDraft('fs62.workbench.draft.v1')" :to="{ path: '/editor/new', query: { view: 'art', legacy: 'workbench', from } }">{{ t('aiWorkbench.oldArtwork') }}</RouterLink>
     </div>
+    <h2 v-if="auth.currentUser && !recent" class="text-lg font-semibold">
+      {{ t('aiWorkbench.savedDesigns') }} <span v-if="designs" class="text-muted-foreground">({{ designs.total }})</span>
+    </h2>
     <RouterLink v-if="!auth.currentUser" :to="{ path: '/login', query: { redirect: $route.fullPath } }" >{{ t('aiWorkbench.login') }}</RouterLink>
     <Button v-else-if="failed" variant="outline" @click="retry++">{{ t('aiWorkbench.retry') }}</Button>
     <template v-else-if="designs">

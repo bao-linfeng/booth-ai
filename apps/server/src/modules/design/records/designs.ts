@@ -17,7 +17,9 @@ type Summary = {
   createdAt: Date;
   updatedAt: Date;
 };
+type AdminSummary = Summary & { status: 'draft' | 'saved' | 'discarded' };
 type Filter = {
+  status?: AdminSummary['status'];
   page?: number;
   pageSize?: number;
   keyword?: string;
@@ -30,12 +32,13 @@ type Filter = {
 const missing = () => Object.assign(new Error('Design or linked task unavailable'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 
 const nameSql = "coalesce(d.name,v.name,ps.item_label || ' ' || left(d.id::text,8))";
-const fields = `d.id AS "designId",${nameSql} AS name,u.username,d.created_at AS "createdAt",d.updated_at AS "updatedAt",
+const usernameSql = "coalesce(u.username,'游客')";
+const fields = `d.id AS "designId",${nameSql} AS name,${usernameSql} AS username,d.created_at AS "createdAt",d.updated_at AS "updatedAt",
  d.product_system_id AS "productSystemId",ps.item_label AS "productSystemLabel",
  d.concept_job_id AS "conceptJobId",d.background_job_id AS "backgroundJobId",
  (SELECT count(*)::int FROM design_bom_versions WHERE design_id=d.id) AS "bomVersionCount",
  (SELECT count(*)::int FROM design_model_jobs WHERE design_id=d.id) AS "modelJobCount"`;
-const source = `FROM design_records d JOIN users u ON u.id=d.user_id AND d.status='saved'
+const source = `FROM design_records d LEFT JOIN users u ON u.id=d.user_id
  JOIN dictionary_items ps ON ps.id=d.product_system_id
  LEFT JOIN LATERAL (SELECT name,layout FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1) v ON true`;
 
@@ -81,14 +84,21 @@ const previewSql = `, CASE WHEN d.layout IS NOT NULL THEN jsonb_build_object(
    LIMIT 128
  )) END AS preview`;
 
+export function listDesigns(pool: pg.Pool, q: Filter): Promise<{ items: AdminSummary[]; total: number }>;
+export function listDesigns(
+  pool: pg.Pool,
+  q: Filter,
+  userId: string,
+): Promise<{ items: (Summary & { preview: Preview | null })[]; total: number }>;
 export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
   const { page = 1, pageSize = 20 } = q;
   const where = `${source} WHERE ($1::uuid IS NULL OR (d.user_id=$1 AND d.draft IS NOT NULL))
  AND ($2::uuid IS NULL OR d.id=$2) AND ($3::uuid IS NULL OR d.concept_job_id=$3)
  AND ($4::uuid IS NULL OR d.background_job_id=$4)
- AND ($5::text IS NULL OR strpos(lower(u.username),lower($5))>0)
+ AND ($5::text IS NULL OR strpos(lower(${usernameSql}),lower($5))>0)
  AND ($6::text IS NULL OR strpos(lower(${nameSql}),lower($6))>0 OR d.id::text=$6)
- AND ($7::uuid IS NULL OR d.product_system_id=$7)`;
+ AND ($7::uuid IS NULL OR d.product_system_id=$7)
+ AND ($8::text IS NULL OR d.status=$8)`;
   const params = [
     userId,
     q.designId,
@@ -97,10 +107,11 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
     q.username?.trim() || null,
     q.keyword?.trim() || null,
     q.productSystemId,
+    userId ? 'saved' : q.status,
   ];
   const [list, count] = await Promise.all([
-    pool.query<Summary & { preview?: Preview | null }>(
-      `SELECT ${fields}${userId ? previewSql : ''} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $8 OFFSET $9`,
+    pool.query<AdminSummary | (Summary & { preview: Preview | null })>(
+      `SELECT ${fields}${userId ? previewSql : ',d.status'} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $9 OFFSET $10`,
       [...params, pageSize, (page - 1) * pageSize],
     ),
     pool.query<{ total: number }>(`SELECT count(*)::int AS total ${where}`, params),
@@ -111,7 +122,7 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
 export async function loadDesign(pool: pg.Pool, userId: string, id: string) {
   const result = await pool.query<Summary & { layout: object; draft: Record<string, unknown> }>(
     `SELECT ${fields},d.layout,d.draft ${source}
- WHERE d.id=$1 AND d.user_id=$2 AND d.draft IS NOT NULL`,
+ WHERE d.id=$1 AND d.user_id=$2 AND d.status='saved' AND d.draft IS NOT NULL`,
     [id, userId],
   );
   if (!result.rows[0]) throw missing();
@@ -119,8 +130,10 @@ export async function loadDesign(pool: pg.Pool, userId: string, id: string) {
 }
 
 export async function inspectDesign(pool: pg.Pool, storage: ReturnType<typeof createStorage>, id: string) {
-  const result = await pool.query<Summary & { owner: string; layout: DesignLayout | null; draft: Record<string, unknown> | null }>(
-    `SELECT ${fields},d.user_id AS owner, d.draft,
+  const result = await pool.query<
+    AdminSummary & { owner: string | null; layout: DesignLayout | null; draft: Record<string, unknown> | null }
+  >(
+    `SELECT ${fields},d.status,d.user_id AS owner, d.draft,
  coalesce(d.layout,v.layout,(SELECT layout - 'artworkFiles' - 'previewFaces' FROM design_model_jobs WHERE design_id=d.id ORDER BY created_at DESC LIMIT 1)) AS layout
  ${source} WHERE d.id=$1`,
     [id],
@@ -128,7 +141,7 @@ export async function inspectDesign(pool: pg.Pool, storage: ReturnType<typeof cr
   if (!result.rows[0]) throw missing();
   const { owner, draft, ...design } = result.rows[0];
   const [rendering, artwork] = await Promise.all([
-    getLatestDesignRendering(pool, storage, owner, id),
+    owner && design.status === 'saved' ? getLatestDesignRendering(pool, storage, owner, id) : null,
     designArtwork(pool, draft, design.layout),
   ]);
   return { ...design, artwork, renderingUrl: rendering?.images.front ?? null, renderingImages: rendering?.images ?? null };

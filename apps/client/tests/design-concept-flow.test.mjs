@@ -538,6 +538,10 @@ test('restores a pending draft, reads persisted failure after disconnect and ret
     await submitForm(dialog)
     assert.equal(retries.length, 2)
     assert.notEqual(retries[0].requestId, retries[1].requestId)
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    assert.match(find(container, '[data-layout-draft]').textContent, /查看进度/)
+    assert.doesNotMatch(find(container, '[data-layout-draft]').textContent, /重新生成/)
     window.dispatchEvent(new window.StorageEvent('storage', { key: 'auth' }))
     await settle()
     assertNoNode(container.querySelector('[data-layout-draft]'), 'old account draft')
@@ -866,6 +870,7 @@ test('workbench prioritizes tasks and opens the paginated design history with th
   const requests = []
   globalThis.__fs62ConceptFetch = async url => {
     requests.push(url)
+    if (url.endsWith('/drafts/current')) return { code: 0, data: null }
     const { searchParams } = new URL(url, 'http://localhost')
     const size = Number(searchParams.get('pageSize'))
     const start = (Number(searchParams.get('page')) - 1) * size
@@ -909,6 +914,118 @@ test('workbench prioritizes tasks and opens the paginated design history with th
     link.click()
     await settle()
     assert.equal(router.currentRoute.value.path, '/editor/design-10')
+  } finally {
+    app.unmount()
+    container.remove()
+  }
+})
+
+test('keeps the server draft separate across pages and refreshes the saved count after saving in history', async () => {
+  const { default: History } = await server.ssrLoadModule('/src/pages/History.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/history/designs', component: History },
+    { path: '/:pathMatch(.*)*', component: { render: () => null } },
+  ] })
+  const draft = {
+    designId: crypto.randomUUID(), revision: 4, name: '独立草稿', productSystemLabel: 'FS62布框',
+    referenceUrls: [], updatedAt: '2026-01-01T00:00:00Z',
+    layout: { width: 5000, depth: 4000, height: 3000 },
+    draft: { config: { width: 5, depth: 4, height: 3 }, entities: [] },
+  }
+  let saved
+  let reads = 0
+  globalThis.__fs62ConceptFetch = async (url, options) => {
+    if (url.endsWith('/drafts/current')) {
+      reads++
+      return { data: saved ? null : draft }
+    }
+    if (url.endsWith('/' + draft.designId + '/save')) {
+      saved = options.body
+      return { data: { designId: draft.designId, revision: 5 } }
+    }
+    if (url.includes('/records?')) return { data: { items: saved ? [draft] : [], total: saved ? 12 : 11 } }
+    throw new Error('unexpected request ' + url)
+  }
+  await router.push('/history/designs')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(History) }).use(router)
+  app.mount(container)
+  async function click(root, label) {
+    const button = [...root.querySelectorAll('button')].find(el => el.textContent.trim() === label)
+    assert.equal(button?.disabled, false, label)
+    button.click()
+    await settle()
+  }
+  try {
+    await settle()
+    const card = find(container, '[data-layout-draft]')
+    assert.match(card.textContent, /独立草稿.*FS62布框.*5 × 4 × 3 m.*最近编辑/)
+    assert.equal(find(card, 'svg').getAttribute('viewBox'), '0 0 5000 4000')
+    assert.match(container.textContent, /正式方案\s*\(11\)/)
+    await click(container, '下一页')
+    assertSameNode(container.querySelector('[data-layout-draft]'), card)
+    assert.equal(reads, 1)
+    await click(card, '保存方案')
+    await click(find(document.body, dialogSelector), '确认保存')
+    assert.deepEqual(saved, { revision: 4, name: draft.name, target: 'new' })
+    assertNoNode(container.querySelector('[data-layout-draft]'), 'saved draft')
+    assert.match(container.textContent, /方案已保存.*正式方案\s*\(12\).*独立草稿/)
+    assert.equal(reads, 2)
+    assert.equal([...container.querySelectorAll('button')].find(el => el.textContent.includes('上一页')).disabled, true)
+  } finally {
+    app.unmount()
+    container.remove()
+  }
+})
+
+test('history retries a failed draft in place and opens the same inputs for changes', async () => {
+  const { default: History } = await server.ssrLoadModule('/src/pages/History.vue')
+  const { RouterView } = await import('vue-router')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/history/designs', component: History },
+    { path: '/design', component: Design },
+    { path: '/:pathMatch(.*)*', component: { render: () => null } },
+  ] })
+  const draft = {
+    designId: crypto.randomUUID(), revision: 4, referenceUrls: ['/saved.png'], referenceAssetIds: ['saved'],
+    generationInput: { width: 7, depth: 4, height: 3, storageCorner: '' },
+    layoutJob: { jobId: 'failed', status: 'failed', reason: 'BOOTH_PLAN_PROVIDER_TIMEOUT' },
+  }
+  const retries = []
+  globalThis.__fs62ConceptFetch = async (url, options) => {
+    if (url.endsWith('/drafts/current')) return { data: structuredClone(draft) }
+    if (url.endsWith('/' + draft.designId + '/layout-jobs')) {
+      retries.push(structuredClone(options.body))
+      draft.revision++
+      return { data: structuredClone(draft) }
+    }
+    if (url.endsWith('/capabilities')) return { data: { planGenerationAvailable: true } }
+    if (url.endsWith('/concept-jobs')) return { data: [] }
+    if (url.includes('/records?')) return { data: { items: [], total: 0 } }
+    throw new Error('unexpected request ' + url)
+  }
+  await router.push('/history/designs')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(RouterView) }).use(router)
+  app.mount(container)
+  try {
+    await settle()
+    const card = find(container, '[data-layout-draft]')
+    assert.match(card.textContent, /超时/)
+    const retry = [...card.querySelectorAll('button')].find(el => el.textContent.includes('重新生成'))
+    retry.click()
+    retry.click()
+    await settle()
+    assert.equal(retries.length, 1)
+    assert.deepEqual(retries[0].generationInput, draft.generationInput)
+    assert.equal(retries[0].revision, 4)
+    ;[...card.querySelectorAll('button')].find(el => el.textContent.includes('修改参数')).click()
+    await settle()
+    assert.equal(router.currentRoute.value.path, '/design')
+    const dialog = find(document.body, dialogSelector)
+    assert.equal(find(dialog, 'img').getAttribute('src'), '/saved.png')
+    assert.equal(find(dialog, 'input[type="number"]').value, '7')
+    assert.equal(retries.length, 1)
   } finally {
     app.unmount()
     container.remove()

@@ -1,11 +1,13 @@
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '@/stores/auth'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   cancelLayoutJob, createDesignDraft, getCurrentDesignDraft, getDesignDraft, retryLayoutJob,
   type CreateDesignDraft, type ServerDesignDraft,
 } from '@/services/api/design/drafts'
 import { watchLayoutJob, type LayoutGenerationInput } from '@/services/api/design/layouts'
 
-export function useLayoutDraft(onSuccess: (designId: string) => void, onInvalid: () => void) {
+export function useLayoutDraft(onSuccess?: (designId: string) => void, onInvalid?: () => void) {
   const current = ref<ServerDesignDraft | null>(null)
   const loading = ref(false)
   const loadFailed = ref(false)
@@ -26,7 +28,61 @@ export function useLayoutDraft(onSuccess: (designId: string) => void, onInvalid:
     return generation
   }
 
-  onBeforeUnmount(resetSubscription)
+  const authStore = useAuthStore()
+  const { t } = useI18n()
+  const planJob = computed(() => current.value?.layoutJob)
+  const planStage = computed(() => {
+    if (submitting.value) return t('designStudio.planSubmitting')
+    if (planJob.value?.stage && running.value) return t(`designStudio.planStage.${planJob.value.stage}`)
+    if (running.value) return t('designStudio.planPending')
+    if (planJob.value?.status === 'succeeded') return t('designStudio.planReady')
+    if (planJob.value?.status === 'failed') return boothPlanErrorMessage(planJob.value.reason ?? undefined)
+    if (planJob.value?.status === 'cancelled') return t('designStudio.planCancelled')
+    return ''
+  })
+  function boothPlanErrorMessage(reason?: string) {
+    const messages: Record<string, string> = {
+      BOOTH_PLAN_MODEL_UNAVAILABLE: 'designStudio.planModelUnavailable',
+      BOOTH_PLAN_PROVIDER_AUTH_FAILED: 'designStudio.planProviderAuthFailed',
+      BOOTH_PLAN_PROVIDER_REQUEST_REJECTED: 'designStudio.planProviderRequestRejected',
+      BOOTH_PLAN_PROVIDER_REQUEST_FAILED: 'designStudio.planProviderRequestFailed',
+      BOOTH_PLAN_PROVIDER_RATE_LIMITED: 'designStudio.planProviderRateLimited',
+      BOOTH_PLAN_PROVIDER_TIMEOUT: 'designStudio.planProviderTimeout',
+      BOOTH_PLAN_PROVIDER_UNAVAILABLE: 'designStudio.planProviderUnavailable',
+      BOOTH_PLAN_IMAGE_LOADING_FAILED: 'designStudio.planImageUnavailable',
+      BOOTH_PLAN_MODEL_PREPARATION_FAILED: 'designStudio.planInferenceError',
+      BOOTH_PLAN_VALIDATION_FAILED: 'designStudio.planResponseShapeInvalid',
+      BOOTH_PLAN_IMAGE_INVALID: 'designStudio.planImageInvalid',
+      BOOTH_PLAN_IMAGE_UNAVAILABLE: 'designStudio.planImageUnavailable',
+      BOOTH_PLAN_RESPONSE_NOT_JSON: 'designStudio.planResponseNotJson',
+      BOOTH_PLAN_RESPONSE_TOO_LARGE: 'designStudio.planResponseTooLarge',
+      BOOTH_PLAN_WALLS_INVALID: 'designStudio.planWallsInvalid',
+      BOOTH_PLAN_LAYOUT_INVALID: 'designStudio.planLayoutInvalid',
+      BOOTH_PLAN_SUMMARY_INVALID: 'designStudio.planSummaryInvalid',
+      BOOTH_PLAN_CHECKS_INVALID: 'designStudio.planChecksInvalid',
+      BOOTH_PLAN_ENTRANCE_INVALID: 'designStudio.planEntranceInvalid',
+      BOOTH_PLAN_RESPONSE_SHAPE_INVALID: 'designStudio.planResponseShapeInvalid',
+      BOOTH_PLAN_FIXTURES_INVALID: 'designStudio.planFixturesInvalid',
+      BOOTH_PLAN_STORAGE_ROOMS_INVALID: 'designStudio.planStorageRoomsInvalid',
+      BOOTH_PLAN_TOP_STRUCTURES_INVALID: 'designStudio.planTopStructuresInvalid',
+      BOOTH_PLAN_TOP_STRUCTURE_INVALID: 'designStudio.planTopStructureInvalid',
+    }
+    const key = reason ? messages[reason] : undefined
+    return key ? t(key) : t('designStudio.planInferenceError')
+  }
+
+  // 旧标签页不应在账号切换后展示原草稿，也不能用旧登录态重新激活它。
+  function onAccountStorage(event: StorageEvent) {
+    if (event.key === 'auth' || event.key === null) invalidate()
+  }
+
+  watch(() => authStore.currentUser?.id, () => invalidate())
+
+  window.addEventListener('storage', onAccountStorage)
+  onBeforeUnmount(() => {
+    window.removeEventListener('storage', onAccountStorage)
+    resetSubscription()
+  })
 
   function apply(draft: ServerDesignDraft | null, follow: boolean) {
     const version = resetSubscription()
@@ -34,7 +90,7 @@ export function useLayoutDraft(onSuccess: (designId: string) => void, onInvalid:
     loadFailed.value = false
     const job = draft?.layoutJob
     if (!draft || !job) return
-    if (job.status === 'succeeded' && follow && job.result) onSuccess(draft.designId)
+    if (job.status === 'succeeded' && follow && job.result) onSuccess?.(draft.designId)
     if (!running.value) return
 
     const refresh = () => {
@@ -59,7 +115,7 @@ export function useLayoutDraft(onSuccess: (designId: string) => void, onInvalid:
     current.value = null
     attempt = undefined
     loadFailed.value = true
-    onInvalid()
+    onInvalid?.()
   }
 
   async function load(id?: string, follow = false) {
@@ -155,5 +211,5 @@ export function useLayoutDraft(onSuccess: (designId: string) => void, onInvalid:
     }
   }
 
-  return { current, loading, loadFailed, submitting, cancelling, running, load, submit, cancel, invalidate }
+  return { planStage, boothPlanErrorMessage, current, loading, loadFailed, submitting, cancelling, running, load, submit, cancel, invalidate }
 }

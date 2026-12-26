@@ -11,8 +11,9 @@ import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getDesign } from '#/api/core/design/records';
 
 import DesignDetailAction from '../DesignDetailAction.vue';
+import DesignStatusTag from './DesignStatusTag.vue';
 import LayoutPreview from './LayoutPreview.vue';
-import { designGridOptions, formOptions } from './options';
+import { designGridOptions, formOptions, statusColumn } from './options';
 
 const [Grid] = useVbenVxeGrid<Design, Filters>({
   tableTitle: '平面布局',
@@ -21,6 +22,7 @@ const [Grid] = useVbenVxeGrid<Design, Filters>({
     ...designGridOptions(),
     columns: [
       { field: 'name', title: '设计名称', minWidth: 180 },
+      statusColumn,
       { field: 'username', title: '用户名', minWidth: 120 },
       { field: 'designId', title: '设计 ID', minWidth: 200 },
       {
@@ -79,6 +81,9 @@ async function preview(row: Design) {
 <template>
   <Page auto-content-height>
     <Grid>
+      <template #status="{ row }">
+        <DesignStatusTag :status="row.status" />
+      </template>
       <template #action="{ row }">
         <Tooltip title="预览布局">
           <Button

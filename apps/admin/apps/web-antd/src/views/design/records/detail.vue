@@ -38,6 +38,7 @@ import { getDesign } from '#/api/core/design/records';
 import DesignBomDetailModal from '../bom/components/DesignBomDetailModal.vue';
 import DesignModelViewer from '../model-jobs/components/DesignModelViewer.vue';
 import ArtworkPreview from './ArtworkPreview.vue';
+import DesignStatusTag from './DesignStatusTag.vue';
 import LayoutPreview from './LayoutPreview.vue';
 
 const { hasAccessByCodes } = useAccess();
@@ -223,6 +224,9 @@ watch(selected, async (id, _, cleanup) => {
           <Descriptions v-if="tab === 'info'" bordered :column="2">
             <DescriptionsItem label="设计 ID">
               {{ design.designId }}
+            </DescriptionsItem>
+            <DescriptionsItem label="设计状态">
+              <DesignStatusTag :status="design.status" />
             </DescriptionsItem>
             <DescriptionsItem label="用户名">
               {{ design.username }}

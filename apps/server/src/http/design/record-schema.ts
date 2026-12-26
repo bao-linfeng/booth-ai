@@ -5,6 +5,7 @@ const string = { type: 'string' } as const;
 const nullable = { type: ['string', 'null'] } as const;
 const date = { type: 'string', format: 'date-time' } as const;
 const count = { type: 'integer' } as const;
+const status = { type: 'string', enum: ['draft', 'saved', 'discarded'] } as const;
 export const designQuery = { type: 'object', additionalProperties: false, properties: { page, pageSize, keyword } } as const;
 export const adminDesignQuery = {
   ...designQuery,
@@ -13,6 +14,7 @@ export const adminDesignQuery = {
     pageSize,
     keyword,
     username: keyword,
+    status,
     designId,
     productSystemId: designId,
     conceptJobId: designId,
@@ -49,11 +51,16 @@ const summary = {
     updatedAt: date,
   },
 } as const;
+const adminSummary = {
+  ...summary,
+  required: [...summary.required, 'status'],
+  properties: { ...summary.properties, status },
+} as const;
 export const designList = {
   type: 'object',
   additionalProperties: false,
   required: ['items', 'total'],
-  properties: { items: { type: 'array', items: summary }, total: count },
+  properties: { items: { type: 'array', items: adminSummary }, total: count },
 } as const;
 const coordinate = { type: 'number' } as const;
 const preview = {
@@ -103,9 +110,9 @@ export const clientDesignList = {
 } as const;
 export const clientDesign = { ...summary, properties: { ...summary.properties, layout: {}, draft: {} } } as const;
 export const adminDesign = {
-  ...summary,
+  ...adminSummary,
   properties: {
-    ...summary.properties,
+    ...adminSummary.properties,
     layout: {},
     artwork: {
       anyOf: [

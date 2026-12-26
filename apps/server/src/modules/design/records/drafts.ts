@@ -30,6 +30,7 @@ type Draft = {
   referenceKeys: string[];
   designId: string;
   productSystemId: string;
+  productSystemLabel: string;
   revision: number;
   name: string | null;
   sourceType: Create['sourceType'] | 'history';
@@ -43,6 +44,7 @@ type Draft = {
   updatedAt: Date;
 };
 const fields = `id AS "designId",product_system_id AS "productSystemId",revision,name,source_type AS "sourceType",source_design_id AS "sourceDesignId",
+  (SELECT ps.item_label FROM dictionary_items ps WHERE ps.id=design_records.product_system_id) AS "productSystemLabel",
 draft,layout,reference_asset_ids AS "referenceAssetIds",generation_input AS "generationInput",
 concept_job_id AS "conceptJobId",created_at AS "createdAt",updated_at AS "updatedAt",
   ARRAY(SELECT a.object_key FROM unnest(design_records.reference_asset_ids) WITH ORDINALITY AS r(asset_id,idx)

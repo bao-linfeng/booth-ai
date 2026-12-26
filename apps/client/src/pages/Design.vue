@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FRAME_WIDTH_MM } from '@/features/design/product-system'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronDown, ImageOff, ImagePlus, Loader2, PencilRuler, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAuthStore } from '@/stores/auth'
 import { editorPath } from '@/router/editor'
 import ArtworkTargetDialog from '@/features/design/ArtworkTargetDialog.vue'
+import CurrentDraftCard from '@/features/design/CurrentDraftCard.vue'
 import DraftActions from '@/features/design/DraftActions.vue'
 import { useLayoutDraft } from '@/features/design/useLayoutDraft'
 import {
@@ -94,19 +95,10 @@ const layoutDraft = useLayoutDraft(id => {
   referenceOpen.value = false
   resetReferenceDialog()
 })
-const { current: currentDraft, loading: draftLoading, loadFailed: draftLoadFailed, submitting: planSubmitting, cancelling, running } = layoutDraft
+const { planStage, boothPlanErrorMessage, current: currentDraft, loading: draftLoading, loadFailed: draftLoadFailed, submitting: planSubmitting, cancelling, running } = layoutDraft
 const editingCurrent = computed(() => editingDraftId.value === currentDraft.value?.designId)
 const planBusy = computed(() => planSubmitting.value || (editingCurrent.value && running.value) || cancelling.value)
 const planJob = computed(() => currentDraft.value?.layoutJob)
-const planStage = computed(() => {
-  if (planSubmitting.value) return t('designStudio.planSubmitting')
-  if (planJob.value?.stage && running.value) return t(`designStudio.planStage.${planJob.value.stage}`)
-  if (running.value) return t('designStudio.planPending')
-  if (planJob.value?.status === 'succeeded') return t('designStudio.planReady')
-  if (planJob.value?.status === 'failed') return boothPlanErrorMessage(planJob.value.reason ?? undefined)
-  if (planJob.value?.status === 'cancelled') return t('designStudio.planCancelled')
-  return t('designStudio.planExists')
-})
 let uploadVersion = 0
 let pollTimer: ReturnType<typeof setInterval> | undefined  // SSE 不可用时的兜底轮询
 let pollingJob: ConceptJob | null = null
@@ -132,19 +124,20 @@ const canvasJobHistory = ref<{ jobId: string; status: string; deliveryStatus: st
 const canvasJobDetails = ref<Record<string, DesignBackgroundJob>>({})
 const expandedCanvasJobId = ref<string | null>(null)
 
-// 旧标签页不应在账号切换后展示原草稿，也不能用旧登录态重新激活它。
-function onAccountStorage(event: StorageEvent) {
-  if (event.key === 'auth' || event.key === null) layoutDraft.invalidate()
-}
-
-watch(() => authStore.currentUser?.id, () => layoutDraft.invalidate())
-
 onMounted(() => {
-  window.addEventListener('storage', onAccountStorage)
   if (!props.historyTab && artMode.value) openCanvasDialog()
-  if (!artMode.value) void layoutDraft.load()
+  if (!artMode.value) void loadCurrentDraft()
   void loadHistory()
 })
+
+async function loadCurrentDraft() {
+  await layoutDraft.load()
+  const { resumeDraft, ...query } = router.currentRoute.value.query
+  if (!disposed && resumeDraft && resumeDraft === currentDraft.value?.designId) {
+    void router.replace({ query })
+    resumePlan()
+  }
+}
 
 async function loadHistory() {
   historyError.value = ''
@@ -187,7 +180,6 @@ async function loadHistory() {
 
 onBeforeUnmount(() => {
   disposed = true
-  window.removeEventListener('storage', onAccountStorage)
   stopConceptWatcher()
   if (referenceUrl.value.startsWith('blob:')) URL.revokeObjectURL(referenceUrl.value)
   for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
@@ -553,37 +545,6 @@ function removeReferenceFile(index: number) {
   planError.value = ''
 }
 
-function boothPlanErrorMessage(reason?: string) {
-  const messages: Record<string, string> = {
-    BOOTH_PLAN_MODEL_UNAVAILABLE: 'designStudio.planModelUnavailable',
-    BOOTH_PLAN_PROVIDER_AUTH_FAILED: 'designStudio.planProviderAuthFailed',
-    BOOTH_PLAN_PROVIDER_REQUEST_REJECTED: 'designStudio.planProviderRequestRejected',
-    BOOTH_PLAN_PROVIDER_REQUEST_FAILED: 'designStudio.planProviderRequestFailed',
-    BOOTH_PLAN_PROVIDER_RATE_LIMITED: 'designStudio.planProviderRateLimited',
-    BOOTH_PLAN_PROVIDER_TIMEOUT: 'designStudio.planProviderTimeout',
-    BOOTH_PLAN_PROVIDER_UNAVAILABLE: 'designStudio.planProviderUnavailable',
-    BOOTH_PLAN_IMAGE_LOADING_FAILED: 'designStudio.planImageUnavailable',
-    BOOTH_PLAN_MODEL_PREPARATION_FAILED: 'designStudio.planInferenceError',
-    BOOTH_PLAN_VALIDATION_FAILED: 'designStudio.planResponseShapeInvalid',
-    BOOTH_PLAN_IMAGE_INVALID: 'designStudio.planImageInvalid',
-    BOOTH_PLAN_IMAGE_UNAVAILABLE: 'designStudio.planImageUnavailable',
-    BOOTH_PLAN_RESPONSE_NOT_JSON: 'designStudio.planResponseNotJson',
-    BOOTH_PLAN_RESPONSE_TOO_LARGE: 'designStudio.planResponseTooLarge',
-    BOOTH_PLAN_WALLS_INVALID: 'designStudio.planWallsInvalid',
-    BOOTH_PLAN_LAYOUT_INVALID: 'designStudio.planLayoutInvalid',
-    BOOTH_PLAN_SUMMARY_INVALID: 'designStudio.planSummaryInvalid',
-    BOOTH_PLAN_CHECKS_INVALID: 'designStudio.planChecksInvalid',
-    BOOTH_PLAN_ENTRANCE_INVALID: 'designStudio.planEntranceInvalid',
-    BOOTH_PLAN_RESPONSE_SHAPE_INVALID: 'designStudio.planResponseShapeInvalid',
-    BOOTH_PLAN_FIXTURES_INVALID: 'designStudio.planFixturesInvalid',
-    BOOTH_PLAN_STORAGE_ROOMS_INVALID: 'designStudio.planStorageRoomsInvalid',
-    BOOTH_PLAN_TOP_STRUCTURES_INVALID: 'designStudio.planTopStructuresInvalid',
-    BOOTH_PLAN_TOP_STRUCTURE_INVALID: 'designStudio.planTopStructureInvalid',
-  }
-  const key = reason ? messages[reason] : undefined
-  return key ? t(key) : t('designStudio.planInferenceError')
-}
-
 function openPlan(id: string) {
   referenceOpen.value = false
   void router.push({ path: editorPath(id), query: { view: 'layout', generated: '1', from: props.historyTab ? 'concepts' : undefined } })
@@ -618,10 +579,6 @@ async function cancelPlan() {
   } catch {
     planError.value = t('designStudio.planCancelFailed')
   }
-}
-
-async function discardCurrent() {
-  if (currentDraft.value && await actions.value?.discard(currentDraft.value)) await layoutDraft.load()
 }
 
 async function generatePlan() {
@@ -836,23 +793,7 @@ async function toggleCanvasJob(jobId: string) {
       </header>
 
       <Button v-if="artMode && !historyTab" @click="openCanvasDialog">{{ t('designStudio.canvasAction') }}<Wand2 class="size-4" /></Button>
-      <div v-if="draftLoadFailed" class="flex flex-wrap items-center gap-3">
-        <p role="alert" class="design-error">{{ t('designStudio.planLoadFailed') }}</p>
-        <Button variant="outline" @click="layoutDraft.load()">{{ t('common.retry') }}</Button>
-      </div>
-      <section v-else-if="currentDraft" class="design-reference-preview flex-wrap" data-layout-draft>
-        <img v-if="currentDraft.referenceUrls[0]" :src="currentDraft.referenceUrls[0]" :alt="t('designStudio.referencePreviewAlt')" />
-        <div class="flex-1">
-          <strong class="text-foreground">{{ currentDraft.name || t('designStudio.currentPlan') }}</strong>
-          <p v-if="currentDraft.generationInput">{{ currentDraft.generationInput.width }} × {{ currentDraft.generationInput.depth }} × {{ currentDraft.generationInput.height }} m</p>
-          <p role="status">{{ planStage }}</p>
-        </div>
-        <Button variant="outline" :disabled="draftLoading || planSubmitting" @click="resumePlan">
-          {{ t(running ? 'designStudio.viewProgress' : 'designStudio.resumePlan') }}
-        </Button>
-        <Button v-if="currentDraft.layout || currentDraft.draft?.plan || planJob?.status === 'succeeded'" :disabled="draftLoading || planSubmitting || running" @click="actions?.save(currentDraft)">保存方案</Button>
-        <Button variant="outline" :disabled="draftLoading || planSubmitting" @click="discardCurrent">放弃草稿</Button>
-      </section>
+      <CurrentDraftCard v-if="!artMode" :state="layoutDraft" :actions="actions" :can-retry="planGenerationAvailable" @resume="resumePlan" />
       <section v-if="!historyTab && !artMode" class="design-options" :aria-label="t('designStudio.heading')">
         <article class="design-option design-option--reference">
           <div class="design-option__icon"><ImagePlus class="size-5" aria-hidden="true" /></div>
@@ -1189,6 +1130,7 @@ async function toggleCanvasJob(jobId: string) {
 .design-header { margin: 0 0 2.5rem; }
 .design-header h1 { margin: 0; color: hsl(var(--foreground)); font-size: clamp(2.2rem, 5vw, 3.5rem); font-weight: 600; letter-spacing: -.05em; line-height: 1.08; }
 .design-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.8; }
+.design-page :deep([data-layout-draft]) { margin-bottom: 1rem; }
 .design-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .design-option { display: flex; min-height: 380px; flex-direction: column; padding: clamp(1.4rem, 3vw, 2rem); border: 1px solid hsl(var(--border)); border-radius: 1rem; background: hsl(var(--card)); }
 .design-option--reference { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / .06)); }

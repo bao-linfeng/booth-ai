@@ -1,8 +1,21 @@
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeTableGridOptions } from '#/adapter/vxe-table';
-import type { Design, Filters } from '#/api/core/design/records';
+import type { Design, DesignStatus, Filters } from '#/api/core/design/records';
 
 import { listDesigns } from '#/api/core/design/records';
+
+export const statusLabels: Record<DesignStatus, string> = {
+  draft: '草稿',
+  saved: '正式方案',
+  discarded: '已放弃',
+};
+
+export const statusColumn = {
+  field: 'status',
+  title: '设计状态',
+  width: 110,
+  slots: { default: 'status' },
+};
 
 export const formOptions: VbenFormProps<Filters> = {
   schema: [
@@ -11,6 +24,19 @@ export const formOptions: VbenFormProps<Filters> = {
       fieldName: 'keyword',
       label: '设计关键词',
       componentProps: { allowClear: true, placeholder: '请输入设计关键词' },
+    },
+    {
+      component: 'Select',
+      fieldName: 'status',
+      label: '设计状态',
+      componentProps: {
+        allowClear: true,
+        placeholder: '全部状态',
+        options: Object.entries(statusLabels).map(([value, label]) => ({
+          value,
+          label,
+        })),
+      },
     },
     {
       component: 'Input',
@@ -42,6 +68,7 @@ export function designGridOptions(
           listDesigns({
             ...source?.(),
             keyword: filters.keyword?.trim() || undefined,
+            status: filters.status || undefined,
             username: filters.username?.trim() || undefined,
             designId: filters.designId?.trim() || undefined,
             page: page.currentPage,

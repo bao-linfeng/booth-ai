@@ -11,7 +11,8 @@ import { Alert } from 'ant-design-vue';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 
 import DesignDetailAction from '../DesignDetailAction.vue';
-import { designGridOptions, formOptions } from './options';
+import DesignStatusTag from './DesignStatusTag.vue';
+import { designGridOptions, formOptions, statusColumn } from './options';
 
 const route = useRoute();
 const source = computed(() => {
@@ -30,6 +31,7 @@ const [Grid, gridApi] = useVbenVxeGrid<Design, Filters>({
     ...designGridOptions(() => source.value),
     columns: [
       { field: 'name', title: '设计名称', minWidth: 180 },
+      statusColumn,
       { field: 'username', title: '用户名', minWidth: 120 },
       {
         field: 'conceptJobId',
@@ -90,6 +92,9 @@ watch(source, () => {
       </template>
     </Alert>
     <Grid>
+      <template #status="{ row }">
+        <DesignStatusTag :status="row.status" />
+      </template>
       <template #action="{ row }">
         <DesignDetailAction :design-id="row.designId" label="查看详情" />
       </template>

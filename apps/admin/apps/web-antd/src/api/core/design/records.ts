@@ -6,8 +6,11 @@ import type { ArtworkDirection } from './background-jobs';
 
 import { requestClient } from '#/api/request';
 
+export type DesignStatus = 'discarded' | 'draft' | 'saved';
+
 export interface Design {
   designId: string;
+  status: DesignStatus;
   productSystemId: string;
   productSystemLabel: string;
   name: string;
@@ -65,6 +68,7 @@ export interface DesignDetail extends Design {
   renderingUrl: null | string;
 }
 export interface Filters {
+  status?: DesignStatus;
   keyword?: string;
   username?: string;
   conceptJobId?: string;
