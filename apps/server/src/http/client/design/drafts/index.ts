@@ -1,4 +1,5 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { designIdentity as identity } from '../browser.js';
+import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import type { createStorage } from '../../../../infra/storage.js';
@@ -10,12 +11,12 @@ import {
   layoutProgress,
   initializeBrowser,
   createDraft,
+  finishDraft,
   getDraft,
   patchDraft,
 } from '../../../../modules/design/records/drafts.js';
-import { optionalClientUserId, requirePrincipal, sessionHeartbeat } from '../../../authentication.js';
-import { designParams, layout } from '../../../design/bom-schema.js';
-import { designBody } from '../../../design/record-schema.js';
+import { requirePrincipal, sessionHeartbeat } from '../../../authentication.js';
+import { designParams, layout, designBomSaveBody } from '../../../design/bom-schema.js';
 import { rateLimit } from '../../../rate-limits.js';
 import { successResponse } from '../../../schemas.js';
 import type { TypeProvider } from '../../../type-provider.js';
@@ -24,7 +25,7 @@ const uuid = designParams.properties.designId;
 const sourceType = { type: 'string', enum: ['blank', 'reference', 'concept', 'template'] } as const;
 const revision = { type: 'integer', minimum: 1, maximum: 2147483647 } as const;
 const referenceAssetIds = { type: 'array', items: uuid, uniqueItems: true, maxItems: 6 } as const;
-const changes = { name: designBody.properties.name, layout, draft: layout };
+const changes = { name: designBomSaveBody.properties.name, layout, draft: layout };
 const base = { type: 'object', additionalProperties: false } as const;
 const dimensions = {
   ...base,
@@ -46,6 +47,26 @@ const create = {
   ...base,
   required: ['requestId', 'sourceType'],
   properties: { ...changes, requestId: uuid, sourceType, referenceAssetIds, generationInput: dimensions, conceptJobId: uuid },
+} as const;
+const target = { type: 'string', enum: ['new', 'update'] } as const;
+const save = { ...base, required: ['revision', 'name', 'target'], properties: { revision, name: changes.name, target } } as const;
+const discard = { ...base, required: ['revision'], properties: { revision } } as const;
+const edit = { ...base, required: ['requestId'], properties: { requestId: uuid } } as const;
+const finished = {
+  200: successResponse({ ...base, required: ['designId', 'revision'], properties: { designId: uuid, revision } } as const),
+};
+const replace = {
+  ...base,
+  required: ['designId', 'revision', 'action', 'next'],
+  properties: {
+    ...save.properties,
+    designId: uuid,
+    action: { type: 'string', enum: ['save', 'discard'] },
+    next: {
+      ...create,
+      properties: { ...create.properties, sourceType: { type: 'string', enum: [...sourceType.enum, 'history'] }, sourceDesignId: uuid },
+    },
+  },
 } as const;
 const patch = { ...base, required: ['revision'], minProperties: 2, properties: { ...changes, revision } } as const;
 const date = { type: 'string', format: 'date-time' } as const;
@@ -72,6 +93,7 @@ const draft = {
     'revision',
     'name',
     'sourceType',
+    'sourceDesignId',
     'layout',
     'draft',
     'referenceAssetIds',
@@ -87,7 +109,8 @@ const draft = {
     productSystemId: uuid,
     revision,
     name: { type: ['string', 'null'] },
-    sourceType,
+    sourceType: { type: 'string', enum: [...sourceType.enum, 'history'] },
+    sourceDesignId: { anyOf: [uuid, { type: 'null' }] },
     layout: snapshot,
     draft: snapshot,
     referenceAssetIds,
@@ -99,12 +122,6 @@ const draft = {
 } as const;
 const response = { 200: successResponse(draft) };
 const tags = ['design'];
-function identity(request: FastifyRequest) {
-  if (request.headers['x-design-browser'] !== '1')
-    throw Object.assign(new Error('Browser header required'), { statusCode: 400, reason: 'DESIGN_BROWSER_REQUIRED' });
-  const cookies = Object.fromEntries((request.headers.cookie ?? '').split(';').map(part => part.trim().split('=')));
-  return { browser: cookies.booth_design_browser, guest: cookies.booth_design_guest, userId: optionalClientUserId(request) };
-}
 export async function registerDraftRoutes(
   app: FastifyInstance,
   pool: pg.Pool,
@@ -162,6 +179,60 @@ export async function registerDraftRoutes(
       }) as const,
   );
 
+  routes.post(
+    path + '/:designId/save',
+    {
+      preHandler: rateLimit(redis, 'designRecordSave'),
+      schema: { tags, params: designParams, body: save, response: finished },
+    },
+    async request =>
+      ({
+        code: 0,
+        data: await finishDraft(pool, identity(request), request.params.designId, { ...request.body, action: 'save' }),
+      }) as const,
+  );
+  routes.post(
+    path + '/:designId/discard',
+    {
+      ...write,
+      schema: { tags, params: designParams, body: discard, response: finished },
+    },
+    async request =>
+      ({
+        code: 0,
+        data: await finishDraft(pool, identity(request), request.params.designId, { ...request.body, action: 'discard' }),
+      }) as const,
+  );
+  routes.post(
+    '/design/records/:designId/edit',
+    {
+      ...write,
+      schema: { tags, params: designParams, body: edit, response },
+    },
+    async request =>
+      ({
+        code: 0,
+        data: await presentDraft(
+          storage,
+          await createDraft(pool, identity(request), {
+            sourceType: 'history',
+            sourceDesignId: request.params.designId,
+            requestId: request.body.requestId,
+          }),
+        ),
+      }) as const,
+  );
+  routes.post(path + '/replace', { ...write, schema: { tags, body: replace, response } }, async (request, reply) => {
+    const { next, ...previous } = request.body;
+    if (request.principal && ['reference', 'concept'].includes(next.sourceType)) await rateLimit(redis, 'generation')(request, reply);
+    if (next.sourceType === 'history' && !next.sourceDesignId)
+      throw Object.assign(new Error('Missing source'), { statusCode: 400, reason: 'INVALID_REQUEST' });
+    const input =
+      next.sourceType === 'history'
+        ? { sourceType: next.sourceType, sourceDesignId: next.sourceDesignId!, requestId: next.requestId }
+        : { ...next, sourceType: next.sourceType };
+    return { code: 0, data: await presentDraft(storage, await createDraft(pool, identity(request), input, previous)) } as const;
+  });
   const jobs = path + '/:designId/layout-jobs';
   routes.post(
     jobs,

@@ -72,7 +72,11 @@ export const designFixtureModelParams = object({ id: { type: 'string', minLength
 ]);
 export const designBomPreviewBody = object({ designId: uuid, layout }, ['layout']);
 export const designBomDraftExportBody = object({ designId: uuid, name: title, layout }, ['name', 'layout']);
-export const designBomSaveBody = object({ designId: uuid, name: title, layout }, ['designId', 'name', 'layout']);
+export const designBomSaveBody = object({ designId: uuid, designRevision: mm(1, 2147483647), name: title, layout }, [
+  'designId',
+  'name',
+  'layout',
+]);
 export const designRenderingQuery = object({ designId: uuid }, ['designId']);
 export const designRenderingSchema = object(
   {
@@ -87,6 +91,7 @@ export const designRenderingLatestSchema = { anyOf: [designRenderingSchema, { ty
 export const designModelJobBody = object(
   {
     designId: uuid,
+    draftRevision: mm(1, 2147483647),
     sourceHash: { type: 'string', pattern: '^[a-f0-9]{64}$' },
     layout,
     modelType: { type: 'string', enum: ['structure', 'full'] },

@@ -26,7 +26,8 @@ export interface ServerDesignDraft {
   productSystemId: string
   revision: number
   name: string | null
-  sourceType: CreateDesignDraft['sourceType']
+  sourceType: DraftStart['sourceType']
+  sourceDesignId: string | null
   draft: (Partial<DesignDraft> & { plan?: BoothPlan }) | null
   layoutJob: LayoutJob | null
   referenceUrls: string[]
@@ -96,5 +97,31 @@ export async function retryLayoutJob(id: string, body: {
 export async function cancelLayoutJob(id: string, jobId: string, revision: number) {
   return (await apiFetch<{ data: ServerDesignDraft }>(`${jobs(id)}/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST', headers, body: { revision },
+  })).data
+}
+
+export type DraftStart = CreateDesignDraft | { sourceType: 'history'; sourceDesignId: string; requestId: string }
+export type DraftDecision = { action: 'discard' } | { action: 'save'; name: string; target: 'new' | 'update' }
+
+export async function startDraft(next: DraftStart) {
+  if (next.sourceType !== 'history') return createDesignDraft(next)
+  await initializeBrowser(false)
+  const url = '/api/v1/client/design/records/' + encodeURIComponent(next.sourceDesignId) + '/edit'
+  return (await apiFetch<{ data: ServerDesignDraft }>(url, {
+    method: 'POST', headers, body: { requestId: next.requestId },
+  })).data
+}
+
+export async function replaceDraft({ designId, revision }: ServerDesignDraft, decision: DraftDecision, next: DraftStart) {
+  return (await apiFetch<{ data: ServerDesignDraft }>(base + '/replace', {
+    method: 'POST', headers, body: { designId, revision, ...decision, next },
+  })).data
+}
+
+export async function finishDraft(id: string, revision: number, decision: DraftDecision) {
+  const { action, ...fields } = decision
+  const url = base + '/' + encodeURIComponent(id) + '/' + action
+  return (await apiFetch<{ data: { designId: string; revision: number } }>(url, {
+    method: 'POST', headers, body: { revision, ...fields },
   })).data
 }

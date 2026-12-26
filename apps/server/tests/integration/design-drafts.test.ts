@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { processLayoutJob } from '../../src/modules/design/layouts/jobs.js';
+import { loadDesign, listDesigns } from '../../src/modules/design/records/designs.js';
+import { saveDesignBom } from '../../src/modules/design/bom/bom-versions.js';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { Redis } from 'ioredis';
@@ -25,7 +28,7 @@ test('browser drafts serialize creation, edits, claims and account switches', { 
   function call(actor: string, cookie: string, suffix: string, payload?: object) {
     return app.inject({
       method: payload ? (/^\/[0-9a-f-]{36}$/.test(suffix) ? 'PATCH' : 'POST') : 'GET',
-      url: '/design/drafts' + suffix,
+      url: suffix.startsWith('/records/') ? '/design' + suffix : '/design/drafts' + suffix,
       headers: { actor, cookie, 'x-design-browser': '1' },
       payload,
     });
@@ -151,4 +154,102 @@ test('browser drafts serialize creation, edits, claims and account switches', { 
   assert.equal((await call(a, first, id, { revision: restored.revision, name: 'old' })).json().error.reason, 'DESIGN_DRAFT_NOT_EDITABLE');
   assert.equal((await call(a, first, '', inputs[index]!)).statusCode, 409);
   assert.equal((await call(a, first, '', blank())).statusCode, 200);
+
+  // Replacing a running job cancels the outbox and guards against a late AI result.
+  const next = {
+    ...blank(),
+    sourceType: 'template',
+    layout: {
+      width: 6000,
+      depth: 3000,
+      height: 2500,
+      walls: [{ id: 'w1', name: '背墙', x: 0, y: 0, length: 1000, thickness: 62, angle: 0 }],
+      doors: [],
+      columns: [],
+      fixtures: [],
+    },
+    draft: { entities: [] },
+  };
+  const life = await init(a);
+  const running = (await call(a, life, '', { ...start, requestId: randomUUID() })).json().data;
+  const replace = { designId: running.designId, revision: running.revision, action: 'discard', next };
+  const save = { revision: 1, name: 'First', target: 'new' };
+  assert.equal((await call(a, life, '/' + running.designId + '/save', save)).json().error.reason, 'DESIGN_DRAFT_GENERATING');
+  await processLayoutJob(
+    pool,
+    running.layoutJob.jobId,
+    async () => {
+      const res = await call(a, life, '/replace', replace);
+      assert.equal(res.statusCode, 200, res.body);
+      return { late: true } as never;
+    },
+    async () => {},
+  );
+  const template = (await call(a, life, '/replace', replace)).json().data;
+  assert.equal(template.sourceType, 'template');
+  assert.equal(
+    (await pool.query('SELECT status FROM design_layout_jobs WHERE id=$1', [running.layoutJob.jobId])).rows[0].status,
+    'cancelled',
+  );
+  assert.equal((await pool.query('SELECT draft FROM design_records WHERE id=$1', [running.designId])).rows[0].draft, null);
+  const original = template.designId;
+  const saving = {
+    ...save,
+    designId: original,
+    action: 'save',
+    next: { ...start, requestId: randomUUID(), referenceAssetIds: [randomUUID()] },
+  };
+  assert.equal((await call(a, life, '/replace', saving)).statusCode, 404);
+  assert.deepEqual((await call(a, life, '/current')).json().data, template);
+  assert.equal((await call(a, life, '/' + original + '/discard', { revision: 2 })).json().error.reason, 'DESIGN_DRAFT_CONFLICT');
+  assert.equal((await call(a, life, '/' + original + '/save', save)).json().data.designId, original);
+  assert.equal((await call(a, life, '/current')).json().data, null);
+  assert.equal((await call(a, life, '/' + original, { revision: 1, name: 'stale' })).json().error.reason, 'DESIGN_DRAFT_NOT_EDITABLE');
+  const path = '/records/' + original + '/edit';
+  const edit = () => ({ requestId: randomUUID() });
+  assert.equal((await call(b, await init(b), path, edit())).statusCode, 404);
+  const left = (await call(a, life, path, edit())).json().data;
+  assert.equal(left.sourceDesignId, original);
+  assert.deepEqual(left.layout, next.layout);
+  assert.equal((await call(a, life, path, edit())).json().error.reason, 'DESIGN_DRAFT_EXISTS');
+  assert.equal((await call(a, life, '/' + left.designId + '/discard', { revision: 1 })).statusCode, 200);
+  assert.equal((await loadDesign(pool, a, original)).name, 'First');
+  const side = await init(a);
+  const right = (await call(a, side, path, edit())).json().data;
+  const copy = (await call(a, life, path, edit())).json().data;
+  const modified = await call(a, life, '/' + copy.designId, { revision: 1, draft: { entities: [], brand: 'ABC' } });
+  assert.equal(modified.statusCode, 200);
+  assert.deepEqual((await loadDesign(pool, a, original)).draft, next.draft);
+  const update = { target: 'update', revision: 2, name: 'Updated' };
+  const updated = await call(a, life, '/' + copy.designId + '/save', update);
+  assert.equal(updated.statusCode, 200, updated.body);
+  assert.equal(updated.json().data.designId, original);
+  assert.equal((await loadDesign(pool, a, original)).draft.brand, 'ABC');
+  await assert.rejects(saveDesignBom(pool, a, original, 'First', next.layout, 2), { reason: 'DESIGN_RECORD_CONFLICT' });
+  const conflict = await call(a, side, '/' + right.designId + '/save', { ...update, revision: 1 });
+  assert.equal(conflict.json().error.reason, 'DESIGN_RECORD_CONFLICT');
+  assert.deepEqual((await call(a, side, '/current')).json().data, right);
+  const again = {
+    ...save,
+    designId: right.designId,
+    action: 'save',
+    next: { sourceType: 'history', sourceDesignId: original, requestId: randomUUID() },
+  };
+  const fresh = await call(a, side, '/replace', again);
+  assert.equal(fresh.statusCode, 200, fresh.body);
+  assert.equal(fresh.json().data.name, 'Updated');
+  assert.equal((await listDesigns(pool, {}, a)).total, 2);
+  assert.equal((await loadDesign(pool, a, right.designId)).name, 'First');
+  const empty = (await call(a, life, '', blank())).json().data;
+  assert.equal((await call(a, life, '/' + empty.designId + '/save', save)).json().error.reason, 'DESIGN_DRAFT_LAYOUT_REQUIRED');
+  await processLayoutJob(
+    pool,
+    selected.layoutJob.jobId,
+    async () => ({ width: 6 }) as never,
+    async () => {},
+  );
+  assert.equal((await call(a, concept, '/' + selected.designId + '/save', { ...save, revision: 2 })).statusCode, 200);
+  const generated = (await call(a, concept, '/records/' + selected.designId + '/edit', edit())).json().data;
+  assert.deepEqual(generated.generationInput, generationInput);
+  assert.deepEqual(generated.draft.plan, { width: 6 });
 });

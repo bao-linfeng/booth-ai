@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAuthStore } from '@/stores/auth'
 import { editorPath } from '@/router/editor'
 import ArtworkTargetDialog from '@/features/design/ArtworkTargetDialog.vue'
+import DraftActions from '@/features/design/DraftActions.vue'
 import { useLayoutDraft } from '@/features/design/useLayoutDraft'
 import {
   getBoothDesignCapabilities,
@@ -46,7 +47,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 const conceptOpen = ref(false)
 const referenceOpen = ref(false)
-const existingPlanOpen = ref(false)
+const actions = ref<InstanceType<typeof DraftActions>>()
 const area = ref('18')
 const height = ref('2.5')
 const description = ref('')
@@ -86,15 +87,16 @@ const storageCorner = ref('auto')
 const referenceUploadBusy = ref(false)
 const planError = ref('')
 const editingDraftId = ref('')
+const referenceConceptId = ref<string>()
 const layoutDraft = useLayoutDraft(id => {
-  if (referenceOpen.value) openPlan(id)
+  if (referenceOpen.value && (editingDraftId.value === id || planSubmitting.value)) openPlan(id)
 }, () => {
-  existingPlanOpen.value = false
   referenceOpen.value = false
   resetReferenceDialog()
 })
 const { current: currentDraft, loading: draftLoading, loadFailed: draftLoadFailed, submitting: planSubmitting, cancelling, running } = layoutDraft
-const planBusy = computed(() => planSubmitting.value || running.value || cancelling.value)
+const editingCurrent = computed(() => editingDraftId.value === currentDraft.value?.designId)
+const planBusy = computed(() => planSubmitting.value || (editingCurrent.value && running.value) || cancelling.value)
 const planJob = computed(() => currentDraft.value?.layoutJob)
 const planStage = computed(() => {
   if (planSubmitting.value) return t('designStudio.planSubmitting')
@@ -448,7 +450,6 @@ async function chooseConcept(index: number) {
   const job = activeJob.value
   if (job?.status !== 'succeeded' && job?.status !== 'partially_succeeded') return
   if (handingOffIndex.value !== null || draftLoading.value || draftLoadFailed.value || planSubmitting.value) return
-  if (currentDraft.value) { existingPlanOpen.value = true; return }
   handingOffIndex.value = index
   conceptJobError.value = ''
   try {
@@ -460,6 +461,7 @@ async function chooseConcept(index: number) {
     const selectedResult = selectedJob.results.find(result => result.index === index)
     if (!selectedResult || !selectedJob.selectedAssetId) throw new Error('Selected concept is unavailable')
     resetReferenceDialog()
+    referenceConceptId.value = selectedJob.jobId
     refAssetIds.value = [selectedJob.selectedAssetId]
     refPreviews.value = [selectedResult.imageUrl]
     refFiles.value = [null]
@@ -483,6 +485,7 @@ async function chooseConcept(index: number) {
 function resetReferenceDialog() {
   uploadVersion++
   editingDraftId.value = ''
+  referenceConceptId.value = undefined
   estimatedSize.value = false
   referenceUploadBusy.value = false
   for (const p of refPreviews.value) if (p.startsWith('blob:')) URL.revokeObjectURL(p)
@@ -495,7 +498,6 @@ function resetReferenceDialog() {
 
 function openReferenceDialog() {
   if (!ensureSignedIn() || draftLoading.value || draftLoadFailed.value || planSubmitting.value) return
-  if (currentDraft.value) { existingPlanOpen.value = true; return }
   resetReferenceDialog()
   referenceWidth.value = width.value || '6'
   referenceDepth.value = depth.value || '3'
@@ -542,6 +544,7 @@ async function chooseReferenceFiles(newFiles: File[]) {
 }
 
 function removeReferenceFile(index: number) {
+  if (index === 0) referenceConceptId.value = undefined
   const preview = refPreviews.value[index]
   if (preview?.startsWith('blob:')) URL.revokeObjectURL(preview)
   refFiles.value.splice(index, 1)
@@ -589,14 +592,14 @@ function openPlan(id: string) {
 function resumePlan() {
   const draft = currentDraft.value
   if (!draft || draftLoading.value || draftLoadFailed.value) return
-  existingPlanOpen.value = false
   if (draft.layoutJob?.status === 'succeeded') return openPlan(draft.designId)
   if (!draft.layoutJob || !draft.generationInput) {
-    if (draft.layout) void router.push({ path: editorPath(draft.designId), query: { view: 'layout' } })
+    void router.push({ path: editorPath(draft.designId), query: { view: 'layout' } })
     return
   }
   resetReferenceDialog()
   editingDraftId.value = draft.designId
+  referenceConceptId.value = draft.conceptJobId ?? undefined
   refAssetIds.value = [...draft.referenceAssetIds]
   refPreviews.value = [...draft.referenceUrls]
   refFiles.value = draft.referenceAssetIds.map(() => null)
@@ -617,20 +620,22 @@ async function cancelPlan() {
   }
 }
 
+async function discardCurrent() {
+  if (currentDraft.value && await actions.value?.discard(currentDraft.value)) await layoutDraft.load()
+}
+
 async function generatePlan() {
   if (planBusy.value || !refAssetIds.value.length || refAssetIds.value.length !== refPreviews.value.length) return
-  if (currentDraft.value && editingDraftId.value !== currentDraft.value.designId) return resumePlan()
   planError.value = ''
-  const conceptJobId = activeJob.value?.selectedAssetId && refAssetIds.value.includes(activeJob.value.selectedAssetId)
-    ? activeJob.value.jobId : undefined
   try {
-    await layoutDraft.submit(refAssetIds.value, {
+    const result = await layoutDraft.submit(refAssetIds.value, {
       width: Number(referenceWidth.value),
       depth: Number(referenceDepth.value),
       height: Number(referenceHeight.value),
       storageCorner: storageCorner.value === 'auto' ? '' : storageCorner.value,
-    }, conceptJobId)
-    editingDraftId.value = currentDraft.value?.designId ?? ''
+    }, referenceConceptId.value, editingDraftId.value, (current, next) => actions.value!.replace(current, next))
+    if (result === 'continue') return resumePlan()
+    if (result) editingDraftId.value = result.designId
   } catch (failure) {
     const response = failure as { data?: { error?: { reason?: string } }; reason?: string }
     const reason = response.data?.error?.reason ?? response.reason
@@ -842,9 +847,11 @@ async function toggleCanvasJob(jobId: string) {
           <p v-if="currentDraft.generationInput">{{ currentDraft.generationInput.width }} × {{ currentDraft.generationInput.depth }} × {{ currentDraft.generationInput.height }} m</p>
           <p role="status">{{ planStage }}</p>
         </div>
-        <Button v-if="planJob || currentDraft.layout" variant="outline" :disabled="draftLoading || planSubmitting" @click="resumePlan">
+        <Button variant="outline" :disabled="draftLoading || planSubmitting" @click="resumePlan">
           {{ t(running ? 'designStudio.viewProgress' : 'designStudio.resumePlan') }}
         </Button>
+        <Button v-if="currentDraft.layout || currentDraft.draft?.plan || planJob?.status === 'succeeded'" :disabled="draftLoading || planSubmitting || running" @click="actions?.save(currentDraft)">保存方案</Button>
+        <Button variant="outline" :disabled="draftLoading || planSubmitting" @click="discardCurrent">放弃草稿</Button>
       </section>
       <section v-if="!historyTab && !artMode" class="design-options" :aria-label="t('designStudio.heading')">
         <article class="design-option design-option--reference">
@@ -922,20 +929,7 @@ async function toggleCanvasJob(jobId: string) {
         </DialogContent>
       </Dialog>
 
-      <Dialog v-model:open="existingPlanOpen">
-        <DialogContent v-if="currentDraft">
-          <DialogHeader>
-            <DialogTitle>{{ t('designStudio.planExists') }}</DialogTitle>
-            <DialogDescription>{{ currentDraft.name || t('designStudio.currentPlan') }} · {{ planStage }}</DialogDescription>
-          </DialogHeader>
-          <div class="flex justify-end gap-2">
-            <Button variant="outline" @click="existingPlanOpen = false">{{ t('common.close') }}</Button>
-            <Button v-if="planJob || currentDraft.layout" :disabled="draftLoading || draftLoadFailed" @click="resumePlan">
-              {{ t(running ? 'designStudio.viewProgress' : 'designStudio.resumePlan') }}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <DraftActions ref="actions" />
 
       <Dialog v-model:open="referenceOpen">
         <DialogContent class="design-dialog design-dialog--results">
@@ -950,7 +944,7 @@ async function toggleCanvasJob(jobId: string) {
             <div v-if="refPreviews.length" class="design-reference-grid">
               <div v-for="(preview, i) in refPreviews" :key="preview" class="design-reference-thumb">
                 <img :src="preview" :alt="t('designStudio.referencePreviewAlt')" />
-                <Button v-if="!currentDraft?.conceptJobId || i !== 0" type="button" variant="secondary" size="icon" :disabled="referenceUploadBusy || planBusy" class="design-reference-thumb__remove" :aria-label="t('designStudio.removeReference')" @click="removeReferenceFile(i)"><X class="size-3" /></Button>
+                <Button v-if="!editingCurrent || !currentDraft?.conceptJobId || i !== 0" type="button" variant="secondary" size="icon" :disabled="referenceUploadBusy || planBusy" class="design-reference-thumb__remove" :aria-label="t('designStudio.removeReference')" @click="removeReferenceFile(i)"><X class="size-3" /></Button>
               </div>
             </div>
             <details open class="design-dimensions">
@@ -976,15 +970,15 @@ async function toggleCanvasJob(jobId: string) {
             </details>
             <p v-if="planError" class="design-error" role="alert">{{ planError }}</p>
             <p v-if="draftLoadFailed" role="alert" class="design-error">{{ t('designStudio.planLoadFailed') }}</p>
-            <p v-else-if="!planError && (planBusy || planJob)" class="design-unavailable" role="status">{{ planStage }}</p>
+            <p v-else-if="!planError && (planBusy || (editingCurrent && planJob))" class="design-unavailable" role="status">{{ planStage }}</p>
             <div class="design-dialog-footer">
               <Button type="button" variant="outline" @click="referenceOpen = false">{{ t('common.close') }}</Button>
               <p v-if="capabilitiesLoaded && !planGenerationAvailable" class="design-unavailable">{{ t('designStudio.planModelUnavailable') }}</p>
               <Button v-if="draftLoadFailed" type="button" variant="outline" @click="layoutDraft.load()">{{ t('common.retry') }}</Button>
-              <Button v-else-if="currentDraft && (currentDraft.designId !== editingDraftId || planJob?.status === 'succeeded')" type="button" @click="resumePlan">{{ t('designStudio.resumePlan') }}</Button>
-              <Button v-else-if="running" type="button" variant="outline" :disabled="cancelling" @click="cancelPlan">{{ t('designStudio.cancelPlan') }}</Button>
+              <Button v-else-if="editingCurrent && planJob?.status === 'succeeded'" type="button" @click="resumePlan">{{ t('designStudio.resumePlan') }}</Button>
+              <Button v-else-if="editingCurrent && running" type="button" variant="outline" :disabled="cancelling" @click="cancelPlan">{{ t('designStudio.cancelPlan') }}</Button>
               <Button v-else type="submit" :disabled="draftLoading || !planGenerationAvailable || referenceUploadBusy || planBusy || !refAssetIds.length || refAssetIds.length !== refPreviews.length">
-                {{ t(planBusy ? 'designStudio.planSubmitting' : planJob ? 'designStudio.retryPlan' : 'designStudio.generatePlan') }}<Ruler class="size-4" aria-hidden="true" />
+                {{ t(planBusy ? 'designStudio.planSubmitting' : editingCurrent && planJob ? 'designStudio.retryPlan' : 'designStudio.generatePlan') }}<Ruler class="size-4" aria-hidden="true" />
               </Button>
             </div>
           </form>

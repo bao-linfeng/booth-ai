@@ -40,10 +40,12 @@ test('design APIs use the unified template response and distinguish model types'
   const { fetchCanvasTemplates } = await server.ssrLoadModule('/src/services/api/design/canvas-templates.ts')
   assert.deepEqual(await fetchCanvasTemplates(), [{ key: 'blue' }])
   for (const modelType of ['structure', 'full']) {
-    await submitDesignModelJob('design', { layout: {} }, 'hash', modelType)
+    await submitDesignModelJob('design', { layout: {} }, 'hash', modelType, 7)
     const { path, options } = requests.at(-1)
     assert.equal(path, '/api/v1/client/design/model-jobs')
     assert.equal(options.body.modelType, modelType)
+    assert.equal(options.body.draftRevision, 7)
+    assert.equal(options.headers['X-Design-Browser'], '1')
     assert.ok(!('structureOnly' in options.body))
     await getLatestDesignModelJob('design', 'hash', modelType)
     assert.equal(requests.at(-1).path, '/api/v1/client/design/model-jobs/latest?designId=design&sourceHash=hash&modelType=' + modelType)

@@ -42,7 +42,7 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
-const { session, isDraft, cache: persistDraft, sync, layout } = useDesign()
+const { session, revision, sync, layout } = useDesign()
 const { config: layoutConfig, brief } = session.draft
 const entities = toRef(session.draft, 'entities')
 const artConfig = reactive({
@@ -51,14 +51,12 @@ const artConfig = reactive({
 })
 Object.assign(artConfig, session.draft.artwork, { title: brief.theme, subtitle: brief.decor })
 // 打开画面页时的控件默认值不能触发草稿写入。
-if (isDraft.value) watch(artConfig, () => { session.draft.artwork = artConfig }, { flush: 'sync' })
-else session.draft.artwork = artConfig
+watch(artConfig, () => { session.draft.artwork = artConfig }, { flush: 'sync' })
 watch([() => artConfig.title, () => artConfig.subtitle], ([theme, decor]) => Object.assign(brief, { theme, decor }), { flush: 'sync' })
 type FaceArtwork = { direction?: string; style?: StyleKey; title?: string; image?: string }
 const faceArtwork = reactive<Record<string, FaceArtwork>>({})
 Object.assign(faceArtwork, session.draft.faces)
-if (isDraft.value) watch(faceArtwork, () => { session.draft.faces = faceArtwork }, { flush: 'sync' })
-else session.draft.faces = faceArtwork
+watch(faceArtwork, () => { session.draft.faces = faceArtwork }, { flush: 'sync' })
 const artworkFaces = computed(() => entities.value.filter(entity => entity.kind === 'wall'))
 const artworkFaceId = computed({
   get() {
@@ -146,7 +144,7 @@ const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 
 async function restoreRenderPreview() {
   const owner = auth.currentUser?.id
-  if (!owner || renderBusy.value || isDraft.value) return
+  if (!owner || renderBusy.value) return
   renderWatcher.stop()
   const request = ++renderRequest
   const designId = session.id
@@ -168,7 +166,7 @@ async function restoreRenderPreview() {
 }
 
 async function generateRender() {
-  if (renderBusy.value || isDraft.value) return
+  if (renderBusy.value) return
   const invalidWalls = outOfBoundsArchWalls(entities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
   if (invalidWalls.length) {
     switchView('visual')
@@ -219,7 +217,7 @@ async function generateRender() {
     const designId = session.id
     const sourceHash = await designSourceHash(designSource.value)
     if (request !== renderRequest) return
-    const jobId = await submitDesignModelJob(designId, payload, sourceHash)
+    const jobId = await submitDesignModelJob(designId, payload, sourceHash, 'full', revision.value!)
     if (request !== renderRequest) return
     renderStatus.value = '正在生成三维模型和效果图…'
     renderWatcher.subscribe(jobId)
@@ -302,7 +300,6 @@ async function generateDesignBackground() {
 }
 const activeView = computed<ViewTab>(() => {
   const requestedView = route.query.view
-  if (isDraft.value && requestedView !== 'bom') return 'art'
   return typeof requestedView === 'string' && VIEW_TABS.some(tab => tab.id === requestedView)
     ? requestedView as ViewTab
     : 'visual'
@@ -340,7 +337,6 @@ const structurePayload = computed(() => buildDesignRenderPayload({
 }))
 const structureLayoutKey = computed(() => JSON.stringify(structurePayload.value))
 const structureHint = computed(() => {
-  if (isDraft.value) return '当前草稿暂不支持生成框架模型。'
   if (!auth.currentUser?.id) return '登录后即可查看实体框架。'
   if (!structureEntities.value.length) return '添加已确认的墙体、门或立柱后即可查看框架图。'
   const invalidWalls = outOfBoundsArchWalls(structureEntities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
@@ -393,7 +389,7 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
         if (cancelled) return
         await sync()
         if (cancelled) return
-        const jobId = await submitDesignModelJob(designId, payload, sourceHash, 'structure')
+        const jobId = await submitDesignModelJob(designId, payload, sourceHash, 'structure', revision.value!)
         if (!cancelled) structureWatcher.subscribe(jobId)
       } catch (error) {
         if (!cancelled) showStructureError(error)
@@ -403,7 +399,7 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     timer = setTimeout(() => void generateStructureModel(), 250)
   },
 )
-const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useDesignBom(() => activeView.value === 'bom', () => fixtureModels.value)
+const { result, previewError, productionIssue, exportError, downloading, retry, download } = useDesignBom(() => activeView.value === 'bom', () => fixtureModels.value)
 const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
 const planCanvasRef = ref<HTMLCanvasElement | null>(null)
 const artCanvasRef = ref<HTMLCanvasElement | null>(null)
@@ -444,7 +440,6 @@ async function switchView(view: ViewTab) {
   })
 }
 function openLayout() {
-  persistDraft()
   void router.push({ query: editorQuery(route.query, 'layout') })
 }
 watch([() => JSON.stringify(layoutConfig), () => JSON.stringify(artConfig), () => JSON.stringify(faceArtwork), artworkFaceId], () => {
@@ -668,7 +663,7 @@ onUnmounted(() => {
   <MainLayout>
     <main id="main-content" class="wb-page editor-page">
 
-      <DesignEditorHeader :active="activeView" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)">
+      <DesignEditorHeader :active="activeView" :issue="productionIssue" @select="switchView">
         <Button v-if="modelJob && modelUrl" type="button" variant="outline" size="sm" :disabled="!!downloadingId" @click="downloadModel(modelJob)">
           <Download class="size-4" aria-hidden="true" />
           {{ downloadingId === modelJob.id ? '下载中…' : '下载展台模型（GLB）' }}
@@ -679,7 +674,6 @@ onUnmounted(() => {
         </Button>
       </DesignEditorHeader>
       <p v-if="downloadError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ downloadError }}</p>
-      <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
 
       <!-- Main workspace -->
       <div class="wb-workspace editor-workspace" :class="{ 'is-single': activeView !== 'art' }">
@@ -688,7 +682,7 @@ onUnmounted(() => {
         <DesignBomPanel
           v-if="activeView === 'bom'" :width="layoutConfig.width" :depth="layoutConfig.depth"
           :result="result" :error="previewError" :export-error="exportError"
-          :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download"
+          :downloading="downloading" @retry="retry" @download="download"
         />
         <DesignPreviewPanel v-else>
           <template v-if="activeView === 'art'" #tools>
@@ -748,9 +742,9 @@ onUnmounted(() => {
           :width="layoutConfig.width" :depth="layoutConfig.depth" :height="layoutConfig.height" :wings="layoutConfig.wings"
           :stations="layoutConfig.stations" :entities="entities" :selected="null" :checks="[]" :summary="''"
           :brief="{ theme: artConfig.title, decor: artConfig.subtitle }"
-          active-tab="art" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0" :render-disabled="isDraft"
+          active-tab="art" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0"
           :fixture-models="fixtureModels" :fixture-models-state="fixtureModelsState"
-          @render-artwork="persistDraft(); switchView('art'); nextTick(renderArt)"
+          @render-artwork="switchView('art'); nextTick(renderArt)"
           @generate-render="generateRender"
         >
           <template #art>

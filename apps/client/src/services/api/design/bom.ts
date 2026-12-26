@@ -57,8 +57,8 @@ export async function previewDesignBom(layout: DesignBomLayout, signal: AbortSig
   return response.data
 }
 
-export async function saveDesignBomVersion(designId: string, name: string, layout: DesignBomLayout) {
-  const response = await apiFetch<{ code: 0; data: SavedBom }>(`${base}/versions`, { method: 'POST', body: { designId, name, layout } })
+export async function saveDesignBomVersion(designId: string, designRevision: number, name: string, layout: DesignBomLayout) {
+  const response = await apiFetch<{ code: 0; data: SavedBom }>(`${base}/versions`, { method: 'POST', body: { designId, designRevision, name, layout } })
   return response.data
 }
 

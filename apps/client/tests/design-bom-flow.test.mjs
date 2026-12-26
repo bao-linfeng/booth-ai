@@ -570,49 +570,82 @@ test('generated drafts autosave in order, recover offline edits and reject stale
   assert.match(invalid.error.value, /尚未生成/)
 })
 
-test('the layout editor receives workbench dimensions, refreshes the BOM and saves the arch and brief', async t => {
+async function mountHistoryEditor(t, { invalidWall = false } = {}) {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
   const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
+  const { default: History } = await server.ssrLoadModule('/src/pages/History.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/', component: { render: () => null } },
+    { path: '/', alias: ['/design', '/history/matches', '/history/concepts', '/history/backgrounds', '/background'], component: { render: () => null } },
+    { path: '/history/designs', component: History },
     { path: '/editor/:designId', name: 'Editor', component: Editor, meta: { section: 'design', titleKey: 'titles.designWorkbench' } },
   ] })
   const requests = []
   const saves = []
-  const { templateEntities } = await server.ssrLoadModule('/src/features/design/product-system.ts')
+  const { templateEntities, toBomLayout } = await server.ssrLoadModule('/src/features/design/product-system.ts')
   const config = { width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray', outer: true }
-  const designs = [{
-    designId: crypto.randomUUID(),
-    draft: { config, entities: templateEntities(config), checks: [], entrance: 'bottom', summary: '', brief: { theme: '', decor: '' } },
-  }]
-  let blank
-  let failVersionSave = false
+  const entities = templateEntities(config)
+  if (invalidWall) entities[0].height = 2000
+  const original = {
+    designId: crypto.randomUUID(), name: '历史方案', updatedAt: new Date().toISOString(),
+    layout: toBomLayout(config, entities, []),
+    draft: { config, entities, checks: [], entrance: 'bottom', summary: '', brief: { theme: '', decor: '' } },
+  }
+  const state = { current: null, edits: [], submissions: [], replacements: [], discards: [], conflict: false, failVersion: false }
+  function conflict(reason) {
+    throw Object.assign(new Error(reason), { statusCode: 409, data: { error: { reason } } })
+  }
+  function create(input) {
+    state.current = {
+      referenceUrls: [], referenceAssetIds: [], ...input, designId: crypto.randomUUID(), revision: 1,
+      updatedAt: new Date().toISOString(),
+    }
+    return { code: 0, data: structuredClone(state.current) }
+  }
   globalThis.__designApi = async (url, options) => {
+    const current = state.current
+    const body = options?.body && JSON.parse(JSON.stringify(options.body))
+    if (url.includes('/design/records?')) return { code: 0, data: { items: [structuredClone(original)], total: 1 } }
     if (url.endsWith('/drafts/browser')) return { code: 0, data: { ready: true } }
-    if (url.endsWith('/drafts')) {
+    if (url.endsWith('/records/' + original.designId + '/edit')) {
       assert.equal(options.method, 'POST')
-      assert.equal(options.body.sourceType, 'blank')
-      blank = { ...JSON.parse(JSON.stringify(options.body)), designId: crypto.randomUUID(), revision: 1, updatedAt: new Date().toISOString() }
-      return { code: 0, data: structuredClone(blank) }
+      state.edits.push(body)
+      return create({ ...structuredClone(original), sourceType: 'history', sourceDesignId: original.designId })
+    }
+    if (url.endsWith('/drafts')) {
+      if (current) conflict('DESIGN_DRAFT_EXISTS')
+      return create(body)
+    }
+    if (url.endsWith('/drafts/current')) return { code: 0, data: structuredClone(current) }
+    if (url.endsWith('/drafts/replace')) {
+      state.replacements.push(body)
+      if (state.failReplace) throw new Error('offline')
+      return create(body.next)
     }
     if (url.includes('/design/drafts/')) {
-      if (blank && url.endsWith('/' + blank.designId)) {
-        if (options.method === 'PATCH') {
-          assert.equal(options.body.revision, blank.revision)
-          Object.assign(blank, options.body, { revision: blank.revision + 1 })
-        }
-        return { code: 0, data: structuredClone(blank) }
+      assert.ok(current && url.includes('/drafts/' + current.designId), url)
+      if (options.method === 'PATCH') {
+        assert.equal(body.revision, current.revision)
+        Object.assign(current, body, { revision: current.revision + 1 })
       }
-      throw Object.assign(new Error(), { statusCode: 404, data: { error: { reason: 'DESIGN_DRAFT_NOT_FOUND' } } })
+      if (url.endsWith('/save')) {
+        assert.equal(options.method, 'POST')
+        state.submissions.push(body)
+        if (body.target === 'update' && state.conflict) conflict('DESIGN_RECORD_CONFLICT')
+        state.current = null
+        return { code: 0, data: { designId: body.target === 'update' ? original.designId : current.designId, revision: 17 } }
+      }
+      if (url.endsWith('/discard')) {
+        assert.equal(options.method, 'POST')
+        state.discards.push(body)
+        state.current = null
+        return { code: 0, data: { designId: current.designId } }
+      }
+      return { code: 0, data: structuredClone(current) }
     }
-    if (url.includes('/design/renderings/latest?')) return { code: 0, data: { images: {} } }
-    if (url.includes('/design/records/')) {
-      if (options?.method === 'PUT') designs.push({ designId: url.split('/').at(-1), ...options.body })
-      return { code: 0, data: structuredClone(designs.at(-1)) }
-    }
+    if (url.includes('/latest?')) return { code: 0, data: null }
     if (url.endsWith('/bom/versions')) {
-      if (failVersionSave) throw new Error('offline')
-      saves.push(options.body)
+      saves.push(body)
+      if (state.failVersion) throw new Error('offline')
       return { code: 0, data: { id: 'saved', revision: 1, bom: { ruleVersion: 1 } } }
     }
     if (!url.endsWith('/bom/preview')) return { code: 0, data: [] }
@@ -620,7 +653,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     requests.push(layout)
     return { code: 0, data: { frames: 7, columns: 2, fixtures: 3, area: layout.width * layout.depth / 1e6, heightMm: 2495, walls: 3, doors: layout.doors.length, arches: 0, ruleVersion: 1, notes: ['核对实际孔位'], rows: layout.doors.map(door => ({ group: '门模块', sku: `FS62-992x${door.height}M`, name: door.name, spec: `992 × ${door.height} mm`, qty: 1, unit: '樘' })) } }
   }
-  await router.push('/editor/' + designs[0].designId + '?from=designs')
+  await router.push('/history/designs')
   const root = document.createElement('div')
   document.body.append(root)
   const { pageKey } = await server.ssrLoadModule('/src/router/page-key.ts')
@@ -634,12 +667,31 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     }
     assert.fail('FS62 interaction did not settle')
   }
-  const click = text => {
-    const button = [...root.querySelectorAll('button')].find(item => item.textContent.includes(text))
+  const dialog = () => document.querySelector('[role="dialog"]')
+  const click = (text, container = root) => {
+    const button = [...container.querySelectorAll('button')].find(item => item.textContent.includes(text))
     assert.ok(Boolean(button), `missing button: ${text}`)
+    assert.equal(button.disabled, false, text)
     button.click()
   }
-  await until(() => Boolean(root.querySelector('.wb-render-view')))
+  const confirm = async text => {
+    await until(() => dialog()?.textContent.includes(text))
+    click(text, dialog())
+    await nextTick()
+  }
+  await until(() => !!root.querySelector('a[href^="/editor/"]'))
+  root.querySelector('a[href^="/editor/"]').click()
+  await until(() => Boolean(root.querySelector('.design-booth-settings')))
+  assert.equal(state.edits.length, 1)
+  assert.ok(state.edits[0].requestId)
+  assert.equal(router.currentRoute.value.params.designId, state.current.designId)
+  assert.notEqual(original.designId, state.current.designId)
+  assert.equal(router.currentRoute.value.query.edit, undefined)
+  return { root, router, state, original, saves, requests, nextTick, until, click, dialog, confirm }
+}
+
+test('history edits preserve workbench dimensions, refresh the BOM and save the confirmed revision', async t => {
+  const { root, router, state, original, saves, requests, nextTick, until, click, dialog, confirm } = await mountHistoryEditor(t)
   for (const [label, selector] of [['效果预览', '.wb-render-view'], ['360° 查看', '.wb-orbit-stage'], ['结构预览', '.wb-framework-view'], ['物料清单', '.bom-panel']]) {
     click(label)
     await until(() => Boolean(root.querySelector(selector)))
@@ -747,7 +799,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     bubbles: true, pointerId: 1, clientX: x, clientY: y, altKey: true,
   }))
   const door = root.querySelector('.design-plan-entity--door')
-  const original = door.getAttribute('transform')
+  const originalTransform = door.getAttribute('transform')
   await new Promise(resolve => setTimeout(resolve, 5))
   await openPanel('构件库')
   dispatch(door, 'pointerdown', 500, 300)
@@ -759,9 +811,9 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   }
   dispatch(board, 'pointerup', 500, 380)
   await nextTick()
-  assert.notEqual(door.getAttribute('transform'), original)
+  assert.notEqual(door.getAttribute('transform'), originalTransform)
   await action('撤销')
-  assert.equal(door.getAttribute('transform'), original)
+  assert.equal(door.getAttribute('transform'), originalTransform)
   dispatch(board, 'pointerdown', 0, 0)
   dispatch(board, 'pointerup', 0, 0)
   await nextTick()
@@ -789,18 +841,6 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     await nextTick()
   }
   assert.equal(root.querySelector('h1')?.textContent, brief.theme)
-  click('保存方案')
-  await nextTick()
-  assert.ok(root.querySelector('button[aria-live="polite"]:disabled')?.textContent.includes('保存中'))
-  await until(() => root.textContent.includes('已保存 · v1'))
-  assert.ok(root.textContent.includes('保存成功'))
-  assert.equal(designs.at(-1).designId, saves.at(-1).designId)
-  assert.deepEqual(designs.at(-1).draft.brief, brief)
-  assert.ok(designs.at(-1).draft.entities.some(item => item.kind === 'door'))
-  assert.deepEqual(saves.at(-1).layout.brief, brief)
-  assert.deepEqual(saves.at(-1).layout.walls.find(wall => wall.id === 'right-wall').arches, [{ span: 992, reach: 3472, offset: 0 }])
-  assert.equal(saves.at(-1).layout.walls.find(wall => wall.id === 'rear-wall').arches, undefined)
-
   click('画面设计 →')
   await until(() => router.currentRoute.value.path === `/editor/${designId}` && router.currentRoute.value.query.view === 'art')
   assert.ok(root.querySelector('[aria-label="展台画面预览"]'))
@@ -819,14 +859,6 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
   assert.equal(root.querySelector('nav[aria-label="展台设计视图"] [aria-pressed="true"] span')?.textContent, '展台画面')
   assert.ok(!root.textContent.includes('识别结果与待核对项'))
-  assert.ok(!root.textContent.includes('保存成功'))
-  click('保存方案')
-  await until(() => root.textContent.includes('保存成功'))
-  failVersionSave = true
-  click('保存成功')
-  await until(() => root.textContent.includes('服务端未保存清单版本'))
-  assert.ok(!root.textContent.includes('保存成功'))
-  failVersionSave = false
   click('平面布局')
   await until(() => router.currentRoute.value.path === `/editor/${designId}` && router.currentRoute.value.query.view === 'layout')
   assert.equal(root.querySelectorAll('nav[aria-label="展台设计视图"] [aria-pressed="true"]').length, 1)
@@ -837,50 +869,153 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
 
   assert.equal(router.currentRoute.value.params.designId, designId)
   const draftKey = 'fs62.draft.v3.design-tester.' + designId
-  const local = JSON.parse(localStorage.getItem(draftKey))
-  assert.equal(local.id, saves.at(-1).designId)
-  assert.ok(local.draft.entities.some(item => item.kind === 'door'))
+  assert.equal(localStorage.getItem(draftKey), null)
+  assert.deepEqual(state.current.draft.brief, brief)
+  assert.ok(state.current.draft.entities.some(item => item.kind === 'door'))
 
-  // Reopen the server snapshot in a new component without local storage.
-  localStorage.clear()
-  router.addRoute({ path: '/away', component: { render: () => null } })
-  await router.push('/away')
-  await nextTick()
-  await router.push({ path: `/editor/${local.id}`, query: { view: 'layout' } })
+  // Opening the draft by its own URL restores the server snapshot without creating another copy.
+  await router.push('/')
+  await router.push({ path: `/editor/${designId}`, query: { view: 'layout' } })
   await until(() => Boolean(root.querySelector('.design-plan-arch')))
   assert.equal(root.querySelector('[aria-label="主题与装饰"] input')?.value, brief.theme)
-  assert.equal(JSON.parse(localStorage.getItem(draftKey)).id, local.id)
-  assert.equal(router.currentRoute.value.params.designId, designId)
+  assert.equal(state.edits.length, 1)
+  assert.equal(localStorage.getItem(draftKey), null)
+  const current = state.current
+  const latest = root.querySelector('[aria-label="主题与装饰"] textarea')
+  brief.decor = '确认保存前最后一次修改'
+  latest.value = brief.decor
+  latest.dispatchEvent(new window.Event('input', { bubbles: true }))
+  await nextTick()
+  click('保存方案')
+  await until(() => !!dialog()?.querySelector('input'))
+  assert.equal(state.submissions.length, 0)
+  const field = dialog().querySelector('input:not([type=radio])')
+  field.value = '  春季展览  '
+  field.dispatchEvent(new window.Event('input', { bubbles: true }))
+  await nextTick()
+  await confirm('确认保存')
+  await until(() => router.currentRoute.value.path === '/history/designs')
+  assert.deepEqual(state.submissions, [{ revision: current.revision, target: 'update', name: '春季展览' }])
+  assert.deepEqual(current.draft.brief, brief)
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].designId, original.designId)
+  assert.equal(saves[0].designRevision, 17)
+  assert.equal(saves[0].name, '春季展览')
+  assert.deepEqual(saves[0].layout.brief, brief)
+  assert.deepEqual(saves[0].layout.walls.find(wall => wall.id === 'right-wall').arches, [{ span: 992, reach: 3472, offset: 0 }])
+  assert.equal(saves[0].layout.walls.find(wall => wall.id === 'rear-wall').arches, undefined)
+})
 
-  // A clean copy picks up another device's save. A dirty one survives a new design and Back.
-  const currentTheme = () => root.querySelector('[aria-label="主题与装饰"] input')
-  designs.at(-1).draft.brief.theme = '远端更新'
-  await router.push('/away')
-  router.back()
-  await until(() => currentTheme()?.value === '远端更新')
-  currentTheme().value = '尚未同步'
-  currentTheme().dispatchEvent(new window.Event('input', { bubbles: true }))
-  await nextTick()
+test('a stale history update can be saved as a new design even if BOM archiving fails', async t => {
+  const { root, router, state, saves, until, click, dialog, confirm } = await mountHistoryEditor(t)
+  state.conflict = true
+  state.failVersion = true
+  const current = state.current
+  click('保存方案')
+  await until(() => !!dialog()?.querySelector('input:not([type=radio])'))
+  assert.equal(dialog().querySelector('input:not([type=radio])').value, '历史方案')
+  await confirm('确认保存')
+  await until(() => !!dialog()?.querySelector('[role="alert"]'))
+  assert.equal(state.submissions[0].target, 'update')
+  assert.equal(saves.length, 0)
+  assert.equal(router.currentRoute.value.params.designId, current.designId)
+  await confirm('确认保存')
+  await until(() => router.currentRoute.value.path === '/history/designs')
+  assert.equal(state.submissions[1].target, 'new')
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].designId, current.designId)
+  assert.match(root.textContent, /未生成清单|清单.*失败/)
+})
+
+test('a blocking wall check allows saving the design without creating a BOM version', async t => {
+  const { root, router, state, saves, until, click, confirm } = await mountHistoryEditor(t, { invalidWall: true })
+  click('保存方案')
+  await confirm('确认保存')
+  await until(() => router.currentRoute.value.path === '/history/designs')
+  assert.equal(state.submissions.length, 1)
+  assert.equal(saves.length, 0)
+  assert.match(root.textContent, /墙高/)
+})
+
+test('continuing the original draft does not apply the new background selection', async t => {
+  const { root, router, state, until, confirm } = await mountHistoryEditor(t)
+  const id = state.current.designId
+  await router.push({ path: '/editor/new', query: { fresh: '1', view: 'art', backgroundJobId: 'other' } })
+  await confirm('继续编辑')
+  await until(() => !!root.querySelector('.design-booth-settings'))
+  assert.equal(router.currentRoute.value.params.designId, id)
+  assert.equal(router.currentRoute.value.query.backgroundJobId, undefined)
+  assert.equal(state.replacements.length, 0)
+})
+
+test('saving as a copy before starting a template sends one atomic replacement', async t => {
+  const { root, router, state, until, dialog, confirm } = await mountHistoryEditor(t)
+  const current = state.current
+  await router.push({ path: '/editor/new', query: { fresh: '1', view: 'layout' } })
+  await confirm('保存后新建')
+  await until(() => !!dialog()?.querySelector('input[value="new"]'))
+  assert.equal(state.replacements.length, 0)
+  dialog().querySelector('input[value="new"]').click()
+  await confirm('确认保存')
+  await until(() => !!root.querySelector('.design-booth-settings'))
+  assert.equal(state.submissions.length, 0)
+  assert.equal(state.replacements.length, 1)
+  const [request] = state.replacements
+  assert.equal(request.designId, current.designId)
+  assert.equal(request.revision, current.revision)
+  assert.equal(request.action, 'save')
+  assert.equal(request.name, '历史方案')
+  assert.equal(request.target, 'new')
+  assert.equal(request.next.sourceType, 'template')
+  assert.equal(router.currentRoute.value.params.designId, state.current.designId)
+})
+
+test('replacing an existing draft requires confirmation, retries atomically and allows explicit discard', async t => {
+  const { root, router, state, original, until, click, dialog, confirm } = await mountHistoryEditor(t)
+  const current = state.current
+  const theme = root.querySelector('[aria-label="主题与装饰"] input')
+  theme.value = '离开时立即提交'
+  theme.dispatchEvent(new window.Event('input', { bubbles: true }))
   await router.push({ path: '/editor/new', query: { fresh: '1', blank: '1', view: 'layout' } })
-  await until(() => currentTheme()?.value === '' && router.currentRoute.value.params.designId !== 'new')
-  const secondId = router.currentRoute.value.params.designId
-  assert.notEqual(secondId, designId)
-  assert.equal(secondId, blank.designId)
-  assert.deepEqual(blank.draft.entities, [])
+  await until(() => dialog()?.textContent.includes('放弃并新建'))
+  assert.equal(current.draft.brief.theme, '离开时立即提交')
+  assert.equal(original.draft.brief.theme, '')
+  assert.equal(state.replacements.length, 0)
+  click('放弃并新建', dialog())
+  state.failReplace = true
+  await confirm('确认放弃')
+  await until(() => !!dialog()?.querySelector('[role="alert"]'))
+  assert.equal(state.current.designId, current.designId)
+  assert.equal(state.discards.length, 0)
+  state.failReplace = false
+  await confirm('确认放弃')
+  await until(() => !!root.querySelector('.design-booth-settings'))
+  assert.equal(state.replacements.length, 2)
+  const [request, retry] = state.replacements
+  assert.deepEqual(retry, request)
+  assert.equal(request.designId, current.designId)
+  assert.equal(request.revision, current.revision)
+  assert.equal(request.action, 'discard')
+  assert.equal(request.next.sourceType, 'blank')
+  assert.ok(request.next.requestId)
+  assert.deepEqual(state.current.draft.entities, [])
+  assert.equal(router.currentRoute.value.params.designId, state.current.designId)
   assert.equal(router.currentRoute.value.query.blank, undefined)
-  currentTheme().value = '离开时立即提交'
-  currentTheme().dispatchEvent(new window.Event('input', { bubbles: true }))
-  await nextTick()
-  router.back()
-  await until(() => currentTheme()?.value === '尚未同步')
-  assert.equal(router.currentRoute.value.params.designId, designId)
-  assert.equal(blank.draft.brief.theme, '离开时立即提交')
-  assert.equal(localStorage.getItem('fs62.draft.v3.design-tester.' + secondId), null)
 
   // A stale link without a target must not apply a background to the active design.
+  const blank = state.current
   await router.push({ path: '/editor/new', query: { view: 'art', backgroundJobId: 'unscoped' } })
   await until(() => root.textContent.includes('选择要应用背景图的展台方案'))
-  assert.equal(JSON.parse(localStorage.getItem(draftKey)).draft.brief.theme, '尚未同步')
+  assert.equal(state.current.designId, blank.designId)
+  await router.push({ path: '/editor/' + blank.designId, query: { view: 'layout' } })
+  await until(() => !!root.querySelector('.design-booth-settings'))
+  click('放弃草稿')
+  await until(() => dialog()?.textContent.includes('确认放弃'))
+  assert.equal(state.discards.length, 0)
+  await confirm('确认放弃')
+  await until(() => router.currentRoute.value.path === '/design')
+  assert.deepEqual(state.discards, [{ revision: blank.revision }])
+  assert.equal(state.submissions.length, 0)
 })
 
 test('render gallery previews and downloads a thumbnail independently of the main camera', async t => {

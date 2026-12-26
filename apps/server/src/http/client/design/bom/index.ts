@@ -58,7 +58,10 @@ export async function registerClientDesignBomRoutes(
     },
     async request => {
       const { designId, name, layout } = request.body;
-      return { code: 0, data: await saveDesignBom(pool, clientUserId(request), designId, name.trim(), layout) } as const;
+      return {
+        code: 0,
+        data: await saveDesignBom(pool, clientUserId(request), designId, name.trim(), layout, request.body.designRevision),
+      } as const;
     },
   );
   app.post<{ Body: { designId?: string; name: string; layout: LayoutSnapshot } }>(

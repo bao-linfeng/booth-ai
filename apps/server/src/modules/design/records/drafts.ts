@@ -1,4 +1,6 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { active, fail, hash, lockBrowser, type Identity } from './browser.js';
+import { attachDraftModels } from '../models/model-jobs.js';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../../../infra/database.js';
 import type { createStorage } from '../../../infra/storage.js';
@@ -13,8 +15,6 @@ type Job = {
   reason: string | null;
   result: Record<string, unknown> | null;
 };
-type Identity = { browser?: string; guest?: string; userId: string | null };
-type Browser = { id: string; userId: string | null; guestHash: string };
 type Changes = { name?: string; layout?: Record<string, unknown>; draft?: Record<string, unknown> };
 type Create = Changes & {
   requestId: string;
@@ -23,6 +23,8 @@ type Create = Changes & {
   generationInput?: Dimensions;
   conceptJobId?: string;
 };
+type History = { requestId: string; sourceType: 'history'; sourceDesignId: string };
+type Finish = { revision: number; action: 'save' | 'discard'; name?: string; target?: 'new' | 'update' };
 type Draft = {
   layoutJob: Job | null;
   referenceKeys: string[];
@@ -30,7 +32,8 @@ type Draft = {
   productSystemId: string;
   revision: number;
   name: string | null;
-  sourceType: Create['sourceType'];
+  sourceType: Create['sourceType'] | 'history';
+  sourceDesignId: string | null;
   draft: Record<string, unknown> | null;
   layout: Record<string, unknown> | null;
   referenceAssetIds: string[];
@@ -39,7 +42,7 @@ type Draft = {
   createdAt: Date;
   updatedAt: Date;
 };
-const fields = `id AS "designId",product_system_id AS "productSystemId",revision,name,source_type AS "sourceType",
+const fields = `id AS "designId",product_system_id AS "productSystemId",revision,name,source_type AS "sourceType",source_design_id AS "sourceDesignId",
 draft,layout,reference_asset_ids AS "referenceAssetIds",generation_input AS "generationInput",
 concept_job_id AS "conceptJobId",created_at AS "createdAt",updated_at AS "updatedAt",
   ARRAY(SELECT a.object_key FROM unnest(design_records.reference_asset_ids) WITH ORDINALITY AS r(asset_id,idx)
@@ -51,21 +54,6 @@ export async function presentDraft(storage: Pick<ReturnType<typeof createStorage
   const { referenceKeys, ...data } = draft;
   const referenceUrls = await Promise.all(referenceKeys.map(key => storage.signDownload(key, 900)));
   return { ...data, referenceUrls };
-}
-
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-function fail(reason: string, statusCode = 409): never {
-  throw Object.assign(new Error(reason), { reason, statusCode });
-}
-async function lockBrowser(db: pg.PoolClient, identity: Identity) {
-  if (!identity.browser) return;
-  const {
-    rows: [browser],
-  } = await db.query<Browser>(
-    'SELECT id,user_id AS "userId",guest_hash AS "guestHash" FROM design_browsers WHERE token_hash=$1 FOR UPDATE',
-    [hash(identity.browser)],
-  );
-  return browser;
 }
 
 export async function initializeBrowser(pool: pg.Pool, identity: Identity, activate: boolean) {
@@ -113,7 +101,7 @@ function inBrowser<T>(pool: pg.Pool, identity: Identity, run: (db: pg.PoolClient
     return run(db, browser.id);
   });
 }
-const active = "browser_id=$1 AND user_id IS NOT DISTINCT FROM $2::uuid AND status='draft'";
+
 export function getDraft(pool: pg.Pool, identity: Identity, id?: string) {
   if (!identity.browser && !id) return Promise.resolve(null);
   return inBrowser(pool, identity, async (db, browser) => {
@@ -146,30 +134,45 @@ async function checkAssets(db: pg.PoolClient, user: string, ids: string[], conce
     fail('RESOURCE_NOT_FOUND', 404);
 }
 
-async function readActive(db: pg.PoolClient, browser: string, user: string, id: string) {
+async function readActive(db: pg.PoolClient, browser: string, user: string | null, id: string) {
   const {
     rows: [draft],
   } = await db.query<Draft>(`SELECT ${fields} FROM design_records WHERE ${active} AND id=$3 FOR UPDATE`, [browser, user, id]);
   return draft ?? fail('DESIGN_DRAFT_NOT_EDITABLE');
 }
 
-export function createDraft(pool: pg.Pool, identity: Identity, input: Create) {
+export function createDraft(pool: pg.Pool, identity: Identity, input: Create | History, replace?: Finish & { designId: string }) {
   return inBrowser(pool, identity, async (db, browser) => {
     const user = identity.userId;
-    const ids = input.referenceAssetIds ?? [];
-    if (!user && (input.sourceType !== 'blank' || ids.length || input.conceptJobId || input.generationInput)) fail('AUTH_REQUIRED', 401);
+    if (!user && input.sourceType !== 'blank') fail('AUTH_REQUIRED', 401);
     const {
       rows: [existing],
-    } = await db.query<Draft & { same: boolean }>(`SELECT ${fields},request_id=$3 AS same FROM design_records WHERE ${active}`, [
-      browser,
-      user,
-      input.requestId,
-    ]);
+    } = await db.query<Draft & { same: boolean }>(
+      `SELECT ${fields},request_id=$3 AND replaced_design_id IS NOT DISTINCT FROM $4::uuid AS same FROM design_records WHERE ${active}`,
+      [browser, user, input.requestId, replace?.designId],
+    );
     if (existing) {
       const { same, ...draft } = existing;
-      if (!same) fail('DESIGN_DRAFT_EXISTS');
-      return draft;
+      if (same) return draft;
+      if (!replace) fail('DESIGN_DRAFT_EXISTS');
     }
+    if (replace) await finish(db, browser, user, replace.designId, replace);
+    if (input.sourceType === 'history') {
+      const copy = await db.query<{ id: string }>(
+        `INSERT INTO design_records
+        (id,user_id,browser_id,origin_browser_id,request_id,status,saved_at,source_type,source_design_id,source_revision,
+          name,draft,layout,reference_asset_ids,generation_input,concept_job_id,background_job_id,product_system_id,replaced_design_id)
+        SELECT gen_random_uuid(),user_id,$1,$1,$2,'draft',NULL,'history',id,revision,
+          name,CASE WHEN background_job_id IS NULL THEN draft ELSE jsonb_set(draft,'{backgroundJobId}',to_jsonb(background_job_id)) END,
+          layout,reference_asset_ids,generation_input,concept_job_id,background_job_id,product_system_id,$5
+        FROM design_records WHERE id=$3 AND user_id=$4 AND status='saved' AND draft IS NOT NULL
+        ON CONFLICT DO NOTHING RETURNING id`,
+        [browser, input.requestId, input.sourceDesignId, user, replace?.designId],
+      );
+      if (!copy.rows[0]) fail('RESOURCE_NOT_FOUND', 404);
+      return readActive(db, browser, user, copy.rows[0].id);
+    }
+    const ids = input.referenceAssetIds ?? [];
     const generate = input.sourceType === 'reference' || input.sourceType === 'concept';
     if (generate && user) {
       if ((input.sourceType === 'concept') !== Boolean(input.conceptJobId)) fail('INVALID_REQUEST', 400);
@@ -183,8 +186,8 @@ export function createDraft(pool: pg.Pool, identity: Identity, input: Create) {
       rows: [draft],
     } = await db.query<Draft>(
       `INSERT INTO design_records
-      (id,user_id,browser_id,origin_browser_id,request_id,status,saved_at,source_type,name,draft,layout,reference_asset_ids,generation_input,concept_job_id,product_system_id)
-      VALUES($1,$2,$3,$3,$4,'draft',NULL,$5,$6,$7,$8,$9,$10,$11,$12)
+      (id,user_id,browser_id,origin_browser_id,request_id,status,saved_at,source_type,name,draft,layout,reference_asset_ids,generation_input,concept_job_id,product_system_id,replaced_design_id)
+      VALUES($1,$2,$3,$3,$4,'draft',NULL,$5,$6,$7,$8,$9,$10,$11,$12,$13)
       ON CONFLICT DO NOTHING RETURNING ${fields}`,
       [
         randomUUID(),
@@ -199,6 +202,7 @@ export function createDraft(pool: pg.Pool, identity: Identity, input: Create) {
         input.generationInput,
         input.conceptJobId,
         system.id,
+        replace?.designId,
       ],
     );
     if (!draft) fail('DESIGN_DRAFT_NOT_EDITABLE');
@@ -297,4 +301,69 @@ export function layoutProgress(pool: pg.Pool, identity: Identity, id: string, jo
     );
     return job ?? fail('DESIGN_DRAFT_NOT_FOUND', 404);
   });
+}
+
+export function finishDraft(pool: pg.Pool, identity: Identity, id: string, input: Finish) {
+  return inBrowser(pool, identity, (db, browser) => finish(db, browser, identity.userId, id, input));
+}
+
+async function finish(db: pg.PoolClient, browser: string, user: string | null, id: string, input: Finish) {
+  const current = await readActive(db, browser, user, id);
+  if (current.revision !== input.revision) fail('DESIGN_DRAFT_CONFLICT');
+  if (input.action === 'discard') {
+    if (current.layoutJob) {
+      await db.query(
+        `UPDATE design_layout_jobs SET status='cancelled',stage=NULL,updated_at=clock_timestamp()
+        WHERE id=$1 AND status IN ('pending','generating')`,
+        [current.layoutJob.jobId],
+      );
+      await db.query('DELETE FROM design_layout_job_outbox WHERE job_id=$1', [current.layoutJob.jobId]);
+    }
+    await release(db, id);
+    return { designId: id, revision: current.revision + 1 };
+  }
+  if (!user) fail('AUTH_REQUIRED', 401);
+  const name = input.name?.trim();
+  if (!name || !input.target) fail('INVALID_REQUEST', 400);
+  if (current.layoutJob && ['pending', 'generating'].includes(current.layoutJob.status)) fail('DESIGN_DRAFT_GENERATING');
+  // A newly generated plan can be saved before the editor has normalized it.
+  if (!current.layout && !(current.draft?.plan && (current.layoutJob?.status === 'succeeded' || current.sourceType === 'history')))
+    fail('DESIGN_DRAFT_LAYOUT_REQUIRED');
+  const background = current.draft?.backgroundJobId;
+  if (
+    background != null &&
+    (typeof background !== 'string' ||
+      !(await db.query('SELECT id FROM design_background_jobs WHERE id::text=$1 AND user_id=$2 FOR SHARE', [background, user])).rowCount)
+  )
+    fail('RESOURCE_NOT_FOUND', 404);
+  const update = input.target === 'update';
+  const saved = await db.query<{ designId: string; revision: number }>(
+    `UPDATE design_records d SET name=$2,layout=c.layout,draft=coalesce(c.draft,'{}'::jsonb),
+      concept_job_id=c.concept_job_id,background_job_id=$3,
+      status='saved',browser_id=NULL,saved_at=clock_timestamp(),updated_at=clock_timestamp(),revision=d.revision+1
+      FROM design_records c WHERE c.id=$1 AND d.user_id=c.user_id AND ${
+        update ? "c.source_type='history' AND d.status='saved' AND d.id=c.source_design_id AND d.revision=c.source_revision" : 'd.id=c.id'
+      }
+      RETURNING d.id AS "designId",d.revision`,
+    [id, name, background],
+  );
+  const record = saved.rows[0] ?? fail('DESIGN_RECORD_CONFLICT');
+  // Keep existing versions intact. Append the edited copy's artifacts under the saved identifier.
+  await attachDraftModels(db, id, current.revision, record);
+  await db.query(
+    `UPDATE design_renderings SET design_id=$2,design_revision=$3,
+     revision=revision+CASE WHEN $1=$2 THEN 0 ELSE (SELECT coalesce(max(revision),0) FROM design_renderings WHERE design_id=$2) END
+     WHERE design_id=$1 AND design_revision=$4`,
+    [id, record.designId, record.revision, current.revision],
+  );
+  if (update) await release(db, id);
+  return record;
+}
+
+async function release(db: pg.PoolClient, id: string) {
+  await db.query(
+    `UPDATE design_records SET status='discarded',browser_id=NULL,discarded_at=clock_timestamp(),
+    revision=revision+1,updated_at=clock_timestamp() WHERE id=$1`,
+    [id],
+  );
 }

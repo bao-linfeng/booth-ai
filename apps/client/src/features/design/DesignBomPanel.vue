@@ -53,7 +53,7 @@ const groups = computed(() => {
         class="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
         role="alert"
       >
-        <p class="font-medium">以下部件暂未计入物料清单，请先调整设计后再保存或导出：</p>
+        <p class="font-medium">以下部件暂未计入物料清单。方案可以保存，生成或导出清单前请先调整设计。</p>
         <ul class="mt-1 list-disc space-y-1 pl-5">
           <li v-for="(issue, index) in errorIssues" :key="index">{{ issue.message }}</li>
         </ul>

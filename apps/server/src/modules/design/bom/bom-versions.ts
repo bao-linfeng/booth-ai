@@ -4,7 +4,7 @@ import type pg from 'pg';
 import { transaction } from '../../../infra/database.js';
 import type { BomReview, DesignBom } from './types.js';
 import type { LayoutSnapshot } from '../product-systems/types.js';
-import { systemByCode, defaultDesignSystem, getDesignSystem, lockDesignSystem } from '../product-systems/index.js';
+import { systemByCode, defaultDesignSystem, getDesignSystem } from '../product-systems/index.js';
 
 export async function previewDesignBom(
   pool: pg.Pool,
@@ -29,14 +29,32 @@ type Version = {
 const versionFields = 'v.id, v.design_id AS "designId", v.revision, v.name, v.created_at AS "createdAt"';
 const notFound = () => Object.assign(new Error('Design BOM version not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 
-export async function saveDesignBom(pool: pg.Pool, userId: string, designId: string, name: string, layout: LayoutSnapshot) {
+export async function saveDesignBom(
+  pool: pg.Pool,
+  userId: string,
+  designId: string,
+  name: string,
+  layout: LayoutSnapshot,
+  designRevision?: number,
+) {
   const layoutJson = JSON.stringify(layout, (_key, value: unknown) =>
     value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
       : value,
   );
   return transaction(pool, async client => {
-    const system = await lockDesignSystem(client, designId, userId);
+    const system = await getDesignSystem(client, designId, userId, true);
+    if (
+      designRevision !== undefined &&
+      !(
+        await client.query('SELECT id FROM design_records WHERE id=$1 AND revision=$2 AND layout=$3::jsonb', [
+          designId,
+          designRevision,
+          layoutJson,
+        ])
+      ).rowCount
+    )
+      throw Object.assign(new Error('Saved design changed'), { statusCode: 409, reason: 'DESIGN_RECORD_CONFLICT' });
     system.provider.validateLayout?.(layout);
     const calculator = await loadCalculator(client, system);
     const bom = calculator.calculate(layout);
@@ -54,9 +72,9 @@ export async function saveDesignBom(pool: pg.Pool, userId: string, designId: str
       return saved;
     }
     const { rows } = await client.query<Version & { bom: DesignBom }>(
-      `INSERT INTO design_bom_versions AS v(design_id, revision, name, layout, bom, content_hash, created_at)
-       VALUES($1, $2, $3, $4, $5, $6, clock_timestamp()) RETURNING ${versionFields}, v.bom`,
-      [designId, (current?.revision ?? 0) + 1, name, layoutJson, JSON.stringify(bom), hash],
+      `INSERT INTO design_bom_versions AS v(design_id, revision, name, layout, bom, content_hash,design_revision, created_at)
+       VALUES($1, $2, $3, $4, $5, $6,$7, clock_timestamp()) RETURNING ${versionFields}, v.bom`,
+      [designId, (current?.revision ?? 0) + 1, name, layoutJson, JSON.stringify(bom), hash, designRevision],
     );
     return rows[0]!;
   });

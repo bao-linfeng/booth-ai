@@ -1,14 +1,12 @@
 import type { FastifyInstance } from 'fastify';
-import type { Redis } from 'ioredis';
-import { rateLimit } from '../../../rate-limits.js';
 import type pg from 'pg';
 import { clientUserId } from '../../../authentication.js';
-import { listDesigns, saveDesign, loadDesign } from '../../../../modules/design/records/designs.js';
-import { designBody, savedDesign, clientDesign, designQuery, clientDesignList } from '../../../design/record-schema.js';
+import { listDesigns, loadDesign } from '../../../../modules/design/records/designs.js';
+import { clientDesign, designQuery, clientDesignList } from '../../../design/record-schema.js';
 import { designParams } from '../../../design/bom-schema.js';
 import { successResponse } from '../../../schemas.js';
 import type { TypeProvider } from '../../../type-provider.js';
-export async function registerClientDesignRecordRoutes(app: FastifyInstance, pool: pg.Pool, redis: Redis) {
+export async function registerClientDesignRecordRoutes(app: FastifyInstance, pool: pg.Pool) {
   const routes = app.withTypeProvider<TypeProvider>();
   routes.get(
     '/design/records',
@@ -22,14 +20,5 @@ export async function registerClientDesignRecordRoutes(app: FastifyInstance, poo
       reply.header('Cache-Control', 'private, no-store');
       return { code: 0, data: await loadDesign(pool, clientUserId(request), request.params.designId) } as const;
     },
-  );
-  routes.put(
-    '/design/records/:designId',
-    {
-      preHandler: rateLimit(redis, 'designRecordSave'),
-      bodyLimit: 8 * 1024 * 1024,
-      schema: { tags: ['design'], params: designParams, body: designBody, response: { 200: successResponse(savedDesign) } },
-    },
-    async request => ({ code: 0, data: await saveDesign(pool, clientUserId(request), request.params.designId, request.body) }) as const,
   );
 }

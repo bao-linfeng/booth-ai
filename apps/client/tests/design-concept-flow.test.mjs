@@ -360,6 +360,95 @@ test('upload alone never creates a draft and unconfirmed creation retains inputs
   }
 })
 
+test('reference creation handles a competing tab, preserves the form on cancel and replaces only after confirmation', async () => {
+  const base = '/api/v1/client/design/drafts'
+  const oldId = crypto.randomUUID()
+  const newId = crypto.randomUUID()
+  let current = null
+  const requests = []
+  globalThis.__fs62ConceptFetch = async (url, { method = 'GET', body } = {}) => {
+    const ok = data => ({ code: 0, data })
+    if (url.endsWith('/capabilities')) return ok({ planGenerationAvailable: true })
+    if (url === base + '/current') return ok(current)
+    if (url === base + '/browser') return ok({ ready: true })
+    if (url.endsWith('/concept-assets')) return ok({ assetId: 'image', previewUrl: '/preview.png' })
+    if (method === 'GET') return ok([])
+    requests.push({ url, body: structuredClone(body) })
+    if (url === base) {
+      current = {
+        designId: oldId, revision: 7, referenceAssetIds: ['earlier'], referenceUrls: ['/old.png'],
+        sourceType: 'reference', name: '旧参考图方案', generationInput: { width: 4, depth: 3, height: 3 },
+        updatedAt: new Date().toISOString(), layoutJob: { jobId: 'old', status: 'failed' },
+      }
+      throw { statusCode: 409, data: { error: { reason: 'DESIGN_DRAFT_EXISTS' } } }
+    }
+    if (url === base + '/replace') {
+      current = {
+        ...body.next, designId: newId, revision: 1, referenceUrls: ['/preview.png'], name: '新参考图方案',
+        updatedAt: new Date().toISOString(), layoutJob: { jobId: 'new', status: 'failed' },
+      }
+      return ok(current)
+    }
+    if (url === base + '/' + newId + '/discard') {
+      current = null
+      return ok({ designId: newId })
+    }
+    throw new Error('unexpected request ' + url)
+  }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/design', component: Design }] })
+  await router.push('/design')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(Design) }).use(router)
+  app.mount(container)
+  const topDialog = () => [...document.querySelectorAll(dialogSelector)].at(-1)
+  async function clickButton(root, label) {
+    const button = [...root.querySelectorAll('button')].find(node => label.test(node.textContent))
+    assert.equal(button?.disabled, false, String(label))
+    button.click()
+    await settle()
+  }
+  try {
+    await settle()
+    find(container, '.design-option--reference button').click()
+    await settle()
+    const dialog = topDialog()
+    const input = find(dialog, 'input[type="file"]')
+    Object.defineProperty(input, 'files', { value: [new File(['data'], 'ref.png', { type: 'image/png' })] })
+    input.dispatchEvent(new Event('change'))
+    await settle()
+    assert.equal(requests.length, 0)
+    await submitForm(dialog)
+    assert.match(topDialog().textContent, /旧参考图方案/)
+    assert.equal([...topDialog().querySelectorAll('button')].find(node => node.textContent.includes('保存后新建'))?.disabled, true)
+    topDialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    assert.equal(requests.length, 1)
+    assert.equal(find(dialog, 'img').getAttribute('src'), '/preview.png')
+    await submitForm(dialog)
+    await clickButton(topDialog(), /放弃并新建/)
+    assert.equal(requests.length, 1)
+    await clickButton(topDialog(), /放弃/)
+    assert.deepEqual(requests.map(item => item.url), [base, base + '/replace'])
+    const replacement = requests[1].body
+    assert.equal(replacement.action, 'discard')
+    assert.equal(replacement.designId, oldId)
+    assert.equal(replacement.revision, 7)
+    assert.deepEqual(replacement.next.referenceAssetIds, ['image'])
+    assert.equal(replacement.next.sourceType, 'reference')
+    assert.match(find(container, '[data-layout-draft]').textContent, /新参考图方案/)
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    await clickButton(find(container, '[data-layout-draft]'), /放弃草稿/)
+    assert.equal(requests.length, 2)
+    await clickButton(topDialog(), /放弃/)
+    assert.deepEqual(requests[2], { url: base + '/' + newId + '/discard', body: { revision: 1 } })
+    assertNoNode(container.querySelector('[data-layout-draft]'), 'discarded draft')
+  } finally {
+    app.unmount()
+    container.remove()
+  }
+})
+
 test('restores a pending draft, reads persisted failure after disconnect and retries in place after cancellation', async () => {
   const id = crypto.randomUUID()
   const base = '/api/v1/client/design/drafts'
@@ -425,8 +514,9 @@ test('restores a pending draft, reads persisted failure after disconnect and ret
     find(container, '.design-option--reference button').click()
     await settle()
     const existing = find(document.body, dialogSelector)
-    assert.match(existing.textContent, /当前已有未完成的设计/)
-    find(existing, 'button').click()
+    assert.match(existing.textContent, /生成平面初稿/)
+    assert.equal(find(existing, 'button[type="submit"]').disabled, true)
+    existing.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await settle()
     assert.equal(retries.length, 0)
     find(container, '[data-layout-draft] button').click()
@@ -752,7 +842,7 @@ test('background history lets users explicitly target a new, local or saved desi
     assert.deepEqual(targets.map(target => target.query), [
       { fresh: '1', view: 'art', backgroundJobId: 'background', from: 'backgrounds' },
       { view: 'art', backgroundJobId: 'background', from: 'backgrounds' },
-      { view: 'art', backgroundJobId: 'background', from: 'backgrounds' },
+      { edit: '1', view: 'art', backgroundJobId: 'background', from: 'backgrounds' },
     ])
   } finally {
     app.unmount()
@@ -815,7 +905,7 @@ test('workbench prioritizes tasks and opens the paginated design history with th
     assert.equal(requests.at(-1), '/api/v1/client/design/records?page=2&pageSize=10')
     const link = find(container, 'a[href^="/editor/design-10"]')
     const target = router.resolve(link.getAttribute('href'))
-    assert.deepEqual(target.query, { view: 'layout', from: 'designs' })
+    assert.deepEqual(target.query, { edit: '1', view: 'layout', from: 'designs' })
     link.click()
     await settle()
     assert.equal(router.currentRoute.value.path, '/editor/design-10')

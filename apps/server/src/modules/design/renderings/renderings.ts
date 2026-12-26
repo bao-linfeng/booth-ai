@@ -1,3 +1,5 @@
+import { transaction } from '../../../infra/database.js';
+import { artifactOwner, lockDraftRevision, type DraftAccess } from '../records/browser.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
@@ -15,23 +17,17 @@ export async function saveDesignRendering(
   userId: string,
   designId: string,
   images: RenderImages,
+  access?: DraftAccess,
 ) {
-  const designClient = await pool.connect();
-  try {
-    await designClient.query('BEGIN');
-    await designClient.query('INSERT INTO design_records(id, user_id) VALUES($1, $2) ON CONFLICT DO NOTHING', [designId, userId]);
-    const design = await designClient.query("SELECT id FROM design_records WHERE id = $1 AND user_id = $2 AND status = 'saved'", [
+  async function check(client: pg.PoolClient) {
+    if (access) return lockDraftRevision(client, designId, userId, access);
+    const design = await client.query("SELECT id FROM design_records WHERE id=$1 AND user_id=$2 AND status='saved' FOR UPDATE", [
       designId,
       userId,
     ]);
     if (!design.rowCount) throw notFound();
-    await designClient.query('COMMIT');
-  } catch (error) {
-    await designClient.query('ROLLBACK').catch(() => {});
-    throw error;
-  } finally {
-    designClient.release();
   }
+  await transaction(pool, check);
 
   const keys: Partial<Record<RenderView, string>> = {};
   const objectId = randomUUID();
@@ -47,20 +43,15 @@ export async function saveDesignRendering(
     if (failedUpload?.status === 'rejected') throw failedUpload.reason;
     client = await pool.connect();
     await client.query('BEGIN');
-    const design = await client.query("SELECT id FROM design_records WHERE id = $1 AND user_id = $2 AND status = 'saved' FOR UPDATE", [
-      designId,
-      userId,
-    ]);
-    if (!design.rowCount) throw notFound();
-
+    await check(client);
     const latest = await client.query<{ revision: number }>(
       'SELECT revision FROM design_renderings WHERE design_id = $1 ORDER BY revision DESC LIMIT 1',
       [designId],
     );
     const revision = (latest.rows[0]?.revision ?? 0) + 1;
     const { rows } = await client.query<{ id: string; revision: number; createdAt: Date }>(
-      `INSERT INTO design_renderings(design_id, revision, images)
-       VALUES($1, $2, $3) RETURNING id, revision, created_at AS "createdAt"`,
+      `INSERT INTO design_renderings(design_id, revision, images,design_revision)
+       VALUES($1, $2, $3,(SELECT revision FROM design_records WHERE id=$1)) RETURNING id, revision, created_at AS "createdAt"`,
       [designId, revision, JSON.stringify(keys)],
     );
     await client.query('COMMIT');
@@ -75,18 +66,20 @@ export async function saveDesignRendering(
   }
 }
 
-export async function getLatestDesignRendering(pool: pg.Pool, storage: RenderingStorage, userId: string, designId: string) {
-  const design = await pool.query<{ ownerId: string }>(
-    `SELECT user_id AS "ownerId" FROM design_records WHERE id = $1 AND status = 'saved'`,
-    [designId],
-  );
-  if (design.rows[0] && design.rows[0].ownerId !== userId) throw notFound();
-  if (!design.rows[0]) return null;
-
+export async function getLatestDesignRendering(
+  pool: pg.Pool,
+  storage: RenderingStorage,
+  userId: string,
+  designId: string,
+  browser?: string,
+) {
+  const design = await artifactOwner(pool, designId, browser);
+  if (design && design.ownerId !== userId) throw notFound();
+  if (!design) return null;
   const { rows } = await pool.query<{ id: string; revision: number; images: Record<RenderView, string>; createdAt: Date }>(
     `SELECT r.id, r.revision, r.images, r.created_at AS "createdAt"
      FROM design_renderings r JOIN design_records d ON d.id = r.design_id
-     WHERE r.design_id = $1 AND d.user_id = $2 AND d.status = 'saved' ORDER BY r.revision DESC LIMIT 1`,
+     WHERE r.design_id = $1 AND d.user_id = $2 AND d.status IN ('draft','saved') AND (d.status='draft' OR r.design_revision=d.revision OR (r.design_revision IS NULL AND d.revision=1)) ORDER BY r.revision DESC LIMIT 1`,
     [designId, userId],
   );
   const rendering = rows[0];

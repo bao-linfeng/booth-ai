@@ -7,7 +7,7 @@ function designJobEvents(resource: 'background-jobs' | 'model-jobs') {
   return {
     async createEventsTicket(id: string) {
       const response = await apiFetch<{ code: number; data: { ticket: string } }>(
-        `${path(id)}/events-ticket`, { method: 'POST' },
+        `${path(id)}/events-ticket`, { method: 'POST', headers: resource === 'model-jobs' ? { 'X-Design-Browser': '1' } : undefined },
       )
       return response.data.ticket
     },

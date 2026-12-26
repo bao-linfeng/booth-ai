@@ -54,7 +54,7 @@ watch([page, retry], async ([current], _, cleanup) => {
         <p v-if="!designs.items.length">{{ t('aiWorkbench.empty') }}</p>
         <RouterLink v-for="design in designs.items" :key="design.designId"
           class="flex flex-col gap-1 rounded-lg border p-3 hover:bg-accent"
-          :to="{ path: editorPath(design.designId), query: { view: 'art', backgroundJobId: jobId, from } }">
+          :to="{ path: editorPath(design.designId), query: { edit: '1', view: 'art', backgroundJobId: jobId, from } }">
           <span class="break-all">{{ design.name }}</span>
           <small class="text-muted-foreground">{{ new Date(design.updatedAt).toLocaleString() }}</small>
         </RouterLink>

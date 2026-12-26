@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import {
   cancelLayoutJob, createDesignDraft, getCurrentDesignDraft, getDesignDraft, retryLayoutJob,
-  type ServerDesignDraft,
+  type CreateDesignDraft, type ServerDesignDraft,
 } from '@/services/api/design/drafts'
 import { watchLayoutJob, type LayoutGenerationInput } from '@/services/api/design/layouts'
 
@@ -79,22 +79,55 @@ export function useLayoutDraft(onSuccess: (designId: string) => void, onInvalid:
     }
   }
 
-  async function submit(referenceAssetIds: string[], generationInput: LayoutGenerationInput, conceptJobId?: string) {
-    if (submitting.value || running.value || loadFailed.value || loading.value) return
+  async function submit(
+    referenceAssetIds: string[], generationInput: LayoutGenerationInput, conceptJobId: string | undefined,
+    editingDraftId: string,
+    replace: (current: ServerDesignDraft, next: CreateDesignDraft) => Promise<ServerDesignDraft | 'continue' | null>,
+  ) {
+    if (submitting.value || cancelling.value || loadFailed.value || loading.value) return
     const draft = current.value
+    if (editingDraftId && draft?.designId !== editingDraftId) {
+      throw Object.assign(new Error('Draft changed'), { reason: 'DESIGN_DRAFT_CONFLICT' })
+    }
+    if (editingDraftId && running.value) return
     const input = { referenceAssetIds: [...referenceAssetIds], generationInput }
-    const fingerprint = JSON.stringify([draft?.designId, draft?.revision, input, conceptJobId])
+    const fingerprint = JSON.stringify([editingDraftId, draft?.designId, draft?.revision, input, conceptJobId])
     if (attempt?.fingerprint !== fingerprint) attempt = { fingerprint, requestId: crypto.randomUUID() }
     const requestId = attempt.requestId
     const version = resetSubscription()
     submitting.value = true
     try {
-      const next = draft
-        ? await retryLayoutJob(draft.designId, { ...input, revision: draft.revision, requestId })
-        : await createDesignDraft({ ...input, sourceType: conceptJobId ? 'concept' : 'reference', conceptJobId, requestId })
+      const body: CreateDesignDraft = { ...input, sourceType: conceptJobId ? 'concept' : 'reference', conceptJobId, requestId }
+      let next: ServerDesignDraft | 'continue' | null
+      if (draft && editingDraftId) {
+        next = await retryLayoutJob(draft.designId, { ...input, revision: draft.revision, requestId })
+      } else if (draft) {
+        next = await replace(draft, body)
+      } else {
+        try {
+          next = await createDesignDraft(body)
+        } catch (error) {
+          const reason = (error as { data?: { error?: { reason?: string } } }).data?.error?.reason
+          if (generation !== version || reason !== 'DESIGN_DRAFT_EXISTS') throw error
+          // 另一标签页抢先建稿。读取失败时要求重试查询，不能按无草稿继续。
+          const existing = await getCurrentDesignDraft().catch(() => {
+            if (generation === version) loadFailed.value = true
+            return null
+          })
+          if (!existing || generation !== version) return
+          current.value = existing
+          next = await replace(existing, body)
+        }
+      }
       if (generation !== version) return
+      // 用户处理冲突时原任务可能已结束，恢复订阅前读取最新状态。
+      if (!next || next === 'continue') {
+        await load()
+        return next
+      }
       attempt = undefined
       apply(next, true)
+      return next
     } catch (error) {
       if (generation !== version) return
       const reason = (error as { data?: { error?: { reason?: string } } }).data?.error?.reason

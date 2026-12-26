@@ -1,3 +1,4 @@
+import { registerDraftRoutes } from '../../src/http/client/design/drafts/index.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -17,7 +18,7 @@ import type { Principal } from '../../src/modules/identity/principal.js';
 import { contractApp } from '../helpers/http-app.js';
 import { projectTestPool } from '../helpers/project-fixtures.js';
 
-function designRenderingMultipart(designId: string) {
+function designRenderingMultipart(designId: string, draftRevision?: number) {
   const boundary = 'fs62-rendering-boundary';
   const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const files = (['front', 'left', 'right'] as const).flatMap(view => [
@@ -31,6 +32,9 @@ function designRenderingMultipart(designId: string) {
     headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
     payload: Buffer.concat([
       Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="designId"\r\n\r\n${designId}\r\n`),
+      ...(draftRevision
+        ? [Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="draftRevision"\r\n\r\n${draftRevision}\r\n`)]
+        : []),
       ...files,
       Buffer.from(`--${boundary}--\r\n`),
     ]),
@@ -115,7 +119,10 @@ test(
         prefix: '/client',
       },
     );
-    await app.register(client => registerClientDesignRecordRoutes(client, pool, { eval: async () => 1 } as unknown as Redis), {
+    await app.register(client => registerDraftRoutes(client, pool, { eval: async () => 1 } as unknown as Redis, false, storage), {
+      prefix: '/client',
+    });
+    await app.register(client => registerClientDesignRecordRoutes(client, pool), {
       prefix: '/client',
     });
     await app.register(
@@ -200,13 +207,14 @@ test(
     assert.deepEqual((await pool.query('SELECT status,revision,draft FROM design_records WHERE id=$1', [draftId])).rows, [
       { status: 'draft', revision: 1, draft: {} },
     ]);
-    const savedDesign = await app.inject({ method: 'PUT', url: path, headers, payload });
-    assert.equal(savedDesign.statusCode, 200, savedDesign.body);
-    assert.equal((await app.inject({ method: 'PUT', url: path, headers: stranger, payload })).statusCode, 404);
-    assert.equal(
-      (await app.inject({ method: 'PUT', url: path, headers, payload: { ...payload, backgroundJobId: randomUUID() } })).statusCode,
-      404,
-    );
+    assert.equal((await app.inject({ method: 'PUT', url: path, headers, payload })).statusCode, 404);
+    await pool.query('INSERT INTO design_records(id,user_id,name,layout,draft) VALUES ($1,$2,$3,$4,$5)', [
+      designId,
+      owner,
+      payload.name,
+      layout,
+      payload.draft,
+    ]);
     assert.equal((await app.inject({ url: path, headers: stranger })).statusCode, 404);
     assert.equal((await app.inject({ url: '/client/design/records', headers: stranger })).json().data.total, 0);
     const restored = await app.inject({ url: path, headers });
@@ -253,7 +261,56 @@ test(
       ],
       faces: { w2: { style: 'launch', title: '限定', direction: 'front', image: 'data:image/svg+xml;base64,AAAA' } },
     };
-    assert.equal((await app.inject({ method: 'PUT', url: path, headers, payload: { ...payload, draft } })).statusCode, 200);
+    const browser = await app.inject({
+      method: 'POST',
+      url: '/client/design/drafts/browser',
+      headers: { ...headers, 'x-design-browser': '1' },
+      payload: {},
+    });
+    const scoped = { ...headers, 'x-design-browser': '1', cookie: browser.cookies.map(c => c.name + '=' + c.value).join('; ') };
+    const edit = await app.inject({ method: 'POST', url: path + '/edit', headers: scoped, payload: { requestId: randomUUID() } });
+    assert.equal(edit.statusCode, 200, edit.body);
+    const copyId = edit.json().data.designId;
+    const copyPath = '/client/design/drafts/' + copyId;
+    assert.equal((await app.inject({ method: 'PATCH', url: copyPath, headers: scoped, payload: { revision: 1, draft } })).statusCode, 200);
+    const copyRendering = designRenderingMultipart(copyId, 2);
+    const upload = await app.inject({
+      method: 'POST',
+      url: '/client/design/renderings',
+      headers: { ...scoped, ...copyRendering.headers },
+      payload: copyRendering.payload,
+    });
+    assert.equal(upload.statusCode, 200, upload.body);
+    const source = 'e'.repeat(64);
+    const model = (draftRevision: number) =>
+      app.inject({
+        method: 'POST',
+        url: '/client/design/model-jobs',
+        headers: scoped,
+        payload: { designId: copyId, draftRevision, layout, sourceHash: source },
+      });
+    assert.equal((await model(1)).json().error.reason, 'DESIGN_DRAFT_CONFLICT');
+    const job = await model(2);
+    assert.equal(job.statusCode, 200, job.body);
+    const latest = '/client/design/model-jobs/latest?sourceHash=' + source + '&designId=' + copyId;
+    assert.equal((await app.inject({ url: latest, headers })).json().data, null);
+    assert.equal((await app.inject({ url: latest, headers: scoped })).json().data.id, job.json().data.id);
+    const saveResult = await app.inject({
+      method: 'POST',
+      url: copyPath + '/save',
+      headers: scoped,
+      payload: { revision: 2, target: 'update', name: payload.name },
+    });
+    assert.equal(saveResult.statusCode, 200, saveResult.body);
+    assert.equal((await model(2)).json().error.reason, 'DESIGN_DRAFT_NOT_EDITABLE');
+    assert.equal(
+      (await pool.query('SELECT design_id FROM design_model_jobs WHERE id=$1', [job.json().data.id])).rows[0].design_id,
+      designId,
+    );
+    assert.equal(
+      (await pool.query('SELECT design_id FROM design_renderings WHERE id=$1', [upload.json().data.id])).rows[0].design_id,
+      designId,
+    );
     assert.equal((await pool.query('SELECT revision FROM design_records WHERE id=$1', [designId])).rows[0].revision, 2);
     const listed = await app.inject({ url: '/client/design/records', headers });
     assert.equal(listed.statusCode, 200, listed.body);
@@ -413,11 +470,13 @@ test(
     });
     assert.equal(repeatedArtworkJob.statusCode, 200, repeatedArtworkJob.body);
     assert.equal(repeatedArtworkJob.json().data.id, artworkJob.json().data.id);
+    const separateDesignId = randomUUID();
+    await pool.query('INSERT INTO design_records(id,user_id) VALUES ($1,$2)', [separateDesignId, owner]);
     const separateDesign = await app.inject({
       method: 'POST',
       url: `/client/design/model-jobs`,
       headers: { 'x-test-actor': 'owner' },
-      payload: { designId: randomUUID(), sourceHash, layout, modelType: 'structure' },
+      payload: { designId: separateDesignId, sourceHash, layout, modelType: 'structure' },
     });
     assert.equal(separateDesign.statusCode, 200, separateDesign.body);
     assert.notEqual(separateDesign.json().data.id, retriedStructureJob.json().data.id);
@@ -516,7 +575,7 @@ test(
     });
     assert.equal(rendering.statusCode, 200, rendering.body);
     assert.deepEqual(Object.keys(rendering.json().data.images).sort(), ['front', 'left', 'right']);
-    assert.equal([...storedObjects].filter(key => key.includes('/fs62-renderings/')).length, 3);
+    assert.equal([...storedObjects].filter(key => key.includes('/fs62-renderings/')).length, 6);
     const latestRendering = await app.inject({
       url: `/client/design/renderings/latest?designId=${designId}`,
       headers: { 'x-test-actor': 'owner' },

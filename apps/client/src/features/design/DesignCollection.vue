@@ -7,21 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import { ArrowRight, Box } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
-import { footprint } from './placement-geometry'
-import { planTone } from './plan-colors'
-import { archFrame } from './product-system'
-import type { PlanBlock, LayoutArch } from './types'
-
-function blockTransform(block: PlanBlock, depth: number) {
-  const { cx, cy, angle } = footprint(block)
-  return `translate(${cx} ${depth - cy}) rotate(${angle})`
-}
-
-function archTransform(wall: PlanBlock, arch: LayoutArch, width: number, depth: number) {
-  const frame = archFrame(wall, arch, width, depth)
-  const mount = frame.mount(arch.offset)
-  return `translate(${mount.x} ${mount.y}) rotate(${frame.angle}) scale(1 ${frame.side})`
-}
+import DesignThumbnail from './DesignThumbnail.vue'
 
 const props = defineProps<{ recent?: boolean; from?: string }>()
 const { t } = useI18n()
@@ -63,19 +49,9 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
       <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <RouterLink v-for="design in designs.items" :key="design.designId"
           class="group min-w-0 rounded-xl border bg-card p-4 transition-colors hover:border-primary/60"
-          :to="{ path: editorPath(design.designId), query: { view: 'layout', from } }">
+          :to="{ path: editorPath(design.designId), query: { edit: '1', view: 'layout', from } }">
           <div class="mb-4 flex h-32 justify-center rounded-lg bg-muted/50 p-4 text-primary" aria-hidden="true">
-            <svg v-if="design.preview" class="size-full" :viewBox="`0 0 ${design.preview.width} ${design.preview.depth}`">
-              <rect :width="design.preview.width" :height="design.preview.depth" class="fill-background stroke-border" vector-effect="non-scaling-stroke" />
-              <g v-for="(block, index) in design.preview.blocks" :key="index">
-                <rect :transform="blockTransform(block, design.preview.depth)" :data-plan-tone="planTone(block)"
-                  :x="-block.width / 2" :y="-block.depth / 2" :width="block.width" :height="block.depth"
-                  fill="hsl(var(--plan-color))" :class="{ outlined: block.kind === 'fixture' || block.kind === 'door' }" />
-                <rect v-for="(arch, i) in block.arches" :key="i" :width="arch.span" :height="arch.reach"
-                  :transform="archTransform(block, arch, design.preview.width, design.preview.depth)"
-                  fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-opacity=".7" stroke-dasharray="3 2" vector-effect="non-scaling-stroke" />
-              </g>
-            </svg>
+            <DesignThumbnail v-if="design.preview" class="size-full" :preview="design.preview" />
             <Box v-else class="size-10 self-center opacity-50" />
           </div>
           <h3 class="truncate font-semibold group-hover:text-primary">{{ design.name }}</h3>
@@ -94,7 +70,3 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
     <p v-else>{{ t('aiWorkbench.loading') }}</p>
   </div>
 </template>
-
-<style scoped>
-.outlined { fill-opacity: .36; stroke: hsl(var(--plan-color)); vector-effect: non-scaling-stroke; }
-</style>

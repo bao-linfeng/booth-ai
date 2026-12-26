@@ -1,3 +1,4 @@
+import { artifactOwner, lockDraftRevision, type DraftAccess } from '../records/browser.js';
 import { loadPublished } from '../bom-rules/service.js';
 import { unsupported } from '../product-systems/registry.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -6,7 +7,7 @@ import { join } from 'node:path';
 import type pg from 'pg';
 import type { Queue } from 'bullmq';
 import { DESIGN_RENDER_TASK_NAME } from '../../../infra/queue.js';
-import { getDesignSystem, lockDesignSystem } from '../product-systems/index.js';
+import { getDesignSystem } from '../product-systems/index.js';
 import type { LayoutSnapshot } from '../product-systems/types.js';
 import type { DesignLayout } from '../layouts/types.js';
 import type { DesignModelJobStatus, DesignModelType, ModelArtwork, ModelJob, RenderConfig, RenderLayout, RenderStorage } from './types.js';
@@ -24,6 +25,7 @@ export async function createDesignModelJob(
   modelType: DesignModelType,
   config: RenderConfig,
   artwork: ModelArtwork,
+  access?: DraftAccess,
 ) {
   if (!config.enabled || (!config.bridgeUrl && (!config.blenderExecutable || !config.assetsDirectory))) throw unavailable();
   if (config.bridgeUrl) {
@@ -46,7 +48,8 @@ export async function createDesignModelJob(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const system = await lockDesignSystem(client, designId, userId);
+    if (access) await lockDraftRevision(client, designId, userId, access);
+    const system = await getDesignSystem(client, designId, userId, true, access ? 'draft' : 'saved');
     const renderer = system.provider.renderer ?? unsupported();
     system.provider.validateLayout?.(rawLayout);
     const layout: RenderLayout = { ...(rawLayout as DesignLayout), structureOnly: modelType === 'structure' };
@@ -65,9 +68,9 @@ export async function createDesignModelJob(
       return { id: latest.id, status: latest.status };
     }
     const { rows } = await client.query<{ id: string }>(
-      `INSERT INTO design_model_jobs(user_id, design_id, model_type, source_hash, layout, content_hash)
-       VALUES($1, $2, $3, $4, $5::jsonb, encode(sha256(convert_to($5::jsonb::text, 'UTF8')), 'hex')) RETURNING id`,
-      params,
+      `INSERT INTO design_model_jobs(user_id, design_id, model_type, source_hash, layout, content_hash,design_revision)
+       VALUES($1, $2, $3, $4, $5::jsonb, encode(sha256(convert_to($5::jsonb::text, 'UTF8')), 'hex'),$6) RETURNING id`,
+      [...params, access?.revision],
     );
     await client.query('INSERT INTO design_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
     await client.query('COMMIT');
@@ -89,7 +92,7 @@ export async function designModelJobStatus(pool: pg.Pool, userId: string, jobId:
   return rows[0];
 }
 
-export async function getDesignModelJob(pool: pg.Pool, storage: RenderStorage, id: string, userId?: string) {
+export async function getDesignModelJob(pool: pg.Pool, storage: RenderStorage, id: string, userId?: string, browser?: string) {
   const { rows } = await pool.query<{
     id: string;
     designId: string;
@@ -109,7 +112,7 @@ export async function getDesignModelJob(pool: pg.Pool, storage: RenderStorage, i
     [id, userId ?? null],
   );
   const job = rows[0];
-  if (!job) throw notFound();
+  if (!job || (userId && !(await artifactOwner(pool, job.designId, browser)))) throw notFound();
   return {
     id: job.id,
     designId: job.designId,
@@ -139,25 +142,24 @@ export async function getLatestDesignModelJob(
   userId: string,
   sourceHash: string,
   modelType: DesignModelType = 'full',
+  browser?: string,
 ) {
-  const design = await pool.query<{ ownerId: string }>(
-    `SELECT user_id AS "ownerId" FROM design_records WHERE id = $1 AND status = 'saved'`,
-    [designId],
-  );
-  if (design.rows[0] && design.rows[0].ownerId !== userId) throw notFound();
-  if (!design.rows[0]) return null;
-
+  const design = await artifactOwner(pool, designId, browser);
+  if (design && design.ownerId !== userId) throw notFound();
+  if (!design) return null;
   const { rows } = await pool.query<{ id: string }>(
-    `SELECT id FROM design_model_jobs WHERE design_id = $1 AND user_id = $2 AND model_type = $3 AND source_hash = $4
+    `SELECT id FROM design_model_jobs WHERE (design_id=$1 OR design_id=(
+         SELECT source_design_id FROM design_records WHERE id=$1 AND status='draft' AND source_type='history'
+       )) AND user_id = $2 AND model_type = $3 AND source_hash = $4
        AND layout->>'ruleVersion' = (
          SELECT max(v.version)::text FROM design_bom_rule_versions v
-         JOIN design_records d ON d.product_system_id = v.product_system_id WHERE d.id = $1 AND d.status = 'saved'
+         JOIN design_records d ON d.product_system_id = v.product_system_id WHERE d.id = $1 AND d.status IN ('saved','draft')
        )
-     ORDER BY created_at DESC, id DESC LIMIT 1`,
+     ORDER BY (design_id=$1) DESC,created_at DESC, id DESC LIMIT 1`,
     [designId, userId, modelType, sourceHash],
   );
   if (!rows[0]) return null;
-  return getDesignModelJob(pool, storage, rows[0].id, userId);
+  return getDesignModelJob(pool, storage, rows[0].id, userId, browser);
 }
 
 export async function listAdminDesignModelJobs(
@@ -223,7 +225,7 @@ export async function processDesignModelJob(pool: pg.Pool, storage: RenderStorag
   const work = await mkdtemp(join(tmpdir(), 'design-model-'));
   const objectKeys: string[] = [];
   try {
-    const system = await getDesignSystem(pool, job.designId, job.userId);
+    const system = await getDesignSystem(pool, job.designId, job.userId, false, 'model');
     await (system.provider.renderer ?? unsupported()).render(pool, storage, config, job, work, v => loadPublished(pool, system, v));
     const jobPrefix = `booth-designs/${job.userId}/fs62-models/${job.designId}/${job.id}`;
     const model = await readFile(join(work, job.modelType === 'structure' ? 'structure.glb' : 'model.glb'));
@@ -304,4 +306,13 @@ export async function failDesignModelJob(pool: pg.Pool, id: string, code: string
     [id, code],
   );
   if (result.rowCount) await publish(id, 'failed');
+}
+
+export async function attachDraftModels(db: pg.PoolClient, id: string, revision: number, record: { designId: string; revision: number }) {
+  await db.query('UPDATE design_model_jobs SET design_id=$2,design_revision=$3 WHERE design_id=$1 AND design_revision=$4', [
+    id,
+    record.designId,
+    record.revision,
+    revision,
+  ]);
 }

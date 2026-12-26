@@ -1,3 +1,4 @@
+import { designBrowser, draftAccess } from '../browser.js';
 import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
@@ -28,7 +29,19 @@ export function registerClientDesignRenderingsRoutes(
       const images: Partial<Record<'front' | 'left' | 'right', Buffer>> = {};
       let designId: string | undefined;
       let designIdSeen = false;
-      for await (const part of request.parts({ limits: { fileSize: 20 * 1024 * 1024, files: 3, fields: 1 } })) {
+      let revision: number | undefined;
+      for await (const part of request.parts({ limits: { fileSize: 20 * 1024 * 1024, files: 3, fields: 2 } })) {
+        if (part.type === 'field' && part.fieldname === 'draftRevision') {
+          if (
+            revision !== undefined ||
+            typeof part.value !== 'string' ||
+            !/^[1-9]\d{0,9}$/.test(part.value) ||
+            Number(part.value) > 2147483647
+          )
+            throw Object.assign(new Error('草稿版本无效'), { statusCode: 400, reason: 'REQUEST_ERROR' });
+          revision = Number(part.value);
+          continue;
+        }
         if (part.type === 'field' && part.fieldname === 'designId' && typeof part.value === 'string') {
           if (designIdSeen) throw Object.assign(new Error('方案 ID 不能重复'), { statusCode: 400, reason: 'REQUEST_ERROR' });
           designIdSeen = true;
@@ -52,9 +65,19 @@ export function registerClientDesignRenderingsRoutes(
         !images.right
       )
         throw Object.assign(new Error('请提供方案 ID 和完整的三视图效果图'), { statusCode: 400, reason: 'REQUEST_ERROR' });
-      await saveDesignRendering(pool, storage, clientUserId(request), designId, images as Record<'front' | 'left' | 'right', Buffer>);
+      await saveDesignRendering(
+        pool,
+        storage,
+        clientUserId(request),
+        designId,
+        images as Record<'front' | 'left' | 'right', Buffer>,
+        draftAccess(request, revision),
+      );
       reply.header('Cache-Control', 'private, no-store');
-      return { code: 0, data: (await getLatestDesignRendering(pool, storage, clientUserId(request), designId))! } as const;
+      return {
+        code: 0,
+        data: (await getLatestDesignRendering(pool, storage, clientUserId(request), designId, designBrowser(request)))!,
+      } as const;
     },
   );
   routes.get(
@@ -62,7 +85,10 @@ export function registerClientDesignRenderingsRoutes(
     { schema: { tags: ['design'], querystring: designRenderingQuery, response: { 200: successResponse(designRenderingLatestSchema) } } },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
-      return { code: 0, data: await getLatestDesignRendering(pool, storage, clientUserId(request), request.query.designId) } as const;
+      return {
+        code: 0,
+        data: await getLatestDesignRendering(pool, storage, clientUserId(request), request.query.designId, designBrowser(request)),
+      } as const;
     },
   );
 }

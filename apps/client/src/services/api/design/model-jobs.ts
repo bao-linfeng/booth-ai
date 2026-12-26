@@ -126,12 +126,13 @@ export async function submitDesignModelJob(
   designId: string,
   payload: ReturnType<typeof buildDesignRenderPayload>,
   sourceHash: string,
-  modelType: DesignModelType = 'full',
+  modelType: DesignModelType,
+  draftRevision: number,
 ) {
   const artworkFiles = payload.artworkFiles as Record<string, string> | undefined
   const response = await apiFetch<{ code: 0; data: { id: string; status: string } }>(base, {
-    method: 'POST', body: {
-      designId,
+    method: 'POST', headers: { 'X-Design-Browser': '1' }, body: {
+      designId, draftRevision,
       sourceHash,
       layout: payload.layout,
       modelType,
@@ -146,7 +147,7 @@ export async function submitDesignModelJob(
 }
 
 export async function getDesignModelJob(jobId: string) {
-  const response = await apiFetch<{ code: 0; data: DesignModelJob }>(`${base}/${encodeURIComponent(jobId)}`, { retry: 0 })
+  const response = await apiFetch<{ code: 0; data: DesignModelJob }>(`${base}/${encodeURIComponent(jobId)}`, { headers: { 'X-Design-Browser': '1' }, retry: 0 })
   return response.data
 }
 
@@ -192,6 +193,6 @@ function saveBlob(blob: Blob, filename: string) {
 
 export async function getLatestDesignModelJob(designId: string, sourceHash: string, modelType: DesignModelType = 'full') {
   const query = new URLSearchParams({ designId, sourceHash, modelType })
-  const response = await apiFetch<{ code: 0; data: DesignModelJob | null }>(`${base}/latest?${query}`, { retry: 0 })
+  const response = await apiFetch<{ code: 0; data: DesignModelJob | null }>(`${base}/latest?${query}`, { headers: { 'X-Design-Browser': '1' }, retry: 0 })
   return response.data
 }

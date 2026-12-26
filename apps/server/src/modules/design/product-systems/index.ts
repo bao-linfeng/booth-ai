@@ -47,17 +47,21 @@ export async function systemByCode(db: pg.Pool | pg.PoolClient, code: string, pr
 const systemQuery = `SELECT i.id,i.item_value AS value FROM design_records d
   JOIN dictionary_items i ON i.id = d.product_system_id
   JOIN dictionaries dict ON dict.id = i.dictionary_id AND dict.code = 'product_system'
-  WHERE d.id = $1 AND d.user_id = $2 AND d.status = 'saved'`;
+  WHERE d.id = $1 AND d.user_id = $2 AND (d.status = $3 OR ($3='model' AND d.status IN ('draft','saved')))`;
 
-export async function getDesignSystem(db: pg.Pool | pg.PoolClient, designId: string, userId: string, lock = false) {
-  const { rows } = await db.query<{ id: string; value: string }>(systemQuery + (lock ? ' FOR UPDATE OF d' : ''), [designId, userId]);
+export async function getDesignSystem(
+  db: pg.Pool | pg.PoolClient,
+  designId: string,
+  userId: string,
+  lock = false,
+  status: 'saved' | 'draft' | 'model' = 'saved',
+) {
+  const { rows } = await db.query<{ id: string; value: string }>(systemQuery + (lock ? ' FOR UPDATE OF d' : ''), [
+    designId,
+    userId,
+    status,
+  ]);
   if (!rows[0]) throw Object.assign(new Error('Design not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
   const provider = resolveDesignSystem(rows[0].value);
   return { id: rows[0].id, code: provider.code, provider };
-}
-
-// Models and BOMs can be the first persisted part of a design. Serialize revisions on the owner row.
-export async function lockDesignSystem(client: pg.PoolClient, designId: string, userId: string) {
-  await client.query('INSERT INTO design_records(id, user_id) VALUES($1, $2) ON CONFLICT DO NOTHING', [designId, userId]);
-  return getDesignSystem(client, designId, userId, true);
 }

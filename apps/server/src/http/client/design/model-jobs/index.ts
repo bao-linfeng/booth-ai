@@ -1,3 +1,4 @@
+import { designBrowser, draftAccess } from '../browser.js';
 import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import type pg from 'pg';
@@ -74,6 +75,7 @@ export function registerClientDesignModelJobsRoutes(
           clientUserId(request),
           request.query.sourceHash,
           request.query.modelType ?? 'full',
+          designBrowser(request),
         ),
       } as const;
     },
@@ -100,6 +102,7 @@ export function registerClientDesignModelJobsRoutes(
             previewFaces: request.body.preview_faces ?? {},
             artworkFiles: request.body.artworkFiles ?? {},
           },
+          draftAccess(request, request.body.draftRevision),
         ),
       }) as const,
   );
@@ -108,7 +111,10 @@ export function registerClientDesignModelJobsRoutes(
     { schema: { tags: ['design'], params: modelJobParams, response: { 200: successResponse(designModelJobSchema) } } },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
-      return { code: 0, data: await getDesignModelJob(pool, storage, request.params.modelJobId, clientUserId(request)) } as const;
+      return {
+        code: 0,
+        data: await getDesignModelJob(pool, storage, request.params.modelJobId, clientUserId(request), designBrowser(request)),
+      } as const;
     },
   );
 }

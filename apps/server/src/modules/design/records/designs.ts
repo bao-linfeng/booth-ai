@@ -1,5 +1,4 @@
 import type { DesignLayout } from '../layouts/types.js';
-import { defaultDesignSystem, registry } from '../product-systems/index.js';
 import { designArtwork } from './design-artwork.js';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
@@ -18,7 +17,6 @@ type Summary = {
   createdAt: Date;
   updatedAt: Date;
 };
-type Input = { name: string; layout: object; draft: object; conceptJobId?: string | null; backgroundJobId?: string | null };
 type Filter = {
   page?: number;
   pageSize?: number;
@@ -30,40 +28,6 @@ type Filter = {
   productSystemId?: string;
 };
 const missing = () => Object.assign(new Error('Design or linked task unavailable'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
-
-export async function saveDesign(pool: pg.Pool, userId: string, id: string, input: Input) {
-  const existing = await pool.query<{ userId: string; value: string }>(
-    `SELECT d.user_id AS "userId", i.item_value AS value FROM design_records d
-     JOIN dictionary_items i ON i.id = d.product_system_id WHERE d.id = $1 AND d.status='saved'`,
-    [id],
-  );
-  const current = existing.rows[0];
-  if (current && current.userId !== userId) throw missing();
-  const provider = current ? registry.lookup(current.value) : defaultDesignSystem;
-  provider?.validateLayout?.(input.layout);
-  const result = await pool.query<Pick<Summary, 'designId' | 'updatedAt'>>(
-    `INSERT INTO design_records AS d(id,user_id,name,layout,draft,concept_job_id,background_job_id)
- SELECT $1,$2,$3,$4,$5,$6,$7
- WHERE ($6::uuid IS NULL OR EXISTS(SELECT 1 FROM design_concept_jobs WHERE id=$6 AND user_id=$2))
- AND ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM design_background_jobs WHERE id=$7 AND user_id=$2))
- ON CONFLICT(id) DO UPDATE SET name=excluded.name, layout=excluded.layout,draft=excluded.draft,
- concept_job_id=excluded.concept_job_id,background_job_id=excluded.background_job_id,
- revision=d.revision+1,saved_at=clock_timestamp(),updated_at=clock_timestamp()
- WHERE d.user_id=excluded.user_id AND d.status='saved'
- RETURNING id AS "designId",updated_at AS "updatedAt"`,
-    [
-      id,
-      userId,
-      input.name.trim(),
-      JSON.stringify(input.layout),
-      JSON.stringify(input.draft),
-      input.conceptJobId ?? null,
-      input.backgroundJobId ?? null,
-    ],
-  );
-  if (!result.rows[0]) throw missing();
-  return result.rows[0];
-}
 
 const nameSql = "coalesce(d.name,v.name,ps.item_label || ' ' || left(d.id::text,8))";
 const fields = `d.id AS "designId",${nameSql} AS name,u.username,d.created_at AS "createdAt",d.updated_at AS "updatedAt",

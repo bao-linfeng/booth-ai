@@ -19,7 +19,7 @@ import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fi
 const route = useRoute()
 const router = useRouter()
 
-const { session, cache: persistDraft, history } = useDesign()
+const { session, history } = useDesign()
 const { config } = session.draft
 const { entities: committed, entrance, checks, summary, brief } = toRefs(session.draft)
 const preview = ref<LayoutEntity[] | null>(null)
@@ -47,14 +47,13 @@ function showView(value: 'plan' | 'bom') {
 }
 function showWorkbenchView(value: 'orbit' | 'visual' | 'art' | 'framework') {
   if (value === 'art' && overHeightFixtures(entities.value, fixtureModels.value, config.height).length) return
-  persistDraft()
   void router.push({ query: editorQuery(route.query, value) })
 }
 
 const { selected, editError, selectEntity: select, addEntity, changeConfig, duplicate, toggleLock, rotateStep, makeEntity, place, updateSelected: applyEdit } = useLayoutEditing(config, entities, selectedId)
 watch(selectedId, () => { selectedArch.value = null }, { flush: 'sync' })
 const ready = ref(false)
-const { result, previewError, saveError, saveSuccess, exportError, saving, downloading, saved, retry, save, download } = useDesignBom(() => ready.value && view.value === 'bom', () => fixtureModels.value)
+const { result, previewError, productionIssue, exportError, downloading, retry, download } = useDesignBom(() => ready.value && view.value === 'bom', () => fixtureModels.value)
 const infoLine = computed(() => {
   const size = `${Math.round(config.width * 1000)} × ${Math.round(config.depth * 1000)} mm`
   return `${size} · ${entities.value.filter(entity => entity.kind === 'wall').length} 道墙 · ${entities.value.filter(entity => entity.kind === 'fixture').length} 件展具`
@@ -215,13 +214,12 @@ onBeforeUnmount(() => {
 <template>
   <MainLayout>
     <main id="main-content" class="design-layout-page editor-page">
-      <DesignEditorHeader :active="view" :saving="saving" :save-success="saveSuccess" :revision="saved?.revision" @select="switchView" @save="save(persistDraft)" />
-      <p v-if="saveError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ saveError }}</p>
+      <DesignEditorHeader :active="view" :issue="productionIssue" @select="switchView" />
       <div class="design-layout-workspace editor-workspace" :class="{ 'is-fullscreen': fullscreen, 'is-single': collapsed || view === 'bom', 'is-collapsed': collapsed }">
         <DesignBomPanel
           v-if="view === 'bom'" :width="config.width" :depth="config.depth"
           :result="result" :error="previewError" :export-error="exportError"
-          :downloading="downloading" :revision="saved?.revision" @retry="retry" @download="download"
+          :downloading="downloading" @retry="retry" @download="download"
         />
         <DesignPreviewPanel v-else class="design-layout-preview">
           <template #tools>

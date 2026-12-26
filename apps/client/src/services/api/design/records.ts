@@ -37,8 +37,8 @@ interface DesignListItem extends DesignSummary {
 }
 
 export interface Design extends DesignSummary {
-  layout: DesignBomLayout
-  draft: DesignDraft
+  layout: DesignBomLayout | null
+  draft: DesignDraft | { plan: import('./layouts').BoothPlan }
 }
 
 const base = '/api/v1/client/design/records'
@@ -49,8 +49,4 @@ export async function listDesigns(page: number, pageSize = 10) {
 
 export async function getDesign(id: string) {
   return (await apiFetch<{ data: Design }>(`${base}/${encodeURIComponent(id)}`)).data
-}
-
-export async function saveDesign(id: string, body: Omit<Design, 'designId' | 'updatedAt' | 'productSystemId' | 'productSystemLabel'>) {
-  return (await apiFetch<{ data: { updatedAt: string } }>(`${base}/${encodeURIComponent(id)}`, { method: 'PUT', body })).data
 }

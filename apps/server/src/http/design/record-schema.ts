@@ -1,17 +1,10 @@
 import { designBomSaveBody, designBomListQuery } from './bom-schema.js';
-const { designId, name, layout } = designBomSaveBody.properties;
+const { designId } = designBomSaveBody.properties;
 const { page, pageSize, keyword } = designBomListQuery.properties;
 const string = { type: 'string' } as const;
 const nullable = { type: ['string', 'null'] } as const;
 const date = { type: 'string', format: 'date-time' } as const;
 const count = { type: 'integer' } as const;
-const link = { anyOf: [designId, { type: 'null' }] } as const;
-export const designBody = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['name', 'layout', 'draft'],
-  properties: { name, layout, draft: { type: 'object', additionalProperties: true }, conceptJobId: link, backgroundJobId: link },
-} as const;
 export const designQuery = { type: 'object', additionalProperties: false, properties: { page, pageSize, keyword } } as const;
 export const adminDesignQuery = {
   ...designQuery,
@@ -25,12 +18,6 @@ export const adminDesignQuery = {
     conceptJobId: designId,
     backgroundJobId: designId,
   },
-} as const;
-export const savedDesign = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['designId', 'updatedAt'],
-  properties: { designId, updatedAt: date },
 } as const;
 const summary = {
   type: 'object',
