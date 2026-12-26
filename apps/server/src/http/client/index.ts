@@ -20,6 +20,7 @@ import { registerBoothDesignRoutes } from './design/concept-jobs/index.js';
 import { registerClientCanvasTemplateRoutes } from './design/canvas-templates/index.js';
 import { registerCanvasArtworkJobRoutes } from './design/background-jobs/index.js';
 import { registerClientDesignRecordRoutes } from './design/records/index.js';
+import { registerDraftRoutes } from './design/drafts/index.js';
 import { registerClientDesignBomRoutes } from './design/bom/index.js';
 export async function registerClientModule(
   app: FastifyInstance,
@@ -47,6 +48,7 @@ export async function registerClientModule(
       await registerClientCanvasTemplateRoutes(client, pool);
       await registerCanvasArtworkJobRoutes(client, pool, redis, storage);
       await registerClientDesignRecordRoutes(client, pool, redis);
+      await registerDraftRoutes(client, pool, redis, config.nodeEnv === 'production');
       await registerClientDesignBomRoutes(client, pool, redis, storage, config);
     },
     { prefix: '/api/v1/client' },

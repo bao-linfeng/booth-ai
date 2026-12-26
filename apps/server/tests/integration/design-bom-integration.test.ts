@@ -175,6 +175,31 @@ test(
     const stranger = { 'x-test-actor': 'other' };
     const manager = { 'x-test-actor': 'admin' };
     const payload = { name: '展台草稿', layout, draft: { entities: layout.walls }, conceptJobId: null, backgroundJobId: null };
+    // A paused draft still belongs to the same user. Legacy routes must not bypass browser or revision checks.
+    const draftId = randomUUID();
+    await pool.query(
+      `INSERT INTO design_records(id,user_id,status,source_type,request_id,saved_at,draft)
+       VALUES ($1,$2,'draft','blank',$3,NULL,'{}')`,
+      [draftId, owner, randomUUID()],
+    );
+    const draftPath = '/client/design/records/' + draftId;
+    assert.equal((await app.inject({ url: draftPath, headers })).statusCode, 404);
+    assert.equal((await app.inject({ method: 'PUT', url: draftPath, headers, payload })).statusCode, 404);
+    assert.equal((await app.inject({ url: '/client/design/records', headers })).json().data.total, 0);
+    assert.equal((await app.inject({ url: '/admin/design/records/' + draftId, headers: manager })).statusCode, 404);
+    const draftRendering = designRenderingMultipart(draftId);
+    for (const request of [
+      { url: `${client}/versions`, headers, payload: { designId: draftId, name: '草稿', layout } },
+      { url: '/client/design/model-jobs', headers, payload: { designId: draftId, sourceHash: 'a'.repeat(64), layout } },
+      { url: '/client/design/renderings', headers: { ...headers, ...draftRendering.headers }, payload: draftRendering.payload },
+    ]) {
+      const blocked = await app.inject({ method: 'POST', ...request });
+      assert.equal(blocked.statusCode, 404, blocked.body);
+    }
+    assert.equal(storedObjects.size, 0);
+    assert.deepEqual((await pool.query('SELECT status,revision,draft FROM design_records WHERE id=$1', [draftId])).rows, [
+      { status: 'draft', revision: 1, draft: {} },
+    ]);
     const savedDesign = await app.inject({ method: 'PUT', url: path, headers, payload });
     assert.equal(savedDesign.statusCode, 200, savedDesign.body);
     assert.equal((await app.inject({ method: 'PUT', url: path, headers: stranger, payload })).statusCode, 404);
@@ -229,6 +254,7 @@ test(
       faces: { w2: { style: 'launch', title: '限定', direction: 'front', image: 'data:image/svg+xml;base64,AAAA' } },
     };
     assert.equal((await app.inject({ method: 'PUT', url: path, headers, payload: { ...payload, draft } })).statusCode, 200);
+    assert.equal((await pool.query('SELECT revision FROM design_records WHERE id=$1', [designId])).rows[0].revision, 2);
     const listed = await app.inject({ url: '/client/design/records', headers });
     assert.equal(listed.statusCode, 200, listed.body);
     const summary = listed.json().data.items.find((item: { designId: string }) => item.designId === designId);

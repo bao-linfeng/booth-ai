@@ -20,7 +20,10 @@ export async function saveDesignRendering(
   try {
     await designClient.query('BEGIN');
     await designClient.query('INSERT INTO design_records(id, user_id) VALUES($1, $2) ON CONFLICT DO NOTHING', [designId, userId]);
-    const design = await designClient.query('SELECT id FROM design_records WHERE id = $1 AND user_id = $2', [designId, userId]);
+    const design = await designClient.query("SELECT id FROM design_records WHERE id = $1 AND user_id = $2 AND status = 'saved'", [
+      designId,
+      userId,
+    ]);
     if (!design.rowCount) throw notFound();
     await designClient.query('COMMIT');
   } catch (error) {
@@ -44,7 +47,10 @@ export async function saveDesignRendering(
     if (failedUpload?.status === 'rejected') throw failedUpload.reason;
     client = await pool.connect();
     await client.query('BEGIN');
-    const design = await client.query('SELECT id FROM design_records WHERE id = $1 AND user_id = $2 FOR UPDATE', [designId, userId]);
+    const design = await client.query("SELECT id FROM design_records WHERE id = $1 AND user_id = $2 AND status = 'saved' FOR UPDATE", [
+      designId,
+      userId,
+    ]);
     if (!design.rowCount) throw notFound();
 
     const latest = await client.query<{ revision: number }>(
@@ -70,14 +76,17 @@ export async function saveDesignRendering(
 }
 
 export async function getLatestDesignRendering(pool: pg.Pool, storage: RenderingStorage, userId: string, designId: string) {
-  const design = await pool.query<{ ownerId: string }>('SELECT user_id AS "ownerId" FROM design_records WHERE id = $1', [designId]);
+  const design = await pool.query<{ ownerId: string }>(
+    `SELECT user_id AS "ownerId" FROM design_records WHERE id = $1 AND status = 'saved'`,
+    [designId],
+  );
   if (design.rows[0] && design.rows[0].ownerId !== userId) throw notFound();
   if (!design.rows[0]) return null;
 
   const { rows } = await pool.query<{ id: string; revision: number; images: Record<RenderView, string>; createdAt: Date }>(
     `SELECT r.id, r.revision, r.images, r.created_at AS "createdAt"
      FROM design_renderings r JOIN design_records d ON d.id = r.design_id
-     WHERE r.design_id = $1 AND d.user_id = $2 ORDER BY r.revision DESC LIMIT 1`,
+     WHERE r.design_id = $1 AND d.user_id = $2 AND d.status = 'saved' ORDER BY r.revision DESC LIMIT 1`,
     [designId, userId],
   );
   const rendering = rows[0];

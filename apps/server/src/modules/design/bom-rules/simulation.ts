@@ -15,11 +15,12 @@ export async function simulationLayout(
   if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) missing();
   const query =
     source === 'bom'
-      ? 'SELECT b.layout FROM design_bom_versions b JOIN design_records d ON d.id=b.design_id WHERE b.id=$1 AND d.product_system_id=$2'
+      ? `SELECT b.layout FROM design_bom_versions b JOIN design_records d ON d.id=b.design_id
+ WHERE b.id=$1 AND d.product_system_id=$2 AND d.status='saved'`
       : `SELECT coalesce(d.layout,
  (SELECT layout FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1),
  (SELECT layout - 'artworkFiles' - 'previewFaces' FROM design_model_jobs WHERE design_id=d.id ORDER BY created_at DESC LIMIT 1)) AS layout
- FROM design_records d WHERE d.id=$1 AND d.product_system_id=$2`;
+ FROM design_records d WHERE d.id=$1 AND d.product_system_id=$2 AND d.status='saved'`;
   return (await client.query<{ layout: LayoutSnapshot | null }>(query, [id, systemId])).rows[0]?.layout ?? missing();
 }
 

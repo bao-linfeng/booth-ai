@@ -68,7 +68,7 @@ export async function getDesignBomVersion(pool: pg.Pool, id: string, userId?: st
        r.confirmed_at AS "confirmedAt", r.description, r.issues FROM design_bom_versions v
      JOIN design_records d ON d.id = v.design_id JOIN users u ON u.id = d.user_id
      LEFT JOIN design_bom_reviews r ON r.bom_version_id = v.id
-     WHERE v.id = $1 AND ($2::uuid IS NULL OR d.user_id = $2)`,
+     WHERE v.id = $1 AND d.status = 'saved' AND ($2::uuid IS NULL OR d.user_id = $2)`,
     [id, userId ?? null],
   );
   if (!rows[0]) throw notFound();
@@ -101,7 +101,7 @@ export async function listDesignBomVersions(
   const { page = 1, pageSize = 20 } = query;
   const keyword = query.keyword?.trim() || null;
   const from = `FROM design_bom_versions v JOIN design_records d ON d.id = v.design_id JOIN users u ON u.id = d.user_id
-    WHERE ($2::uuid IS NULL OR d.id = $2)
+    WHERE d.status = 'saved' AND ($2::uuid IS NULL OR d.id = $2)
       AND ($3::uuid IS NULL OR d.product_system_id = $3)
       AND ($1::text IS NULL OR strpos(lower(v.name), lower($1)) > 0 OR strpos(lower(u.username), lower($1)) > 0 OR d.id::text = $1)`;
   const filters = [keyword, query.designId ?? null, query.productSystemId ?? null];

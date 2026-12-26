@@ -34,7 +34,7 @@ const missing = () => Object.assign(new Error('Design or linked task unavailable
 export async function saveDesign(pool: pg.Pool, userId: string, id: string, input: Input) {
   const existing = await pool.query<{ userId: string; value: string }>(
     `SELECT d.user_id AS "userId", i.item_value AS value FROM design_records d
-     JOIN dictionary_items i ON i.id = d.product_system_id WHERE d.id = $1`,
+     JOIN dictionary_items i ON i.id = d.product_system_id WHERE d.id = $1 AND d.status='saved'`,
     [id],
   );
   const current = existing.rows[0];
@@ -47,8 +47,9 @@ export async function saveDesign(pool: pg.Pool, userId: string, id: string, inpu
  WHERE ($6::uuid IS NULL OR EXISTS(SELECT 1 FROM design_concept_jobs WHERE id=$6 AND user_id=$2))
  AND ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM design_background_jobs WHERE id=$7 AND user_id=$2))
  ON CONFLICT(id) DO UPDATE SET name=excluded.name, layout=excluded.layout,draft=excluded.draft,
- concept_job_id=excluded.concept_job_id,background_job_id=excluded.background_job_id,updated_at=clock_timestamp()
- WHERE d.user_id=excluded.user_id
+ concept_job_id=excluded.concept_job_id,background_job_id=excluded.background_job_id,
+ revision=d.revision+1,saved_at=clock_timestamp(),updated_at=clock_timestamp()
+ WHERE d.user_id=excluded.user_id AND d.status='saved'
  RETURNING id AS "designId",updated_at AS "updatedAt"`,
     [
       id,
@@ -70,7 +71,7 @@ const fields = `d.id AS "designId",${nameSql} AS name,u.username,d.created_at AS
  d.concept_job_id AS "conceptJobId",d.background_job_id AS "backgroundJobId",
  (SELECT count(*)::int FROM design_bom_versions WHERE design_id=d.id) AS "bomVersionCount",
  (SELECT count(*)::int FROM design_model_jobs WHERE design_id=d.id) AS "modelJobCount"`;
-const source = `FROM design_records d JOIN users u ON u.id=d.user_id
+const source = `FROM design_records d JOIN users u ON u.id=d.user_id AND d.status='saved'
  JOIN dictionary_items ps ON ps.id=d.product_system_id
  LEFT JOIN LATERAL (SELECT name,layout FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1) v ON true`;
 

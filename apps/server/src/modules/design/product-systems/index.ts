@@ -47,7 +47,7 @@ export async function systemByCode(db: pg.Pool | pg.PoolClient, code: string, pr
 const systemQuery = `SELECT i.id,i.item_value AS value FROM design_records d
   JOIN dictionary_items i ON i.id = d.product_system_id
   JOIN dictionaries dict ON dict.id = i.dictionary_id AND dict.code = 'product_system'
-  WHERE d.id = $1 AND d.user_id = $2`;
+  WHERE d.id = $1 AND d.user_id = $2 AND d.status = 'saved'`;
 
 export async function getDesignSystem(db: pg.Pool | pg.PoolClient, designId: string, userId: string, lock = false) {
   const { rows } = await db.query<{ id: string; value: string }>(systemQuery + (lock ? ' FOR UPDATE OF d' : ''), [designId, userId]);
