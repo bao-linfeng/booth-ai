@@ -4,6 +4,41 @@ import { onUnmounted } from 'vue'
 const REPLAY_TIMEOUT_MS = 10_000
 const HEARTBEAT_TIMEOUT_MS = 45_000
 
+interface GenerationProgress {
+  status: string
+  phase: string | null
+  directions?: { direction: string; status: string; reason: string | null }[]
+}
+
+// 直接显示进度，出图时再读取签名地址。终态和未知消息回查完整任务。
+export function shouldRefreshGeneration(job: GenerationProgress | null | undefined, event?: MessageEvent) {
+  let update
+  try {
+    update = JSON.parse(event?.data)
+  } catch {
+    return true
+  }
+  if (!update || typeof update.status !== 'string') return true
+  const { direction, status, phase, reason } = update
+  if (direction !== undefined) {
+    if (!['front', 'back', 'left', 'right'].includes(direction)) return true
+    if (status !== 'submitting' && status !== 'generated' && status !== 'failed') return true
+    if (status === 'failed' && typeof reason !== 'string') return true
+    const item = job?.directions?.find(item => item.direction === direction)
+    if (item && item.status !== 'succeeded') {
+      item.status = status
+      item.reason = status === 'failed' ? reason : null
+    }
+    return false
+  }
+  if (!['pending', 'queued', 'running', 'settling'].includes(status)) return true
+  if (job) {
+    job.status = status
+    if (phase === null || typeof phase === 'string') job.phase = phase
+  }
+  return false
+}
+
 interface AsyncJobOptions<T> {
   fetch: (id: string) => Promise<T>
   createEventsTicket: (id: string) => Promise<string>

@@ -13,7 +13,7 @@ import { createArtworkJob, createArtworkJobEventsTicket, downloadArtwork, getArt
 import { getDirectionLabels, getReasonLabels } from '@/features/artwork-jobs/labels'
 import { getThemeJob } from '@/services/api/scheme-theme-jobs'
 import { bindProjectArtworks, getMyProject, type MyProjectDetail } from '@/services/api/projects'
-import { useAsyncJob } from '@/composables/useAsyncJob'
+import { shouldRefreshGeneration, useAsyncJob } from '@/composables/useAsyncJob'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
 import { randomUuid } from '@/lib/random-uuid'
 import { cn } from '@/lib/utils'
@@ -83,6 +83,7 @@ function login() { void router.push({ path: '/login', query: { redirect: route.f
 function alive(version: number) { return !destroyed && version === epoch }
 const asyncJob = useAsyncJob<ArtworkJob>({
   fetch: getArtworkJob,
+  shouldRefresh: event => shouldRefreshGeneration(job.value, event),
   createEventsTicket: createArtworkJobEventsTicket,
   openEvents: openArtworkJobEvents,
   isPending: data => ['pending', 'queued', 'running', 'settling'].includes(data.status),

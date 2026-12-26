@@ -30,7 +30,7 @@ import {
   type ConceptJobSSEEvent,
 } from '@/services/api/design/concepts'
 import { inferBoothPlan, type BoothPlan } from '@/services/api/design/layouts'
-import { useAsyncJob } from '@/composables/useAsyncJob'
+import { shouldRefreshGeneration, useAsyncJob } from '@/composables/useAsyncJob'
 import { backgroundJobEvents } from '@/services/api/design/job-events'
 import {
   createDesignBackgroundOffer,
@@ -93,6 +93,7 @@ let pollTimer: ReturnType<typeof setInterval> | undefined  // SSE 不可用时�
 let pollingJob: ConceptJob | null = null
 let conceptStopWatcher: (() => void) | undefined
 let conceptRefreshVersion = 0
+let conceptResultTimer: ReturnType<typeof setTimeout> | undefined
 let focusResultsOnClose = false
 let disposed = false
 
@@ -300,6 +301,8 @@ async function syncConceptJobResults(watchedJobId: string) {
 }
 
 function stopConceptWatcher() {
+  clearTimeout(conceptResultTimer)
+  conceptResultTimer = undefined
   if (pollTimer) clearInterval(pollTimer)
   pollTimer = undefined
   conceptStopWatcher?.()
@@ -329,6 +332,8 @@ async function handleConceptEvent(event: ConceptJobSSEEvent, watchedJobId: strin
   if (!event || typeof event !== 'object' || !('type' in event) || !event.type) return
 
   if (event.type === 'snapshot') {
+    clearTimeout(conceptResultTimer)
+    conceptResultTimer = undefined
     conceptRefreshVersion++
     const { type: _t, ...job } = event as { type: 'snapshot' } & ConceptJob
     activeJob.value = job
@@ -353,8 +358,12 @@ async function handleConceptEvent(event: ConceptJobSSEEvent, watchedJobId: strin
       ),
     }
     rememberConceptJob(activeJob.value)
-    if (status === 'succeeded') {
-      void syncConceptJobResults(watchedJobId)
+    if (status === 'succeeded' && conceptResultTimer === undefined) {
+      // 合并连续出图通知，若紧接着收到终态则只读取最终结果。
+      conceptResultTimer = setTimeout(() => {
+        conceptResultTimer = undefined
+        void syncConceptJobResults(watchedJobId)
+      }, 80)
     }
   } else if (event.type === 'settled') {
     // 任务终态：停止 SSE，补取一次完整视图（含签名 URL）
@@ -640,6 +649,7 @@ function openCanvasDialog() {
 
 const canvasWatcher = useAsyncJob({
   ...backgroundJobEvents,
+  shouldRefresh: event => shouldRefreshGeneration(canvasActiveJob.value, event),
   onData(job) {
     historyError.value = ''
     canvasActiveJob.value = job

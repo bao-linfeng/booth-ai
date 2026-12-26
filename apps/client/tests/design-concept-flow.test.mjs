@@ -301,6 +301,7 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
     jobId, input, status: 'running', mode: 'generated', directions: baseDirections, results: [],
     selected: null, selectedAssetId: null, createdAt: '2026-01-01T00:00:00.000Z', completedAt: null,
   }
+  let reads = 0
   let releasePendingSync
   let holdNextSync = false
   let controller
@@ -328,6 +329,7 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
       case 'GET /api/v1/client/design/background-jobs':
         return ok({ items: [] })
       case `GET ${jobs}/${jobId}`:
+        reads++
         if (holdNextSync) {
           holdNextSync = false
           await new Promise(resolve => { releasePendingSync = resolve })
@@ -370,6 +372,8 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
       directions: baseDirections.map(d => d.index === 0 ? { ...d, status: 'succeeded', imageUrl: first.imageUrl, theme: first.theme } : d),
       results: [first],
     }
+    for (let i = 0; i < 50 && !releasePendingSync; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(reads, 1)
     releasePendingSync()
     await settle()
 
@@ -383,9 +387,13 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
       results: [first, second, third],
       completedAt: '2026-01-01T00:01:00.000Z',
     }
+    for (const index of [1, 2]) {
+      pushSse('event: update\ndata: ' + JSON.stringify({ type: 'direction_updated', direction: { index, status: 'succeeded' } }) + '\n\n')
+    }
     pushSse(`event: update\ndata: ${JSON.stringify({ type: 'settled', status: 'succeeded', results: [{ ordinal: 1 }, { ordinal: 2 }, { ordinal: 3 }] })}\n\n`)
     controller.close()
     await settle()
+    assert.equal(reads, 2)
 
     assert.deepEqual(slots().map(s => s.querySelector('img')?.getAttribute('src')), [first.imageUrl, second.imageUrl, third.imageUrl])
     assert.match(taskTrigger.textContent, /三张概念图已生成/)
@@ -435,6 +443,12 @@ test('background history and model previews subscribe with tickets, ignore pings
     await model.start('model')
     await settle()
     assert.equal(streams.size, 2)
+    const bg = streams.get(base + 'background-jobs/bg/events?ticket=a%2Fb')
+    for (const data of [{ status }, { direction: 'front', status: 'submitting' }, { direction: 'front', status: 'generated' }]) {
+      bg.dispatchEvent(new window.MessageEvent('update', { data: JSON.stringify(data) }))
+      await settle()
+    }
+    assert.equal(reads.length, 2)
     for (const path of ['background-jobs/bg', 'model-jobs/model']) {
       const stream = streams.get(base + path + '/events?ticket=a%2Fb')
       assert.ok(stream)

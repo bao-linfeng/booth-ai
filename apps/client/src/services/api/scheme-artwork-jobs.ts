@@ -29,7 +29,7 @@ export async function getArtworkJob(jobId: string) {
 export async function createArtworkJobEventsTicket(jobId: string): Promise<string> {
   return (await apiFetch<{ code: number; data: { ticket: string } }>(`/api/v1/client/scheme-artwork-jobs/${encodeURIComponent(jobId)}/events-ticket`, { method: 'POST', retry: 0 })).data.ticket
 }
-export function openArtworkJobEvents(jobId: string, ticket: string, onUpdate: () => void, onError: () => void): EventSource {
+export function openArtworkJobEvents(jobId: string, ticket: string, onUpdate: (event?: MessageEvent) => void, onError: () => void): EventSource {
   const events = new EventSource(`${API_BASE_URL.replace(/\/+$/, '')}/api/v1/client/scheme-artwork-jobs/${encodeURIComponent(jobId)}/events?ticket=${encodeURIComponent(ticket)}`)
   events.addEventListener('update', onUpdate)
   events.onerror = onError

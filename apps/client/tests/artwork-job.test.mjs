@@ -48,7 +48,11 @@ const server = await createServer({
   }],
 })
 const originalEventSource = globalThis.EventSource
-globalThis.EventSource = class { constructor(url) { this.url = url } addEventListener() {} close() {} }
+let stream
+globalThis.EventSource = class extends window.EventTarget {
+  constructor() { super(); stream = this }
+  close() { this.closed = true }
+}
 const downloads = []
 const originalAnchorClick = window.HTMLAnchorElement.prototype.click
 window.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download) }
@@ -133,6 +137,34 @@ const creations = mounted => mounted.calls.filter(call => call.url === '/api/v1/
 const offerCalls = mounted => mounted.calls.filter(call => call.url === '/api/v1/client/scheme-artwork-offers')
 const alertText = mounted => mounted.container.querySelector('[role="alert"]')?.textContent ?? ''
 function rejection(status, reason) { return Object.assign(new Error('rejected'), { response: { status }, data: { error: reason ? { reason } : {} } }) }
+
+test('artwork progress skips intermediate reads and refreshes images and final state', async () => {
+  let reads = 0
+  const mounted = await mount({ path: '/artworks/job-1', job: () => {
+    reads++
+    const data = artworkJob()
+    if (reads < 3) data.status = 'running'
+    if (reads === 1) data.directions = directions.map(direction => ({ direction, status: 'pending', reason: null }))
+    return data
+  } })
+  const send = data => stream.dispatchEvent(new window.MessageEvent('update', { data: JSON.stringify(data) }))
+  try {
+    send({ status: 'running' })
+    send({ direction: 'front', status: 'submitting' })
+    send({ direction: 'front', status: 'generated' })
+    send({ direction: 'back', status: 'failed', reason: 'RESOLUTION_LOW' })
+    await settle()
+    assert.equal(reads, 1)
+    send({ direction: 'front', status: 'succeeded' })
+    await settle()
+    assert.equal(reads, 2)
+    assert.ok(!!mounted.container.querySelector('img[src^="/front.png"]'))
+    send({ status: 'succeeded' })
+    await settle()
+    assert.equal(reads, 3)
+    assert.equal(stream.closed, true)
+  } finally { await mounted.close() }
+})
 
 test('create view fixes the selected theme, shows the offer and submits it once before opening the job view', async () => {
   const mounted = await mount()

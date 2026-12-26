@@ -22,7 +22,7 @@ import DesignWorkbenchArtView from '@/features/design/DesignWorkbenchArtView.vue
 import DesignWorkbenchFrameworkView from '@/features/design/DesignWorkbenchFrameworkView.vue'
 import DesignModelViewer from '@/features/design/DesignModelViewer.vue'
 import { useDesign } from '@/features/design/design'
-import { useAsyncJob } from '@/composables/useAsyncJob'
+import { shouldRefreshGeneration, useAsyncJob } from '@/composables/useAsyncJob'
 import { backgroundJobEvents, modelJobEvents } from '@/services/api/design/job-events'
 import { useDesignBom } from '@/features/design/useDesignBom'
 import { useAuthStore } from '@/stores/auth'
@@ -252,6 +252,7 @@ function applyBackgroundJob(job: DesignBackgroundJob) {
 
 const canvasWatcher = useAsyncJob({
   ...backgroundJobEvents,
+  shouldRefresh: event => shouldRefreshGeneration(canvasActiveJob.value, event),
   onData: applyBackgroundJob,
   onError(_error, initial) {
     if (!initial) {
@@ -276,9 +277,9 @@ async function generateDesignBackground() {
     const { jobId } = await submitDesignBackgroundJob(prompt, requestKey, offerResult.offer.id)
     session.backgroundJobId = jobId
     void sync().catch(() => {})
-    canvasWatcher.stop()
+    canvasActiveJob.value = null
     canvasPhase.value = 'generating'
-    await canvasWatcher.start(jobId)
+    canvasWatcher.subscribe(jobId)
   } catch (err) {
     const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
     const reason = e?.reason ?? e?.data?.error?.reason

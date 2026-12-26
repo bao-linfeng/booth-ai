@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import MainLayout from '@/layouts/MainLayout.vue'
 import { cn } from '@/lib/utils'
-import { useAsyncJob } from '@/composables/useAsyncJob'
+import { shouldRefreshGeneration, useAsyncJob } from '@/composables/useAsyncJob'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
 import { createThemeJobEventsTicket, getThemeJob, openThemeJobEvents, saveThemeSelection, type ThemeJob } from '@/services/api/scheme-theme-jobs'
 import { failureReasonText, phaseText as getPhaseText, getThemeJobStatusLabels } from '@/features/theme-jobs/labels'
@@ -45,6 +45,7 @@ const imageLinks = useSignedUrlRenewal(() => asyncJob.refresh(), 900_000)
 
 const asyncJob = useAsyncJob<ThemeJob>({
   fetch: getThemeJob,
+  shouldRefresh: event => shouldRefreshGeneration(jobData.value, event),
   createEventsTicket: createThemeJobEventsTicket,
   openEvents: openThemeJobEvents,
   isPending: data => ['pending', 'queued', 'running', 'settling'].includes(data.status),

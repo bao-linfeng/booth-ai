@@ -50,7 +50,7 @@ class ControlledEventSource {
   constructor(url) { this.url = url; this.listeners = {}; this.closed = false; globalThis.__themeJob.streams.push(this) }
   addEventListener(name, callback) { this.listeners[name] = callback }
   close() { this.closed = true }
-  update() { this.listeners.update?.() }
+  update(data) { this.listeners.update?.({ data: JSON.stringify(data) }) }
 }
 globalThis.EventSource = ControlledEventSource
 after(async () => {
@@ -297,7 +297,11 @@ test('pending task receives SSE updates, closes stream on partial completion and
     assert.match(mounted.container.textContent, /AI 正在生成/)
     assert.equal(mounted.streams.length, 1)
     assert.equal(mounted.streams[0].url, `${endpoint}/events?ticket=test-ticket`)
-    mounted.streams[0].update()
+    mounted.streams[0].update({ status: 'running' })
+    mounted.streams[0].update({ status: 'settling' })
+    await settle()
+    assert.equal(reads, 1)
+    mounted.streams[0].update({ status: 'partially_succeeded' })
     await settle()
     assert.equal(mounted.streams[0].closed, true)
     assert.match(mounted.container.textContent, /已成功生成 1 \/ 3 张/)

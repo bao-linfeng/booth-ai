@@ -114,7 +114,7 @@ export async function createThemeJobEventsTicket(jobId: string): Promise<string>
   return res.data.ticket
 }
 
-export function openThemeJobEvents(jobId: string, ticket: string, onUpdate: () => void, onError: () => void): EventSource {
+export function openThemeJobEvents(jobId: string, ticket: string, onUpdate: (event?: MessageEvent) => void, onError: () => void): EventSource {
   const events = new EventSource(
     `${API_BASE_URL.replace(/\/+$/, '')}/api/v1/client/scheme-theme-jobs/${encodeURIComponent(jobId)}/events?ticket=${encodeURIComponent(ticket)}`
   )
