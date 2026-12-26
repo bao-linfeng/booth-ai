@@ -1,9 +1,5 @@
 <script setup lang="ts">
-import type {
-  CreateSchemeInput,
-  SchemeRecord,
-  UpdateSchemeInput,
-} from '#/api/core/schemes';
+import type { CreateSchemeInput, SchemeRecord } from '#/api/core/schemes';
 
 import { ref } from 'vue';
 
@@ -19,10 +15,13 @@ import {
   updateSchemeApi,
 } from '#/api/core/schemes';
 
+import { prepareSchemeUpdate, snapshot } from '../../scheme-update';
+
 const emit = defineEmits(['reload']);
 
 const type = ref<'新增' | '编辑'>('新增');
-const currentRevision = ref<number>(0);
+const original = ref<null | SchemeRecord>(null);
+let openSequence = 0;
 
 const [SchemeForm, schemeApi] = useVbenForm({
   handleSubmit: async (values: Record<string, any>) => {
@@ -52,33 +51,27 @@ const [SchemeForm, schemeApi] = useVbenForm({
         await createSchemeApi(payload);
         message.success('新增成功');
       } else {
-        const payload: UpdateSchemeInput = {
-          name: values.name,
-          source: values.source,
-          parentCode: values.parentCode,
-          description: values.description,
-          notes: values.notes,
-          lengthMm: values.lengthMm,
-          widthMm: values.widthMm,
-          heightMm: values.heightMm,
-          areaM2: values.areaM2,
-          openingCount: values.openingCount,
-          productSystemId: values.productSystemId,
-          styleId: values.styleId,
-          industryIds: values.industryIds || [],
-          budgetTierId: values.budgetTierId,
-          keywords: values.keywords || [],
-          zoneIds: values.zoneIds || [],
-          featureIds: values.featureIds || [],
-          editRevision: currentRevision.value,
-        };
-        await updateSchemeApi(values.code, payload);
+        const detail = original.value;
+        if (!detail) return;
+        const payload = await prepareSchemeUpdate(
+          values,
+          snapshot(detail),
+          detail.editRevision,
+          detail.publishStatus === 'published',
+        );
+        if (!payload || original.value !== detail) return;
+        await updateSchemeApi(detail.code, payload);
         message.success('编辑成功');
       }
       emit('reload');
       modalApi.close();
     } catch (error) {
-      console.error(error);
+      if (
+        (error as { response?: { status?: number } })?.response?.status === 409
+      ) {
+        message.error('数据已被他人修改，请重新打开方案后再试');
+        return;
+      }
       message.error(type.value === '新增' ? '新增失败' : '编辑失败');
     } finally {
       modalApi.setState({ confirmLoading: false });
@@ -294,9 +287,13 @@ async function loadOptions() {
 }
 
 const open = async (row?: SchemeRecord) => {
+  const sequence = ++openSequence;
+  original.value = null;
+  modalApi.setState({ confirmDisabled: true });
   modalApi.open();
   schemeApi.resetForm();
   await loadOptions();
+  if (sequence !== openSequence) return;
 
   if (row) {
     type.value = '编辑';
@@ -307,16 +304,19 @@ const open = async (row?: SchemeRecord) => {
 
     try {
       const detail = await getSchemeDetailApi(row.code);
+      if (sequence !== openSequence) return;
       if (detail) {
-        currentRevision.value = detail.editRevision;
-        schemeApi.setValues({
+        original.value = detail;
+        await schemeApi.setValues({
           ...detail,
           areaM2: detail.areaM2 === null ? null : Number(detail.areaM2),
         });
       }
-    } catch (error) {
-      console.error(error);
+    } catch {
+      if (sequence !== openSequence) return;
       message.error('获取方案详情失败');
+      modalApi.close();
+      return;
     }
   } else {
     type.value = '新增';
@@ -325,6 +325,7 @@ const open = async (row?: SchemeRecord) => {
       { fieldName: 'code', componentProps: { disabled: false } },
     ]);
   }
+  if (sequence === openSequence) modalApi.setState({ confirmDisabled: false });
 };
 
 defineExpose({ open });

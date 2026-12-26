@@ -6,18 +6,14 @@ import type {
 } from '#/api/core/assets';
 import type { BomItem, BomRecord } from '#/api/core/bom';
 import type { ReadinessResult } from '#/api/core/reviews';
-import type {
-  CreateSchemeInput,
-  SchemeRecord,
-  UpdateSchemeInput,
-} from '#/api/core/schemes';
+import type { CreateSchemeInput, SchemeRecord } from '#/api/core/schemes';
 
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { IconifyIcon } from '@vben/icons';
-import { cloneDeep, formatDate, isEqual } from '@vben/utils';
+import { formatDate } from '@vben/utils';
 
 import {
   Button as AButton,
@@ -67,6 +63,12 @@ import { createUploadKey } from '../../assets/shared/upload-key';
 import DrawingUploadModal from '../../assets/venue-materials/components/UploadModal.vue';
 import BomImportModal from '../../projects/bom/components/BomImportModal.vue';
 import BomWorkspaceModal from '../../projects/bom/index.vue';
+import {
+  arrayKeys,
+  changedFields,
+  prepareSchemeUpdate,
+  snapshot,
+} from '../scheme-update';
 import {
   assetLabel,
   otherResourceChecklist,
@@ -149,59 +151,10 @@ const formData = reactive<CreateSchemeInput & { editRevision?: number }>({
 
 const originalData = ref<null | SchemeRecord>(null);
 
-// 面积由长宽推导，不单独参与变更判断
-type EditableKey = Exclude<keyof UpdateSchemeInput, 'areaM2' | 'editRevision'>;
-const editableKeys = [
-  'name',
-  'parentCode',
-  'description',
-  'lengthMm',
-  'widthMm',
-  'heightMm',
-  'openingCount',
-  'productSystemId',
-  'styleId',
-  'industryIds',
-  'budgetTierId',
-  'keywords',
-  'notes',
-  'zoneIds',
-  'featureIds',
-  'source',
-] as const satisfies readonly EditableKey[];
-
-/** 空字符串、空数组与未填写视为同一值，避免回填差异被误判为修改 */
-function comparable(value: unknown): unknown {
-  if (
-    value === undefined ||
-    value === '' ||
-    (Array.isArray(value) && value.length === 0)
-  )
-    return null;
-  return value;
-}
-
-const arrayKeys = new Set<string>([
-  'featureIds',
-  'industryIds',
-  'keywords',
-  'zoneIds',
-]);
-
-const savedSnapshot = ref<Partial<Record<EditableKey, unknown>>>({});
-
-function takeSnapshot() {
-  savedSnapshot.value = Object.fromEntries(
-    editableKeys.map((key) => [key, cloneDeep(comparable(formData[key]))]),
-  );
-}
-
-const changedKeys = computed(() =>
-  editableKeys.filter(
-    (key) => !isEqual(comparable(formData[key]), savedSnapshot.value[key]),
-  ),
+const savedSnapshot = ref<ReturnType<typeof snapshot>>({});
+const isDirty = computed(
+  () => changedFields(formData, savedSnapshot.value).length > 0,
 );
-const isDirty = computed(() => changedKeys.value.length > 0);
 
 const modelAssets = ref<SchemeAsset[]>([]);
 const schemeAssets = ref<SchemeAssetWithImage[]>([]);
@@ -320,7 +273,7 @@ async function fetchDetail(preserveEdits = false) {
         fields[key] = key === 'areaM2' ? Number(value) : value;
       }
     }
-    takeSnapshot();
+    savedSnapshot.value = snapshot(formData);
   } catch (error: any) {
     message.error(error.message || '获取方案详情失败');
   } finally {
@@ -429,30 +382,6 @@ async function handleSave() {
     return;
   }
 
-  if (!isCreate.value) {
-    const changed = changedKeys.value;
-    if (changed.length === 0) {
-      message.info('没有需要保存的修改');
-      return;
-    }
-    const notesOnly = changed.every((key) => key === 'notes');
-    if (isPublished.value && !notesOnly) {
-      const confirmed = await new Promise<boolean>((resolve) => {
-        AModal.confirm({
-          title: '保存后方案将下线',
-          content:
-            '已发布方案修改业务内容后会自动下线，需要重新整体审核并发布。仅修改备注不受影响。',
-          okText: '保存并下线',
-          okType: 'danger',
-          cancelText: '取消',
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false),
-        });
-      });
-      if (!confirmed) return;
-    }
-  }
-
   saving.value = true;
   try {
     if (isCreate.value) {
@@ -460,24 +389,15 @@ async function handleSave() {
       message.success('创建成功');
       router.replace({ name: 'SchemeDetail', params: { code: res.code } });
     } else if (originalData.value) {
-      // 只提交实际修改的字段，避免无变更保存递增修订
-      const payload: UpdateSchemeInput = {
-        ...Object.fromEntries(
-          changedKeys.value.map((key) => {
-            const value = formData[key];
-            return [
-              key,
-              Array.isArray(value) ? value : (comparable(value) ?? null),
-            ];
-          }),
-        ),
-        editRevision: originalData.value.editRevision,
-      };
-      if (
-        changedKeys.value.some((key) => key === 'lengthMm' || key === 'widthMm')
-      )
-        payload.areaM2 = formData.areaM2 ?? null;
-      await updateSchemeApi(currentCode.value, payload);
+      const code = currentCode.value;
+      const payload = await prepareSchemeUpdate(
+        formData,
+        savedSnapshot.value,
+        originalData.value.editRevision,
+        isPublished.value,
+      );
+      if (!payload || code !== currentCode.value) return;
+      await updateSchemeApi(code, payload);
       message.success('保存成功');
       await refreshStatus();
     }
@@ -497,6 +417,13 @@ async function handleSave() {
 }
 
 function handleBack() {
+  if (
+    window.history.state?.back ===
+    router.resolve({ name: 'SchemeList' }).fullPath
+  ) {
+    router.back();
+    return;
+  }
   router.push({ name: 'SchemeList' });
 }
 
@@ -769,6 +696,34 @@ watch(activeTab, (tab) => {
     fetchChecklistBom();
   }
 });
+
+watch(
+  () => [route.params.code, route.query.tab],
+  () => {
+    const tab = route.query.tab;
+    const permissions: Record<string, string[]> = {
+      model: ['assets-models.read'],
+      checklist: ['scheme-boms.read'],
+      publish: ['schemes.readiness'],
+      assets: [
+        'assets-renderings.read',
+        'assets-masks.read',
+        'assets-drawings.read',
+        'assets-artworks.read',
+        'assets-models.read',
+        'assets-checklists.read',
+      ],
+    };
+    const required = typeof tab === 'string' ? permissions[tab] : undefined;
+    activeTab.value =
+      typeof tab === 'string' &&
+      Array.isArray(required) &&
+      hasAccessByCodes(required)
+        ? tab
+        : 'basic';
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   fetchOptions();

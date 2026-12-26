@@ -1,25 +1,86 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import type { ListState } from './progress';
+
+import type {
+  SchemeListResult,
+  SchemeListRow,
+  SchemeQuickFilter,
+} from '#/api/core/schemes';
+
+import { nextTick, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
+import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
+import { formatDateTime } from '@vben/utils';
 
-import { Button, message, Modal, Tag, Tooltip } from 'ant-design-vue';
+import { Button, Image, message, Modal, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { deleteSchemeApi, getSchemeOptionsApi } from '#/api/core/schemes';
+import {
+  deleteSchemeApi,
+  getSchemeDeletionImpactApi,
+  getSchemeOptionsApi,
+} from '#/api/core/schemes';
 
 import SchemeFormModal from './components/SchemeFormModal.vue';
 import SchemeImportModal from './components/SchemeImportModal.vue';
+import { describeDeletionImpact } from './deletion-impact';
 import { createFormOptions, createGridOptions } from './options';
+import {
+  assetItems,
+  bomLabels,
+  progressLabels,
+  progressTab,
+  quickLabels,
+  readCode,
+  resources,
+  resourceTab,
+} from './progress';
 
 const router = useRouter();
 const schemeFormModalRef = ref<InstanceType<typeof SchemeFormModal>>();
 const schemeImportModalRef = ref<InstanceType<typeof SchemeImportModal>>();
 const optionLabels = ref<Record<string, string>>({});
 
-const formOptions = createFormOptions();
-const gridOptions = createGridOptions();
+const { hasAccessByCodes } = useAccess();
+const canRead = (code: string) => hasAccessByCodes([code]);
+const canCheck = canRead('schemes.readiness');
+const canBom = canRead('scheme-boms.read');
+const canCover =
+  canRead('assets-renderings.read') && canRead('assets-renderings.preview');
+const visibleResources = resources.filter((type) => canRead(readCode(type)));
+const saved = window.history.state?.schemeList as ListState | undefined;
+let current: ListState | undefined;
+const counts = ref<SchemeListResult['counts']>({});
+const quickFilter = ref<SchemeQuickFilter>(saved?.quickFilter ?? 'all');
+const quickKeys = (Object.keys(quickLabels) as SchemeQuickFilter[]).filter(
+  (key) => canCheck || ['all', 'draft', 'published'].includes(key),
+);
+const brokenCovers = ref(new Set<string>());
+const formOptions = createFormOptions(canCheck, canBom, visibleResources);
+const gridOptions = createGridOptions(
+  saved,
+  () => quickFilter.value,
+  (result, state) => {
+    counts.value = result;
+    current = state;
+    brokenCovers.value.clear();
+  },
+);
+
+function switchFilter(key: SchemeQuickFilter) {
+  quickFilter.value = key;
+  gridApi.reload();
+}
+function labels(row: SchemeListRow) {
+  return (
+    [row.styleId, ...row.industryIds, ...row.featureIds]
+      .map((id) => id && optionLabels.value[id])
+      .filter(Boolean)
+      .join(' · ') || '—'
+  );
+}
 
 const [Grid, gridApi] = useVbenVxeGrid({
   formOptions,
@@ -114,44 +175,89 @@ function handleImport() {
   schemeImportModalRef.value?.open();
 }
 
-function handleEdit(row: any) {
+function handleEdit(row: SchemeListRow) {
   schemeFormModalRef.value?.open(row);
 }
 
-function handleDetail(code: string) {
-  router.push({ name: 'SchemeDetail', params: { code } });
+function handleDetail(code: string, tab?: string) {
+  if (current)
+    window.history.replaceState(
+      {
+        ...window.history.state,
+        schemeList: JSON.parse(JSON.stringify(current)),
+      },
+      '',
+    );
+  router.push({
+    name: 'SchemeDetail',
+    params: { code },
+    query: tab ? { tab } : {},
+  });
 }
 
-function handleDelete(row: any) {
-  Modal.confirm({
-    title: '确认删除',
-    content: `确定要删除方案 ${row.name || row.code} 吗？`,
-    okText: '确认',
-    cancelText: '取消',
-    onOk: async () => {
-      try {
+async function handleDelete(row: { code: string; name: string }) {
+  const label = row.name ? `${row.name}（${row.code}）` : row.code;
+  const hide = message.loading('正在检查关联记录…', 0);
+  try {
+    const impact = await getSchemeDeletionImpactApi(row.code);
+    if (!impact.canDelete) {
+      Modal.warning({
+        title: `${label} 无法删除`,
+        content: describeDeletionImpact(impact),
+        okText: '知道了',
+      });
+      return;
+    }
+    Modal.confirm({
+      title: '删除方案草稿',
+      content: `${label} 无发布历史和关联记录。删除后无法恢复，确定删除吗？`,
+      okText: '删除',
+      okType: 'danger',
+      cancelText: '取消',
+      async onOk() {
         await deleteSchemeApi(row.code);
         message.success('删除成功');
-        gridApi.reload();
-      } catch (error) {
-        console.error(error);
-        message.error('删除失败');
-      }
-    },
-  });
+        onReload();
+      },
+    });
+  } catch {
+    message.error('无法检查删除影响，请稍后重试');
+  } finally {
+    hide();
+  }
 }
 
 function onReload() {
   gridApi.reload();
 }
 
-onMounted(() => {
-  fetchOptions();
+onMounted(async () => {
+  void fetchOptions();
+  if (saved) {
+    await nextTick();
+    await gridApi.formApi.setValues(saved.filters);
+    gridApi.formApi.setLatestSubmissionValues(saved.filters);
+    await gridApi.query(saved.filters);
+  }
 });
 </script>
 
 <template>
   <Page auto-content-height>
+    <template #title>
+      <div class="flex flex-wrap gap-2">
+        <Button
+          v-for="key in quickKeys"
+          :key="key"
+          :type="quickFilter === key ? 'primary' : 'default'"
+          :aria-pressed="quickFilter === key"
+          @click="switchFilter(key)"
+        >
+          {{ quickLabels[key] }}
+          <span class="ml-1 tabular-nums">{{ counts[key] ?? '—' }}</span>
+        </Button>
+      </div>
+    </template>
     <Grid>
       <template #toolbar-actions>
         <div class="flex gap-2">
@@ -168,22 +274,99 @@ onMounted(() => {
         </div>
       </template>
 
+      <template #cover="{ row }">
+        <span v-if="!canCover">无权限</span>
+        <span v-else-if="row.coverFailed || brokenCovers.has(row.code)">加载失败</span>
+        <Image
+          v-else-if="row.coverUrl"
+          :src="row.coverUrl"
+          :width="84"
+          :height="52"
+          :alt="row.name"
+          class="object-cover"
+          @error="brokenCovers.add(row.code)"
+        />
+        <span v-else class="text-muted-foreground">暂无封面</span>
+      </template>
+      <template #scheme="{ row }">
+        <button
+          type="button"
+          class="text-primary block max-w-full truncate hover:underline"
+          @click="handleDetail(row.code)"
+        >
+          {{ row.name }}
+        </button>
+        <div class="text-muted-foreground truncate text-xs">{{ row.code }}</div>
+      </template>
       <template #dimensions="{ row }">
-        {{ row.lengthMm ?? '-' }} × {{ row.widthMm ?? '-' }} ×
-        {{ row.heightMm ?? '-' }}
+        {{ row.lengthMm ?? '—' }} × {{ row.widthMm ?? '—' }} ×
+        {{ row.heightMm ?? '—' }}
+        <div class="text-muted-foreground text-xs">
+          {{ row.areaM2 ?? '—' }} ㎡ · {{ row.openingCount ?? '—' }} 面开口
+        </div>
       </template>
-
-      <template #openingCount="{ row }">
-        {{ row.openingCount ? `${row.openingCount} 面` : '-' }}
-      </template>
-
       <template #productSystem="{ row }">
-        {{ optionLabels[row.productSystemId] ?? '-' }}
+        {{ optionLabels[row.productSystemId ?? ''] ?? '—' }}
       </template>
-      <template #style="{ row }">
-        {{ optionLabels[row.styleId] ?? '-' }}
+      <template #style="{ row }">{{ labels(row) }}</template>
+      <template #updated="{ row }">
+        {{ formatDateTime(row.updatedAt) }}
       </template>
-
+      <template #created="{ row }">
+        {{ formatDateTime(row.createdAt) }}
+      </template>
+      <template #bom="{ row }">
+        <Button
+          v-if="row.bomStatus"
+          type="link"
+          size="small"
+          @click="handleDetail(row.code, 'checklist')"
+        >
+          {{ bomLabels[row.bomStatus as keyof typeof bomLabels] }}
+        </Button>
+        <span v-else>无权限</span>
+      </template>
+      <template #progress="{ row }">
+        <button
+          v-if="row.maintenanceStatus"
+          type="button"
+          @click="
+            handleDetail(
+              row.code,
+              progressTab(
+                row.maintenanceStatus,
+                canBom,
+                visibleResources.length > 0,
+              ),
+            )
+          "
+        >
+          <Tag
+            class="m-0"
+            :color="
+              row.canSelect
+                ? 'green'
+                : row.canPublish
+                  ? 'blue'
+                  : ['exception', 'rejected', 'abnormal'].includes(
+                        row.maintenanceStatus,
+                      )
+                    ? 'red'
+                    : 'default'
+            "
+          >
+            {{
+              progressLabels[
+                row.maintenanceStatus as keyof typeof progressLabels
+              ]
+            }}
+          </Tag>
+          <div v-if="row.blockerCount" class="text-muted-foreground text-xs">
+            {{ row.blockerCount }} 项待处理
+          </div>
+        </button>
+        <span v-else>无权限</span>
+      </template>
       <template #publishStatus="{ row }">
         <Tag v-if="row.publishStatus === 'published'" color="green">已发布</Tag>
         <Tag v-else-if="row.publishStatus === 'unpublished'" color="orange">
@@ -203,120 +386,55 @@ onMounted(() => {
       </template>
 
       <template #assetCounts="{ row }">
-        <div
-          v-if="row.assetCounts"
-          class="flex flex-wrap gap-x-2 gap-y-1 text-xs"
-        >
-          <Tooltip title="模型">
-            <span class="inline-flex items-center gap-0.5">
-              <span class="text-gray-400">模</span>
-              <span
-                :class="
-                  row.assetCounts.model > 0
-                    ? 'text-blue-600 font-medium'
-                    : 'text-gray-300'
-                "
-              >
-                {{ row.assetCounts.model }}
-              </span>
-            </span>
-          </Tooltip>
-          <Tooltip title="效果图">
-            <span class="inline-flex items-center gap-0.5">
-              <span class="text-gray-400">效</span>
-              <span
-                :class="
-                  row.assetCounts.rendering > 0
-                    ? 'text-blue-600 font-medium'
-                    : 'text-gray-300'
-                "
-              >
-                {{ row.assetCounts.rendering }}
-              </span>
-            </span>
-          </Tooltip>
-          <Tooltip title="蒙版">
-            <span class="inline-flex items-center gap-0.5">
-              <span class="text-gray-400">蒙</span>
-              <span
-                :class="
-                  row.assetCounts.mask > 0
-                    ? 'text-blue-600 font-medium'
-                    : 'text-gray-300'
-                "
-              >
-                {{ row.assetCounts.mask }}
-              </span>
-            </span>
-          </Tooltip>
-          <Tooltip title="图纸">
-            <span class="inline-flex items-center gap-0.5">
-              <span class="text-gray-400">纸</span>
-              <span
-                :class="
-                  row.assetCounts.drawing > 0
-                    ? 'text-blue-600 font-medium'
-                    : 'text-gray-300'
-                "
-              >
-                {{ row.assetCounts.drawing }}
-              </span>
-            </span>
-          </Tooltip>
-          <Tooltip title="平面素材">
-            <span class="inline-flex items-center gap-0.5">
-              <span class="text-gray-400">平</span>
-              <span
-                :class="
-                  row.assetCounts.artwork > 0
-                    ? 'text-blue-600 font-medium'
-                    : 'text-gray-300'
-                "
-              >
-                {{ row.assetCounts.artwork }}
-              </span>
-            </span>
-          </Tooltip>
-        </div>
-        <span v-else class="text-gray-300">—</span>
-      </template>
-
-      <template #latestReview="{ row }">
-        <div v-if="row.latestReview" class="flex flex-col gap-0.5">
-          <Tag
-            :color="row.latestReview.decision === 'pass' ? 'green' : 'red'"
-            class="w-fit"
-          >
-            {{
-              row.latestReview.phase === 'asset_verification'
-                ? '资产核验'
-                : '整体审核'
-            }}·{{ row.latestReview.decision === 'pass' ? '通过' : '驳回' }}
-          </Tag>
+        <div v-if="row.assetCounts" class="grid grid-cols-3 gap-y-1 text-xs">
           <Tooltip
-            v-if="row.latestReview.notes"
-            :title="row.latestReview.notes"
+            v-for="item in assetItems(row)"
+            :key="item.type"
+            :title="item.description"
           >
-            <span class="max-w-[100px] truncate text-xs text-gray-400">
-              {{ row.latestReview.notes }}
-            </span>
+            <button
+              type="button"
+              class="flex items-center gap-1 hover:underline"
+              :aria-label="item.description"
+              @click="handleDetail(row.code, resourceTab(item.type, canBom))"
+            >
+              <span
+                aria-hidden="true"
+                :class="
+                  item.issue
+                    ? 'icon-[lucide--circle-alert] text-orange-500'
+                    : 'icon-[lucide--circle-check] text-green-600'
+                "
+              ></span>
+              {{ item.label }} {{ item.count }}
+            </button>
           </Tooltip>
         </div>
-        <span v-else class="text-gray-300">—</span>
+        <span v-else>无权限</span>
       </template>
-
-      <template #lastUnpublishReason="{ row }">
+      <template #latestReview="{ row }">
+        <span v-if="!canCheck">无权限</span>
         <Tooltip
-          v-if="row.lastUnpublishReason"
-          :title="row.lastUnpublishReason"
+          v-else-if="row.latestReview"
+          :title="
+            row.latestReview.notes || formatDateTime(row.latestReview.createdAt)
+          "
         >
-          <span
-            class="max-w-[140px] truncate text-xs text-orange-500 cursor-default"
-          >
-            {{ row.lastUnpublishReason }}
-          </span>
+          <span>V{{ row.latestReview.schemeRevision }} ·
+            {{ row.latestReview.phase === 'overall' ? '整体' : '资产'
+            }}{{ row.latestReview.decision === 'pass' ? '通过' : '驳回' }}
+            <span class="text-muted-foreground block text-xs">{{
+              formatDateTime(row.latestReview.createdAt)
+            }}</span></span>
         </Tooltip>
-        <span v-else class="text-gray-300">—</span>
+        <span v-else>暂无审核</span>
+      </template>
+      <template #lastUnpublishReason="{ row }">
+        {{
+          row.lastUnpublishReason === null
+            ? '无主动下架记录'
+            : row.lastUnpublishReason || '未填写'
+        }}
       </template>
 
       <template #action="{ row }">

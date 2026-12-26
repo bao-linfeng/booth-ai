@@ -1,13 +1,43 @@
+import type { ListState, Resource, SchemeSearch } from './progress';
+
+import type { VxeTableGridOptions } from '#/adapter/vxe-table';
+import type {
+  SchemeListResult,
+  SchemeListRow,
+  SchemeQuickFilter,
+} from '#/api/core/schemes';
+
 import { getSchemeListApi } from '#/api/core/schemes';
 
+import {
+  assetLabels,
+  bomLabels,
+  progressLabels,
+  searchParams,
+} from './progress';
+
+function select(
+  fieldName: string,
+  label: string,
+  labels: Record<string, string>,
+) {
+  return {
+    component: 'Select' as const,
+    fieldName,
+    label,
+    componentProps: {
+      allowClear: true,
+      options: Object.entries(labels).map(([value, text]) => ({
+        value,
+        label: text,
+      })),
+    },
+  };
+}
 export const createFormOptions = (
-  styleOptions: { label: string; value: string }[] = [],
-  productSystemOptions: { label: string; value: string }[] = [],
-  industryOptions: { label: string; value: string }[] = [],
-  openingCountOptions: { label: string; value: number }[] = [],
-  budgetTierOptions: { label: string; value: string }[] = [],
-  zoneOptions: { label: string; value: string }[] = [],
-  featureOptions: { label: string; value: string }[] = [],
+  readiness: boolean,
+  canBom: boolean,
+  visibleResources: Resource[],
 ) => ({
   schema: [
     {
@@ -28,7 +58,7 @@ export const createFormOptions = (
       label: '风格',
       componentProps: {
         placeholder: '请选择风格',
-        options: styleOptions.length > 0 ? styleOptions : [],
+        options: [],
       },
     },
     {
@@ -37,14 +67,14 @@ export const createFormOptions = (
       label: '产品体系',
       componentProps: {
         placeholder: '请选择产品体系',
-        options: productSystemOptions,
+        options: [],
       },
     },
     {
       component: 'Select' as const,
       fieldName: 'industryId',
       label: '适用行业',
-      componentProps: { placeholder: '请选择行业', options: industryOptions },
+      componentProps: { placeholder: '请选择行业', options: [] },
     },
     {
       component: 'Select' as const,
@@ -52,7 +82,7 @@ export const createFormOptions = (
       label: '开口面数',
       componentProps: {
         placeholder: '请选择开口面数',
-        options: openingCountOptions,
+        options: [],
         allowClear: true,
       },
     },
@@ -62,7 +92,7 @@ export const createFormOptions = (
       label: '预算档位',
       componentProps: {
         placeholder: '请选择预算档位',
-        options: budgetTierOptions,
+        options: [],
         allowClear: true,
       },
     },
@@ -72,7 +102,7 @@ export const createFormOptions = (
       label: '功能分区',
       componentProps: {
         placeholder: '请选择功能分区',
-        options: zoneOptions,
+        options: [],
         mode: 'multiple',
         allowClear: true,
       },
@@ -83,7 +113,7 @@ export const createFormOptions = (
       label: '关键特征',
       componentProps: {
         placeholder: '请选择关键特征',
-        options: featureOptions,
+        options: [],
         mode: 'multiple',
         allowClear: true,
       },
@@ -97,7 +127,7 @@ export const createFormOptions = (
         options: [
           { label: '草稿', value: 'draft' },
           { label: '已发布', value: 'published' },
-          { label: '未发布', value: 'unpublished' },
+          { label: '已下架', value: 'unpublished' },
         ],
       },
     },
@@ -114,102 +144,200 @@ export const createFormOptions = (
         ],
       },
     },
+
+    ...(
+      [
+        ['lengthMm', '长 (mm)'],
+        ['widthMm', '宽 (mm)'],
+        ['heightMm', '高 (mm)'],
+        ['minAreaM2', '最小面积 (㎡)'],
+        ['maxAreaM2', '最大面积 (㎡)'],
+      ] as const
+    ).map(([fieldName, label]) => ({
+      component: 'InputNumber' as const,
+      fieldName,
+      label,
+      componentProps: {
+        min: fieldName.endsWith('Mm') ? 1 : 0,
+        precision: fieldName.endsWith('Mm') ? 0 : undefined,
+      },
+    })),
+    ...(visibleResources.length > 0
+      ? [
+          select(
+            'missingAsset',
+            '缺失资源',
+            Object.fromEntries(
+              visibleResources.map((type) => [type, assetLabels[type]]),
+            ),
+          ),
+        ]
+      : []),
+    ...(canBom ? [select('bomStatus', '清单状态', bomLabels)] : []),
+    ...(readiness
+      ? [
+          select('maintenanceStatus', '维护进度', progressLabels),
+          {
+            component: 'Select' as const,
+            fieldName: 'canPublish',
+            label: '发布资格',
+            componentProps: {
+              allowClear: true,
+              options: [
+                { label: '可发布', value: true },
+                { label: '不可发布', value: false },
+              ],
+            },
+          },
+        ]
+      : []),
+    ...(['created', 'updated'] as const).map((key) => ({
+      component: 'RangePicker' as const,
+      fieldName: `${key}Range`,
+      label: key === 'created' ? '创建时间' : '更新时间',
+      componentProps: { valueFormat: 'YYYY-MM-DD' },
+    })),
   ],
+  collapsed: true,
   showCollapseButton: true,
 });
 
-export const createGridOptions = () => ({
-  showOverflow: 'tooltip' as const,
+export const createGridOptions = (
+  saved: ListState | undefined,
+  quick: () => SchemeQuickFilter,
+  onResult: (counts: SchemeListResult['counts'], state: ListState) => void,
+): VxeTableGridOptions<SchemeListRow> => ({
+  showOverflow: 'tooltip',
   height: 'auto',
   toolbarConfig: { custom: true, refresh: true, zoom: true },
-  sortConfig: { trigger: 'cell' as const, remote: true },
+  sortConfig: { trigger: 'cell', remote: true },
   columns: [
-    { field: 'code', title: '方案编号', width: 140, fixed: 'left' as const },
-    { field: 'name', title: '方案名称', minWidth: 160, fixed: 'left' as const },
+    {
+      field: 'coverUrl',
+      title: '封面',
+      width: 104,
+      slots: { default: 'cover' },
+    },
+    {
+      field: 'name',
+      title: '方案名称 / 编号',
+      minWidth: 165,
+      align: 'left',
+      slots: { default: 'scheme' },
+    },
+    {
+      field: 'dimensions',
+      title: '展台规格 (mm)',
+      width: 186,
+      slots: { default: 'dimensions' },
+    },
+    {
+      field: 'productSystemId',
+      title: '产品体系',
+      width: 108,
+      slots: { default: 'productSystem' },
+    },
+    {
+      field: 'styleId',
+      title: '主要标签',
+      width: 136,
+      slots: { default: 'style' },
+    },
+    {
+      field: 'assetCounts',
+      title: '资源完成情况',
+      width: 260,
+      showOverflow: false,
+      slots: { default: 'assetCounts' },
+    },
+    {
+      field: 'bomStatus',
+      title: '清单状态',
+      width: 95,
+      slots: { default: 'bom' },
+    },
+    {
+      field: 'maintenanceStatus',
+      title: '维护进度',
+      width: 126,
+      slots: { default: 'progress' },
+    },
     {
       field: 'publishStatus',
       title: '发布状态',
-      width: 90,
+      width: 98,
       slots: { default: 'publishStatus' },
+    },
+    {
+      field: 'updatedAt',
+      title: '更新时间',
+      width: 164,
+      sortable: true,
+      slots: { default: 'updated' },
     },
     {
       field: 'verificationStatus',
       title: '核验状态',
-      width: 90,
+      visible: false,
+      width: 110,
       slots: { default: 'verificationStatus' },
-    },
-    {
-      field: 'assetCounts',
-      title: '资产清单',
-      width: 200,
-      slots: { default: 'assetCounts' },
     },
     {
       field: 'latestReview',
       title: '最近审核',
-      width: 120,
+      visible: false,
+      width: 188,
       slots: { default: 'latestReview' },
     },
     {
       field: 'lastUnpublishReason',
       title: '最近下架原因',
+      visible: false,
       minWidth: 150,
       slots: { default: 'lastUnpublishReason' },
     },
     {
-      field: 'dimensions',
-      title: '尺寸(长×宽×高 mm)',
-      width: 180,
-      slots: { default: 'dimensions' },
-    },
-    { field: 'areaM2', title: '面积(m²)', width: 90 },
-    {
-      field: 'openingCount',
-      title: '开口面数',
-      width: 90,
-      slots: { default: 'openingCount' },
-    },
-    {
-      field: 'productSystemId',
-      title: '产品体系',
-      width: 110,
-      slots: { default: 'productSystem' },
-    },
-    {
-      field: 'styleId',
-      title: '风格',
-      width: 90,
-      slots: { default: 'style' },
-    },
-    {
-      field: 'updatedAt',
-      title: '更新时间',
-      minWidth: 170,
+      field: 'createdAt',
+      title: '创建时间',
+      visible: false,
+      width: 170,
       sortable: true,
+      slots: { default: 'created' },
     },
-    { field: 'createdAt', title: '创建时间', minWidth: 170 },
     {
       field: 'action',
       title: '操作',
       width: 110,
-      fixed: 'right' as const,
+      fixed: 'right',
       slots: { default: 'action' },
     },
   ],
-  pagerConfig: { total: 0, currentPage: 1, pageSize: 20, enabled: true },
+  pagerConfig: {
+    total: 0,
+    currentPage: saved?.page ?? 1,
+    pageSize: saved?.pageSize ?? 20,
+    enabled: true,
+  },
   proxyConfig: {
     enabled: true,
-    autoLoad: true,
+    autoLoad: !saved,
     sort: true,
     ajax: {
-      query: async ({ page, sort }: any, formValues: any = {}) => {
-        const hasSort = sort?.field && sort?.order;
+      query: async ({ page, sort }, filters: SchemeSearch = {}) => {
+        const quickFilter = quick();
         const res = await getSchemeListApi({
+          ...searchParams(filters),
+          quickFilter,
           page: page.currentPage,
           pageSize: page.pageSize,
-          sortBy: hasSort ? sort.field : 'updatedAt',
-          sortOrder: hasSort ? sort.order : 'desc',
-          ...formValues,
+          sortBy: sort?.order ? sort.field : 'updatedAt',
+          sortOrder: sort?.order === 'asc' ? 'asc' : 'desc',
+        });
+        onResult(res.counts, {
+          quickFilter,
+          filters,
+          page: page.currentPage,
+          pageSize: page.pageSize,
         });
         return { items: res.data, total: res.total };
       },

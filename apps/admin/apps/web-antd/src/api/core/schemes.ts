@@ -1,6 +1,7 @@
 import { requestClient } from '#/api/request';
 
 export interface SchemeAssetCounts {
+  checklist: number;
   model: number;
   rendering: number;
   mask: number;
@@ -9,6 +10,7 @@ export interface SchemeAssetCounts {
 }
 
 export interface SchemeLatestReview {
+  schemeRevision: number;
   phase: 'asset_verification' | 'overall';
   decision: 'pass' | 'reject';
   notes: null | string;
@@ -41,13 +43,63 @@ export interface SchemeRecord {
   editRevision: number;
   createdAt: string;
   updatedAt: string;
-  // 运营信息（列表接口聚合返回）
-  assetCounts: null | SchemeAssetCounts;
+}
+
+export type SchemeQuickFilter =
+  | 'all'
+  | 'draft'
+  | 'published'
+  | 'ready'
+  | 'resources'
+  | 'review'
+  | 'verify';
+export type SchemeProgress =
+  | 'abnormal'
+  | 'exception'
+  | 'import'
+  | 'info'
+  | 'published'
+  | 'ready'
+  | 'rejected'
+  | 'resources'
+  | 'review'
+  | 'unpublished'
+  | 'verify';
+export type SchemeBomStatus =
+  | 'missing'
+  | 'pending_verification'
+  | 'rejected'
+  | 'verified';
+
+export interface SchemeListRow extends SchemeRecord {
+  coverUrl: null | string;
+  coverFailed: boolean;
+  maintenanceStatus: null | SchemeProgress;
+  blockerCount: null | number;
+  blockers: null | string[];
+  canPublish: boolean | null;
+  canSelect: boolean | null;
+  bomStatus: null | SchemeBomStatus;
+  assetCounts: null | Partial<SchemeAssetCounts>;
   latestReview: null | SchemeLatestReview;
   lastUnpublishReason: null | string;
 }
 
 export interface SchemeListParams {
+  lengthMm?: number;
+  widthMm?: number;
+  heightMm?: number;
+  minAreaM2?: number;
+  maxAreaM2?: number;
+  missingAsset?: keyof SchemeAssetCounts;
+  maintenanceStatus?: SchemeProgress;
+  bomStatus?: SchemeBomStatus;
+  canPublish?: boolean;
+  quickFilter?: SchemeQuickFilter;
+  createdFrom?: string;
+  createdTo?: string;
+  updatedFrom?: string;
+  updatedTo?: string;
   page?: number;
   pageSize?: number;
   /** 编号或名称包含该关键词 */
@@ -68,7 +120,8 @@ export interface SchemeListParams {
 }
 
 export interface SchemeListResult {
-  data: SchemeRecord[];
+  counts: Partial<Record<SchemeQuickFilter, number>>;
+  data: SchemeListRow[];
   total: number;
   page: number;
   pageSize: number;
@@ -107,7 +160,10 @@ export type SchemeOptionsResult = Record<
 >;
 
 export async function getSchemeListApi(params?: SchemeListParams) {
-  return requestClient.get<SchemeListResult>('/v1/admin/schemes', { params });
+  return requestClient.get<SchemeListResult>('/v1/admin/schemes', {
+    params,
+    paramsSerializer: 'repeat',
+  });
 }
 
 export async function getSchemeDetailApi(code: string) {
@@ -132,6 +188,28 @@ export async function updateSchemeApi(code: string, data: UpdateSchemeInput) {
 
 export async function getSchemeOptionsApi() {
   return requestClient.get<SchemeOptionsResult>('/v1/admin/schemes/options');
+}
+
+export interface SchemeDeletionImpact {
+  canDelete: boolean;
+  published: boolean;
+  previouslyPublished: boolean;
+  assets: number;
+  uploads: number;
+  boms: number;
+  bomImports: number;
+  reviews: number;
+  children: number;
+  projects: number;
+  generationJobs: number;
+  matches: number;
+  conversations: number;
+}
+
+export function getSchemeDeletionImpactApi(code: string) {
+  return requestClient.get<SchemeDeletionImpact>(
+    `/v1/admin/schemes/${encodeURIComponent(code)}/deletion-impact`,
+  );
 }
 
 export async function deleteSchemeApi(code: string) {

@@ -47,6 +47,8 @@ export const REASON_MESSAGES: Record<string, string> = {
     '该平台报价修订不能作为发送依据：需为完整修订，发送时间不早于修订创建时间且在报价有效期内',
   QUOTE_EVIDENCE_REQUIRED:
     '变更为已报价需填写发送依据：发送时间、发送渠道，外部报价还需填写编号或说明',
+  SCHEME_DELETE_BLOCKED:
+    '方案已发布、曾发布或存在关联记录，无法删除，请刷新后查看删除影响。',
   SCHEME_RELINK_BLOCKED:
     '只有未结束、还没有报价修订的定制需求可以重新关联方案，请刷新后查看',
   SCHEME_UNAVAILABLE: '方案不存在或尚未就绪（需已发布、清单已核验且资产齐全）',
