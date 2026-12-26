@@ -18,28 +18,6 @@ interface Session {
   layoutJobId?: string
 }
 
-const activeKey = (owner: string) => 'fs62.active.v3.' + owner
-const draftKey = (owner: string, id: string) => `fs62.draft.v3.${owner}.${id}`
-
-export function activeDesignId(owner = 'guest'): string | undefined {
-  try {
-    const id = localStorage.getItem(activeKey(owner))
-    if (id) return id
-    const old = localStorage.getItem('fs62.active.v2.' + owner)
-    if (old) return JSON.parse(old).id
-  } catch { /* local storage unavailable */ }
-}
-
-function readDraft(owner: string, id: string): (Session & { synced?: boolean; remoteId?: string }) | undefined {
-  try {
-    const raw = localStorage.getItem(draftKey(owner, id)) ?? localStorage.getItem('fs62.active.v2.' + owner)
-    if (!raw) return
-    const value = JSON.parse(raw)
-    if (!('backgroundJobId' in value)) value.backgroundJobId = value.artworkJobId
-    if (value.id === id && value.draft?.config && Array.isArray(value.draft.entities)) return value
-  } catch { /* try the server if the local copy cannot be read */ }
-}
-
 function emptySession(): Session {
   const config: TemplateLayout = { width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray', outer: true }
   return { id: '', draft: {
@@ -124,7 +102,7 @@ export function provideDesign() {
     ready.value = true
   }
 
-  async function load(id?: string, fresh = false, legacy?: string,
+  async function load(id?: string, fresh = false,
     replace?: (item: ServerDesignDraft, next: DraftStart) => Promise<ServerDesignDraft | null>) {
     async function start(next: DraftStart) {
       try {
@@ -146,48 +124,19 @@ export function provideDesign() {
         error.value = '请返回展台设计，选择要应用背景图的展台方案。'
         return
       }
-      if (id && !legacy) {
+      if (id) {
         if (route.query.edit === '1') return await start({ requestId, sourceType: 'history', sourceDesignId: id })
         const item = await getDesignDraft(id)
         if (item.designId !== id) throw new Error()
         return restore(item)
       }
-      if (!fresh && !legacy) {
+      if (!fresh) {
         const current = await getCurrentDesignDraft()
         if (!current) throw new Error()
         return restore(current)
       }
-      if (legacy === 'guest' && owner) {
-        const guestId = id || activeDesignId()
-        const guest = guestId && readDraft('guest', guestId)
-        if (!guest) throw new Error()
-        session.draft = guest.draft
-      } else if (legacy === 'layout' || legacy === 'workbench') {
-        // Old drafts had no owner. Only import by explicit local action and
-        // assign a new ID so an existing saved version cannot be overwritten.
-        const raw = localStorage.getItem('fs62.' + legacy + '.draft.v1')
-        if (!raw) throw new Error()
-        const old = JSON.parse(raw)
-        if (legacy === 'layout') {
-          Object.assign(session.draft, old)
-          const defaults = templateEntities(session.draft.config)
-          if (!old.entities) session.draft.entities = defaults
-          else session.draft.entities = session.draft.entities.flatMap(entity => {
-            if (entity.kind !== 'column' || entity.width !== 62 || entity.depth !== 992 || !/^(left|right)-column$/.test(entity.id)) return [entity]
-            const side = entity.id.split('-')[0]
-            return defaults.filter(item => item.id === `${side}-wall` || item.id === entity.id)
-          })
-        } else {
-          Object.assign(session.draft.config, old.layout)
-          Object.assign(session.draft, {
-            entities: old.entities ?? templateEntities(session.draft.config),
-            artwork: old.artwork, faces: old.faces, activeFace: old.activeFace,
-            brief: { theme: old.artwork?.title || '', decor: old.artwork?.subtitle || '' },
-          })
-        }
-      }
       const blank = route.query.blank === '1' || !owner
-      if (blank && !legacy) {
+      if (blank) {
         session.draft.entities = []
         Object.assign(session.draft.config, { wings: 'none', stations: 0 })
       }

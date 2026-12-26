@@ -5,19 +5,26 @@ import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { listDesigns } from '@/services/api/design/records'
-import { activeDesignId } from './design'
+import { getCurrentDesignDraft } from '@/services/api/design/drafts'
 import { useAuthStore } from '@/stores/auth'
 
 defineProps<{ jobId: string; from?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const auth = useAuthStore()
-const localId = activeDesignId(auth.currentUser?.id)
+const currentId = ref<string>()
+watch(() => auth.currentUser?.id, async (_, __, cleanup) => {
+  let cancelled = false
+  cleanup(() => { cancelled = true })
+  currentId.value = undefined
+  const item = await getCurrentDesignDraft().catch(() => null)
+  if (!cancelled && item && (!item.layoutJob || item.layoutJob.status === 'succeeded')) currentId.value = item.designId
+}, { immediate: true })
 const page = ref(1)
 const retry = ref(0)
 const failed = ref(false)
 const designs = ref<Awaited<ReturnType<typeof listDesigns>>>()
-watch([page, retry], async ([current], _, cleanup) => {
+watch([page, retry, () => auth.currentUser?.id], async ([current], _, cleanup) => {
   let cancelled = false
   cleanup(() => { cancelled = true })
   designs.value = undefined
@@ -43,9 +50,9 @@ watch([page, retry], async ([current], _, cleanup) => {
           {{ t('designStudio.targetNew') }}
         </RouterLink>
       </Button>
-      <Button v-if="localId" as-child variant="outline">
-        <RouterLink :to="{ path: editorPath(localId), query: { view: 'art', backgroundJobId: jobId, from } }">
-          {{ t('designStudio.targetLocal') }}
+      <Button v-if="currentId" as-child variant="outline">
+        <RouterLink :to="{ path: editorPath(currentId), query: { view: 'art', backgroundJobId: jobId, from } }">
+          {{ t('designStudio.targetCurrent') }}
         </RouterLink>
       </Button>
       <h3 class="text-sm font-medium">{{ t('designStudio.targetSaved') }}</h3>

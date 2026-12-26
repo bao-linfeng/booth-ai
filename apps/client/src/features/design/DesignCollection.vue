@@ -2,6 +2,7 @@
 import { editorPath } from '@/router/editor'
 import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import LegacyDraftImport from './LegacyDraftImport.vue'
 import CurrentDraftCard from './CurrentDraftCard.vue'
 import DraftActions from './DraftActions.vue'
 import { useLayoutDraft } from './useLayoutDraft'
@@ -49,9 +50,6 @@ function saved() {
 const page = ref(1)
 const pageSize = props.recent ? 3 : 10
 watch(() => auth.currentUser?.id, () => { page.value = 1 })
-function hasLocalDraft(key: string) {
-  try { return Boolean(localStorage.getItem(key)) } catch { return false }
-}
 const designs = ref<Awaited<ReturnType<typeof listDesigns>>>()
 const failed = ref(false)
 const retry = ref(0)
@@ -73,10 +71,7 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
     <p v-if="notice && notice.owner === auth.currentUser?.id" role="status" class="rounded-lg bg-muted p-3">{{ notice.message }}</p>
     <CurrentDraftCard :state="state" :actions="actions" can-retry @resume="resume" @saved="saved" />
     <DraftActions ref="actions" />
-    <div class="flex flex-wrap gap-3 text-sm text-primary empty:hidden">
-      <RouterLink v-if="hasLocalDraft('fs62.layout.draft.v1')" :to="{ path: '/editor/new', query: { view: 'layout', legacy: 'layout', from } }">{{ t('aiWorkbench.oldLayout') }}</RouterLink>
-      <RouterLink v-if="hasLocalDraft('fs62.workbench.draft.v1')" :to="{ path: '/editor/new', query: { view: 'art', legacy: 'workbench', from } }">{{ t('aiWorkbench.oldArtwork') }}</RouterLink>
-    </div>
+    <LegacyDraftImport v-if="auth.currentUser && !recent" :key="auth.currentUser.id" :owner="auth.currentUser.id" />
     <h2 v-if="auth.currentUser && !recent" class="text-lg font-semibold">
       {{ t('aiWorkbench.savedDesigns') }} <span v-if="designs" class="text-muted-foreground">({{ designs.total }})</span>
     </h2>

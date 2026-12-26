@@ -547,7 +547,7 @@ function removeReferenceFile(index: number) {
 
 function openPlan(id: string) {
   referenceOpen.value = false
-  void router.push({ path: editorPath(id), query: { view: 'layout', generated: '1', from: props.historyTab ? 'concepts' : undefined } })
+  void router.push({ path: editorPath(id), query: { view: 'layout', from: props.historyTab ? 'concepts' : undefined } })
 }
 
 function resumePlan() {

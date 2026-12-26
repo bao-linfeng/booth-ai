@@ -150,7 +150,8 @@ export function createDraft(pool: pg.Pool, identity: Identity, input: Create | H
     const {
       rows: [existing],
     } = await db.query<Draft & { same: boolean }>(
-      `SELECT ${fields},request_id=$3 AND replaced_design_id IS NOT DISTINCT FROM $4::uuid AS same FROM design_records WHERE ${active}`,
+      // A retry after losing the replacement response may only know the new draft's request ID.
+      `SELECT ${fields},request_id=$3 AND ($4::uuid IS NULL OR replaced_design_id=$4) AS same FROM design_records WHERE ${active}`,
       [browser, user, input.requestId, replace?.designId],
     );
     if (existing) {

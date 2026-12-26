@@ -78,13 +78,6 @@ export function selectConceptResult(jobId: string, round: number, index: number)
   ))
 }
 
-export function createConceptHandoff(jobId: string, index: number) {
-  return unwrap(apiFetch<{ code: number; data: { ticket: string; expiresInSeconds: number } }>(
-    `/api/v1/client/design/concept-jobs/${jobId}/handoff`,
-    { method: 'POST', body: { index } },
-  ))
-}
-
 /** SSE 事件联合类型：snapshot 是连接建立后的完整快照，其余为增量更新 */
 export type ConceptJobSSEEvent =
   | ({ type: 'snapshot' } & ConceptJob)

@@ -271,10 +271,15 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     assert.equal(taskTrigger.getAttribute('aria-expanded'), 'true')
     assert.notEqual(taskPanel.style.display, 'none')
     assert.deepEqual(unexpectedCalls, [])
-    assert.equal(router.currentRoute.value.query.generated, '1')
+    assert.deepEqual(router.currentRoute.value.query, { view: 'layout' })
     const { designId } = router.currentRoute.value.params
     assert.equal(designId, id)
     assert.equal(sessionStorage.length, 0)
+    // A pre-migration tab may still contain a different plan for the same ID.
+    const staleKey = 'fs62.generated-plan.v1.test-owner.' + designId
+    const stalePlan = JSON.stringify({ plan, width: 3, depth: 3, height: 2.5 })
+    sessionStorage.setItem(staleKey, stalePlan)
+    await router.replace({ query: { view: 'layout', generated: '1' } })
     const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
     await server.ssrLoadModule('/src/pages/EditorLayout.vue')
     const editor = document.body.appendChild(document.createElement('div'))
@@ -292,9 +297,10 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
       assert.match(find(editor, '.design-layout-page header').textContent, /7 × 4 m/)
       assert.equal(editor.querySelectorAll('.design-plan-entity').length, 0)
       assert.equal(localStorage.getItem('fs62.draft.v3.test-owner.' + designId), null)
-      assert.equal(sessionStorage.getItem('fs62.generated-plan.v1.test-owner.' + designId), null)
+      assert.equal(sessionStorage.getItem(staleKey), stalePlan)
       assert.deepEqual(router.currentRoute.value.query, { view: 'layout' })
     } finally {
+      sessionStorage.removeItem(staleKey)
       workbench.unmount()
       editor.remove()
     }
@@ -806,8 +812,9 @@ test('render and structure previews read details only on completion or SSE recov
   }
 })
 
-test('background history lets users explicitly target a new, local or saved design', async () => {
+test('background history lets users explicitly target a new, current or saved design', async () => {
   globalThis.__fs62ConceptFetch = async url => {
+    if (url.endsWith('/design/drafts/current')) return { data: { designId: 'server-current' } }
     const data = url.endsWith('/design/background-jobs')
       ? { items: [{ jobId: 'background', status: 'succeeded', createdAt: '2026-01-01', prompt: 'Ocean' }] }
       : url.endsWith('/design/background-jobs/background')
@@ -842,7 +849,7 @@ test('background history lets users explicitly target a new, local or saved desi
     await settle()
     const dialog = find(document.body, dialogSelector)
     const targets = [...dialog.querySelectorAll('a')].map(link => router.resolve(link.getAttribute('href')))
-    assert.deepEqual(targets.map(target => target.path), ['/editor/new', '/editor/local', '/editor/saved'])
+    assert.deepEqual(targets.map(target => target.path), ['/editor/new', '/editor/server-current', '/editor/saved'])
     assert.deepEqual(targets.map(target => target.query), [
       { fresh: '1', view: 'art', backgroundJobId: 'background', from: 'backgrounds' },
       { view: 'art', backgroundJobId: 'background', from: 'backgrounds' },
@@ -1029,5 +1036,100 @@ test('history retries a failed draft in place and opens the same inputs for chan
   } finally {
     app.unmount()
     container.remove()
+  }
+})
+
+test('imports one unsynced local design at a time and preserves originals on retry, cancellation and replacement', async () => {
+  const { default: History } = await server.ssrLoadModule('/src/pages/History.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/history/designs', component: History },
+    { path: '/:pathMatch(.*)*', component: { render: () => null } },
+  ] })
+  const config = { width: 6, depth: 3, height: 2.5, stations: 0, wings: 'none', carpet: 'gray' }
+  const snapshot = (id, synced = false) => JSON.stringify({
+    id, synced, draft: { config, entities: [], brief: { theme: id, decor: '' } },
+  })
+  const prefix = 'fs62.draft.v3.test-owner.'
+  const originals = {
+    [prefix + 'first']: snapshot('first'),
+    [prefix + 'second']: snapshot('second'),
+    [prefix + 'clean']: snapshot('clean', true),
+    [prefix + 'broken']: '{',
+    'fs62.draft.v3.other.private': snapshot('private'),
+    'fs62.active.v2.test-owner': snapshot('second'),
+    'fs62.active.v2.guest': snapshot('guest'),
+    'fs62.workbench.draft.v1': JSON.stringify({ layout: config, artwork: { title: 'old-art' } }),
+  }
+  for (const [key, value] of Object.entries(originals)) localStorage.setItem(key, value)
+  let current
+  const attempts = []
+  const replacements = []
+  globalThis.__fs62ConceptFetch = async (url, { body } = {}) => {
+    if (url.endsWith('/drafts/current')) return { data: current ?? null }
+    if (url.includes('/records?')) return { data: { items: [], total: 0 } }
+    if (url.endsWith('/browser')) return { data: { ready: true } }
+    if (url.endsWith('/drafts')) {
+      attempts.push(body)
+      if (attempts.length === 1) throw new Error('offline')
+      if (current) throw Object.assign(new Error(), { reason: 'DESIGN_DRAFT_EXISTS' })
+    } else if (url.endsWith('/replace')) {
+      replacements.push(body)
+      body = body.next
+    } else throw new Error(url)
+    current = { ...body, revision: 1, designId: crypto.randomUUID(), updatedAt: '2026-01-01' }
+    return { data: current }
+  }
+  const container = document.body.appendChild(document.createElement('div'))
+  let app
+  async function mount() {
+    app?.unmount()
+    await router.push('/history/designs')
+    app = createApp({ render: () => h(History) }).use(router)
+    app.mount(container)
+    await settle()
+  }
+  async function click(label, name) {
+    const button = [...document.querySelectorAll('button')].find(el =>
+      el.textContent.trim() === label && (!name || el.parentElement.textContent.includes(name)))
+    assert.equal(button?.disabled, false, label)
+    button.click()
+    await settle()
+  }
+  try {
+    await mount()
+    assert.doesNotMatch(container.textContent, /private|clean|broken/)
+    assert.match(container.textContent, /guest/)
+    assert.match(container.textContent, /old-art/)
+    assert.equal([...container.querySelectorAll('button')].filter(el => el.textContent.trim() === '导入').length, 4)
+    await click('导入', 'first')
+    assert.match(container.textContent, /本机原稿已保留/)
+    await mount()
+    await click('导入', 'first')
+    assert.equal(attempts[0].requestId, attempts[1].requestId)
+    assert.equal(current.layout.width, 6000)
+    assert.equal(router.currentRoute.value.path, '/editor/' + current.designId)
+    await mount()
+    const first = current
+    await click('导入', 'second')
+    await click('放弃并新建')
+    await click('取消')
+    assert.equal(replacements.length, 0)
+    await click('导入', 'second')
+    await click('放弃并新建')
+    await click('确认放弃')
+    assert.equal(replacements.length, 1)
+    assert.equal(replacements[0].designId, first.designId)
+    assert.equal(current.draft.brief.theme, 'second')
+    await mount()
+    assert.doesNotMatch(container.textContent, /first/)
+    assert.equal([...container.querySelectorAll('button')].filter(el => el.textContent.trim() === '导入').length, 2)
+    for (const [key, value] of Object.entries(originals)) assert.equal(localStorage.getItem(key), value)
+  } finally {
+    app?.unmount()
+    container.remove()
+    for (const key of Object.keys(originals)) {
+      localStorage.removeItem(key)
+      localStorage.removeItem('design.import.' + key)
+    }
   }
 })

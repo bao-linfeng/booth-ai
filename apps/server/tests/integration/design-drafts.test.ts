@@ -194,6 +194,9 @@ test('browser drafts serialize creation, edits, claims and account switches', { 
   );
   const template = (await call(a, life, '/replace', replace)).json().data;
   assert.equal(template.sourceType, 'template');
+  assert.deepEqual((await call(a, life, '', next)).json().data, template);
+  assert.equal((await call(a, life, '/replace', { ...replace, designId: randomUUID() })).statusCode, 409);
+  assert.deepEqual((await call(a, life, '/current')).json().data, template);
   assert.equal(
     (await pool.query('SELECT status FROM design_layout_jobs WHERE id=$1', [running.layoutJob.jobId])).rows[0].status,
     'cancelled',

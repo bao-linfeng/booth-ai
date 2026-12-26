@@ -47,9 +47,13 @@ const actions = ref<InstanceType<typeof DraftActions>>()
 const id = route.params.designId
 const designId = typeof id === 'string' && id !== 'new' ? id : undefined
 const { fresh, blank, legacy, resume, generated, edit, ...query } = route.query
-const create = !designId && (fresh === '1' || (!resume && !legacy && !query.backgroundJobId))
+const create = !designId && (fresh === '1' || (!resume && !query.backgroundJobId))
 async function openEditor() {
-  await load(designId, create, typeof legacy === 'string' ? legacy : undefined, async (current, next) => {
+  if (legacy) {
+    await router.replace('/history/designs')
+    return
+  }
+  await load(designId, create, async (current, next) => {
     const choice = await actions.value!.replace(current, next)
     if (choice === 'continue') {
       // 继续原草稿不应应用本次新建所选的背景图或触发生成。
@@ -61,7 +65,7 @@ async function openEditor() {
     }
     return choice
   })
-  if (authorized.value && ready.value && (designId !== session.id || fresh || blank || legacy || resume || generated)) {
+  if (authorized.value && ready.value && (designId !== session.id || fresh || blank || resume || generated)) {
     void router.replace({ path: editorPath(session.id), query, hash: route.hash })
   }
 }
