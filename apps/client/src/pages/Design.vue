@@ -140,7 +140,7 @@ watch(() => authStore.currentUser?.id, () => layoutDraft.invalidate())
 onMounted(() => {
   window.addEventListener('storage', onAccountStorage)
   if (!props.historyTab && artMode.value) openCanvasDialog()
-  if (!artMode.value && authStore.isLoggedIn) void layoutDraft.load()
+  if (!artMode.value) void layoutDraft.load()
   void loadHistory()
 })
 

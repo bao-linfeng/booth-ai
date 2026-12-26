@@ -42,7 +42,7 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
-const { session, cache: persistDraft, sync, layout } = useDesign()
+const { session, isDraft, cache: persistDraft, sync, layout } = useDesign()
 const { config: layoutConfig, brief } = session.draft
 const entities = toRef(session.draft, 'entities')
 const artConfig = reactive({
@@ -50,13 +50,23 @@ const artConfig = reactive({
   accent: '', brand: '', title: '', subtitle: '', logo: '', product: '',
 })
 Object.assign(artConfig, session.draft.artwork, { title: brief.theme, subtitle: brief.decor })
-session.draft.artwork = artConfig
+// 打开画面页时的控件默认值不能触发草稿写入。
+if (isDraft.value) watch(artConfig, () => { session.draft.artwork = artConfig }, { flush: 'sync' })
+else session.draft.artwork = artConfig
 watch([() => artConfig.title, () => artConfig.subtitle], ([theme, decor]) => Object.assign(brief, { theme, decor }), { flush: 'sync' })
 type FaceArtwork = { direction?: string; style?: StyleKey; title?: string; image?: string }
 const faceArtwork = reactive<Record<string, FaceArtwork>>({})
 Object.assign(faceArtwork, session.draft.faces)
-session.draft.faces = faceArtwork
-const artworkFaceId = toRef(session.draft, 'activeFace', 'rear-wall')
+if (isDraft.value) watch(faceArtwork, () => { session.draft.faces = faceArtwork }, { flush: 'sync' })
+else session.draft.faces = faceArtwork
+const artworkFaces = computed(() => entities.value.filter(entity => entity.kind === 'wall'))
+const artworkFaceId = computed({
+  get() {
+    const selected = session.draft.activeFace ?? 'rear-wall'
+    return artworkFaces.value.some(face => face.id === selected) ? selected : artworkFaces.value[0]?.id ?? ''
+  },
+  set(id: string) { session.draft.activeFace = id },
+})
 const activeFaceArtwork = computed(() => faceArtwork[artworkFaceId.value] ?? {})
 
 // AI 生成背景图状态
@@ -136,7 +146,7 @@ const fixtureModelsState = ref<'loading' | 'ready' | 'unavailable'>('loading')
 
 async function restoreRenderPreview() {
   const owner = auth.currentUser?.id
-  if (!owner || renderBusy.value || session.layoutJobId) return
+  if (!owner || renderBusy.value || isDraft.value) return
   renderWatcher.stop()
   const request = ++renderRequest
   const designId = session.id
@@ -158,7 +168,7 @@ async function restoreRenderPreview() {
 }
 
 async function generateRender() {
-  if (renderBusy.value || session.layoutJobId) return
+  if (renderBusy.value || isDraft.value) return
   const invalidWalls = outOfBoundsArchWalls(entities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
   if (invalidWalls.length) {
     switchView('visual')
@@ -292,6 +302,7 @@ async function generateDesignBackground() {
 }
 const activeView = computed<ViewTab>(() => {
   const requestedView = route.query.view
+  if (isDraft.value && requestedView !== 'bom') return 'art'
   return typeof requestedView === 'string' && VIEW_TABS.some(tab => tab.id === requestedView)
     ? requestedView as ViewTab
     : 'visual'
@@ -312,15 +323,11 @@ watch(designSource, () => {
   renderJob.value = null
 }, { deep: true })
 
-const artworkFaces = computed(() => entities.value.filter(entity => entity.kind === 'wall'))
 const faceSpec = computed(() => {
   const face = artworkFaces.value.find(entity => entity.id === artworkFaceId.value)
   if (!face) return '—'
   return `${Math.abs(face.angle ?? 0) % 180 === 90 ? face.depth : face.width} × ${FRAME_HEIGHT_MM} mm`
 })
-watch(artworkFaces, faces => {
-  if (!faces.some(face => face.id === artworkFaceId.value)) artworkFaceId.value = faces[0]?.id ?? ''
-}, { immediate: true })
 const bomInput = computed(layout)
 const structureEntities = computed(() => entities.value.filter(entity =>
   !entity.unconfirmed && entity.kind !== 'fixture',
@@ -333,7 +340,7 @@ const structurePayload = computed(() => buildDesignRenderPayload({
 }))
 const structureLayoutKey = computed(() => JSON.stringify(structurePayload.value))
 const structureHint = computed(() => {
-  if (session.layoutJobId) return '当前草稿暂不支持生成框架模型。'
+  if (isDraft.value) return '当前草稿暂不支持生成框架模型。'
   if (!auth.currentUser?.id) return '登录后即可查看实体框架。'
   if (!structureEntities.value.length) return '添加已确认的墙体、门或立柱后即可查看框架图。'
   const invalidWalls = outOfBoundsArchWalls(structureEntities.value, Math.round(layoutConfig.width * 1000), Math.round(layoutConfig.depth * 1000))
@@ -741,7 +748,7 @@ onUnmounted(() => {
           :width="layoutConfig.width" :depth="layoutConfig.depth" :height="layoutConfig.height" :wings="layoutConfig.wings"
           :stations="layoutConfig.stations" :entities="entities" :selected="null" :checks="[]" :summary="''"
           :brief="{ theme: artConfig.title, decor: artConfig.subtitle }"
-          active-tab="art" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0" :render-disabled="!!session.layoutJobId"
+          active-tab="art" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0" :render-disabled="isDraft"
           :fixture-models="fixtureModels" :fixture-models-state="fixtureModelsState"
           @render-artwork="persistDraft(); switchView('art'); nextTick(renderArt)"
           @generate-render="generateRender"

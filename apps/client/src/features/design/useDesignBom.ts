@@ -9,7 +9,7 @@ import { useDesign } from './design'
 import { useAuthStore } from '@/stores/auth'
 
 export function useDesignBom(visible: () => boolean, models: () => DesignFixture[] = () => []) {
-  const { session, sync, remoteId, name, layout: source } = useDesign()
+  const { session, isDraft, sync, remoteId, name, layout: source } = useDesign()
   function productionIssue() {
     const { entities, config } = session.draft
     return layoutChecks(entities, config, models()).find(issue => issue.blocking)?.message
@@ -53,6 +53,10 @@ export function useDesignBom(visible: () => boolean, models: () => DesignFixture
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
       try {
+        if (isDraft.value) {
+          await sync()
+          if (controller.signal.aborted || serialized !== input.value) return
+        }
         const preview = await previewDesignBom(JSON.parse(serialized) as DesignBomLayout, controller.signal, designId)
         if (!controller.signal.aborted) result.value = preview
       } catch (error) {
@@ -75,11 +79,22 @@ export function useDesignBom(visible: () => boolean, models: () => DesignFixture
       return
     }
     const owner = auth.currentUser?.id
-    if (!owner) {
+    if (!owner && !isDraft.value) {
       const redirect = router.resolve({ path: route.path, query: { ...route.query, legacy: 'guest' } }).fullPath
       await router.push({ path: '/login', query: { redirect } })
       return
     }
+    if (isDraft.value) {
+      saving.value = true
+      try {
+        await sync()
+        saveSuccess.value = true
+        if (visible() && previewError.value) retry.value++
+      } catch { /* 编辑器统一展示草稿错误 */ }
+      finally { saving.value = false }
+      return
+    }
+    if (!owner) return
     const versionInput = fingerprint.value
     const scope = draftKey()
     saving.value = true
@@ -89,10 +104,6 @@ export function useDesignBom(visible: () => boolean, models: () => DesignFixture
       const snapshot = JSON.parse(input.value) as DesignBomLayout
       const issue = productionIssue()
       await sync()
-      if (session.layoutJobId) {
-        saveSuccess.value = true
-        return
-      }
       if (issue) {
         saveError.value = '草稿已保存，未生成清单版本。' + issue
         return
@@ -106,7 +117,7 @@ export function useDesignBom(visible: () => boolean, models: () => DesignFixture
       }
       try { localStorage.setItem(`${scope}.bom-version.${owner}`, JSON.stringify(archive)) } catch { /* server version is saved */ }
     } catch (error) {
-      if (!session.layoutJobId) saveError.value = productSystemError(error) ?? '服务端未保存清单版本，本机草稿已保留。请检查布局后重试。'
+      saveError.value = productSystemError(error) ?? '服务端未保存清单版本，本机草稿已保留。请检查布局后重试。'
     } finally { saving.value = false }
   }
 
@@ -120,6 +131,7 @@ export function useDesignBom(visible: () => boolean, models: () => DesignFixture
     downloading.value = true
     exportError.value = ''
     try {
+      if (isDraft.value) await sync()
       await downloadDesignBom(title.value, JSON.parse(input.value) as DesignBomLayout, saved.value, remoteId.value)
     } catch (error) {
       exportError.value = productSystemError(error) ?? 'Excel 下载失败，请重试。'

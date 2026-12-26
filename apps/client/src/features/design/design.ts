@@ -3,7 +3,7 @@ import { computed, inject, onScopeDispose, provide, reactive, ref, watch, type I
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { getDesign, saveDesign, type DesignDraft } from '@/services/api/design/records'
-import { getDesignDraft, updateDesignDraft } from '@/services/api/design/drafts'
+import { createDesignDraft, getCurrentDesignDraft, getDesignDraft, updateDesignDraft, type ServerDesignDraft } from '@/services/api/design/drafts'
 import { generatedLayout } from './generated-layout'
 import { templateEntities, toBomLayout, type TemplateLayout } from './product-system'
 
@@ -30,7 +30,7 @@ export function activeDesignId(owner = 'guest'): string | undefined {
   } catch { /* local storage unavailable */ }
 }
 
-function readDraft(owner: string, id: string): (Session & { synced?: boolean; remoteId?: string; draftRevision?: number }) | undefined {
+function readDraft(owner: string, id: string): (Session & { synced?: boolean; remoteId?: string }) | undefined {
   try {
     const raw = localStorage.getItem(draftKey(owner, id)) ?? localStorage.getItem('fs62.active.v2.' + owner)
     if (!raw) return
@@ -40,11 +40,16 @@ function readDraft(owner: string, id: string): (Session & { synced?: boolean; re
   } catch { /* try the server if the local copy cannot be read */ }
 }
 
-function emptySession(id: string = crypto.randomUUID()): Session {
+function emptySession(): Session {
   const config: TemplateLayout = { width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray', outer: true }
-  return { id, draft: {
+  return { id: '', draft: {
     config, entities: [], checks: [], entrance: 'bottom', summary: '', brief: { theme: '', decor: '' },
   } }
+}
+
+function failureReason(failure: unknown) {
+  const error = failure as { data?: { error?: { reason?: string } }; reason?: string }
+  return error?.data?.error?.reason ?? error?.reason ?? ''
 }
 
 export function provideDesign() {
@@ -56,10 +61,22 @@ export function provideDesign() {
   onScopeDispose(() => { disposed = true })
   const synced = ref(false)
   const remoteId = ref<string>()
-  let draftRevision: number | undefined
+  const revision = ref<number>()
+  const isDraft = computed(() => revision.value !== undefined)
+  const blocked = ref(false)
+  const savingDraft = ref(false)
+  const savedAt = ref('')
+  const existingId = ref('')
+  const requestId = crypto.randomUUID()
+  const switched = ref(false)
+  const active = () => !disposed && !switched.value && auth.currentUser?.id === owner
+  function checkIdentity(event: StorageEvent) {
+    if (event.key === 'auth' || event.key === null) switched.value = true
+  }
+  window.addEventListener('storage', checkIdentity)
+  onScopeDispose(() => window.removeEventListener('storage', checkIdentity))
   let syncedSnapshot = ''
-  const requested = route.params.designId
-  const session = reactive(emptySession(typeof requested === 'string' && requested !== 'new' && !route.query.legacy ? requested : undefined))
+  const session = reactive(emptySession())
   const width = Number(route.query.width)
   const depth = Number(route.query.depth)
   if ([3, 4, 5, 6].includes(width)) session.draft.config.width = width
@@ -68,46 +85,77 @@ export function provideDesign() {
   const error = ref('')
   const ready = ref(false)
   function cache() {
-    if (disposed || auth.currentUser?.id !== owner) return
+    if (!active() || isDraft.value) return
     try {
       synced.value = !!syncedSnapshot && JSON.stringify(session) === syncedSnapshot
-      localStorage.setItem(draftKey(scope, session.id), JSON.stringify({ ...session, synced: synced.value, remoteId: remoteId.value, draftRevision }))
+      localStorage.setItem(draftKey(scope, session.id), JSON.stringify({ ...session, synced: synced.value, remoteId: remoteId.value }))
       localStorage.setItem(activeKey(scope), session.id)
     } catch { error.value = '本机草稿空间不足，请点击保存同步到服务器。' }
   }
-  async function loadGenerated(id: string, local: ReturnType<typeof readDraft>) {
-    const remote = await getDesignDraft(id)
-    if (disposed || auth.currentUser?.id !== owner || remote.designId !== id) throw new Error()
+  function confirmed(time: string) {
+    const date = new Date(time)
+    savedAt.value = Number.isFinite(date.getTime()) ? date.toTimeString().slice(0, 5) : ''
+  }
+
+  function restore(remote: ServerDesignDraft) {
+    if (!active()) return
+    if (!remote.designId || !Number.isInteger(remote.revision) || remote.revision < 1) throw new Error('Invalid draft')
     const { layoutJob: job, generationInput, draft } = remote
-    if (!job || job.status !== 'succeeded' || !job.result || !generationInput) {
-      error.value = job?.status === 'pending' || job?.status === 'generating'
+    if (job && job.status !== 'succeeded') {
+      error.value = job.status === 'pending' || job.status === 'generating'
         ? '平面初稿正在生成，请返回展台设计查看进度。'
         : '平面初稿尚未生成，请返回展台设计重试。'
       return
     }
-    session.id = id
-    session.layoutJobId = job.jobId
-    session.conceptJobId = remote.conceptJobId
-    draftRevision = remote.revision
-    // 首先确认当前浏览器仍有权访问此草稿，再恢复同一任务尚未提交的本地修改。
-    if (local?.layoutJobId === job.jobId && !local.synced && local.draftRevision) {
-      session.draft = local.draft
-      session.backgroundJobId = local.backgroundJobId
-      draftRevision = local.draftRevision
+    if (draft?.config && Array.isArray(draft.entities) && draft.brief && (!job || draft.layoutJobId === job.jobId)) {
+      session.draft = draft as DesignDraft
+      session.backgroundJobId = draft.backgroundJobId
+    } else if (job?.result && generationInput) {
+      const { width, depth, height, ...layout } = generatedLayout(job.result, generationInput)
+      Object.assign(session.draft.config, { width, depth, height })
+      Object.assign(session.draft, layout)
+    } else if (remote.sourceType === 'blank' && !remote.layout && !draft) {
+      session.draft = emptySession().draft
+      Object.assign(session.draft.config, { wings: 'none', stations: 0 })
     } else {
-      if (draft?.layoutJobId === job.jobId && draft.config && Array.isArray(draft.entities) && draft.brief) {
-        session.draft = draft as DesignDraft
-        session.backgroundJobId = draft.backgroundJobId
-      } else {
-        const { width, depth, height, ...layout } = generatedLayout(job.result, generationInput)
-        Object.assign(session.draft.config, { width, depth, height })
-        Object.assign(session.draft, layout)
-      }
-      syncedSnapshot = JSON.stringify(session)
+      throw new Error('Invalid editor draft')
     }
-    cache()
+    session.id = remote.designId
+    session.layoutJobId = job?.jobId
+    session.conceptJobId = remote.conceptJobId
+    revision.value = remote.revision
+    confirmed(remote.updatedAt)
+    syncedSnapshot = JSON.stringify(session)
+    synced.value = true
     ready.value = true
   }
+
+  async function openById(id: string) {
+    let remote: ServerDesignDraft
+    try {
+      remote = await getDesignDraft(id)
+    } catch (failure) {
+      const status = (failure as { statusCode?: number }).statusCode
+      const reason = failureReason(failure)
+      if (!owner || route.query.generated === '1' ||
+          (status !== 404 && reason !== 'DESIGN_DRAFT_NOT_FOUND' && reason !== 'DESIGN_BROWSER_REQUIRED')) throw failure
+      // 第四阶段前保留正式方案编辑。先验证服务端记录，不能把失效草稿降级为本机编辑。
+      const record = await getDesign(id)
+      if (!active() || record.designId !== id || !record.draft?.config || !Array.isArray(record.draft.entities)) throw new Error()
+      const local = readDraft(scope, id)
+      const source = local && !local.synced && !local.layoutJobId && local.remoteId === id ? local : record
+      const { draft, conceptJobId, backgroundJobId } = source
+      Object.assign(session, { id, draft, conceptJobId, backgroundJobId })
+      remoteId.value = id
+      if (source === record) syncedSnapshot = JSON.stringify(session)
+      cache()
+      ready.value = true
+      return
+    }
+    if (remote.designId !== id) throw new Error()
+    restore(remote)
+  }
+
   async function load(id?: string, fresh = false, legacy?: string) {
     error.value = ''
     try {
@@ -115,39 +163,17 @@ export function provideDesign() {
         error.value = '请返回展台设计，选择要应用背景图的展台方案。'
         return
       }
-      if (fresh && route.query.blank === '1') {
-        session.draft.entities = []
-        session.draft.config.wings = 'none'
-        session.draft.config.stations = 0
+      if (id && !legacy) return await openById(id)
+      if (!fresh && !legacy) {
+        const current = await getCurrentDesignDraft()
+        if (!current) throw new Error()
+        return restore(current)
       }
-      const target = id || (!fresh && !legacy ? activeDesignId(scope) : undefined)
       if (legacy === 'guest' && owner) {
         const guestId = id || activeDesignId()
         const guest = guestId && readDraft('guest', guestId)
         if (!guest) throw new Error()
         session.draft = guest.draft
-      } else if (target) {
-        const local = readDraft(scope, target)
-        if (route.query.generated === '1' || local?.layoutJobId) return await loadGenerated(target, local)
-        // Unsynced edits belong to this browser. Refresh clean copies from the server.
-        let design: Session | undefined = local
-        if (owner && (!local || local.synced)) {
-          try {
-            const remote = await getDesign(target)
-            if (remote.designId !== target || !remote.draft?.config || !Array.isArray(remote.draft.entities)) throw new Error()
-            remoteId.value = target
-            design = { id: remote.designId, draft: remote.draft, conceptJobId: remote.conceptJobId, backgroundJobId: remote.backgroundJobId }
-          } catch (failure) {
-            // A plain editor URL can outlive the local cache and its generated marker.
-            if (!local && (failure as { statusCode?: number })?.statusCode === 404) return await loadGenerated(target, local)
-            if (!local) throw failure
-          }
-        }
-        if (disposed || auth.currentUser?.id !== owner || !design) throw new Error()
-        const { draft, conceptJobId, backgroundJobId } = design
-        Object.assign(session, { id: target, draft, conceptJobId, backgroundJobId })
-        if (owner && !local?.synced && local?.remoteId === target) remoteId.value = target
-        if (!local || local.synced) syncedSnapshot = JSON.stringify(session)
       } else if (legacy === 'layout' || legacy === 'workbench') {
         // Old drafts had no owner. Only import by explicit local action and
         // assign a new ID so an existing saved version cannot be overwritten.
@@ -172,10 +198,29 @@ export function provideDesign() {
           })
         }
       }
-      cache()
-      ready.value = true
-    } catch {
-      error.value = '无法打开方案，请返回展台设计重试。'
+      const blank = route.query.blank === '1' || !owner
+      if (blank && !legacy) {
+        session.draft.entities = []
+        Object.assign(session.draft.config, { wings: 'none', stations: 0 })
+      }
+      restore(await createDesignDraft({
+        requestId, sourceType: blank ? 'blank' : 'template', name: name(), draft: session.draft, layout: layout(),
+      }))
+    } catch (failure) {
+      if (!active()) return
+      const reason = failureReason(failure)
+      if (reason === 'DESIGN_DRAFT_EXISTS' || reason === 'DESIGN_DRAFT_NOT_FOUND' ||
+          (failure as { statusCode?: number }).statusCode === 404) {
+        error.value = reason === 'DESIGN_DRAFT_EXISTS'
+          ? '当前已有未完成的设计，请继续编辑已有草稿。'
+          : '该设计已失效或无权访问，请返回展台设计。'
+        try {
+          const current = await getCurrentDesignDraft()
+          if (active() && current && current.designId !== id) existingId.value = current.designId
+        } catch { error.value = '无法读取当前草稿，请重试。' }
+        return
+      }
+      error.value = '无法打开方案，请重试或返回展台设计查看当前草稿。'
     }
   }
   const layout = () => {
@@ -186,7 +231,7 @@ export function provideDesign() {
   }
   const name = () => (session.draft.brief.theme.trim() || session.draft.artwork?.brand?.trim() || '展台布局方案').slice(0, 80)
   let queue = Promise.resolve()
-  function sync() {
+  function saveRecord() {
     cache()
     if (!owner) return Promise.resolve()
     const id = session.id
@@ -195,32 +240,98 @@ export function provideDesign() {
       name: name(), layout: layout(), draft: session.draft, conceptJobId: session.conceptJobId, backgroundJobId: session.backgroundJobId,
     }))
     const save = queue.then(async () => {
-      if (auth.currentUser?.id !== owner) throw new Error()
-      if (session.layoutJobId && draftRevision !== undefined) {
-        const updated = await updateDesignDraft(id, {
-          revision: draftRevision, name: body.name, layout: body.layout,
-          draft: { ...body.draft, layoutJobId: session.layoutJobId, backgroundJobId: body.backgroundJobId },
-        })
-        draftRevision = updated.revision
-      } else {
-        await saveDesign(id, body)
-        remoteId.value = id
-      }
+      if (!active()) throw new Error()
+      await saveDesign(id, body)
+      remoteId.value = id
       syncedSnapshot = snapshot
-      if (session.layoutJobId || JSON.stringify(session) === snapshot) cache()
+      if (JSON.stringify(session) === snapshot) cache()
       error.value = ''
     })
-    queue = save.catch((failure) => {
-      const reason = failure?.data?.error?.reason
-      error.value = reason === 'DESIGN_DRAFT_CONFLICT' || reason === 'DESIGN_DRAFT_NOT_EDITABLE'
-        ? '草稿版本已变化或已不可编辑，本页修改未提交。请返回展台设计查看当前草稿。'
-        : '方案同步失败，请检查网络与素材大小后重新保存。'
+    queue = save.catch(() => {
+      error.value = '方案同步失败，请检查网络与素材大小后重新保存。'
     })
     return save
   }
-  watch(session, () => { if (ready.value) cache() }, { deep: true })
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pending: Promise<void> | undefined
+
+  async function flush() {
+    try {
+      // 每次只发送一份不可变快照。请求期间的编辑合并到下一次，用上一次确认的版本提交。
+      while (active() && revision.value !== undefined && !blocked.value) {
+        clearTimeout(timer)
+        const snapshot = JSON.stringify(session)
+        if (snapshot === syncedSnapshot) {
+          synced.value = true
+          error.value = ''
+          return
+        }
+        synced.value = false
+        savingDraft.value = true
+        error.value = ''
+        const { draft, layoutJobId, backgroundJobId }: Session = JSON.parse(snapshot)
+        const updated = await updateDesignDraft(session.id, {
+          revision: revision.value, name: name(), layout: JSON.parse(JSON.stringify(layout())),
+          draft: { ...draft, layoutJobId, backgroundJobId },
+        })
+        if (!active()) throw new Error()
+        if (updated.designId !== session.id || updated.revision !== revision.value + 1) throw new Error('Invalid revision')
+        revision.value = updated.revision
+        confirmed(updated.updatedAt)
+        syncedSnapshot = snapshot
+      }
+      throw new Error('Inactive draft')
+    } catch (failure) {
+      clearTimeout(timer)
+      if (active()) {
+        const reason = failureReason(failure)
+        blocked.value = ['DESIGN_DRAFT_CONFLICT', 'DESIGN_DRAFT_NOT_EDITABLE', 'DESIGN_DRAFT_NOT_FOUND',
+          'DESIGN_DRAFT_GENERATING', 'DESIGN_BROWSER_REQUIRED'].includes(reason)
+        error.value = reason === 'DESIGN_DRAFT_CONFLICT'
+          ? '其他标签页已修改草稿，本页修改未提交。重新加载将丢弃本页修改。'
+          : blocked.value ? '当前草稿已不可编辑，本页修改未提交。请返回展台设计查看当前草稿。'
+            : '保存失败，修改仅保留在本页，强制关闭可能丢失。'
+      }
+      throw failure
+    } finally {
+      savingDraft.value = false
+    }
+  }
+
+  function sync() {
+    if (!isDraft.value) return saveRecord()
+    if (!active() || blocked.value) return Promise.reject(new Error('Inactive draft'))
+    if (!pending) pending = flush().finally(() => { pending = undefined })
+    return pending
+  }
+
+  watch(session, () => {
+    if (!ready.value || !active()) return
+    if (!isDraft.value) return cache()
+    clearTimeout(timer)
+    synced.value = !savingDraft.value && !blocked.value && JSON.stringify(session) === syncedSnapshot
+    if (synced.value) error.value = ''
+    if (synced.value || savingDraft.value || error.value) return
+    timer = setTimeout(() => void sync().catch(() => {}), 800)
+  }, { deep: true })
+
+  // 画布拖动使用临时副本，仅监听提交后的构件和已确认的素材。
+  watch(() => {
+    if (!ready.value || !isDraft.value) return
+    const { entities, artwork, faces } = session.draft
+    return JSON.stringify([entities, artwork?.logo || '', artwork?.product || '',
+      Object.entries(faces ?? {}).filter(([, face]) => face.image).map(([id, face]) => [id, face.image])])
+  }, (_, previous) => {
+    if (previous && !error.value) void sync().catch(() => {})
+  })
+  onScopeDispose(() => clearTimeout(timer))
   const history = useLayoutHistory(() => ready.value ? session.draft : null)
-  const context = { session, history, synced, remoteId: computed(() => auth.currentUser?.id === owner ? remoteId.value : undefined), cache, sync, load, layout, name, ready, error }
+  const context = {
+    session, history, synced, cache, sync, load, layout, name, ready, error,
+    switched, isDraft, existingId, savedAt, savingDraft, blocked,
+    remoteId: computed(() => active() ? remoteId.value : undefined),
+  }
   provide(designKey, context)
   return context
 }

@@ -11,6 +11,7 @@ const window = new Window({ url: 'http://localhost/' })
 for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'SVGElement', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'].includes(name) ? window[name].bind(window) : window[name] })
 }
+Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_, run) => run() } })
 registerTS(() => ts)
 const server = await createServer({
   root: fileURLToPath(new URL('../', import.meta.url)), configFile: false,
@@ -430,24 +431,33 @@ test('a separately loaded layout module injects the parent design session', asyn
   assert.ok(child && child === parent)
 })
 
-test('generated drafts revalidate their job before restoring edits and only PATCH their own revision', async t => {
+test('generated drafts autosave in order, recover offline edits and reject stale tabs', async t => {
   const { createApp, createRouter, createMemoryHistory, nextTick } = await server.ssrLoadModule('virtual:app')
   const { provideDesign } = await server.ssrLoadModule('/src/features/design/design.ts')
   const id = 'generated-draft'
   const key = 'fs62.draft.v3.design-tester.' + id
   const job = { jobId: 'layout-one', status: 'generating', result: null }
   const remote = {
-    designId: id, conceptJobId: 'concept-one', revision: 2,
+    designId: id, conceptJobId: 'concept-one', revision: 2, updatedAt: new Date().toISOString(),
     generationInput: { width: 7, depth: 4, height: 3.2, storageCorner: '' }, layoutJob: job,
   }
+  let offline = false
+  let editable = true
+  let hold
   const writes = []
   globalThis.__designApi = async (url, options) => {
-    if (url.endsWith('/records/' + id)) throw Object.assign(new Error(), { statusCode: 404 })
     assert.equal(url, '/api/v1/client/design/drafts/' + id)
     if (options.method === 'PATCH') {
       writes.push(options.body)
+      if (!editable) throw Object.assign(new Error(), { data: { error: { reason: 'DESIGN_DRAFT_NOT_EDITABLE' } } })
+      if (offline) throw new Error('offline')
+      if (hold) await hold.promise
+      if (options.body.revision !== remote.revision) {
+        throw Object.assign(new Error(), { statusCode: 409, data: { error: { reason: 'DESIGN_DRAFT_CONFLICT' } } })
+      }
       remote.draft = options.body.draft
       remote.revision++
+      remote.updatedAt = new Date().toISOString()
     }
     return { code: 0, data: structuredClone(remote) }
   }
@@ -482,20 +492,78 @@ test('generated drafts revalidate their job before restoring edits and only PATC
   assert.equal(draft.entities[0].width, 5600)
   assert.equal(draft.entrance, 'left')
   assert.equal(draft.config.height, 3.2)
+  const stale = await open()
+  draft.brief.theme = '输入中'
+  await nextTick()
+  await new Promise(resolve => setTimeout(resolve, 200))
   draft.brief.theme = '保留手工修改'
   await nextTick()
-  const reopened = await open()
-  assert.equal(reopened.session.draft.brief.theme, '保留手工修改')
+  assert.equal(generated.synced.value, false)
+  await new Promise(resolve => setTimeout(resolve, 650))
   assert.equal(writes.length, 0)
-  await reopened.sync()
+  await new Promise(resolve => setTimeout(resolve, 250))
   assert.equal(writes.length, 1)
+  assert.equal(generated.synced.value, true)
   assert.equal(writes[0].revision, 2)
   assert.equal(writes[0].draft.layoutJobId, job.jobId)
   assert.equal(writes[0].layout.width, 7000)
-  localStorage.removeItem(key)
+  assert.equal(localStorage.getItem(key), null)
   const restored = await open()
   assert.equal(restored.session.draft.brief.theme, '保留手工修改')
   assert.equal(restored.session.conceptJobId, remote.conceptJobId)
+
+  offline = true
+  draft.brief.theme = '断网编辑'
+  await assert.rejects(generated.sync())
+  assert.equal(generated.synced.value, false)
+  assert.ok(generated.error.value)
+  assert.equal(draft.brief.theme, '断网编辑')
+  assert.equal(remote.draft.brief.theme, '保留手工修改')
+  offline = false
+  hold = Promise.withResolvers()
+  const retry = generated.sync()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(writes.length, 3)
+  draft.brief.theme = '提交期间继续编辑'
+  await nextTick()
+  const flush = generated.sync()
+  assert.equal(writes.length, 3)
+  assert.equal(generated.synced.value, false)
+  hold.resolve()
+  await Promise.all([retry, flush])
+  assert.deepEqual(writes.map(write => write.revision), [2, 3, 3, 4])
+  assert.equal(writes[2].draft.brief.theme, '断网编辑')
+  assert.equal(remote.draft.brief.theme, '提交期间继续编辑')
+  assert.equal(generated.synced.value, true)
+  assert.equal(generated.error.value, '')
+
+  stale.session.draft.brief.theme = '旧标签页的修改'
+  await assert.rejects(stale.sync())
+  assert.equal(stale.blocked.value, true)
+  assert.equal(stale.synced.value, false)
+  assert.ok(stale.error.value)
+  assert.equal(stale.session.draft.brief.theme, '旧标签页的修改')
+  assert.equal(writes[4].revision, 2)
+  await assert.rejects(stale.sync())
+  assert.equal(writes.length, 5)
+  assert.equal((await open()).session.draft.brief.theme, '提交期间继续编辑')
+  // Committed geometry and confirmed images bypass text input debounce.
+  const latest = await open()
+  latest.session.draft.entities[0].x += 10
+  await nextTick()
+  assert.equal(writes.length, 6)
+  await latest.sync()
+  latest.session.draft.faces = { rear: { image: 'confirmed-image' } }
+  await nextTick()
+  assert.equal(writes.length, 7)
+  await latest.sync()
+  assert.equal(remote.draft.faces.rear.image, 'confirmed-image')
+  editable = false
+  latest.session.draft.brief.theme = '旧页面'
+  await assert.rejects(latest.sync())
+  assert.equal(latest.blocked.value, true)
+  await assert.rejects(latest.sync())
+  assert.equal(writes.length, 8)
   job.status = 'failed'
   const invalid = await open()
   assert.equal(invalid.ready.value, false)
@@ -511,9 +579,32 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   ] })
   const requests = []
   const saves = []
-  const designs = []
+  const { templateEntities } = await server.ssrLoadModule('/src/features/design/product-system.ts')
+  const config = { width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray', outer: true }
+  const designs = [{
+    designId: crypto.randomUUID(),
+    draft: { config, entities: templateEntities(config), checks: [], entrance: 'bottom', summary: '', brief: { theme: '', decor: '' } },
+  }]
+  let blank
   let failVersionSave = false
   globalThis.__designApi = async (url, options) => {
+    if (url.endsWith('/drafts/browser')) return { code: 0, data: { ready: true } }
+    if (url.endsWith('/drafts')) {
+      assert.equal(options.method, 'POST')
+      assert.equal(options.body.sourceType, 'blank')
+      blank = { ...JSON.parse(JSON.stringify(options.body)), designId: crypto.randomUUID(), revision: 1, updatedAt: new Date().toISOString() }
+      return { code: 0, data: structuredClone(blank) }
+    }
+    if (url.includes('/design/drafts/')) {
+      if (blank && url.endsWith('/' + blank.designId)) {
+        if (options.method === 'PATCH') {
+          assert.equal(options.body.revision, blank.revision)
+          Object.assign(blank, options.body, { revision: blank.revision + 1 })
+        }
+        return { code: 0, data: structuredClone(blank) }
+      }
+      throw Object.assign(new Error(), { statusCode: 404, data: { error: { reason: 'DESIGN_DRAFT_NOT_FOUND' } } })
+    }
     if (url.includes('/design/renderings/latest?')) return { code: 0, data: { images: {} } }
     if (url.includes('/design/records/')) {
       if (options?.method === 'PUT') designs.push({ designId: url.split('/').at(-1), ...options.body })
@@ -529,7 +620,7 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
     requests.push(layout)
     return { code: 0, data: { frames: 7, columns: 2, fixtures: 3, area: layout.width * layout.depth / 1e6, heightMm: 2495, walls: 3, doors: layout.doors.length, arches: 0, ruleVersion: 1, notes: ['核对实际孔位'], rows: layout.doors.map(door => ({ group: '门模块', sku: `FS62-992x${door.height}M`, name: door.name, spec: `992 × ${door.height} mm`, qty: 1, unit: '樘' })) } }
   }
-  await router.push('/editor/new?fresh=1&from=designs')
+  await router.push('/editor/' + designs[0].designId + '?from=designs')
   const root = document.createElement('div')
   document.body.append(root)
   const { pageKey } = await server.ssrLoadModule('/src/router/page-key.ts')
@@ -774,13 +865,17 @@ test('the layout editor receives workbench dimensions, refreshes the BOM and sav
   await until(() => currentTheme()?.value === '' && router.currentRoute.value.params.designId !== 'new')
   const secondId = router.currentRoute.value.params.designId
   assert.notEqual(secondId, designId)
-  assert.deepEqual(JSON.parse(localStorage.getItem('fs62.draft.v3.design-tester.' + secondId)).draft.entities, [])
+  assert.equal(secondId, blank.designId)
+  assert.deepEqual(blank.draft.entities, [])
   assert.equal(router.currentRoute.value.query.blank, undefined)
-  assert.equal(localStorage.getItem('fs62.active.v3.design-tester'), secondId)
+  currentTheme().value = '离开时立即提交'
+  currentTheme().dispatchEvent(new window.Event('input', { bubbles: true }))
+  await nextTick()
   router.back()
   await until(() => currentTheme()?.value === '尚未同步')
   assert.equal(router.currentRoute.value.params.designId, designId)
-  assert.ok(localStorage.getItem('fs62.draft.v3.design-tester.' + secondId))
+  assert.equal(blank.draft.brief.theme, '离开时立即提交')
+  assert.equal(localStorage.getItem('fs62.draft.v3.design-tester.' + secondId), null)
 
   // A stale link without a target must not apply a background to the active design.
   await router.push({ path: '/editor/new', query: { view: 'art', backgroundJobId: 'unscoped' } })

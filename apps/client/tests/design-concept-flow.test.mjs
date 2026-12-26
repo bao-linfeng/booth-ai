@@ -117,7 +117,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
   const layoutJobId = crypto.randomUUID()
   const plan = { summary: '展台平面初稿', entrance: 'bottom', checks: [], walls: [], storageRooms: [], fixtures: [], topStructures: [] }
   const finished = () => ({
-    ...planRequest, designId: id, revision: 2, referenceUrls: [selectedSecond.imageUrl],
+    ...planRequest, designId: id, revision: 2, updatedAt: new Date().toISOString(), referenceUrls: [selectedSecond.imageUrl],
     layoutJob: { jobId: layoutJobId, status: 'succeeded', result: plan, reason: null, stage: null },
   })
   let streams = 0
@@ -278,7 +278,6 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
     await server.ssrLoadModule('/src/pages/EditorLayout.vue')
     const editor = document.body.appendChild(document.createElement('div'))
-    let snapshot
     const writes = []
     globalThis.__fs62ConceptFetch = async (url, options) => {
       if (options?.method === 'PUT' || options?.method === 'PATCH') writes.push(url)
@@ -288,15 +287,11 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     const workbench = createApp({ render: () => h(Editor) }).use(router)
     workbench.mount(editor)
     try {
-      for (let n = 0; n < 100 && !snapshot; n++) {
-        await settle()
-        snapshot = JSON.parse(localStorage.getItem('fs62.draft.v3.test-owner.' + designId))
-      }
+      for (let n = 0; n < 100 && !editor.querySelector('.design-plan-svg'); n++) await settle()
       assert.deepEqual(writes, [])
-      assert.equal(snapshot?.conceptJobId, jobId)
-      assert.equal(snapshot?.layoutJobId, layoutJobId)
-      assert.equal(snapshot?.draft.config.width, 7)
-      assert.equal(snapshot?.draft.summary, '展台平面初稿')
+      assert.match(find(editor, '.design-layout-page header').textContent, /7 × 4 m/)
+      assert.equal(editor.querySelectorAll('.design-plan-entity').length, 0)
+      assert.equal(localStorage.getItem('fs62.draft.v3.test-owner.' + designId), null)
       assert.equal(sessionStorage.getItem('fs62.generated-plan.v1.test-owner.' + designId), null)
       assert.deepEqual(router.currentRoute.value.query, { view: 'layout' })
     } finally {
