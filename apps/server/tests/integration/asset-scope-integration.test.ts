@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { migrateTestSchema } from '../helpers/migrate-test-schema.js';
 import test from 'node:test';
 import pg from 'pg';
+import { listSchemes } from '../../src/modules/schemes/service.js';
 import { getSchemeReadiness, publishScheme } from '../../src/modules/schemes/reviews.js';
 import { loadCandidatePool, loadCatalog } from '../../src/modules/match/records/repository.js';
 import { deliverableAvailability, listDeliverables, signDeliverable } from '../../src/modules/assets/deliverables.js';
@@ -167,6 +168,50 @@ test(
     await pool.query("UPDATE scheme_assets SET metadata='{}',updated_at=now() + interval '1 second' WHERE id=ANY($1::uuid[])", [
       [theme.id, artwork.id, metadataOnly.id],
     ]);
+    await t.test('scheme summary filters before paging and signs only the first baseline rendering', async () => {
+      const filters = { page: 1, pageSize: 1, code, canPublish: true, minAreaM2: 36, maxAreaM2: 36, quickFilter: 'ready' };
+      const access = {
+        readiness: true,
+        reviewNotes: false,
+        bom: true,
+        assets: ['rendering', 'artwork'] as ('rendering' | 'artwork')[],
+        signCover: async (key: string) => key,
+      };
+      async function verifyStatus(maintenanceStatus: string) {
+        const summary = await listSchemes(pool, { page: 1, pageSize: 1, code, maintenanceStatus }, access);
+        assert.equal(summary.total, 1, maintenanceStatus);
+        const detail = await getSchemeReadiness(pool, code);
+        assert.deepEqual(summary.data[0]?.blockers, detail.blockers);
+        assert.equal(summary.data[0]?.canSelect, detail.canSelect);
+        assert.equal(summary.data[0]?.canPublish, detail.canPublish);
+      }
+      await pool.query('UPDATE asset_versions SET width_px=1500 WHERE id=$1', [images[0]!.version]);
+      await verifyStatus('resources');
+      await pool.query('UPDATE asset_versions SET width_px=1600 WHERE id=$1', [images[0]!.version]);
+      await pool.query("UPDATE scheme_reviews SET decision='reject' WHERE scheme_id=$1", [scheme]);
+      await verifyStatus('rejected');
+      await pool.query("UPDATE scheme_reviews SET decision='pass' WHERE scheme_id=$1", [scheme]);
+      await pool.query("UPDATE schemes SET publish_status='unpublished' WHERE id=$1", [scheme]);
+      await verifyStatus('unpublished');
+      await pool.query("UPDATE schemes SET publish_status='published' WHERE id=$1", [scheme]);
+      await verifyStatus('published');
+      await pool.query("UPDATE schemes SET publish_status='draft' WHERE id=$1", [scheme]);
+      await verifyStatus('ready');
+      const page = await listSchemes(pool, filters, access);
+      assert.equal(page.total, 1);
+      assert.equal(page.counts.ready, 1);
+      assert.equal(page.counts.draft, 1);
+      assert.deepEqual(page.data[0]?.assetCounts, { rendering: 3, artwork: 1 });
+      assert.equal(page.data[0]?.coverUrl, `scope/${images[0]!.id}`);
+      assert.equal(page.data[0]?.latestReview?.schemeRevision, 1);
+      assert.deepEqual(page.data[0]?.blockers, []);
+      assert.equal((await listSchemes(pool, { ...filters, missingAsset: 'artwork' }, access)).total, 0);
+      const hidden = await listSchemes(pool, { page: 1, pageSize: 1, code });
+      assert.equal(hidden.data[0]?.assetCounts, null);
+      assert.equal(hidden.data[0]?.latestReview, null);
+      assert.equal(hidden.data[0]?.maintenanceStatus, null);
+      assert.equal(hidden.data[0]?.coverUrl, null);
+    });
     await t.test('private changes do not affect readiness and cannot fill missing baseline material', async () => {
       const ready = await getSchemeReadiness(pool, code);
       assert.equal(ready.canPublish, true, ready.blockers.join(','));

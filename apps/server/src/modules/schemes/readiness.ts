@@ -112,9 +112,10 @@ export interface SchemeRow {
 
 const imageMimeRe = /^image\/(png|jpeg|webp)$/;
 
-export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
-  const { scheme, assets, bomVerified, lastOverallReview, productSystemExists, hasInvalidTags } = data;
-
+export function checkSchemeContent(
+  scheme: Pick<SchemeReadinessData['scheme'], 'verificationStatus' | 'lengthMm' | 'widthMm' | 'heightMm' | 'areaM2' | 'openingCount'>,
+  assets: Omit<SchemeReadinessData['assets'][number], 'updatedAt'>[],
+) {
   const byType = new Map<string, number>();
   for (const asset of assets) byType.set(asset.type, (byType.get(asset.type) ?? 0) + 1);
   const modelCount = byType.get('model') ?? 0;
@@ -131,7 +132,6 @@ export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
   if (checklistCount === 0) blockers.push('MISSING_CHECKLIST');
   if (!byType.get('drawing')) blockers.push('MISSING_DRAWING');
   if (!byType.get('artwork')) blockers.push('MISSING_ARTWORK');
-  if (!bomVerified) blockers.push('BOM_NOT_VERIFIED');
 
   if (assets.some(asset => !asset.objectKey || !asset.byteSize || Number(asset.byteSize) <= 0)) {
     blockers.push('ASSET_NOT_READY');
@@ -164,6 +164,7 @@ export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
     }
   }
 
+  const assetIncomplete = blockers.some(code => code !== 'VERIFICATION_FAILED');
   // 尺寸与面积
   const { lengthMm, widthMm, heightMm } = scheme;
   const dimensionsValid = [lengthMm, widthMm, heightMm].every(v => v !== null && Number.isSafeInteger(v) && v > 0);
@@ -175,6 +176,14 @@ export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
     blockers.push('OPENING_COUNT_INVALID');
   }
 
+  return { blockers, byType, modelCount, checklistCount, renderingCount, maskCount, assetIncomplete };
+}
+
+export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
+  const { scheme, assets, bomVerified, lastOverallReview, productSystemExists, hasInvalidTags } = data;
+
+  const { blockers, byType, modelCount, checklistCount, renderingCount, maskCount } = checkSchemeContent(scheme, assets);
+  if (!bomVerified) blockers.push('BOM_NOT_VERIFIED');
   if (!productSystemExists) blockers.push('PRODUCT_SYSTEM_UNMAPPED');
   if (hasInvalidTags) blockers.push('INVALID_TAGS');
 

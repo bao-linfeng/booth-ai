@@ -204,7 +204,7 @@ test('scheme cover signs the first rendering by order and hides schemes outside 
   const pool = {
     query: async (sql: string, params: unknown[] = []) => {
       if (sql.includes('FROM schemes s')) return { rows: params[0] === 'COVER' ? [scheme] : [] };
-      if (sql.includes('JOIN LATERAL')) return { rows: assets };
+      if (sql.includes('JOIN LATERAL')) return { rows: assets.map(asset => ({ ...asset, byteSize: '100' })) };
       return base.query(sql, params);
     },
   } as unknown as pg.Pool;

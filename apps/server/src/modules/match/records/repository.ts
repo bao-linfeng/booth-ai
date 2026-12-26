@@ -13,6 +13,7 @@ import {
   type PublicImage,
 } from '../domain.js';
 import { localizedLabel, type DictionaryAlias } from '../../dictionaries/language.js';
+import { checkSchemeContent } from '../../schemes/readiness.js';
 import { signImageLinks } from '../../media/links.js';
 import type { Renditions } from '../../media/renditions.js';
 
@@ -32,6 +33,7 @@ interface CandidateRow {
   featureIds: string[] | null;
   keywords: string[] | null;
   description: string | null;
+  verificationStatus: string;
   bomVerified: boolean;
 }
 
@@ -45,6 +47,7 @@ interface AssetRow {
   renditions: Renditions | null;
   width: number | null;
   height: number | null;
+  byteSize: string | null;
   mime: string;
 }
 
@@ -118,13 +121,13 @@ export async function loadCandidatePool(
       s.height_mm AS "heightMm", s.area_sqm::float8 AS "areaM2", s.opening_count AS "openingCount",
       s.product_system_id::text AS "productSystemId", s.style_id::text AS "styleId",
       s.industry_ids::text[] AS "industryIds", s.budget_tier_id::text AS "budgetTierId", s.zone_ids::text[] AS "zoneIds",
-      s.feature_ids::text[] AS "featureIds", s.keywords, s.description,
+      s.feature_ids::text[] AS "featureIds", s.verification_status AS "verificationStatus", s.keywords, s.description,
       EXISTS (SELECT 1 FROM scheme_boms b WHERE b.scheme_id = s.id AND b.status = 'verified') AS "bomVerified"
     FROM schemes s
     WHERE s.publish_status = 'published'
       AND (SELECT r.decision FROM scheme_reviews r WHERE r.scheme_id = s.id AND r.scheme_revision = s.revision
         AND r.phase = 'overall' ORDER BY r.created_at DESC, r.id DESC LIMIT 1) = 'pass'
-      AND NOT EXISTS (SELECT 1 FROM scheme_baseline_assets a WHERE a.scheme_id = s.id AND a.updated_at >
+      AND NOT EXISTS (SELECT 1 FROM scheme_baseline_assets a WHERE a.scheme_id = s.id AND a.is_active AND a.updated_at >
         (SELECT max(r.created_at) FROM scheme_reviews r WHERE r.scheme_id = s.id AND r.scheme_revision = s.revision AND r.phase = 'overall'))
       AND NOT EXISTS (SELECT 1 FROM unnest(array_remove(ARRAY[s.product_system_id, s.style_id, s.budget_tier_id] || s.industry_ids || s.zone_ids || s.feature_ids, NULL)) AS selected(id)
          LEFT JOIN dictionary_items di ON di.id = selected.id AND di.enabled
@@ -144,10 +147,10 @@ export async function loadCandidatePool(
   const assets = await pool.query<AssetRow>(
     `
     SELECT a.id, a.scheme_id AS "schemeId", a.type, a.sort_order AS "order", a.related_asset_id AS "relatedAssetId",
-      v.object_key AS "objectKey", v.renditions, v.width_px AS width, v.height_px AS height, v.mime_type AS mime
+      v.object_key AS "objectKey", v.renditions, v.width_px AS width, v.height_px AS height, v.mime_type AS mime, v.byte_size::text AS "byteSize"
     FROM scheme_baseline_assets a
-    JOIN LATERAL (SELECT * FROM asset_versions WHERE asset_id = a.id ORDER BY created_at DESC, id DESC LIMIT 1) v ON true
-    WHERE a.scheme_id = ANY($1::uuid[]) AND a.is_active = true AND v.byte_size > 0
+    LEFT JOIN LATERAL (SELECT * FROM asset_versions WHERE asset_id = a.id ORDER BY created_at DESC, id DESC LIMIT 1) v ON true
+    WHERE a.scheme_id = ANY($1::uuid[]) AND a.is_active = true
     ORDER BY a.scheme_id, a.sort_order, a.id`,
     [result.rows.map(row => row.id)],
   );
@@ -165,36 +168,18 @@ export async function loadCandidatePool(
     const product = productSystems.get(row.productSystemId);
     const bound = assetsByScheme.get(row.id) ?? [];
     const images = bound.filter(asset => asset.type === 'rendering');
-    const masks = bound.filter(asset => asset.type === 'mask');
+    const { blockers, assetIncomplete: incompleteAssets } = checkSchemeContent(
+      { ...row, areaM2: row.areaM2 == null ? null : String(row.areaM2) },
+      bound.map(asset => ({
+        ...asset,
+        sortOrder: asset.order,
+        widthPx: asset.width,
+        heightPx: asset.height,
+        mimeType: asset.mime,
+      })),
+    );
     const invalidData =
-      ![row.lengthMm, row.widthMm, row.heightMm].every(value => Number.isSafeInteger(value) && value > 0) ||
-      row.areaM2 !== (row.lengthMm * row.widthMm) / 1_000_000 ||
-      !Number.isInteger(row.openingCount) ||
-      row.openingCount < 1 ||
-      row.openingCount > 4 ||
-      !product;
-    const incompleteAssets =
-      !['model', 'checklist', 'rendering', 'mask', 'drawing', 'artwork'].every(type => bound.some(asset => asset.type === type)) ||
-      images.length !== 3 ||
-      masks.length !== 3 ||
-      new Set(images.map(image => image.objectKey)).size !== 3 ||
-      new Set(images.map(image => image.order)).size !== 3 ||
-      images.some(
-        image =>
-          !image.width ||
-          !image.height ||
-          // 效果图 16:9 校验暂时关闭
-          // image.width * 9 !== image.height * 16 ||
-          !/^image\/(png|jpeg|webp)$/.test(image.mime) ||
-          masks.filter(
-            mask =>
-              mask.relatedAssetId === image.id &&
-              mask.order === image.order &&
-              mask.width === image.width &&
-              mask.height === image.height &&
-              /^image\/(png|jpeg|webp)$/.test(mask.mime),
-          ).length !== 1,
-      );
+      !product || blockers.some(code => ['VERIFICATION_FAILED', 'DIMENSION_INCOMPLETE', 'OPENING_COUNT_INVALID'].includes(code));
     if (!row.bomVerified) diagnostics.exclusions.unverifiedChecklist++;
     if (incompleteAssets) diagnostics.exclusions.incompleteAssets++;
     if (invalidData) diagnostics.exclusions.invalidData++;

@@ -1,3 +1,4 @@
+import { selectSchemePage, loadPageHistory, type SummaryFilters, type SummaryAccess } from './list.js';
 import { isDeepStrictEqual } from 'node:util';
 import type pg from 'pg';
 import { transaction } from '../../infra/database.js';
@@ -27,7 +28,7 @@ export interface SchemeInput {
   notes?: string | null;
 }
 
-export interface ListSchemesOptions {
+export interface ListSchemesOptions extends SummaryFilters {
   page: number;
   pageSize: number;
   /** 编号或名称包含该关键词 */
@@ -180,7 +181,8 @@ function containsPattern(text: string): string {
 export async function listSchemes(
   pool: pg.Pool,
   options: ListSchemesOptions,
-): Promise<{ data: SchemeRecord[]; total: number; page: number; pageSize: number }> {
+  access: SummaryAccess = { readiness: false, assets: [], bom: false, reviewNotes: false },
+) {
   const conditions: string[] = [];
   const values: (string | string[])[] = [];
   const add = (condition: string, value: string) => {
@@ -209,26 +211,35 @@ export async function listSchemes(
     conditions.push(`feature_ids && $${values.length}::uuid[]`);
   }
   if (options.parentCode) add('parent_code = ?', options.parentCode);
+  if (options.lengthMm !== undefined) add('length_mm = ?', String(options.lengthMm));
+  if (options.widthMm !== undefined) add('width_mm = ?', String(options.widthMm));
+  if (options.heightMm !== undefined) add('height_mm = ?', String(options.heightMm));
+  if (options.minAreaM2 !== undefined) add('area_sqm >= ?', String(options.minAreaM2));
+  if (options.maxAreaM2 !== undefined) add('area_sqm <= ?', String(options.maxAreaM2));
+  if (options.createdFrom) add('created_at >= ?', options.createdFrom);
+  if (options.createdTo) add('created_at <= ?', options.createdTo);
+  if (options.updatedFrom) add('updated_at >= ?', options.updatedFrom);
+  if (options.updatedTo) add('updated_at <= ?', options.updatedTo);
   const clause = conditions.length === 0 ? '' : ` WHERE ${conditions.join(' AND ')}`;
   const sortColumn = options.sortBy === 'createdAt' ? 'created_at' : 'updated_at';
   const sortDir = options.sortOrder === 'asc' ? 'ASC' : 'DESC';
-  const offset = (options.page - 1) * options.pageSize;
-  const [records, count] = await Promise.all([
-    pool.query<SchemeRow>(
-      `SELECT ${schemeColumns} FROM schemes${clause} ORDER BY ${sortColumn} ${sortDir} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
-      [...values, options.pageSize, offset],
-    ),
-    pool.query<{ total: string }>(`SELECT count(*)::text AS total FROM schemes${clause}`, values),
+
+  const {
+    counts,
+    total,
+    data: pageRows,
+  } = await selectSchemePage(pool, `${clause} ORDER BY ${sortColumn} ${sortDir},s.id ${sortDir}`, values, options, access);
+  const ids = pageRows.map(r => r.id);
+  const page = { counts, total, page: options.page, pageSize: options.pageSize };
+  if (!ids.length) return { ...page, data: [] };
+  const [records, history] = await Promise.all([
+    pool.query<SchemeRow>(`SELECT ${schemeColumns} FROM schemes WHERE id=ANY($1::uuid[]) ORDER BY array_position($1::uuid[],id)`, [ids]),
+    loadPageHistory(pool, ids, access),
   ]);
-  return {
-    data: records.rows.map(toSchemeRecord),
-    total: Number(count.rows[0]?.total ?? 0),
-    page: options.page,
-    pageSize: options.pageSize,
-  };
+  const summaries = new Map(pageRows.map(row => [row.id, row]));
+  return { ...page, data: records.rows.map(row => ({ ...toSchemeRecord(row), ...summaries.get(row.id), ...history.get(row.id) })) };
 }
 
-/** 按编号批量读取方案；lock 为 true 时须在事务内调用，按编号顺序加行锁。 */
 export async function findSchemesByCodes(client: pg.Pool | pg.PoolClient, codes: string[], lock = false): Promise<SchemeRecord[]> {
   if (codes.length === 0) return [];
   const result = await client.query<SchemeRow>(
@@ -291,15 +302,77 @@ async function createSchemeRecord(pool: pg.PoolClient, adminId: string, input: S
   return toSchemeRecord(row);
 }
 
+interface SchemeReferences {
+  previouslyPublished: boolean;
+  assets: number;
+  uploads: number;
+  boms: number;
+  bomImports: number;
+  reviews: number;
+  children: number;
+  projects: number;
+  generationJobs: number;
+  matches: number;
+  conversations: number;
+}
+
+async function checkDeletion(client: pg.Pool | pg.PoolClient, code: string, lock: boolean) {
+  // 先单独锁住方案，等待在途发布及外键写入完成后再用新快照检查引用。
+  const {
+    rows: [scheme],
+  } = await client.query<{ id: string; status: string }>(
+    `SELECT id, publish_status AS status FROM schemes WHERE code = $1${lock ? ' FOR UPDATE' : ''}`,
+    [code],
+  );
+  if (!scheme) throw requestError('Scheme not found', 404);
+
+  // 包含已停用资源、生成素材和审核历史，避免级联删除。按编号存储的历史快照也不能被同编号新方案复用。
+  const {
+    rows: [references],
+  } = await client.query<SchemeReferences>(
+    `SELECT
+       EXISTS (SELECT 1 FROM admin_audit_logs WHERE target_type = 'scheme' AND target_id = $2
+               AND action IN ('scheme.publish', 'scheme.unpublish')) AS "previouslyPublished",
+       (SELECT count(*)::int FROM scheme_assets WHERE scheme_id = $1) AS assets,
+       (SELECT count(*)::int FROM asset_upload_requests WHERE scheme_id = $1) AS uploads,
+       (SELECT count(*)::int FROM scheme_boms WHERE scheme_id = $1) AS boms,
+       (SELECT count(*)::int FROM scheme_bom_imports WHERE scheme_id = $1) AS "bomImports",
+       (SELECT count(*)::int FROM scheme_reviews WHERE scheme_id = $1) AS reviews,
+       (SELECT count(*)::int FROM schemes WHERE parent_code = $2) AS children,
+       (SELECT count(*)::int FROM projects WHERE scheme_code = $2) AS projects,
+       ((SELECT count(*) FROM scheme_theme_jobs WHERE scheme_code = $2)
+        + (SELECT count(*) FROM scheme_artwork_jobs WHERE scheme_code = $2))::int AS "generationJobs",
+       (SELECT count(*)::int FROM match_records WHERE jsonb_path_query_array(result_snapshot, '$[*].code')
+         @> jsonb_build_array($2::text)) AS matches,
+       (SELECT count(*)::int FROM cs_conversation_contexts WHERE snapshot->>'schemeCode' = $2) AS conversations`,
+    [scheme.id, code],
+  );
+  if (!references) throw new Error('Missing scheme reference counts');
+  return {
+    ...references,
+    published: scheme.status === 'published',
+    previouslyPublished: scheme.status === 'unpublished' || references.previouslyPublished,
+    canDelete: scheme.status === 'draft' && !Object.values(references).some(Boolean),
+  };
+}
+
+export function getSchemeDeletionImpact(pool: pg.Pool, code: string) {
+  return checkDeletion(pool, code, false);
+}
+
 export async function deleteScheme(pool: pg.Pool, adminId: string, code: string): Promise<void> {
-  const result = await pool.query('DELETE FROM schemes WHERE code = $1', [code]);
-  if (!result.rowCount) throw requestError('Scheme not found', 404);
-  await writeAuditLog(pool, {
-    adminId,
-    action: 'scheme.delete',
-    targetType: 'scheme',
-    targetId: code,
-    detail: {},
+  await transaction(pool, async client => {
+    const impact = await checkDeletion(client, code, true);
+    if (!impact.canDelete) throw Object.assign(requestError('Scheme deletion blocked', 409), { reason: 'SCHEME_DELETE_BLOCKED' });
+    const result = await client.query('DELETE FROM schemes WHERE code = $1', [code]);
+    if (!result.rowCount) throw requestError('Scheme not found', 404);
+    await writeAuditLog(client, {
+      adminId,
+      action: 'scheme.delete',
+      targetType: 'scheme',
+      targetId: code,
+      detail: { impact },
+    });
   });
 }
 

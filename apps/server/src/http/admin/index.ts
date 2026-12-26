@@ -50,7 +50,7 @@ export async function registerAdminModule(
       await registerAdminDashboardRoutes(admin, pool);
       await registerAdminCreditRoutes(admin, pool);
       await registerAdminUserRoutes(admin, pool);
-      await registerAdminSchemesRoutes(admin, pool);
+      await registerAdminSchemesRoutes(admin, pool, storage);
       await registerAdminSchemeImportsRoutes(admin, pool);
       await registerAdminAssetsRoutes(admin, pool, storage);
       await registerAdminBomRoutes(admin, pool, storage);

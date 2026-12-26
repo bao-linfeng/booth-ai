@@ -1,10 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import type { TypeProvider } from '../../type-provider.js';
 import type pg from 'pg';
-import { adminUserId } from '../../authentication.js';
+import type { createStorage } from '../../../infra/storage.js';
+import { assetPermissionGroups } from '../../../modules/identity/permissions.js';
+import { maintenanceStatuses, quickFilters } from '../../../modules/schemes/list.js';
+import { hasAdminPermission, requireAdminPermission } from '../authorization.js';
+import { adminUserId, requirePrincipal } from '../../authentication.js';
 import {
   createScheme,
   deleteScheme,
+  getSchemeDeletionImpact,
   getScheme,
   listSchemes,
   schemeFormOptions,
@@ -69,10 +74,27 @@ const codeParamsSchema = {
   properties: { code: { type: 'string', minLength: 1 } },
 } as const;
 
+const assetTypes = Object.keys(assetPermissionGroups) as (keyof typeof assetPermissionGroups)[];
+const dateTime = { type: 'string', format: 'date-time' } as const;
+const size = { type: 'integer', minimum: 1, maximum: 2147483647 } as const;
 const listQuerySchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
+    lengthMm: size,
+    widthMm: size,
+    heightMm: size,
+    minAreaM2: { type: 'number', minimum: 0 },
+    maxAreaM2: { type: 'number', minimum: 0 },
+    createdFrom: dateTime,
+    createdTo: dateTime,
+    updatedFrom: dateTime,
+    updatedTo: dateTime,
+    missingAsset: { type: 'string', enum: assetTypes },
+    bomStatus: { type: 'string', enum: ['missing', 'pending_verification', 'verified', 'rejected'] },
+    canPublish: { type: 'boolean' },
+    maintenanceStatus: { type: 'string', enum: maintenanceStatuses },
+    quickFilter: { type: 'string', enum: quickFilters },
     page: { type: 'integer', minimum: 1 },
     pageSize: { type: 'integer', minimum: 1, maximum: 100 },
     keyword: { type: 'string', minLength: 1 },
@@ -166,29 +188,47 @@ const optionItem = {
 } as const;
 const schemeResponse = { 200: successResponse(schemeSchema) } as const;
 
+const nullableBoolean = { type: ['boolean', 'null'] } as const;
+const listPage = pageSchema({
+  ...schemeSchema,
+  properties: {
+    ...schemeSchema.properties,
+    assetCounts: { type: ['object', 'null'], additionalProperties: { type: 'integer' } },
+    latestReview: {
+      type: ['object', 'null'],
+      properties: { phase: string, decision: string, schemeRevision: { type: 'integer' }, createdAt: string, notes: nullableString },
+    },
+    lastUnpublishReason: nullableString,
+    coverUrl: nullableString,
+    coverFailed: { type: 'boolean' },
+    bomStatus: nullableString,
+    maintenanceStatus: nullableString,
+    canSelect: nullableBoolean,
+    canPublish: nullableBoolean,
+    blockerCount: nullableInteger,
+    blockers: nullableStringArray,
+  },
+} as const);
+const listResponse = {
+  ...listPage,
+  properties: { ...listPage.properties, counts: { type: 'object', additionalProperties: { type: 'integer' } } },
+} as const;
 function listOptions(query: Partial<ListSchemesOptions>): ListSchemesOptions {
   return {
+    ...query,
     page: query.page ?? 1,
     pageSize: query.pageSize ?? 20,
-    ...(query.keyword?.trim() ? { keyword: query.keyword.trim() } : {}),
+    ...(query.keyword ? { keyword: query.keyword.trim() } : {}),
     ...(query.code ? { code: query.code.trim() } : {}),
     ...(query.name ? { name: query.name.trim() } : {}),
-    ...(query.styleId ? { styleId: query.styleId } : {}),
-    ...(query.industryId ? { industryId: query.industryId } : {}),
-    ...(query.productSystemId ? { productSystemId: query.productSystemId } : {}),
-    ...(query.publishStatus ? { publishStatus: query.publishStatus } : {}),
-    ...(query.verificationStatus ? { verificationStatus: query.verificationStatus } : {}),
-    ...(query.openingCount !== undefined ? { openingCount: query.openingCount } : {}),
-    ...(query.budgetTierId ? { budgetTierId: query.budgetTierId } : {}),
-    ...(query.zoneIds && query.zoneIds.length > 0 ? { zoneIds: query.zoneIds } : {}),
-    ...(query.featureIds && query.featureIds.length > 0 ? { featureIds: query.featureIds } : {}),
-    ...(query.parentCode ? { parentCode: query.parentCode } : {}),
-    ...(query.sortBy ? { sortBy: query.sortBy } : {}),
-    ...(query.sortOrder ? { sortOrder: query.sortOrder } : {}),
   };
 }
 
-export async function registerAdminSchemesRoutes(app: FastifyInstance, pool: pg.Pool): Promise<void> {
+export async function registerAdminSchemesRoutes(
+  app: FastifyInstance,
+  pool: pg.Pool,
+  storage?: Pick<ReturnType<typeof createStorage>, 'signDownload'>,
+): Promise<void> {
   const routes = app.withTypeProvider<TypeProvider>();
   routes.get(
     '/schemes/options',
@@ -211,9 +251,31 @@ export async function registerAdminSchemesRoutes(app: FastifyInstance, pool: pg.
     '/schemes',
     {
       config: { permissions: ['schemes.read'] },
-      schema: { tags: ['admin-schemes'], querystring: listQuerySchema, response: { 200: successResponse(pageSchema(schemeSchema)) } },
+      schema: { tags: ['admin-schemes'], querystring: listQuerySchema, response: { 200: successResponse(listResponse) } },
     },
-    async request => ({ code: 0, data: await listSchemes(pool, listOptions(request.query)) }) as const,
+    async request => {
+      const permissions = requirePrincipal(request, 'admin').permissions;
+      const options = listOptions(request.query);
+      if (options.bomStatus) requireAdminPermission(request, 'scheme-boms.read');
+      if (options.missingAsset) requireAdminPermission(request, `${assetPermissionGroups[options.missingAsset]}.read`);
+      if (
+        options.canPublish !== undefined ||
+        options.maintenanceStatus ||
+        (options.quickFilter && !['all', 'draft', 'published'].includes(options.quickFilter))
+      )
+        requireAdminPermission(request, 'schemes.readiness');
+      const assets = assetTypes.filter(type => hasAdminPermission(permissions, `${assetPermissionGroups[type]}.read`));
+      const data = await listSchemes(pool, options, {
+        assets,
+        bom: hasAdminPermission(permissions, 'scheme-boms.read'),
+        readiness: hasAdminPermission(permissions, 'schemes.readiness'),
+        reviewNotes: hasAdminPermission(permissions, 'schemes.review'),
+        ...(storage && assets.includes('rendering') && hasAdminPermission(permissions, 'assets-renderings.preview')
+          ? { signCover: (key: string) => storage.signDownload(key, 900) }
+          : {}),
+      });
+      return { code: 0, data } as const;
+    },
   );
   routes.get(
     '/schemes/:code',
@@ -250,6 +312,54 @@ export async function registerAdminSchemesRoutes(app: FastifyInstance, pool: pg.
         data: await updateScheme(pool, request.params.code, adminUserId(request), input, editRevision),
       } as const;
     },
+  );
+  const count = { type: 'integer', minimum: 0 } as const;
+  routes.get(
+    '/schemes/:code/deletion-impact',
+    {
+      config: { permissions: ['schemes.delete'] },
+      schema: {
+        tags: ['admin-schemes'],
+        params: codeParamsSchema,
+        response: {
+          200: successResponse({
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'canDelete',
+              'published',
+              'previouslyPublished',
+              'assets',
+              'uploads',
+              'boms',
+              'bomImports',
+              'reviews',
+              'children',
+              'projects',
+              'generationJobs',
+              'matches',
+              'conversations',
+            ],
+            properties: {
+              canDelete: { type: 'boolean' },
+              published: { type: 'boolean' },
+              previouslyPublished: { type: 'boolean' },
+              assets: count,
+              uploads: count,
+              boms: count,
+              bomImports: count,
+              reviews: count,
+              children: count,
+              projects: count,
+              generationJobs: count,
+              matches: count,
+              conversations: count,
+            },
+          } as const),
+        },
+      },
+    },
+    async request => ({ code: 0, data: await getSchemeDeletionImpact(pool, request.params.code) }) as const,
   );
   routes.delete(
     '/schemes/:code',

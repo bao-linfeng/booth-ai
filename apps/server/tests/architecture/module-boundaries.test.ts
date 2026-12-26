@@ -107,7 +107,7 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   prompts: { dependsOn: [], exposes: ['service.ts', 'template.ts'] },
   schemes: { dependsOn: ['dictionaries'], exposes: ['publication.ts', 'image-spec.ts', 'readiness.ts', 'bom/repository.ts'] },
   match: {
-    dependsOn: ['assets', 'dictionaries', 'media', 'prompts'],
+    dependsOn: ['assets', 'dictionaries', 'media', 'prompts', 'schemes'],
     exposes: [
       'domain.ts',
       'records/match.ts',

@@ -56,51 +56,53 @@ test('candidate pool groups assets per scheme and only returned items get signed
     featureIds: [],
     keywords: [],
   }));
-  const assets = schemes.flatMap(({ id: schemeId }) => [
-    ...['model', 'checklist', 'drawing', 'artwork'].map(type => ({
-      id: `${schemeId}-${type}`,
-      schemeId,
-      type,
-      order: 0,
-      relatedAssetId: null,
-      objectKey: `${schemeId}/${type}`,
-      width: null,
-      height: null,
-      mime: 'application/octet-stream',
-    })),
-    ...[0, 1, 2].flatMap(order => [
-      {
-        id: `${schemeId}-r${order}`,
+  const assets = schemes
+    .flatMap(({ id: schemeId }) => [
+      ...['model', 'checklist', 'drawing', 'artwork'].map(type => ({
+        id: `${schemeId}-${type}`,
         schemeId,
-        type: 'rendering',
-        order,
+        type,
+        order: 0,
         relatedAssetId: null,
-        objectKey: `${schemeId}/r${order}`,
-        // 第一张效果图已生成衍生图，其余回退原图
-        renditions:
-          order === 0
-            ? {
-                thumb: { key: `thumb/${schemeId}`, width: 480, height: 270, bytes: 1 },
-                preview: { key: `preview/${schemeId}`, width: 1600, height: 900, bytes: 1 },
-              }
-            : null,
-        width: 1600,
-        height: 900,
-        mime: 'image/png',
-      },
-      {
-        id: `${schemeId}-m${order}`,
-        schemeId,
-        type: 'mask',
-        order,
-        relatedAssetId: `${schemeId}-r${order}`,
-        objectKey: `${schemeId}/m${order}`,
-        width: 1600,
-        height: 900,
-        mime: 'image/png',
-      },
-    ]),
-  ]);
+        objectKey: `${schemeId}/${type}`,
+        width: null,
+        height: null,
+        mime: 'application/octet-stream',
+      })),
+      ...[0, 1, 2].flatMap(order => [
+        {
+          id: `${schemeId}-r${order}`,
+          schemeId,
+          type: 'rendering',
+          order,
+          relatedAssetId: null,
+          objectKey: `${schemeId}/r${order}`,
+          // 第一张效果图已生成衍生图，其余回退原图
+          renditions:
+            order === 0
+              ? {
+                  thumb: { key: `thumb/${schemeId}`, width: 480, height: 270, bytes: 1 },
+                  preview: { key: `preview/${schemeId}`, width: 1600, height: 900, bytes: 1 },
+                }
+              : null,
+          width: 1600,
+          height: 900,
+          mime: 'image/png',
+        },
+        {
+          id: `${schemeId}-m${order}`,
+          schemeId,
+          type: 'mask',
+          order,
+          relatedAssetId: `${schemeId}-r${order}`,
+          objectKey: `${schemeId}/m${order}`,
+          width: 1600,
+          height: 900,
+          mime: 'image/png',
+        },
+      ]),
+    ])
+    .map(asset => ({ ...asset, byteSize: '100' }));
   const pool = { query: async (sql: string) => ({ rows: sql.includes('FROM schemes s') ? schemes : assets }) } as unknown as pg.Pool;
   const catalog = { productSystems: [{ id: 'fs62', label: 'FS62' }] } as unknown as Catalog;
   const { candidates, diagnostics } = await loadCandidatePool(pool, catalog);
@@ -109,6 +111,16 @@ test('candidate pool groups assets per scheme and only returned items get signed
     candidates[1]!.images.map(image => image.objectKey),
     ['id-B/r0', 'id-B/r1', 'id-B/r2'],
   );
+
+  const firstAsset = assets[0]!;
+  firstAsset.byteSize = '0';
+  const invalid = await loadCandidatePool(pool, catalog);
+  assert.equal(invalid.diagnostics.exclusions.incompleteAssets, 1);
+  assert.deepEqual(
+    invalid.candidates.map(candidate => candidate.code),
+    ['B', 'C', 'D', 'E'],
+  );
+  firstAsset.byteSize = '100';
 
   const signed: string[] = [];
   const storage = {

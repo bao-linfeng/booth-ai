@@ -139,6 +139,7 @@ test('page grants and business actions are independent and enforce their real de
     ['GET', '/design/concept-jobs', 'design-concepts.read'],
     ['GET', '/match/analytics', 'match-analytics.read'],
     ['POST', '/schemes/:code/unpublish', 'schemes.unpublish'],
+    ['GET', '/schemes/:code/deletion-impact', 'schemes.delete'],
     ['POST', '/schemes/:code/bom/imports/:importId/commit', 'scheme-boms.import'],
     ['DELETE', '/schemes/:code/bom/items/:itemId', 'scheme-boms.delete-item'],
     ['DELETE', '/schemes/:code/bom', 'scheme-boms.delete'],
