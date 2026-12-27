@@ -3,9 +3,10 @@ import type {
   SchemeAssetWithImage as Asset,
   AssetType,
 } from '#/api/core/assets';
+import type { RenderReviews } from '#/api/core/reviews';
 import type { SchemeRecord } from '#/api/core/schemes';
 
-import { computed, onBeforeUnmount, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 
 import { useAccess } from '@vben/access';
 
@@ -28,6 +29,7 @@ import {
   updateAssetApi,
   uploadAssetApi,
 } from '#/api/core/assets';
+import { getRenderReviewsApi } from '#/api/core/reviews';
 
 import ArtworkUpload from '../../assets/artworks/components/UploadModal.vue';
 import Overlay from '../../assets/masks/components/MaskOverlayModal.vue';
@@ -43,7 +45,13 @@ import {
 import { renderingDeletePlan } from '../../assets/shared/pairing';
 import { createUploadKey } from '../../assets/shared/upload-key';
 import DrawingUpload from '../../assets/venue-materials/components/UploadModal.vue';
+import {
+  formatViewCodes,
+  readViewCodes,
+  VIEW_CODE_OPTIONS,
+} from '../../assets/venue-materials/drawing-views';
 import DesignModelViewer from '../../design/model-jobs/components/DesignModelViewer.vue';
+import RenderReviewModal from './RenderReviewModal.vue';
 import { assetLabel } from './resource-checklist';
 import { labels, resourceGroups } from './resource-groups';
 
@@ -52,7 +60,6 @@ const emit = defineEmits<{ refresh: []; checklist: [] }>();
 const { hasAccessByCodes } = useAccess();
 const can = (type: AssetType, action = 'read') =>
   hasAccessByCodes([`assets-${type}s.${action}`]);
-const groups = computed(() => resourceGroups(props.assets, can));
 const renderingUpload = ref<InstanceType<typeof RenderingUpload>>();
 const maskUpload = ref<InstanceType<typeof MaskUpload>>();
 const artworkUpload = ref<InstanceType<typeof ArtworkUpload>>();
@@ -62,6 +69,71 @@ const pair = ref<InstanceType<typeof Pair>>();
 const modelKey = createUploadKey();
 const modelPreview = ref<{ name: string; url: string }>();
 const previewing = ref('');
+const reviewModal = ref<InstanceType<typeof RenderReviewModal>>();
+const reviews = ref<RenderReviews>();
+const reviewError = ref(false);
+const canReview = () => hasAccessByCodes(['schemes.review']);
+const groups = computed(() => {
+  const byId = new Map(
+    reviews.value?.items.map((item) => [item.assetId, item]),
+  );
+  return resourceGroups(props.assets, can).map((group) => {
+    const items = group.items.map((asset) => ({
+      ...asset,
+      review: byId.get(asset.id),
+    }));
+    if (
+      group.type === 'drawing' &&
+      items.some((item) => item.review?.generated)
+    ) {
+      const views = new Set(
+        items.flatMap((item) => readViewCodes(item.metadata)),
+      );
+      for (const { value, label } of VIEW_CODE_OPTIONS)
+        if (!views.has(value)) group.issues.push(`缺少${label}`);
+    }
+    return { ...group, items };
+  });
+});
+watch(
+  [() => props.scheme.code, () => props.assets],
+  async ([code], _, onCleanup) => {
+    reviews.value = undefined;
+    reviewError.value = false;
+    if (
+      !hasAccessByCodes(['schemes.read']) ||
+      (!(can('mask') && can('rendering')) && !can('drawing'))
+    )
+      return;
+    let stale = false;
+    onCleanup(() => {
+      stale = true;
+    });
+    try {
+      const result = await getRenderReviewsApi(code);
+      if (stale || !result.enabled) return;
+      const current = new Map(props.assets.map((item) => [item.id, item]));
+      for (const row of result.items) {
+        const asset = current.get(row.assetId);
+        if (
+          asset?.currentVersion?.id !== row.versionId ||
+          asset.revision !== row.assetRevision ||
+          (row.type === 'mask' &&
+            can('rendering') &&
+            (current.get(asset.relatedAssetId ?? '')?.currentVersion?.id ??
+              null) !== row.renderingVersionId)
+        ) {
+          reviewError.value = true;
+          return;
+        }
+      }
+      reviews.value = result;
+    } catch {
+      if (!stale) reviewError.value = true;
+    }
+  },
+  { immediate: true },
+);
 
 function modelLabel(asset: Asset) {
   if (asset.type !== 'model') return;
@@ -280,6 +352,31 @@ async function download(asset: Asset) {
         </Button>
       </div>
       <Alert
+        v-if="reviewError"
+        type="warning"
+        message="逐图复核状态加载失败或资源已变更，请重新加载。"
+      >
+        <template #action>
+          <Button size="small" @click="emit('refresh')">重新加载</Button>
+        </template>
+      </Alert>
+      <Alert
+        v-if="reviews"
+        type="info"
+        show-icon
+        message="自动补图需逐图复核。叠加检查蒙版，核对报馆底稿的视向、尺寸及内容，必要时替换为修订稿。文件或配对变化后请重新复核。"
+      >
+        <template #action>
+          <Button
+            v-if="canReview() && reviews.history.length"
+            size="small"
+            @click="reviewModal?.history()"
+          >
+            查看复核记录
+          </Button>
+        </template>
+      </Alert>
+      <Alert
         v-if="can('rendering') !== can('mask')"
         type="info"
         show-icon
@@ -361,7 +458,21 @@ async function download(asset: Asset) {
             />
             <div class="min-w-0 flex-1">
               <div class="break-all">
-                <Tag>{{ modelLabel(item) || labels[item.type] }}</Tag>
+                <Tag>
+                  {{
+                    item.type === 'drawing' && item.review?.generated
+                      ? '报馆底稿'
+                      : modelLabel(item) || labels[item.type]
+                  }}
+                </Tag>
+                <Tag
+                  v-if="
+                    item.type === 'drawing' &&
+                    formatViewCodes(item.metadata) !== '-'
+                  "
+                >
+                  {{ formatViewCodes(item.metadata) }}
+                </Tag>
                 {{
                   ['mask', 'rendering'].includes(item.type)
                     ? assetLabel(item)
@@ -370,6 +481,50 @@ async function download(asset: Asset) {
               </div>
               <div class="text-muted-foreground break-all text-xs">
                 {{ item.currentVersion?.originalFilename ?? '未上传文件' }}
+              </div>
+              <div
+                v-if="item.review"
+                class="mt-2 flex flex-wrap items-center gap-2"
+              >
+                <Tag
+                  :color="
+                    item.review.decision === 'pass'
+                      ? 'success'
+                      : item.review.decision === 'reject'
+                        ? 'error'
+                        : 'warning'
+                  "
+                >
+                  {{
+                    item.review.decision === 'pass'
+                      ? '复核通过'
+                      : item.review.decision === 'reject'
+                        ? '复核驳回'
+                        : '待复核'
+                  }}
+                </Tag>
+                <span v-if="item.review.coverage !== null" class="text-xs">
+                  蒙版覆盖率 {{ (item.review.coverage * 100).toFixed(2) }}%
+                </span>
+                <Button
+                  v-if="
+                    canReview() &&
+                    scheme.publishStatus !== 'published' &&
+                    (item.review.type === 'drawing'
+                      ? can('drawing', 'download')
+                      : can('mask', 'preview') &&
+                        can('rendering') &&
+                        can('rendering', 'preview'))
+                  "
+                  size="small"
+                  @click="reviewModal?.open(item, item.review)"
+                >
+                  {{ item.review.decision ? '重新复核' : '复核' }}
+                </Button>
+                <span
+                  v-if="item.review.notes"
+                  class="basis-full break-all text-sm"
+                  >{{ item.review.notes }}</span>
               </div>
               <div class="mt-2 flex flex-wrap items-center gap-2">
                 <template
@@ -463,5 +618,13 @@ async function download(asset: Asset) {
   <DrawingUpload ref="drawingUpload" lock-scheme @reload="emit('refresh')" />
   <ArtworkUpload ref="artworkUpload" lock-scheme @reload="emit('refresh')" />
   <Overlay ref="overlay" />
+  <RenderReviewModal
+    v-if="reviews && canReview()"
+    ref="reviewModal"
+    :scheme-code="scheme.code"
+    :assets="assets"
+    :reviews="reviews"
+    @refresh="emit('refresh')"
+  />
   <Pair ref="pair" @reload="emit('refresh')" />
 </template>

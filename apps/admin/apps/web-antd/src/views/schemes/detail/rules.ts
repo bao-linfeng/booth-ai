@@ -14,6 +14,11 @@ const rawRules = [
   ],
   ['MISSING_MODEL', '至少 1 个模型', 'assets'],
   ['MISSING_DRAWING', '至少 1 个报馆图', 'assets'],
+  [
+    'RENDER_REVIEW_REQUIRED',
+    '自动补图须逐图复核，使用底稿时需包含正视图、左视图和俯视图',
+    'assets',
+  ],
   ['MISSING_ARTWORK', '至少 1 个平面素材', 'assets'],
   ['MISSING_CHECKLIST', '至少 1 个清单文件', 'checklist'],
   ['ASSET_NOT_READY', '文件对象及大小有效', 'assets'],

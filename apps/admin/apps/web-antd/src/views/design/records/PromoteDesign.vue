@@ -22,6 +22,9 @@ import { failureReason } from '#/views/projects/presentation';
 
 const props = defineProps<{ designId: string }>();
 const { hasAccessByCodes } = useAccess();
+const canSupplement = () =>
+  hasAccessByCodes(['assets-masks.upload']) &&
+  hasAccessByCodes(['assets-drawings.upload']);
 const router = useRouter();
 const options = ref<PromotionOptions>();
 const failed = ref(false);
@@ -64,6 +67,12 @@ const [Form, formApi] = useVbenForm({
       componentProps: () => ({ disabled: !options.value?.structureModelJobId }),
     },
     {
+      fieldName: 'supplements',
+      component: 'Switch',
+      label: '自动补图',
+      componentProps: () => ({ disabled: !canSupplement() }),
+    },
+    {
       fieldName: 'authorizationBasis',
       component: 'Textarea',
       label: '授权依据',
@@ -102,6 +111,10 @@ const [Form, formApi] = useVbenForm({
     )
       return;
     const full = values.mode === 'full';
+    if (values.supplements && !canSupplement()) {
+      message.warning('自动补图需要蒙版和报馆图上传权限');
+      return;
+    }
     const authorizationBasis = String(values.authorizationBasis ?? '').trim();
     const authorizedScope = String(values.authorizedScope ?? '').trim();
     if (
@@ -114,6 +127,7 @@ const [Form, formApi] = useVbenForm({
     const input: Omit<PromotionInput, 'requestKey'> = {
       expectedRevision: current.revision,
       mode: full ? 'full' : 'structure',
+      ...(values.supplements ? { supplements: true } : {}),
       bomVersionId: current.bomVersionId,
       authorizationBasis,
       ...(full && current.fullModelJobId
@@ -150,6 +164,7 @@ const [Form, formApi] = useVbenForm({
             void router.push({
               name: 'SchemeDetail',
               params: { code: response.schemeCode },
+              ...(input.supplements ? { query: { tab: 'assets' } } : {}),
             });
           return;
         }
@@ -188,7 +203,11 @@ async function open() {
     const data = await getPromotionOptions(props.designId);
     if (seq !== generation) return;
     options.value = data;
-    await formApi.setValues({ mode: 'structure', includeStructure: false });
+    await formApi.setValues({
+      mode: 'structure',
+      includeStructure: false,
+      supplements: canSupplement(),
+    });
   } catch {
     if (seq === generation) failed.value = true;
   } finally {
@@ -225,6 +244,13 @@ async function open() {
         />
         <div class="text-muted-foreground space-y-1 break-all text-xs">
           <p>
+            {{
+              canSupplement()
+                ? '开启自动补图将重新渲染效果图，生成 3 张配套蒙版和 3 张报馆底稿。请在方案资源中逐图复核。关闭后需手动补齐。'
+                : '缺少蒙版或报馆图上传权限，转正后需手动补齐这两类资源。'
+            }}
+          </p>
+          <p>
             设计版本 v{{ options.revision }} · 清单
             {{ options.bomVersionId ?? '暂无' }}
           </p>
@@ -235,7 +261,7 @@ async function open() {
       <Alert
         v-if="rendering"
         show-icon
-        message="正在生成通用模型及效果图，请保持弹窗打开。关闭后将停止自动提交。"
+        message="正在渲染转正资源，请保持弹窗打开。关闭后将停止自动提交。"
       />
       <Form v-show="options?.bomVersionId && !busy" />
     </div>

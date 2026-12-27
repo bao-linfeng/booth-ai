@@ -11,6 +11,7 @@ export interface PromotionInput {
   requestKey: string;
   expectedRevision: number;
   mode: 'full' | 'structure';
+  supplements?: boolean;
   fullModelJobId?: string;
   structureModelJobId?: string;
   bomVersionId: string;

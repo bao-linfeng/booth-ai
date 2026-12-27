@@ -11,6 +11,7 @@ import { getAssetDownloadUrlApi } from '#/api/core/assets';
 
 let sequence = 0;
 const opacity = ref<number>(60);
+const zoom = ref(100);
 const renderingUrl = ref<string>('');
 const maskUrl = ref<string>('');
 const loading = ref<boolean>(false);
@@ -23,6 +24,7 @@ const [Modal, modalApi] = useVbenModal({
       renderingUrl.value = '';
       maskUrl.value = '';
       opacity.value = 60;
+      zoom.value = 100;
       errorMsg.value = '';
     }
   },
@@ -66,26 +68,35 @@ defineExpose({ open });
           <Slider v-model:value="opacity" :min="0" :max="100" />
         </div>
         <span class="w-10 text-right text-sm">{{ opacity }}%</span>
+        <span class="text-sm font-medium">放大检查</span>
+        <div class="flex-1">
+          <Slider v-model:value="zoom" :min="100" :max="400" :step="25" />
+        </div>
+        <span class="w-12 text-right text-sm">{{ zoom }}%</span>
       </div>
 
       <div
-        class="relative flex h-[600px] w-full items-center justify-center overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800"
+        class="h-[55vh] w-full overflow-auto rounded-lg bg-gray-100 dark:bg-gray-800"
       >
         <Spin v-if="loading" />
         <div v-else-if="errorMsg" class="text-destructive">{{ errorMsg }}</div>
-        <template v-else-if="renderingUrl && maskUrl">
+        <div
+          v-else-if="renderingUrl && maskUrl"
+          class="relative"
+          :style="{ width: `${zoom}%`, height: `${zoom}%` }"
+        >
           <img
             :src="renderingUrl"
-            class="absolute h-full w-full object-contain"
+            class="absolute inset-0 h-full w-full object-contain"
             alt="效果图"
           />
           <img
             :src="maskUrl"
-            class="absolute h-full w-full object-contain"
+            class="absolute inset-0 h-full w-full object-contain"
             :style="{ opacity: opacity / 100 }"
             alt="蒙版"
           />
-        </template>
+        </div>
       </div>
     </div>
   </Modal>

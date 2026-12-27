@@ -1,5 +1,46 @@
 import { requestClient } from '#/api/request';
 
+interface RenderReviewTarget {
+  assetId: string;
+  assetRevision: number;
+  versionId: string;
+  type: 'drawing' | 'mask';
+  renderingVersionId: null | string;
+}
+
+export interface RenderReview extends RenderReviewTarget {
+  coverage: null | number;
+  generated: boolean;
+  decision: 'pass' | 'reject' | null;
+  notes: null | string;
+  adminId: null | string;
+  adminName: null | string;
+  createdAt: null | string;
+}
+
+export interface RenderReviews {
+  enabled: boolean;
+  items: RenderReview[];
+  history: RenderReview[];
+}
+
+const renderReviewsUrl = (code: string) =>
+  `/v1/admin/schemes/${encodeURIComponent(code)}/render-reviews`;
+
+export function getRenderReviewsApi(code: string) {
+  return requestClient.get<RenderReviews>(renderReviewsUrl(code));
+}
+
+export function createRenderReviewApi(
+  code: string,
+  input: RenderReviewTarget & {
+    decision: 'pass' | 'reject';
+    notes: null | string;
+  },
+) {
+  return requestClient.post<{ ok: true }>(renderReviewsUrl(code), input);
+}
+
 // 类型定义
 export interface ReadinessAssets {
   model: { count: number; verified: boolean };

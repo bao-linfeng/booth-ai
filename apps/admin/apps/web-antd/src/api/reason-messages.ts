@@ -26,7 +26,9 @@ export const REASON_MESSAGES: Record<string, string> = {
   DESIGN_PROMOTION_BOM_INVALID: '清单与当前设计不匹配，请重新算量并保存',
   DESIGN_PROMOTION_MODEL_INVALID: '模型与当前设计不匹配，请重新生成模型',
   DESIGN_PROMOTION_REVIEW_REQUIRED: '请先在设计清单中确认工程警告',
-  DESIGN_PROMOTION_RENDER_FAILED: '结构转正渲染失败，请重试',
+  DESIGN_PROMOTION_RENDER_FAILED: '转正资源渲染失败，请重试',
+  SCHEME_RENDER_REVIEW_STALE: '资源版本或方案状态已变化，请刷新后重新复核',
+  SCHEME_RENDER_REVIEW_INVALID: '请检查图片配对、蒙版有效区域及驳回原因',
   DESIGN_PROMOTION_CONFLICT: '转正内容或设计版本已变化，请刷新设计后重试',
   MATERIAL_FIELDS_INVALID: '请核对物料必填字段及文本长度',
   MATERIAL_PRICE_INVALID:
@@ -37,7 +39,8 @@ export const REASON_MESSAGES: Record<string, string> = {
   MATERIAL_PREVIEW_CHANGED: '档案或文件已变化，请重新预览后导入',
   DESIGN_PROMOTION_UNIT_INVALID:
     '请核对物料档案中的来源单位、计量方式、换算系数和计价单位',
-  DESIGN_PROMOTION_ASSET_INVALID: '转正资产缺失或校验失败，请检查模型及效果图',
+  DESIGN_PROMOTION_ASSET_INVALID:
+    '转正资产缺失或校验失败，请检查模型和配套图片',
   DESIGN_PROMOTION_BUSY: '转正任务处理中，请稍后重试',
   DESIGN_TEMPLATE_UNAVAILABLE:
     '设计模板不可用或版本已变化，请刷新后核对方案和模板',
