@@ -3,7 +3,15 @@ import type { Queue } from 'bullmq';
 import type { DesignModelJobStatus, ModelJob, RenderConfig } from './types.js';
 
 export type Publish = (jobId: string, status: DesignModelJobStatus) => Promise<void>;
-type Claim = ModelJob & { version: number; execution: string; resume: boolean; attempt: number; limit: number; elapsed: number };
+type Claim = ModelJob & {
+  revision: number;
+  version: number;
+  execution: string;
+  resume: boolean;
+  attempt: number;
+  limit: number;
+  elapsed: number;
+};
 export function deliveryId(id: string, version: number) {
   return version ? id + '-' + version : id;
 }
@@ -25,7 +33,7 @@ export async function claimRender(pool: pg.Pool, id: string, version: number, co
       INSERT INTO design_model_job_attempts(job_id,dispatch_version,execution_id,renderer,queued_at)
       SELECT id,dispatch_version,execution_id,$5,queued_at FROM claimed
     )
-    SELECT id,user_id AS "userId",design_id AS "designId",layout,model_type AS "modelType",status,
+    SELECT id,design_revision AS revision,user_id AS "userId",design_id AS "designId",layout,model_type AS "modelType",status,
       dispatch_version AS version,replace(execution_id::text,'-','') AS execution,resume,
       attempt_count AS attempt,max_attempts AS "limit", extract(epoch FROM now()-started_at)*1000 AS elapsed
     FROM claimed`,
@@ -83,6 +91,7 @@ export async function settleRender(
   restart = false,
   modelKey?: string,
   previews?: Record<string, string> | null,
+  manifest?: Record<string, unknown>,
 ) {
   const result = await pool.query<{ status: DesignModelJobStatus }>(
     `
@@ -94,7 +103,7 @@ export async function settleRender(
         attempt_count=attempt_count-CASE WHEN $3='busy' THEN 1 ELSE 0 END,
         dispatch_version=dispatch_version+1,lease_expires_at=NULL,updated_at=now(),
         execution_id=CASE WHEN $6 AND $5>0 THEN NULL ELSE execution_id END,
-        model_object_key=$7,preview_object_keys=$8::jsonb,
+        model_object_key=$7,preview_object_keys=$8::jsonb,render_manifest=$9::jsonb,
         error_code=CASE WHEN $5=0 THEN $4::text END,
         error_message=CASE WHEN $5=0 AND $4::text IS NOT NULL THEN '三维模型生成失败，请稍后重试。' END,
         completed_at=CASE WHEN $5=0 THEN now() END,
@@ -110,7 +119,7 @@ export async function settleRender(
       INSERT INTO design_model_job_outbox(job_id) SELECT id FROM finished WHERE status='queued'
       ON CONFLICT(job_id) DO UPDATE SET picked_at=NULL,created_at=now()
     ) SELECT status FROM finished`,
-    [job.id, job.version, outcome, code, delay, restart, modelKey ?? null, previews ? JSON.stringify(previews) : null],
+    [job.id, job.version, outcome, code, delay, restart, modelKey ?? null, previews ? JSON.stringify(previews) : null, manifest ?? null],
   );
   return result.rows[0]?.status;
 }

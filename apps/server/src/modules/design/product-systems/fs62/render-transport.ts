@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { supplementKinds } from '../../models/supplements.js';
 import sharp from 'sharp';
 import { checkModel } from '../../../../infra/glb.js';
 import type { RenderConfig } from '../../models/types.js';
@@ -9,14 +10,21 @@ import type { RenderConfig } from '../../models/types.js';
 function failure(code: string, retryable = false, restart = false) {
   return Object.assign(new Error(code), { code, retryable, restart });
 }
-function outputs(structureOnly: boolean) {
+function outputs(structureOnly: boolean, supplements = false) {
+  if (!structureOnly && supplements)
+    return ['model.glb', 'front.png', 'left.png', 'right.png', ...supplementKinds.map(kind => kind + '.png'), 'manifest.json'];
   return structureOnly ? ['structure.glb'] : ['model.glb', 'front.png', 'left.png', 'right.png'];
 }
 function maxSize(name: string) {
+  if (name === 'manifest.json') return 65536;
   return (name.endsWith('.glb') ? 256 : 32) * 1024 * 1024;
 }
 async function validateOutput(name: string, data: Buffer) {
   try {
+    if (name === 'manifest.json') {
+      JSON.parse(data.toString());
+      return;
+    }
     if (name.endsWith('.glb')) return checkModel(data);
     const image = sharp(data, { failOn: 'warning', limitInputPixels: 64_000_000 });
     if ((await image.metadata()).format !== 'png') throw new Error();
@@ -139,7 +147,7 @@ export async function renderViaBridge(config: RenderConfig, work: string, struct
       // Keep the same key on a lost status. The next delivery will check again before resubmission.
       if (!status) throw failure('FS62_RENDER_BRIDGE_JOB_MISSING', true);
     }
-    for (const name of outputs(structureOnly)) {
+    for (const name of outputs(structureOnly, config.supplements)) {
       const data = await fetchRenderAsset(endpoint() + '/' + name, signal, headers, maxSize(name));
       await validateOutput(name, data);
       await writeFile(join(work, name), data, { signal });
@@ -193,7 +201,7 @@ export async function renderDirect(config: RenderConfig, work: string, scene: st
       else reject(failure('FS62_BLENDER_EXIT_' + (code ?? 'UNKNOWN')));
     });
   });
-  for (const name of outputs(structureOnly)) {
+  for (const name of outputs(structureOnly, config.supplements)) {
     const path = join(work, name);
     const file = await stat(path).catch(() => null);
     if (!file?.isFile() || file.size > maxSize(name)) throw failure('FS62_RENDER_OUTPUT_INVALID');

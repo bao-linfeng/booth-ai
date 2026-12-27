@@ -4,6 +4,7 @@ import { matchesArchivedBom } from '../bom/bom-versions.js';
 import type { DesignBom } from '../bom/types.js';
 import { loadCalculator, loadPublished } from '../bom-rules/service.js';
 import { assertRendererAvailable, enqueueModel } from '../models/model-jobs.js';
+import { supplementKinds, renderViews, type RenderManifest } from '../models/supplements.js';
 import type { DesignModelType, RenderConfig, RenderLayout } from '../models/types.js';
 import { deriveLayout, editableTemplate, officialArtwork, templateFaces } from '../product-systems/fs62/promotion.js';
 import { defaultDesignSystem, resolveDesignSystem, systemByCode } from '../product-systems/index.js';
@@ -19,14 +20,21 @@ type Input = {
   fullModelJobId?: string;
   structureModelJobId?: string;
   bomVersionId: string;
+  supplements?: boolean;
 };
-type File = { kind: 'full' | 'structure' | 'front' | 'left' | 'right'; objectKey: string; mimeType: string };
+export type PromotionFile = {
+  kind: 'full' | 'structure' | (typeof renderViews)[number] | (typeof supplementKinds)[number];
+  checksum?: string;
+  objectKey: string;
+  mimeType: string;
+};
 type Model = {
   id: string;
   modelType: DesignModelType;
   sourceHash: string;
   layout: RenderLayout;
   objectKey: string;
+  manifest: RenderManifest | null;
   previews: Record<string, string> | null;
 };
 type Saved = Awaited<ReturnType<typeof savedRecord>>;
@@ -52,7 +60,7 @@ export async function listPromotionOptions(pool: pg.Pool, designId: string) {
 
 async function model(db: pg.PoolClient, saved: Saved, userId: string, id: string, kind: DesignModelType) {
   const { rows } = await db.query<Model>(
-    `SELECT id,model_type AS "modelType",source_hash AS "sourceHash",layout,model_object_key AS "objectKey",preview_object_keys AS previews
+    `SELECT id,model_type AS "modelType",source_hash AS "sourceHash",layout,model_object_key AS "objectKey",preview_object_keys AS previews,render_manifest AS manifest
    FROM design_model_jobs WHERE id=$1 AND design_id=$2 AND user_id=$3 AND design_revision=$4 AND model_type=$5
     AND status='succeeded' AND content_hash=encode(sha256(convert_to(layout::text,'UTF8')),'hex') FOR SHARE`,
     [id, saved.designId, userId, saved.revision, kind],
@@ -90,7 +98,7 @@ export async function readPromotionSource(db: pg.PoolClient, input: Input, confi
   )
     fail('DESIGN_PROMOTION_BOM_INVALID');
   if (calculated.issues.length && digest(archive.review) !== digest(calculated.issues)) fail('DESIGN_PROMOTION_REVIEW_REQUIRED');
-  const files: File[] = [];
+  const files: PromotionFile[] = [];
   const attachments: Parameters<typeof quoteAttachments>[3] = [];
   if (structureModelJobId) {
     const job = await model(db, saved, userId, structureModelJobId, 'structure');
@@ -98,30 +106,54 @@ export async function readPromotionSource(db: pg.PoolClient, input: Input, confi
     files.push({ kind: 'structure', objectKey: job.objectKey, mimeType: 'model/gltf-binary' });
   }
   const { layout } = template;
-  let full: Model;
   let style = 'coast';
+  let prepared: RenderLayout;
+  let full: Model | undefined;
   if (input.mode === 'structure') {
-    await assertRendererAvailable(config);
     const art = await officialArtwork(db, layout);
     style = art.style;
-    const prepared = await renderer.prepare(db, { ...layout, structureOnly: false }, art, v => loadPublished(db, system, v));
-    const replacement = { ...prepared, promotionVersion: 1 };
+    prepared = await renderer.prepare(db, { ...layout, structureOnly: false }, art, v => loadPublished(db, system, v));
+  } else {
+    const original = await model(db, saved, userId, input.fullModelJobId ?? fail('DESIGN_PROMOTION_MODEL_INVALID'), 'full');
+    if (!renderer.matchesQuoteModel?.(original, saved.layout, saved.draft, calculator.version)) fail('DESIGN_PROMOTION_MODEL_INVALID');
+    const omissions: string[] = [];
+    await quoteAttachments(db, saved, userId, attachments, omissions);
+    if (omissions.length) fail('DESIGN_PROMOTION_MODEL_INVALID');
+    prepared = original.layout;
+    if (!input.supplements) full = original;
+  }
+  if (!full) {
+    await assertRendererAvailable(config);
+    const replacement = { ...prepared, promotionVersion: input.supplements ? 2 : 1 };
     const hash = digest({ promotion: input.requestKey, designId, expectedRevision });
     const job = await enqueueModel(db, userId, designId, 'full', hash, replacement, expectedRevision, true);
     if (job.status === 'failed') fail('DESIGN_PROMOTION_RENDER_FAILED');
     if (job.status !== 'succeeded') return { status: 'rendering' as const, fullModelJobId: job.id };
     full = await model(db, saved, userId, job.id, 'full');
-  } else {
-    full = await model(db, saved, userId, input.fullModelJobId ?? fail('DESIGN_PROMOTION_MODEL_INVALID'), 'full');
-    if (!renderer.matchesQuoteModel?.(full, saved.layout, saved.draft, calculator.version)) fail('DESIGN_PROMOTION_MODEL_INVALID');
-    const omissions: string[] = [];
-    await quoteAttachments(db, saved, userId, attachments, omissions);
-    if (omissions.length) fail('DESIGN_PROMOTION_MODEL_INVALID');
   }
+  const renderManifest = input.supplements ? (full.manifest ?? fail('DESIGN_PROMOTION_MODEL_INVALID')) : undefined;
+  if (
+    renderManifest &&
+    (renderManifest.designId !== designId ||
+      renderManifest.designRevision !== expectedRevision ||
+      renderManifest.jobId !== full.id ||
+      !full.objectKey.endsWith('/model.glb'))
+  )
+    fail('DESIGN_PROMOTION_MODEL_INVALID');
   files.push({ kind: 'full', objectKey: full.objectKey, mimeType: 'model/gltf-binary' });
-  for (const kind of ['front', 'left', 'right'] as const) {
+  for (const kind of renderViews) {
     const objectKey = full.previews?.[kind] || fail('DESIGN_PROMOTION_MODEL_INVALID');
     files.push({ kind, objectKey, mimeType: 'image/png' });
+  }
+  if (renderManifest) {
+    const prefix = full.objectKey.slice(0, -'model.glb'.length);
+    for (const kind of supplementKinds) files.push({ kind, objectKey: prefix + kind + '.png', mimeType: 'image/png' });
+    for (const file of files) {
+      if (file.mimeType !== 'image/png') continue;
+      const name = file.kind + '.png';
+      if (file.objectKey !== prefix + name) fail('DESIGN_PROMOTION_MODEL_INVALID');
+      file.checksum = renderManifest.files[name]?.sha256 || fail('DESIGN_PROMOTION_MODEL_INVALID');
+    }
   }
   const draft = {
     ...template.draft,
@@ -149,6 +181,7 @@ export async function readPromotionSource(db: pg.PoolClient, input: Input, confi
     openingCount: null,
     bom,
     files,
+    renderManifest,
     attachments: attachments.filter(a => a.objectKey).map(({ objectKey, versionId, checksum }) => ({ objectKey, versionId, checksum })),
   };
 }

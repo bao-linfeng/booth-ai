@@ -115,6 +115,7 @@ export const fs62Renderer: DesignRenderer = {
   async render(pool, storage, config, job, work, loadRules) {
     const signal = config.signal ?? AbortSignal.timeout(config.timeoutMs ?? 1_200_000);
     const structureOnly = job.modelType === 'structure';
+    const supplements = !structureOnly && job.layout.promotionVersion === 2;
     async function prepareResources() {
       signal.throwIfAborted();
       // 计算有 S3 blend 文件的 modelIds 对应的 presigned URL
@@ -138,12 +139,13 @@ export const fs62Renderer: DesignRenderer = {
       return { blendUrls, selectedRendererAssetKeys, rules };
     }
     if (config.bridgeUrl) {
-      await renderViaBridge({ ...config, signal }, work, structureOnly, async () => {
+      await renderViaBridge({ ...config, signal, supplements }, work, structureOnly, async () => {
         const { blendUrls, selectedRendererAssetKeys, rules } = await prepareResources();
         const rendererAssets = await listDesignRendererAssetUrls(pool, storage, Object.keys(selectedRendererAssetKeys));
         const { layout } = job;
         return {
           structureOnly,
+          ...(supplements ? { supplements } : {}),
           layout: blenderLayout(layout, rules),
           preview_faces: layout.previewFaces ?? {},
           artworkFiles: layout.artworkFiles ?? {},
@@ -180,6 +182,7 @@ export const fs62Renderer: DesignRenderer = {
         configPath,
         JSON.stringify({
           layout: blenderLayout(job.layout, rules),
+          ...(supplements ? { supplements, executionId: config.executionId } : {}),
           structure: job.modelType === 'structure',
           renderer_assets: rendererAssetPaths,
           fixture_models: job.layout.fixtures,
@@ -189,7 +192,7 @@ export const fs62Renderer: DesignRenderer = {
         }),
         { encoding: 'utf8', signal },
       );
-      await renderDirect({ ...config, signal }, work, rendererAssetPaths.scene!, structureOnly);
+      await renderDirect({ ...config, signal, supplements }, work, rendererAssetPaths.scene!, structureOnly);
     }
   },
 };

@@ -1,3 +1,4 @@
+import { readSupplements, supplementKinds } from './supplements.js';
 import { claimRender, heartbeat, classifyFailure, settleRender, deliveryId, type Publish } from './render-execution.js';
 import { artifactOwner, lockDraftRevision, type DraftAccess } from '../records/browser.js';
 import { loadPublished } from '../bom-rules/service.js';
@@ -263,13 +264,25 @@ export async function processDesignModelJob(
       await storage.putBuffer(key, bytes, contentType, signal);
       return key;
     }
+    const manifest = job.modelType === 'full' && job.layout.promotionVersion === 2 ? await readSupplements(work, job, signal) : undefined;
+    if (manifest) for (const kind of supplementKinds) await upload(kind + '.png', 'image/png');
     const modelKey = await upload(job.modelType === 'structure' ? 'structure.glb' : 'model.glb', 'model/gltf-binary');
     const previews: Record<string, string> = {};
     if (job.modelType === 'full') for (const view of ['front', 'left', 'right']) previews[view] = await upload(view + '.png', 'image/png');
     signal.throwIfAborted();
     // If PostgreSQL drops the response after COMMIT, deleting objects would corrupt the success.
     committing = true;
-    const status = await settleRender(pool, job, 'succeeded', null, 0, false, modelKey, job.modelType === 'structure' ? null : previews);
+    const status = await settleRender(
+      pool,
+      job,
+      'succeeded',
+      null,
+      0,
+      false,
+      modelKey,
+      job.modelType === 'structure' ? null : previews,
+      manifest,
+    );
     if (status) await publish(id, status);
     else await Promise.allSettled(objectKeys.map(key => storage.deleteObject(key)));
   } catch (error) {
