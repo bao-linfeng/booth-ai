@@ -45,14 +45,14 @@ export async function saveDesignRendering(
     await client.query('BEGIN');
     await check(client);
     const latest = await client.query<{ revision: number }>(
-      'SELECT revision FROM design_renderings WHERE design_id = $1 ORDER BY revision DESC LIMIT 1',
+      'SELECT revision FROM design_render_versions WHERE design_id = $1 ORDER BY revision DESC LIMIT 1',
       [designId],
     );
     const revision = (latest.rows[0]?.revision ?? 0) + 1;
     const { rows } = await client.query<{ id: string; revision: number; createdAt: Date }>(
-      `INSERT INTO design_renderings(design_id, revision, images,design_revision)
-       VALUES($1, $2, $3,(SELECT revision FROM design_records WHERE id=$1)) RETURNING id, revision, created_at AS "createdAt"`,
-      [designId, revision, JSON.stringify(keys)],
+      `INSERT INTO design_render_versions(design_id, revision, front_key, left_key, right_key, design_revision)
+       VALUES($1, $2, $3, $4, $5, (SELECT revision FROM design_records WHERE id=$1)) RETURNING id, revision, created_at AS "createdAt"`,
+      [designId, revision, keys.front, keys.left, keys.right],
     );
     await client.query('COMMIT');
     committed = true;
@@ -68,7 +68,7 @@ export async function saveDesignRendering(
 
 export async function getLatestDesignRendering(
   pool: pg.Pool,
-  storage: RenderingStorage,
+  storage: Pick<RenderingStorage, 'signDownload'>,
   userId: string,
   designId: string,
   browser?: string,
@@ -77,8 +77,10 @@ export async function getLatestDesignRendering(
   if (design && design.ownerId !== userId) throw notFound();
   if (!design) return null;
   const { rows } = await pool.query<{ id: string; revision: number; images: Record<RenderView, string>; createdAt: Date }>(
-    `SELECT r.id, r.revision, r.images, r.created_at AS "createdAt"
-     FROM design_renderings r JOIN design_records d ON d.id = r.design_id
+    `SELECT r.id, r.revision,
+            jsonb_build_object('front', r.front_key, 'left', r.left_key, 'right', r.right_key) AS images,
+            r.created_at AS "createdAt"
+     FROM design_render_versions r JOIN design_records d ON d.id = r.design_id
      WHERE r.design_id = $1 AND d.user_id = $2 AND d.status IN ('draft','saved') AND (d.status='draft' OR r.design_revision=d.revision OR (r.design_revision IS NULL AND d.revision=1)) ORDER BY r.revision DESC LIMIT 1`,
     [designId, userId],
   );

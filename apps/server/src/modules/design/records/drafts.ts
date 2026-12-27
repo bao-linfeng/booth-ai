@@ -503,8 +503,8 @@ async function finish(db: pg.PoolClient, browser: string, user: string | null, i
   // Keep existing versions intact. Append the edited copy's artifacts under the saved identifier.
   await attachDraftModels(db, id, current.revision, record);
   await db.query(
-    `UPDATE design_renderings SET design_id=$2,design_revision=$3,
-     revision=revision+CASE WHEN $1=$2 THEN 0 ELSE (SELECT coalesce(max(revision),0) FROM design_renderings WHERE design_id=$2) END
+    `UPDATE design_render_versions SET design_id=$2,design_revision=$3,
+     revision=revision+CASE WHEN $1=$2 THEN 0 ELSE (SELECT coalesce(max(revision),0) FROM design_render_versions WHERE design_id=$2) END
      WHERE design_id=$1 AND design_revision=$4`,
     [id, record.designId, record.revision, current.revision],
   );
