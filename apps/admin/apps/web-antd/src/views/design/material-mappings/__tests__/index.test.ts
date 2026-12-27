@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   })),
 }));
 
+vi.mock('../CatalogImport.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('#/adapter/form', () => ({ useVbenForm: form.useVbenForm }));
 vi.mock('@vben/common-ui', () => ({
   Page: { template: '<div><slot /></div>' },
@@ -97,6 +98,14 @@ it('从待处理计量行回填 SKU 和原单位，仅允许填写完整正数�
   form.edit({ factor: 1.5 });
   await modal.confirm();
   expect(state.saveMaterialMapping).toHaveBeenCalledWith('fs', {
+    createOnly: true,
+    productName: '框架',
+    enabled: true,
+    defaultUnit: null,
+    referencePrice: null,
+    referenceCurrency: null,
+    referencePriceBasis: null,
+    remark: null,
     sku: 'P1',
     erpCode: 'A',
     productModel: 'B',
@@ -109,6 +118,7 @@ it('从待处理计量行回填 SKU 和原单位，仅允许填写完整正数�
 it('只读账号可以查看待处理计量，隐藏编辑和新增入口', async () => {
   const root = await mount(false);
   expect(root.textContent).toContain('框架');
-  expect(root.textContent).not.toContain('新增映射');
+  expect(root.textContent).not.toContain('新增档案');
+  expect(root.textContent).not.toContain('批量导入');
   expect(root.querySelector('button[aria-label="处理计量"]')).toBeNull();
 });

@@ -2,7 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../../infra/database.js';
 import { preloadSavedAssets, readDesignQuote, type SavedAssets } from '../design/records/quote.js';
-import { acceptDesign, priorDesignReceipt, presentDesign, cleanDesignFiles, type Storage, type FrozenFile } from '../projects/design.js';
+import {
+  acceptDesign,
+  priorDesignReceipt,
+  presentDesign,
+  publicDesignItems,
+  cleanDesignFiles,
+  type Storage,
+  type FrozenFile,
+} from '../projects/design.js';
 import { normalizeQuote, projectError, digest, type QuoteInput } from '../projects/domain.js';
 import type { MessageLocale } from '../match/messages/index.js';
 import { readMappings } from '../design-materials/mappings.js';
@@ -79,7 +87,7 @@ export async function quoteContext(pool: pg.Pool, storage: Storage, userId: stri
     }
   return {
     designSnapshot,
-    designBomItems: state.items,
+    designBomItems: publicDesignItems(state.items),
     bomVersionId: state.snapshot.bomVersionId,
     issues: state.snapshot.issues,
     confirmationToken: confirmed(state, files),

@@ -10,7 +10,10 @@ import { Button, message, Popconfirm, Tooltip } from 'ant-design-vue';
 import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 
+import { useMaterialOptions } from '../material-options';
+
 const props = defineProps<{ disabled: boolean }>();
+const materialOptions = useMaterialOptions();
 type Connections = DesignBomRuleSettings['connections'];
 const connections = defineModel<Connections>({ required: true });
 const scenes: Record<keyof Connections, string> = {
@@ -73,9 +76,9 @@ const [Editor, form] = useVbenForm({
   schema: [
     {
       fieldName: 'sku',
-      component: 'Input',
+      component: 'Select',
       label: '料号',
-      componentProps: { maxlength: 64 },
+      componentProps: () => materialOptions(),
       rules: 'required',
     },
     {

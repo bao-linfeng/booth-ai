@@ -80,7 +80,19 @@ test(
     assert.equal((await app.inject(path)).json().data.confirmationToken, null);
     const result = await app.inject({ url: path + '/recalculate', method: 'POST', payload: { expectedRevision: 1 } });
     assert.equal(result.statusCode, 200, result.body);
-    const { confirmationToken, bomVersionId } = result.json().data;
+    const { bomVersionId, designSnapshot, designBomItems } = result.json().data;
+    const row = designBomItems.find((item: { measurementKind: string | null }) => item.measurementKind);
+    assert.ok(row);
+    await pool.query(
+      `INSERT INTO design_material_mappings(product_system_id,sku,erp_code,product_model,source_unit,measurement_kind,factor,
+       default_unit,reference_price,reference_currency,reference_price_basis)
+       VALUES($1,$2,'ERP-01','model',$3,$4,1,$5,85,'CNY','excluded')`,
+      [designSnapshot.productSystemId, row.sku, row.sourceUnit, row.measurementKind, row.pricingUnit],
+    );
+    const context = await app.inject(path);
+    assert.doesNotMatch(context.body, /referencePrice|referenceCurrency/);
+    const { confirmationToken } = context.json().data;
+    assert.notEqual(confirmationToken, result.json().data.confirmationToken);
     assert.ok(confirmationToken, result.body);
     // Changing the storage representation must not invalidate a confirmed quote.
     const prepared = await prepareAssets(pool, storage, designId, designDraft);
@@ -147,8 +159,10 @@ test(
     ])
       assert.equal((await pool.query('SELECT * FROM ' + table)).rowCount, 1);
     const url = '/projects/' + id;
+    await pool.query('UPDATE design_material_mappings SET enabled=false,reference_price=90 WHERE sku=$1', [row.sku]);
     const detail = await app.inject(url);
     assert.equal(detail.statusCode, 200, detail.body);
+    assert.doesNotMatch(detail.body, /referencePrice|referenceCurrency/);
     assert.equal(detail.json().data.designSnapshot.title, 'Saved');
     assert.equal((await app.inject({ url, headers: { actor: other } })).statusCode, 404);
     assert.equal((await app.inject('/projects?designId=' + designId)).json().data.total, 1);
@@ -171,6 +185,11 @@ test(
     assert.deepEqual(limited.json().data.designSnapshot.files, []);
     assert.equal((await back.inject({ url, headers: { files: 'yes' } })).json().data.designSnapshot.files.length, 1);
     const project = await getProject(pool, id);
+    const frozen = project.materials.bom!.items.find(item => item.sku === row.sku);
+    assert.equal(frozen?.referencePrice, '85.000000');
+    assert.equal(frozen?.unitPrice, null);
+    assert.equal(frozen?.sourceQuantity, row.sourceQuantity);
+    assert.deepEqual(frozen?.sources, row.sources);
     const quote: QuotationInput = {
       requestKey: randomUUID(),
       expectedRevision: 1,
@@ -219,6 +238,12 @@ test(
     });
     assert.equal(sent.statusCode, 200, sent.body);
     assert.equal(sent.json().data.status, 'quoted');
+    await pool.query('UPDATE design_material_mappings SET enabled=true,reference_price=99 WHERE sku=$1', [row.sku]);
+    assert.deepEqual((await getProject(pool, id)).materials, project.materials);
+    assert.deepEqual(
+      (await pool.query('SELECT snapshot FROM project_quotation_revisions WHERE project_id=$1 AND revision=2', [id])).rows[0].snapshot,
+      sent.json().data.quotation,
+    );
     assert.equal((await pool.query('SELECT * FROM project_quotation_emails')).rowCount, 1);
   },
 );

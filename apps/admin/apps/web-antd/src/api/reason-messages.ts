@@ -20,14 +20,23 @@ export const REASON_MESSAGES: Record<string, string> = {
   PROVIDER_IN_USE: '供应商下仍有模型，请先删除模型',
   PURPOSE_UNSUPPORTED: '所选模型不能用于该用途',
   REVISION_CONFLICT: '配置已被他人修改，请刷新后重试',
+  BOM_MATERIAL_INVALID:
+    '物料已停用、产品体系变化或计量不匹配，请重新选料或解除关联',
   DESIGN_BOM_RULES_INVALID: '物料计算规则无效，请检查规格、物料和待核事项',
   DESIGN_PROMOTION_BOM_INVALID: '清单与当前设计不匹配，请重新算量并保存',
   DESIGN_PROMOTION_MODEL_INVALID: '模型与当前设计不匹配，请重新生成模型',
   DESIGN_PROMOTION_REVIEW_REQUIRED: '请先在设计清单中确认工程警告',
   DESIGN_PROMOTION_RENDER_FAILED: '结构转正渲染失败，请重试',
   DESIGN_PROMOTION_CONFLICT: '转正内容或设计版本已变化，请刷新设计后重试',
+  MATERIAL_FIELDS_INVALID: '请核对物料必填字段及文本长度',
+  MATERIAL_PRICE_INVALID:
+    '请核对参考价、默认计价单位、币种和含税口径，单价最多 12 位整数和 6 位小数',
+  MATERIAL_SKU_EXISTS: '该体系已有同名 SKU，请刷新后编辑',
+  MATERIAL_REFERENCED: '物料已被引用，无法删除，可选择停用',
+  MATERIAL_WORKBOOK_INVALID: '请使用物料档案模板并填写 1 至 1000 行数据',
+  MATERIAL_PREVIEW_CHANGED: '档案或文件已变化，请重新预览后导入',
   DESIGN_PROMOTION_UNIT_INVALID:
-    '发现无法识别的计量单位，请在物料映射中处理后重试',
+    '请核对物料档案中的来源单位、计量方式、换算系数和计价单位',
   DESIGN_PROMOTION_ASSET_INVALID: '转正资产缺失或校验失败，请检查模型及效果图',
   DESIGN_PROMOTION_BUSY: '转正任务处理中，请稍后重试',
   DESIGN_TEMPLATE_UNAVAILABLE:

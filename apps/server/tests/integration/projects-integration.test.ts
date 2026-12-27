@@ -9,6 +9,7 @@ import { registerAuthentication } from '../../src/http/authentication.js';
 import { createCustomProject, createQuoteRequest } from '../../src/modules/projects/service.js';
 import { linkProjectScheme, saveQuotation, type SchemeLinkInput } from '../../src/modules/projects/admin-service.js';
 import { getProject } from '../../src/modules/projects/repository.js';
+import { claimQuotationEmails, releaseQuotationEmails, renderQuotationEmail } from '../../src/modules/projects/quotation-emails.js';
 import type { CustomRequestInput, QuoteInput } from '../../src/modules/projects/domain.js';
 import { emptyRequirement } from '../../src/modules/match/domain.js';
 import { listDeliverables, signDeliverable } from '../../src/modules/assets/deliverables.js';
@@ -78,8 +79,15 @@ test(
       )
     ).rows[0]!.id;
     await pool.query(
-      "INSERT INTO scheme_bom_items(bom_id,ordinal,product_name,source_quantity,source_unit,quantity,measurement_kind) VALUES($1,1,'杆件',2500,'mm',2.5,'length')",
-      [bom],
+      `INSERT INTO scheme_bom_items(bom_id,ordinal,product_name,source_quantity,source_unit,quantity,measurement_kind,
+        unit_price,product_system_id,material_sku) VALUES($1,1,'杆件',2500,'mm',2.5,'length',82,$2,'FRAME')`,
+      [bom, productSystem],
+    );
+    await pool.query(
+      `INSERT INTO design_material_mappings(product_system_id,sku,erp_code,product_model,source_unit,measurement_kind,factor,
+        default_unit,reference_price,reference_currency,reference_price_basis)
+        VALUES($1,'FRAME','FRAME-ERP','model','mm','length',0.001,'m',85,'CNY','included')`,
+      [productSystem],
     );
     await pool.query("INSERT INTO scheme_reviews(scheme_id,request_key,scheme_revision,phase,decision) VALUES($1,$2,1,'overall','pass')", [
       id,
@@ -149,6 +157,40 @@ test(
     const second = await createQuoteRequest(pool, other, input);
     projects.push(second.receipt.projectId);
     assert.notEqual(second.receipt.projectId, receipt.projectId);
+    const line = (await getProject(pool, second.receipt.projectId)).materials.bom!.items[0]!;
+    const priced = await saveQuotation(pool, second.receipt.projectId, admin, {
+      requestKey: randomUUID(),
+      expectedRevision: 1,
+      expectedQuotationRevision: 0,
+      currency: 'CNY',
+      priceBasis: 'included',
+      validUntil: '2099-12-31',
+      validityTimeZone: 'Asia/Shanghai',
+      terms: '',
+      inclusions: '',
+      exclusions: '',
+      changeReason: '按方案核价',
+      items: [
+        {
+          kind: 'material',
+          clientLineId: randomUUID(),
+          bomItemId: line.id,
+          name: line.productName,
+          quantity: line.quantity,
+          pricingUnit: line.pricingUnit,
+          unitPrice: line.unitPrice!,
+          differenceReason: '保留原价',
+        },
+      ],
+      sendEmail: true,
+    });
+    assert.equal(priced.quotation.totalAmount, '205.00');
+    const [mail] = await claimQuotationEmails(pool);
+    assert.ok(mail);
+    const body = renderQuotationEmail(mail);
+    assert.match(body.text, /CNY 205\.00/);
+    assert.doesNotMatch(body.text, /保留原价|85\.000000/);
+    await releaseQuotationEmails(pool, [mail.id]);
     const manualInput: CustomRequestInput = {
       requestKey: randomUUID(),
       entryPoint: 'matching_results',
@@ -348,6 +390,17 @@ test(
       reason: 'BOM_REVISION_CHANGED',
     });
     await pool.query("UPDATE scheme_bom_items SET product_name='已修改' WHERE bom_id=$1", [bom]);
+    await pool.query("UPDATE design_material_mappings SET enabled=false,reference_price=90 WHERE sku='FRAME'");
+    const [retry] = await claimQuotationEmails(pool);
+    assert.ok(retry);
+    assert.deepEqual(renderQuotationEmail(retry), body);
+    assert.deepEqual(retry.quotation, mail.quotation);
+    const frozen = (await getProject(pool, receipt.projectId)).materials.bom!.items[0]!;
+    assert.equal(frozen.unitPrice, '82.000000');
+    assert.equal(frozen.referencePrice, '85.000000');
+    assert.equal(frozen.referenceCurrency, 'CNY');
+    assert.equal(frozen.referencePriceBasis, 'included');
+    assert.equal(frozen.sourceQuantity, '2500.000000');
     await pool.query("UPDATE schemes SET publish_status='unpublished',revision=revision+1 WHERE id=$1", [id]);
     assert.deepEqual((await createQuoteRequest(pool, user, input)).receipt, receipt);
     assert.deepEqual(await linkProjectScheme(pool, manualId, admin, linkInput), linked);

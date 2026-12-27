@@ -35,6 +35,20 @@ const itemSchema = {
   additionalProperties: false,
   properties: {
     id: { type: 'string', format: 'uuid' },
+    selectMaterial: {
+      anyOf: [
+        { type: 'null' },
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['sku', 'productSystemId'],
+          properties: {
+            productSystemId: { type: 'string', format: 'uuid' },
+            sku: { type: 'string', minLength: 1, maxLength: 500 },
+          },
+        },
+      ],
+    },
     productName: { type: 'string', minLength: 1, maxLength: 500 },
     productModel: { type: ['string', 'null'] },
     specificationMm: { type: ['string', 'null'] },

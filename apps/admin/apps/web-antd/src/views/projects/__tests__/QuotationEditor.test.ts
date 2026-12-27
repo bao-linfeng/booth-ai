@@ -16,10 +16,14 @@ const form = await vi.hoisted(async () => {
 });
 const access = vi.hoisted(() => ({ codes: new Set<string>() }));
 const api = vi.hoisted(() => ({
+  listSelectableMaterials: vi.fn(),
   quotationApi: vi.fn(),
   quotationDownloadApi: vi.fn(),
   quotationRevisionsApi: vi.fn(),
   saveQuotationApi: vi.fn(),
+}));
+vi.mock('#/api/core/design/promotion', () => ({
+  listSelectableMaterials: api.listSelectableMaterials,
 }));
 
 vi.mock('@vben/common-ui', async () => {
@@ -274,6 +278,58 @@ afterEach(() => {
 });
 
 describe('quotation editor', () => {
+  it('keeps BOM and catalog prices separate, checks the price basis and requires confirmation before applying a change', async () => {
+    const initial = project();
+    const source = initial.materials.bom?.items[0];
+    if (!source) throw new Error('Missing BOM fixture');
+    Object.assign(source, {
+      measurementKind: 'count',
+      sku: 'FRAME',
+      productSystemId: 'system-1',
+      unitPrice: '80',
+      referencePrice: '85',
+      defaultUnit: '根',
+      referenceCurrency: 'CNY',
+      referencePriceBasis: 'excluded',
+    });
+    await mount(initial);
+    button(container, '从项目清单快照复制材料').click();
+    await flush();
+    const price = () =>
+      container.querySelector<HTMLInputElement>(
+        '[data-field="unitPrice"] input',
+      )?.value;
+    expect(price()).toBe('');
+    expect(container.textContent).toContain('标准 BOM 单价 80');
+    expect(container.textContent).toContain('CNY 85/根');
+    expect(container.textContent).not.toContain('采用询价时价格');
+    form.edit({ currency: 'CNY' });
+    await flush();
+    button(container, '采用询价时价格').click();
+    await flush();
+    expect(price()).toBe('');
+    button(container, '确认采用').click();
+    await flush();
+    expect(price()).toBe('85');
+    api.listSelectableMaterials.mockResolvedValue([
+      { ...source, referencePrice: '92' },
+    ]);
+    button(container, '比对当前档案价').click();
+    await vi.dynamicImportSettled();
+    await flush();
+    expect(api.listSelectableMaterials).toHaveBeenCalledWith('system-1');
+    expect(price()).toBe('85');
+    button(container, '采用当前档案价格').click();
+    await flush();
+    expect(container.textContent).toContain('原正式单价 85');
+    button(container, '确认采用').click();
+    await flush();
+    expect(price()).toBe('92');
+    expect(source.referencePrice).toBe('85');
+    await save();
+    expect(message.error).toHaveBeenCalledWith('请填写报价第 1 行的差异原因');
+    expect(api.saveQuotationApi).not.toHaveBeenCalled();
+  });
   it('confirms replacement, reviews a design BOM and sends only after pricing and measurement', async () => {
     access.codes.add('projects.follow-up');
     const initial = project({

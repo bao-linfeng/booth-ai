@@ -19,6 +19,7 @@ import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import DesignBomDetailModal from '../design/bom/components/DesignBomDetailModal.vue';
 import DesignModelViewer from '../design/model-jobs/components/DesignModelViewer.vue';
 import LayoutPreview from '../design/records/LayoutPreview.vue';
+import { referenceText } from './design-review';
 
 const props = defineProps<{ snapshot: DesignSnapshot; items: BomItem[] }>();
 const emit = defineEmits<{ reload: [] }>();
@@ -78,6 +79,7 @@ const [MaterialGrid] = useVbenVxeGrid<BomItem>({
       { title: '原始计量', minWidth: 120, slots: { default: 'source' } },
       { title: '计价数量', minWidth: 160, slots: { default: 'measurement' } },
       { title: 'ERP 编码', minWidth: 130, slots: { default: 'erp' } },
+      { title: '询价时参考单价', minWidth: 200, slots: { default: 'price' } },
       { title: '位置与算量依据', minWidth: 240, slots: { default: 'sources' } },
     ],
     pagerConfig: { enabled: false },
@@ -161,6 +163,12 @@ const [MaterialGrid] = useVbenVxeGrid<BomItem>({
         </template>
         <template #erp="{ row }">
           <span v-if="row.erpCode">{{ row.erpCode }}</span><Tag v-else color="orange">待核物料</Tag>
+        </template>
+        <template #price="{ row }">
+          <span v-if="row.referencePrice != null">{{
+            referenceText(row, row.quantity)
+          }}</span>
+          <Tag v-else color="orange">缺参考价，待核</Tag>
         </template>
         <template #sources="{ row }">
           <details

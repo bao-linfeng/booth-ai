@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { readMappings } from '../design-materials/mappings.js';
 import { getBom } from '../schemes/bom/repository.js';
 import { projectError, type QuoteInput } from './domain.js';
 import { loadCandidatePool, loadCatalog } from '../match/records/repository.js';
@@ -20,6 +21,20 @@ export interface AssetSnapshot {
   metadata: Record<string, unknown>;
 }
 export interface BomSnapshotItem {
+  productSystemId?: string | null;
+  sku?: string;
+  measurementKind?: string | null;
+  sourceQuantity?: string | number;
+  sourceUnit?: string;
+  sourceSheet?: string | null;
+  sourceRow?: number | null;
+  sources?: unknown[];
+  defaultUnit?: string | null;
+  referencePrice?: string | null;
+  referenceCurrency?: string | null;
+  referencePriceBasis?: string | null;
+  unitPrice?: string | null;
+  totalPrice?: string | null;
   id: string;
   ordinal: number;
   productName: string;
@@ -157,22 +172,50 @@ export async function captureScheme(
     input.artworkJobId && input.themeSelection && userId
       ? await readyArtworkFiles(client, userId, input.artworkJobId, { schemeCode: scheme.code, ...input.themeSelection })
       : [];
+  // Only a verified row's explicit system + SKU can select a current price.
+  // The BOM quantity is already normalized, and its manual price has no currency/tax metadata.
+  const skus = bom.items.flatMap(item => (item.materialSku && item.productSystemId === scheme.productSystemId ? [item.materialSku] : []));
+  const mappings = new Map(
+    scheme.productSystemId && skus.length
+      ? (await readMappings(client, scheme.productSystemId, skus)).map(mapping => [mapping.sku, mapping])
+      : [],
+  );
   const materials: MaterialsSnapshot = {
     bom: {
       status: 'available',
       revision: bom.revision,
       contentHash: bom.contentHash,
       verifiedAt: bom.verifiedAt,
-      items: bom.items.map(item => ({
-        id: item.id,
-        ordinal: item.ordinal,
-        productName: item.productName,
-        productModel: item.productModel,
-        specificationMm: item.specificationMm,
-        quantity: item.quantity,
-        pricingUnit: item.measurementKind === 'length' ? 'm' : item.measurementKind === 'area' ? 'm²' : item.sourceUnit,
-        erpCode: item.erpCode,
-      })),
+      items: bom.items.map(item => {
+        const pricingUnit =
+          item.measurementKind === 'length' ? 'm' : item.measurementKind === 'area' ? 'm²' : (item.defaultUnit ?? item.sourceUnit);
+        const productSystemId = item.productSystemId === scheme.productSystemId ? scheme.productSystemId : null;
+        const mapped = item.materialSku && productSystemId ? mappings.get(item.materialSku) : undefined;
+        const match = mapped?.measurementKind === item.measurementKind && mapped.defaultUnit === pricingUnit ? mapped : undefined;
+        return {
+          productSystemId,
+          sku: item.materialSku ?? undefined,
+          measurementKind: item.measurementKind,
+          sourceQuantity: item.sourceQuantity,
+          sourceUnit: item.sourceUnit,
+          sourceSheet: item.sourceSheet,
+          sourceRow: item.sourceRow,
+          defaultUnit: match?.defaultUnit ?? null,
+          referencePrice: match?.referencePrice ?? null,
+          referenceCurrency: match?.referenceCurrency ?? null,
+          referencePriceBasis: match?.referencePriceBasis ?? null,
+          unitPrice: item.unitPrice,
+          totalPrice: item.totalPrice,
+          id: item.id,
+          ordinal: item.ordinal,
+          productName: item.productName,
+          productModel: item.productModel,
+          specificationMm: item.specificationMm,
+          quantity: item.quantity,
+          pricingUnit,
+          erpCode: item.erpCode,
+        };
+      }),
     },
     drawings: { status: drawings.length ? 'available' : 'missing', revision: drawings.length ? scheme.revision : null, assets: drawings },
     artworks: generatedArtworks.length

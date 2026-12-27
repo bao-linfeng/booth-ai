@@ -86,7 +86,7 @@ export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[]
         if (seen.has(item.bomItemId)) issues.push('BOM_DUPLICATE:' + item.bomItemId);
         seen.add(item.bomItemId);
       }
-      if (!item.measurementConfirmed) issues.push('MEASUREMENT_UNCONFIRMED:' + item.clientLineId);
+      if (!item.measurementConfirmed || !item.pricingUnit.trim()) issues.push('MEASUREMENT_UNCONFIRMED:' + item.clientLineId);
       if (!item.erpCode?.trim()) issues.push('ERP_MISSING:' + item.clientLineId);
     }
     for (const id of originals.keys()) if (!seen.has(id)) issues.push('BOM_MISSING:' + id);
@@ -98,7 +98,7 @@ export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[]
       !item.clientLineId ||
       ids.has(item.clientLineId) ||
       !item.name.trim() ||
-      !item.pricingUnit.trim() ||
+      (!item.pricingUnit.trim() && !(designIssues && item.kind === 'material')) ||
       decimalUnits(item.quantity) <= 0n ||
       !['material', 'graphic', 'transport', 'installation', 'other'].includes(item.kind)
     )
@@ -107,8 +107,18 @@ export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[]
     if (item.bomItemId) {
       const original = originals.get(item.bomItemId);
       if (!original || item.kind !== 'material') throw projectError('INVALID_BOM_REFERENCE', 422);
+      if (original.measurementKind === 'count' && decimalUnits(item.quantity) % unit !== 0n)
+        issues.push('COUNT_INVALID:' + item.clientLineId);
+      const priceChanged =
+        item.unitPrice !== null &&
+        ((original.unitPrice != null && decimalUnits(item.unitPrice) !== decimalUnits(original.unitPrice)) ||
+          (original.referencePrice != null &&
+            (input.currency !== original.referenceCurrency ||
+              input.priceBasis !== original.referencePriceBasis ||
+              decimalUnits(item.unitPrice) !== decimalUnits(original.referencePrice))));
       if (
-        (decimalUnits(item.quantity) !== decimalUnits(original.quantity) ||
+        (priceChanged ||
+          decimalUnits(item.quantity) !== decimalUnits(original.quantity) ||
           item.pricingUnit !== original.pricingUnit ||
           item.name !== original.productName ||
           (item.model ?? '') !== (original.productModel ?? '') ||

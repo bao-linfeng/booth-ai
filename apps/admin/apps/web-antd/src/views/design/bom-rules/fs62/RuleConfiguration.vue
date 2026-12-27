@@ -16,12 +16,14 @@ import {
 
 import { useVbenForm } from '#/adapter/form';
 
+import { useMaterialOptions } from '../material-options';
 import ConnectionRules from './ConnectionRules.vue';
 import FrameSplitting from './FrameSplitting.vue';
 import SpecificationGrid from './SpecificationGrid.vue';
 import SupplementalRules from './SupplementalRules.vue';
 
 const props = defineProps<{ tab: string; disabled: boolean }>();
+const materialOptions = useMaterialOptions();
 const settings = defineModel<DesignBomRuleSettings>({ required: true });
 const compact = useMediaQuery('(max-width: 1023px)');
 const columns = computed(() => (compact.value ? 1 : 2));
@@ -83,13 +85,12 @@ function sku(
   label: string,
 ): ParameterField {
   return {
-    component: 'Input',
+    component: 'Select',
     fieldName,
     label,
     componentProps: () => ({
-      maxlength: 64,
+      ...materialOptions(fieldName === 'carpetSku'),
       disabled: props.disabled,
-      placeholder: fieldName === 'carpetSku' ? '可留空' : undefined,
     }),
   };
 }

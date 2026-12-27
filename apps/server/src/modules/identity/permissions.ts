@@ -293,11 +293,11 @@ export const permissionGroups = [
   },
   {
     key: 'design-material-mappings',
-    label: '物料映射',
+    label: '物料档案',
     routes: ['DesignMaterialMappings'],
     actions: [
-      ['read', '查看物料映射'],
-      ['update', '维护物料映射'],
+      ['read', '查看物料档案'],
+      ['update', '维护物料档案'],
     ],
   },
   { key: 'design-bom', label: '设计清单', routes: ['DesignBom'], actions: [['read', '查看与下载设计清单']] },

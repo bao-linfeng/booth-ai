@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../../../infra/database.js';
+import { lockSystem, readMappings } from '../../design-materials/mappings.js';
 import { bomError } from './errors.js';
 import { canonicalDecimal, quantityFor, validateItems } from './quantity.js';
 import { findBom, lockedBom, schemeByCode } from './repository.js';
@@ -11,8 +12,9 @@ const insertItemSql = `
   INSERT INTO scheme_bom_items (
     id, bom_id, ordinal, product_name, product_model, specification_mm,
     source_quantity, source_unit, quantity, measurement_kind, erp_code,
-    source_sheet, source_row, diff_note, unit_price, total_price, total_weight_kg
-  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+    source_sheet, source_row, diff_note, unit_price, total_price, total_weight_kg,
+    product_system_id, material_sku, default_unit, reference_price, reference_currency, reference_price_basis
+  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 `;
 
 const optionalDecimal = (value: string | null | undefined) => (value == null ? null : canonicalDecimal(value));
@@ -36,6 +38,9 @@ export function contentHashOf(items: BomItem[]): string {
       item.sourceSheet,
       item.sourceRow,
       item.diffNote,
+      ...(item.materialSku
+        ? [item.productSystemId, item.materialSku, item.defaultUnit, item.referencePrice, item.referenceCurrency, item.referencePriceBasis]
+        : []),
     ]);
   return digest(normalizedItems);
 }
@@ -76,8 +81,62 @@ export async function saveItems(client: pg.PoolClient, bom: Pick<BomRecord, 'id'
       optionalDecimal(item.unitPrice),
       optionalDecimal(item.totalPrice),
       optionalDecimal(item.totalWeightKg),
+      item.productSystemId ?? null,
+      item.materialSku ?? null,
+      item.defaultUnit ?? null,
+      item.referencePrice ?? null,
+      item.referenceCurrency ?? null,
+      item.referencePriceBasis ?? null,
     ]);
   }
+}
+
+// Only an explicit selection refreshes the catalogue snapshot. Saving other rows
+// must work even if the catalogue entry has since changed or been disabled.
+async function applySelections(client: pg.PoolClient, bom: BomRecord, items: BomItemInput[]) {
+  const previous = new Map(bom.items.map(item => [item.id, item]));
+  const skus = items.flatMap(item => (item.selectMaterial ? [item.selectMaterial.sku] : []));
+  const system = bom.productSystemId;
+  if (skus.length && system) await lockSystem(client, system);
+  const mappings = skus.length && system ? await readMappings(client, system, skus) : [];
+  const catalog = new Map(mappings.map(m => [m.sku, m]));
+  return items.map(item => {
+    const selection = item.selectMaterial;
+    const old = item.id ? previous.get(item.id) : undefined;
+    if (selection) {
+      const match = catalog.get(selection.sku);
+      if (
+        !match ||
+        selection.productSystemId !== system ||
+        match.measurementKind !== item.measurementKind ||
+        !match.defaultUnit ||
+        (item.measurementKind === 'count' && item.sourceUnit !== match.defaultUnit)
+      )
+        throw bomError('BOM_MATERIAL_INVALID', 409);
+      return {
+        ...item,
+        productSystemId: system,
+        materialSku: match.sku,
+        defaultUnit: match.defaultUnit,
+        erpCode: match.erpCode,
+        productModel: match.productModel,
+        referencePrice: match.referencePrice,
+        referenceCurrency: match.referenceCurrency,
+        referencePriceBasis: match.referencePriceBasis,
+      };
+    }
+    const snapshot = selection === null ? undefined : old;
+    if (snapshot?.materialSku && snapshot.measurementKind !== item.measurementKind) throw bomError('BOM_MATERIAL_INVALID', 409);
+    return {
+      ...item,
+      productSystemId: snapshot?.productSystemId,
+      materialSku: snapshot?.materialSku,
+      defaultUnit: snapshot?.defaultUnit,
+      referencePrice: snapshot?.referencePrice,
+      referenceCurrency: snapshot?.referenceCurrency,
+      referencePriceBasis: snapshot?.referencePriceBasis,
+    };
+  });
 }
 
 async function replaceItems(
@@ -88,7 +147,7 @@ async function replaceItems(
   reason: string,
   items: BomItemInput[],
 ): Promise<BomRecord> {
-  await saveItems(client, bom, items);
+  await saveItems(client, bom, await applySelections(client, bom, items));
   await client.query(
     "UPDATE scheme_boms SET revision = revision + 1, status = 'pending_verification', verified_at = NULL, updated_by = $2, updated_at = now() WHERE id = $1",
     [bom.id, adminId],

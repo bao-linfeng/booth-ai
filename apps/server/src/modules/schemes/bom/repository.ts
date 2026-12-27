@@ -23,6 +23,7 @@ const snapshotSql = `
   SELECT
     b.id::text AS id,
     b.scheme_id::text AS "schemeId",
+    s.product_system_id::text AS "productSystemId",
     b.revision,
     b.status,
     b.source_asset_id::text AS "sourceAssetId",
@@ -43,6 +44,12 @@ const snapshotSql = `
         'measurementKind', i.measurement_kind,
         'quantity', i.quantity::text,
         'erpCode', i.erp_code,
+        'materialSku', i.material_sku,
+        'productSystemId', i.product_system_id::text,
+        'defaultUnit', i.default_unit,
+        'referencePrice', i.reference_price::text,
+        'referenceCurrency', i.reference_currency,
+        'referencePriceBasis', i.reference_price_basis,
         'unitPrice', i.unit_price::text,
         'totalPrice', i.total_price::text,
         'totalWeightKg', i.total_weight_kg::text,
@@ -53,7 +60,7 @@ const snapshotSql = `
       FROM scheme_bom_items i
       WHERE i.bom_id = b.id
     ), '[]'::jsonb) AS items
-  FROM scheme_boms b
+  FROM scheme_boms b JOIN schemes s ON s.id=b.scheme_id
 `;
 
 function record(row: BomRow): BomRecord {

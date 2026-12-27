@@ -10,6 +10,12 @@ export type MeasurementKind = 'area' | 'count' | 'length';
 export interface BomItem {
   id: string;
   bomId: string;
+  materialSku?: null | string;
+  productSystemId?: null | string;
+  defaultUnit?: null | string;
+  referencePrice?: null | string;
+  referenceCurrency?: null | string;
+  referencePriceBasis?: null | string;
   ordinal: number;
   productName: string;
   productModel: null | string;
@@ -28,6 +34,7 @@ export interface BomItem {
 }
 
 export interface BomRecord {
+  productSystemId?: null | string;
   id?: string;
   schemeCode?: string;
   schemeId?: string;
@@ -184,6 +191,7 @@ export async function updateBomItemsApi(
     changeReason: string;
     items: Array<{
       id?: string;
+      selectMaterial?: null | { productSystemId: string; sku: string };
       productName: string;
       productModel?: null | string;
       specificationMm?: null | string;

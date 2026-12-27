@@ -1,11 +1,11 @@
+import { validDefaultUnit } from '../../design-materials/materials.js';
 import { bomError } from './errors.js';
 import type { BomItemInput, MeasurementKind } from './types.js';
 
 const SCALE = 1000000n;
 const QUANTITY_LIMIT = 1000000000000000000n;
 const MAX_ITEMS = 10000;
-const ALLOWED_UNITS: Record<MeasurementKind, readonly string[]> = {
-  count: ['个', '件', '套'],
+const ALLOWED_UNITS = {
   length: ['mm', 'm'],
   area: ['mm2', 'mm²', 'm2', 'm²'],
 };
@@ -33,7 +33,8 @@ export function quantityFor(value: string, kind: MeasurementKind, sourceUnit = d
   if (normalized === '0') throw bomError('INVALID_QUANTITY', 400);
   const [whole = '0', fraction = ''] = normalized.split('.');
   const scaled = BigInt(whole) * SCALE + BigInt(fraction.padEnd(6, '0'));
-  if (!ALLOWED_UNITS[kind].includes(sourceUnit)) throw bomError('INVALID_INPUT', 400);
+  if (kind === 'count' ? !validDefaultUnit(kind, sourceUnit) : !ALLOWED_UNITS[kind].includes(sourceUnit))
+    throw bomError('INVALID_INPUT', 400);
   const divisor = unitDivisor(sourceUnit);
   if (scaled % divisor !== 0n) throw bomError('INVALID_QUANTITY', 400);
   const result = scaled / divisor;

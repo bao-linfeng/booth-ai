@@ -8,8 +8,9 @@ import type {
   RuleSystem,
   ValidationResult,
 } from '#/api/core/design/bom-rules';
+import type { MaterialMapping } from '#/api/core/design/promotion';
 
-import { computed, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, onMounted, provide, ref, shallowRef, watch } from 'vue';
 
 import { useAccess } from '@vben/access';
 import { useVbenDrawer, VbenCheckbox } from '@vben/common-ui';
@@ -33,6 +34,7 @@ import {
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { ruleApi } from '#/api/core/design/bom-rules';
+import { listSelectableMaterials } from '#/api/core/design/promotion';
 
 import {
   formatIssuePath,
@@ -40,6 +42,7 @@ import {
   warningDifferences,
 } from './comparison';
 import DifferenceGrid from './DifferenceGrid.vue';
+import { ruleMaterials } from './material-options';
 import RuleSimulation from './RuleSimulation.vue';
 import RuleVersions from './RuleVersions.vue';
 
@@ -55,6 +58,8 @@ const canSimulate = computed(
     props.system.capabilities.simulation &&
     hasAccessByCodes(['design-bom-rules.simulate']),
 );
+const materials = shallowRef<MaterialMapping[]>([]);
+provide(ruleMaterials, materials);
 const tab = ref('overview');
 const active = shallowRef<DesignBomRuleVersion>();
 const draft = shallowRef<null | RuleDraft>(null);
@@ -217,7 +222,17 @@ function accept(value: null | RuleDraft) {
 }
 function load() {
   return perform('load', async () => {
-    const [version, saved] = await Promise.all([api.current(), api.draft()]);
+    const [version, saved, catalog] = await Promise.all([
+      api.current(),
+      api.draft(),
+      canEdit.value
+        ? listSelectableMaterials(props.system.id).catch(() => {
+            message.warning('物料档案加载失败，请重新加载后选料');
+            return [];
+          })
+        : [],
+    ]);
+    materials.value = catalog;
     active.value = version;
     accept(saved);
   });

@@ -79,6 +79,7 @@ export interface Asset {
   type: string;
 }
 export interface DesignSnapshot {
+  productSystemId?: string;
   designId: string;
   revision: number;
   title: string;
@@ -91,9 +92,18 @@ export interface DesignSnapshot {
   reviewed: boolean;
 }
 export interface BomItem {
+  productSystemId?: null | string;
+  defaultUnit?: null | string;
+  referencePrice?: null | string;
+  referenceCurrency?: null | string;
+  referencePriceBasis?: null | string;
+  unitPrice?: null | string;
+  totalPrice?: null | string;
   sku?: string;
   sources?: DesignBomRow[];
-  sourceQuantity?: number;
+  sourceQuantity?: number | string;
+  sourceSheet?: null | string;
+  sourceRow?: null | number;
   sourceUnit?: string;
   measurementKind?: 'area' | 'count' | 'length' | null;
   id: string;

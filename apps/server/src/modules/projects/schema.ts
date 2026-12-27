@@ -144,7 +144,7 @@ export const quotationSchema = {
           model: text(500),
           specificationMm: text(1000),
           quantity: decimal,
-          pricingUnit: text(100, 1),
+          pricingUnit: text(100),
           unitPrice: { anyOf: [decimal, { type: 'null' }] },
           erpCode: text(200),
           notes: text(2000),

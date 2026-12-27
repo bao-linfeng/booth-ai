@@ -11,21 +11,22 @@ import { getStandardCases } from './standard-cases.js';
 // Stored renderer layouts also carry job metadata outside the geometry.
 const validLayout = new Ajv({ allErrors: true }).compile<DesignLayout>({ ...layout, additionalProperties: true });
 
-function referencedSkus(settings: Fs62BomRuleSettings) {
-  const values = [
-    settings.columnSku,
-    settings.capSku,
-    settings.graphicSku,
-    settings.carpetSku,
-    ...settings.frames.map(f => f.sku),
-    ...settings.doors.map(d => d.sku),
-    ...Object.values(settings.connections)
-      .flat()
-      .map(p => p.sku),
-    ...settings.rules.flatMap(r => (r.kind === 'material' ? [r.sku] : [])),
-    ...fs62Dimensions.archSpans.map(fs62ArchFrameSku),
-  ];
-  return [...new Set(values.map(value => value.trim()).filter(Boolean))].sort();
+function materialReferences(settings: Fs62BomRuleSettings) {
+  return [
+    { sku: settings.columnSku, unit: '根', path: 'columnSku' },
+    { sku: settings.capSku, unit: '个', path: 'capSku' },
+    { sku: settings.graphicSku, unit: '面', path: 'graphicSku' },
+    { sku: settings.carpetSku, unit: 'm²', path: 'carpetSku' },
+    ...settings.frames.map(({ sku }, i) => ({ sku, unit: '片', path: `frames[${i}].sku` })),
+    ...settings.doors.map(({ sku }, i) => ({ sku, unit: '樘', path: `doors[${i}].sku` })),
+    ...Object.entries(settings.connections).flatMap(([key, parts]) =>
+      parts.map(({ sku, unit }, i) => ({ sku, unit, path: `connections.${key}[${i}].sku` })),
+    ),
+    ...settings.rules.flatMap((rule, i) => (rule.kind === 'material' ? [{ sku: rule.sku, unit: rule.unit, path: `rules[${i}].sku` }] : [])),
+    ...fs62Dimensions.archSpans.map(span => ({ sku: fs62ArchFrameSku(span), unit: '片', path: `archSpans.${span}` })),
+  ]
+    .map(ref => ({ ...ref, sku: ref.sku.trim(), unit: ref.unit.trim() }))
+    .filter(ref => ref.sku);
 }
 
 export const fs62BomRules: BomRuleProvider = {
@@ -61,7 +62,8 @@ export const fs62BomRules: BomRuleProvider = {
         return { ...result, issues, engineVersion: 'fs62-1', metrics: { heightMm: result.heightMm } };
       },
       serialize: () => structuredClone(settings),
-      extractReferencedSkus: () => referencedSkus(settings),
+      materialReferences: () => materialReferences(settings),
+      extractReferencedSkus: () => [...new Set(materialReferences(settings).map(r => r.sku))].sort(),
     };
   },
 };

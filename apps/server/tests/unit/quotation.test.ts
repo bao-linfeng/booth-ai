@@ -70,6 +70,27 @@ function saved(value: QuotationInput): SavedQuotation {
   };
 }
 
+test('frozen references never fill prices; manual adjustments require a reason and only the final price counts', () => {
+  const reference = [{ ...bom[0]!, quantity: '5', referencePrice: '85.000000', referenceCurrency: 'CNY', referencePriceBasis: 'included' }];
+  const calculate = (unitPrice: string | null, differenceReason?: string) =>
+    calculateQuotation(input({ items: [item({ unitPrice, quantity: '5', differenceReason })] }), reference);
+  assert.equal(calculate(null).completeness, 'incomplete');
+  assert.equal(calculate(null).totalAmount, null);
+  assert.equal(calculate('85').totalAmount, '425.00');
+  assert.throws(() => calculate('82'), { reason: 'DIFFERENCE_REASON_REQUIRED' });
+  assert.equal(calculate('82', '折扣').totalAmount, '410.00');
+  const noUnit = calculateQuotation(
+    input({ items: [item({ pricingUnit: '', measurementConfirmed: true, erpCode: 'ERP' })] }),
+    [{ ...bom[0]!, pricingUnit: '' }],
+    [],
+  );
+  assert.ok(noUnit.validationIssues.includes('MEASUREMENT_UNCONFIRMED:line-1'));
+  const count = calculateQuotation(input({ items: [item({ quantity: '1.5', differenceReason: 'adjusted' })] }), [
+    { ...bom[0]!, measurementKind: 'count' },
+  ]);
+  assert.ok(count.validationIssues.includes('COUNT_INVALID:line-1'));
+});
+
 test('quotation rounds each 3 × 0.335 CNY line HALF_UP before summing to 2.02', () => {
   const value = input({ items: [item(), item({ clientLineId: 'line-2' })] });
   const before = structuredClone(value);

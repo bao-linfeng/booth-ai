@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { compare, compareMaterials } from './comparison.js';
-import type { LayoutSnapshot, ProductSystemContext, ParsedBomRules, StandardCase, ValidationResult } from '../product-systems/types.js';
+import type {
+  LayoutSnapshot,
+  ProductSystemContext,
+  ParsedBomRules,
+  RuleIssue,
+  StandardCase,
+  ValidationResult,
+} from '../product-systems/types.js';
 
 import type pg from 'pg';
 import { missing } from './repository.js';
@@ -66,8 +73,10 @@ export function review(
   rules: ParsedBomRules,
   revision: number,
   cases: readonly StandardCase[],
+  materialWarnings: RuleIssue[] = [],
 ) {
   const validation = validateCases(cases, bind(system, current.version + 1, rules), rules.validate(), current);
+  validation.warnings.push(...materialWarnings);
   const reviewToken = createHash('sha256')
     .update(JSON.stringify([system.id, current.version, revision, validation]))
     .digest('hex');

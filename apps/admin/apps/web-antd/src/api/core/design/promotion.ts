@@ -39,6 +39,13 @@ export interface MaterialMapping {
   sourceUnit?: string;
   measurementKind?: 'area' | 'count' | 'length';
   factor?: number;
+  productName?: string;
+  enabled?: boolean;
+  defaultUnit?: null | string;
+  referencePrice?: null | string;
+  referenceCurrency?: null | string;
+  referencePriceBasis?: null | string;
+  remark?: null | string;
 }
 
 export interface PendingMaterial {
@@ -53,12 +60,13 @@ export function listMaterialMappings(productSystemId: string) {
   return requestClient.get<{
     items: MaterialMapping[];
     pending: PendingMaterial[];
+    references: { sku: string; label: string }[];
   }>(mappings, { params: { productSystemId } });
 }
 
 export function saveMaterialMapping(
   productSystemId: string,
-  input: MaterialMapping,
+  input: MaterialMapping & { createOnly?: boolean },
 ) {
   return requestClient.put<{ success: true }>(mappings, {
     productSystemId,
@@ -69,5 +77,43 @@ export function saveMaterialMapping(
 export function deleteMaterialMapping(productSystemId: string, sku: string) {
   return requestClient.delete<{ success: true }>(mappings, {
     params: { productSystemId, sku },
+  });
+}
+
+export function listSelectableMaterials(
+  productSystemId: string,
+  includeDisabled = false,
+) {
+  return requestClient.get<MaterialMapping[]>(`${mappings}/options`, {
+    params: { productSystemId, includeDisabled },
+  });
+}
+export function downloadCatalog(productSystemId: string, template: boolean) {
+  return requestClient.get<Blob>(`${mappings}/workbook`, {
+    params: { productSystemId, template },
+    responseType: 'blob',
+    responseReturn: 'body',
+  });
+}
+export interface CatalogPreview {
+  hash: string;
+  valid: boolean;
+  committed: boolean;
+  results: {
+    row: number;
+    item: MaterialMapping;
+    action: string;
+    message: string;
+  }[];
+}
+export function importCatalog(
+  productSystemId: string,
+  file: File,
+  previewHash?: string,
+) {
+  const form = new FormData();
+  form.append('file', file);
+  return requestClient.post<CatalogPreview>(`${mappings}/import`, form, {
+    params: { productSystemId, previewHash },
   });
 }

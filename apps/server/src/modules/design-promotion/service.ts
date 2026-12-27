@@ -5,7 +5,7 @@ import type { Config } from '../../config.js';
 import { digest } from '../../lib/digest.js';
 import { readPromotionSource } from '../design/records/promotion.js';
 import { preloadSavedAssets, type SavedAssets } from '../design/records/quote.js';
-import { readMappings } from '../design-materials/mappings.js';
+import { lockSystem, readMappings } from '../design-materials/mappings.js';
 import { conversionVersion, convertMaterials } from '../design-materials/materials.js';
 import { createPromotedScheme } from '../schemes/promotion.js';
 import { cleanPromotionFiles, copyPromotionFiles, type Storage } from './assets.js';
@@ -93,6 +93,7 @@ export async function promote(pool: pg.Pool, storage: Storage, config: Renderer,
         batch,
       ]);
       if (!locked.rowCount) fail('DESIGN_PROMOTION_CONFLICT');
+      await lockSystem(db, state.productSystemId);
       const current = await capture(db, input, config, images);
       if (digest(state) !== digest(current)) fail('DESIGN_PROMOTION_CONFLICT');
       const adopted = await db.query('DELETE FROM design_promotion_files WHERE batch_id=$1 AND expires_at>clock_timestamp()', [batch]);

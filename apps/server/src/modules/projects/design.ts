@@ -5,7 +5,27 @@ import { enqueueReceiptEmail } from './receipt-emails.js';
 import { operationReceipt, recordAcceptance, saveOperation } from './service.js';
 import { projectError } from './domain.js';
 import type { MessageLocale } from '../match/messages/index.js';
-import type { MaterialsSnapshot } from './snapshot.js';
+import type { BomSnapshotItem, MaterialsSnapshot } from './snapshot.js';
+
+// Both client surfaces must project the same public fields, including for older snapshots.
+export function publicDesignItems(items: BomSnapshotItem[]) {
+  return items.map(row => ({
+    id: row.id,
+    ordinal: row.ordinal,
+    sku: row.sku,
+    sourceQuantity: row.sourceQuantity,
+    sourceUnit: row.sourceUnit,
+    sources: row.sources,
+    productName: row.productName,
+    productModel: row.productModel,
+    erpCode: row.erpCode,
+    specificationMm: row.specificationMm,
+    measurementKind: row.measurementKind,
+    pricingUnit: row.pricingUnit,
+    quantity: row.quantity,
+    unitPrice: null,
+  }));
+}
 
 export type Storage = Pick<ReturnType<typeof createStorage>, 'getBuffer' | 'putBuffer' | 'deleteObject' | 'signDownload'>;
 export interface FrozenFile {

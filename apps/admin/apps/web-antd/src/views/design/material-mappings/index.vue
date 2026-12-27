@@ -8,6 +8,7 @@ import { computed, onMounted, ref } from 'vue';
 
 import { useAccess } from '@vben/access';
 import { Page, useVbenModal } from '@vben/common-ui';
+import { downloadFileFromBlob } from '@vben/utils';
 
 import {
   Alert,
@@ -23,6 +24,7 @@ import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   deleteMaterialMapping,
+  downloadCatalog,
   listMaterialMappings,
   saveMaterialMapping,
 } from '#/api/core/design/promotion';
@@ -31,10 +33,11 @@ import {
   getDictionaryListApi,
 } from '#/api/core/dictionaries';
 
-type Row = Partial<MaterialMapping> &
-  Partial<PendingMaterial> &
-  Pick<MaterialMapping, 'sku'> & { pending?: boolean };
+import { currencyScales, decimalPattern } from '../../projects/quotation-math';
+import CatalogImport from './CatalogImport.vue';
+import { bases, kinds } from './labels';
 
+type Row = Partial<MaterialMapping> & { sku: string; pending?: boolean };
 const { hasAccessByCodes } = useAccess();
 const writable = computed(() =>
   hasAccessByCodes(['design-material-mappings.update']),
@@ -45,30 +48,152 @@ const loading = ref(false);
 const failed = ref(false);
 const saving = ref(false);
 const mappings = ref<MaterialMapping[]>([]);
-const kinds = { count: '件', length: '长度（m）', area: '面积（m²）' };
-
+const pendingRows = ref<PendingMaterial[]>([]);
+const references = ref(new Map<string, string[]>());
+const importer = ref<InstanceType<typeof CatalogImport>>();
+const options = (map: Record<string, string>) =>
+  Object.entries(map).map(([value, label]) => ({ value, label }));
+let filters: Record<string, unknown> = {};
+function rowStatus(row: Row) {
+  if (row.pending) return 'pending';
+  return row.enabled ? 'enabled' : 'disabled';
+}
+function filterRows() {
+  const search = (field: string) =>
+    String(filters[field] ?? '')
+      .trim()
+      .toLowerCase();
+  const rows: Row[] = [
+    ...pendingRows.value.map((row) => ({ ...row, pending: true })),
+    ...mappings.value,
+  ];
+  gridApi.setGridOptions({
+    data: rows.filter(
+      (row) =>
+        (['sku', 'productName', 'erpCode'] as const).every((k) =>
+          String(row[k] ?? '')
+            .toLowerCase()
+            .includes(search(k)),
+        ) &&
+        (!filters.status || filters.status === rowStatus(row)) &&
+        (!filters.price ||
+          filters.price === (row.referencePrice ? 'priced' : 'missing')) &&
+        (!filters.unit || !row.defaultUnit),
+    ),
+  });
+}
+async function download(template: boolean) {
+  if (!system.value) return;
+  const source = await downloadCatalog(system.value, template);
+  downloadFileFromBlob({
+    source,
+    fileName: template ? '物料档案模板.xlsx' : '物料档案.xlsx',
+  });
+}
 const [Grid, gridApi] = useVbenVxeGrid<Row>({
-  tableTitle: '物料映射',
+  tableTitle: '物料档案',
+  formOptions: {
+    showDefaultActions: false,
+    showCollapseButton: false,
+    handleValuesChange(values) {
+      filters = values;
+      filterRows();
+    },
+    schema: [
+      {
+        fieldName: 'sku',
+        label: 'SKU',
+        component: 'Input',
+        componentProps: { allowClear: true },
+      },
+      {
+        fieldName: 'productName',
+        label: '物料名称',
+        component: 'Input',
+        componentProps: { allowClear: true },
+      },
+      {
+        fieldName: 'erpCode',
+        label: 'ERP 编码',
+        component: 'Input',
+        componentProps: { allowClear: true },
+      },
+      {
+        fieldName: 'status',
+        label: '状态',
+        component: 'Select',
+        componentProps: {
+          allowClear: true,
+          options: options({
+            pending: '待补录 / 计量',
+            enabled: '启用',
+            disabled: '停用',
+          }),
+        },
+      },
+      {
+        fieldName: 'price',
+        label: '参考价',
+        component: 'Select',
+        componentProps: {
+          allowClear: true,
+          options: options({ missing: '缺价', priced: '已定价' }),
+        },
+      },
+      {
+        fieldName: 'unit',
+        label: '计价单位',
+        component: 'Select',
+        componentProps: {
+          allowClear: true,
+          options: options({ missing: '待补' }),
+        },
+      },
+    ],
+  },
   gridOptions: {
     columns: [
-      { field: 'sku', title: '工程 SKU', minWidth: 160 },
+      { field: 'sku', title: 'SKU', minWidth: 160 },
       {
         field: 'productName',
-        title: '待处理物料',
-        minWidth: 170,
+        title: '物料名称',
+        minWidth: 180,
         slots: { default: 'pending' },
       },
       { field: 'erpCode', title: 'ERP 编码', minWidth: 135 },
       { field: 'productModel', title: '产品型号', minWidth: 145 },
-      { field: 'sourceUnit', title: '原单位', width: 90 },
+      { field: 'sourceUnit', title: '来源单位', width: 90 },
       {
         field: 'measurementKind',
-        title: '计价单位',
-        minWidth: 120,
+        title: '计量方式',
+        width: 96,
         formatter: ({ row }: { row: Row }) =>
           row.measurementKind ? kinds[row.measurementKind] : '—',
       },
       { field: 'factor', title: '换算系数', width: 110 },
+      { field: 'defaultUnit', title: '计价单位', width: 100 },
+      {
+        field: 'referencePrice',
+        title: '参考单价',
+        minWidth: 200,
+        formatter: ({ row }: { row: Row }) =>
+          row.referencePrice
+            ? `${row.referenceCurrency} ${row.referencePrice} · ${bases[row.referencePriceBasis ?? '']}`
+            : '缺价',
+      },
+      {
+        field: 'enabled',
+        title: '状态',
+        width: 90,
+        slots: { default: 'state' },
+      },
+      { field: 'remark', title: '备注', minWidth: 140 },
+      {
+        field: 'references',
+        title: '引用',
+        width: 90,
+        slots: { default: 'references' },
+      },
       {
         field: 'action',
         title: '操作',
@@ -83,13 +208,14 @@ const [Grid, gridApi] = useVbenVxeGrid<Row>({
     height: 'auto',
   },
 });
-
 async function load() {
   if (loading.value) return;
   failed.value = false;
   loading.value = true;
-  gridApi.setGridOptions({ data: [] });
   mappings.value = [];
+  pendingRows.value = [];
+  references.value.clear();
+  filterRows();
   try {
     if (systems.value.length === 0) {
       const result = await getDictionaryListApi({
@@ -106,11 +232,21 @@ async function load() {
       system.value = systems.value[0]?.value;
     }
     if (!system.value) return;
-    const { items, pending } = await listMaterialMappings(system.value);
+    const {
+      items,
+      pending,
+      references: links = [],
+    } = await listMaterialMappings(system.value);
     mappings.value = items;
-    gridApi.setGridOptions({
-      data: [...pending.map((row) => ({ ...row, pending: true })), ...items],
-    });
+    pendingRows.value = pending;
+    const grouped = new Map<string, string[]>();
+    for (const { sku, label } of links) {
+      const parts = grouped.get(sku) ?? [];
+      parts.push(label);
+      grouped.set(sku, parts);
+    }
+    references.value = grouped;
+    filterRows();
   } catch {
     failed.value = true;
   } finally {
@@ -118,15 +254,16 @@ async function load() {
   }
 }
 onMounted(load);
-
+const editing = ref(false);
 const [Form, formApi] = useVbenForm({
-  wrapperClass: 'grid-cols-1',
-  commonConfig: { labelWidth: 100 },
+  wrapperClass: 'grid-cols-1 md:grid-cols-2',
+  commonConfig: { labelWidth: 104 },
   showDefaultActions: false,
   schema: [
+    { fieldName: 'sku', label: 'SKU', component: 'Input', rules: 'required' },
     {
-      fieldName: 'sku',
-      label: '工程 SKU',
+      fieldName: 'productName',
+      label: '物料名称',
       component: 'Input',
       rules: 'required',
     },
@@ -142,18 +279,12 @@ const [Form, formApi] = useVbenForm({
       component: 'Input',
       rules: 'required',
     },
-    { fieldName: 'sourceUnit', label: '原单位', component: 'Input' },
+    { fieldName: 'sourceUnit', label: '来源单位', component: 'Input' },
     {
       fieldName: 'measurementKind',
-      label: '计价单位',
+      label: '计量方式',
       component: 'Select',
-      componentProps: {
-        allowClear: true,
-        options: Object.entries(kinds).map(([value, label]) => ({
-          value,
-          label,
-        })),
-      },
+      componentProps: { allowClear: true, options: options(kinds) },
     },
     {
       fieldName: 'factor',
@@ -161,22 +292,88 @@ const [Form, formApi] = useVbenForm({
       component: 'InputNumber',
       componentProps: { min: 0, class: 'w-full' },
     },
+    {
+      fieldName: 'defaultUnit',
+      label: '默认计价单位',
+      component: 'Input',
+      componentProps: { placeholder: 'm、m² 或计数单位' },
+    },
+    {
+      fieldName: 'referencePrice',
+      label: '参考单价',
+      component: 'Input',
+      componentProps: { allowClear: true, placeholder: '最多 6 位小数' },
+    },
+    {
+      fieldName: 'referenceCurrency',
+      label: '币种',
+      component: 'Select',
+      componentProps: {
+        allowClear: true,
+        options: Object.keys(currencyScales).map((value) => ({
+          label: value,
+          value,
+        })),
+      },
+    },
+    {
+      fieldName: 'referencePriceBasis',
+      label: '含税口径',
+      component: 'Select',
+      componentProps: { allowClear: true, options: options(bases) },
+    },
+    {
+      fieldName: 'enabled',
+      label: '启用',
+      component: 'Switch',
+      defaultValue: true,
+    },
+    { fieldName: 'remark', label: '备注', component: 'Input' },
   ],
   handleSubmit: async (values) => {
-    if (!writable.value || saving.value || !system.value) return;
-    const sku = String(values.sku ?? '').trim();
-    const erpCode = String(values.erpCode ?? '').trim();
-    const productModel = String(values.productModel ?? '').trim();
-    if (!sku || !erpCode || !productModel)
-      return message.warning('请填写工程 SKU、ERP 编码和产品型号');
-    if (!editing.value && mappings.value.some((m) => m.sku === sku))
-      return message.warning('该 SKU 已有映射，请使用编辑操作');
-    const input: MaterialMapping = { sku, erpCode, productModel };
-    const sourceUnit = String(values.sourceUnit ?? '').trim();
+    const id = system.value;
+    if (!id || !writable.value || saving.value) return;
+    const clean = (value: unknown) => String(value ?? '').trim() || null;
+    const erpCode = clean(values.erpCode);
+    const productModel = clean(values.productModel);
+    const productName = clean(values.productName);
+    const sku = clean(values.sku);
+    if (!sku || !erpCode || !productName || !productModel)
+      return message.warning('请填写 SKU、物料名称、ERP 编码和产品型号');
+    const existing = mappings.value.find((m) => m.sku === sku);
+    if (!editing.value && existing)
+      return message.warning('该 SKU 已有档案，请使用编辑操作');
+    const referencePrice = clean(values.referencePrice);
+    const defaultUnit = clean(values.defaultUnit);
+    const referenceCurrency = clean(values.referenceCurrency);
+    const referencePriceBasis = clean(values.referencePriceBasis);
+    if (
+      (referencePrice || referenceCurrency || referencePriceBasis) &&
+      (!defaultUnit ||
+        !referencePrice ||
+        !decimalPattern.test(referencePrice) ||
+        !referenceCurrency ||
+        !referencePriceBasis)
+    )
+      return message.warning('请核对参考单价、币种、含税口径和默认计价单位');
+    const input: MaterialMapping = {
+      sku,
+      erpCode,
+      productModel,
+      productName,
+      referencePrice,
+      referenceCurrency,
+      referencePriceBasis,
+      defaultUnit,
+      remark: clean(values.remark),
+      enabled: values.enabled !== false,
+    };
+    const sourceUnit = clean(values.sourceUnit);
     const measurementKind =
       values.measurementKind as MaterialMapping['measurementKind'];
     const factor = values.factor;
     if (
+      defaultUnit ||
       sourceUnit ||
       measurementKind ||
       (factor !== null && factor !== undefined)
@@ -187,14 +384,27 @@ const [Form, formApi] = useVbenForm({
         typeof factor !== 'number' ||
         factor <= 0
       )
-        return message.warning('请同时填写原单位、计价单位和正数换算系数');
+        return message.warning('请同时填写来源单位、计量方式和正数换算系数');
       Object.assign(input, { sourceUnit, measurementKind, factor });
     }
     saving.value = true;
     modal.setState({ confirmLoading: true });
     try {
-      await saveMaterialMapping(system.value, input);
-      message.success('物料映射已保存');
+      if (!input.enabled && existing?.enabled) {
+        const proceed = await new Promise<boolean>((resolve) =>
+          Modal.confirm({
+            title: `确认停用 ${sku}？`,
+            content: `停用后不能新增选择，已有快照保留。当前引用 ${
+              references.value.get(sku)?.join('、') || '无'
+            }`,
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false),
+          }),
+        );
+        if (!proceed) return;
+      }
+      await saveMaterialMapping(id, { ...input, createOnly: !editing.value });
+      message.success('物料档案已保存');
       modal.close();
       await load();
     } finally {
@@ -203,18 +413,16 @@ const [Form, formApi] = useVbenForm({
     }
   },
 });
-const editing = ref(false);
 const [Editor, modal] = useVbenModal({
   closeOnClickModal: false,
   onConfirm: () => formApi.validateAndSubmitForm(),
 });
-
 async function edit(row?: Row) {
   if (!writable.value || !system.value || saving.value) return;
   const existing = mappings.value.find((m) => m.sku === row?.sku);
   editing.value = !!existing;
   modal.setState({
-    title: existing ? '编辑物料映射' : '新增物料映射',
+    title: existing ? '编辑物料档案' : '新增物料档案',
     confirmDisabled: true,
   });
   modal.open();
@@ -222,24 +430,30 @@ async function edit(row?: Row) {
   formApi.updateSchema([
     { fieldName: 'sku', componentProps: { disabled: !!row } },
   ]);
-  if (row)
-    await formApi.setValues({
-      ...existing,
-      sku: row.sku,
-      sourceUnit: row.sourceUnit,
-    });
+  await formApi.setValues({
+    enabled: true,
+    ...row,
+    ...existing,
+    sourceUnit: row?.sourceUnit || existing?.sourceUnit,
+  });
   modal.setState({ confirmDisabled: false });
+}
+function showReferences(sku: string) {
+  Modal.info({
+    title: `${sku} 的引用`,
+    content: references.value.get(sku)?.join('、'),
+  });
 }
 function remove(row: Row) {
   const id = system.value;
   if (!id || !writable.value || row.pending) return;
   Modal.confirm({
-    title: `删除 ${row.sku} 的映射？`,
-    content: '已创建的方案清单保持不变，后续转正将重新匹配。',
+    title: `删除 ${row.sku} 的档案？`,
+    content: '已引用的档案只能停用。',
     okType: 'danger',
     onOk: async () => {
       await deleteMaterialMapping(id, row.sku);
-      message.success('映射已删除');
+      message.success('档案已删除');
       await load();
     },
   });
@@ -247,7 +461,7 @@ function remove(row: Row) {
 </script>
 <template>
   <Page auto-content-height>
-    <Alert v-if="failed" type="error" message="加载物料映射失败，请重试。" />
+    <Alert v-if="failed" type="error" message="加载物料档案失败，请重试。" />
     <Grid>
       <template #toolbar-actions>
         <Select
@@ -260,20 +474,51 @@ function remove(row: Row) {
         />
         <Button class="mr-2" :loading="loading" @click="load">刷新</Button>
         <Button
-          v-if="writable"
-          type="primary"
+          class="mr-2"
           :disabled="loading || failed || !system"
-          @click="edit()"
+          @click="download(false)"
         >
-          新增映射
+          导出当前体系
         </Button>
-      </template>
-      <template #pending="{ row }">
-        <template v-if="row.pending">
-          <Tag color="orange">待处理</Tag>
-          {{ row.productName }}
+        <template v-if="writable">
+          <Button
+            class="mr-2"
+            :disabled="loading || failed || !system"
+            @click="download(true)"
+          >
+            下载模板
+          </Button>
+          <Button
+            class="mr-2"
+            :disabled="loading || failed || !system"
+            @click="importer?.open()"
+          >
+            批量导入
+          </Button>
+          <Button
+            type="primary"
+            :disabled="loading || failed || !system"
+            @click="edit()"
+          >
+            新增档案
+          </Button>
         </template>
-        <span v-else>—</span>
+      </template>
+      <template #pending="{ row }">{{ row.productName || '—' }}</template>
+      <template #state="{ row }">
+        <Tag v-if="row.pending" color="orange">待处理</Tag><Tag v-else :color="row.enabled ? 'green' : 'default'">
+          {{ row.enabled ? '启用' : '停用' }}
+        </Tag>
+      </template>
+      <template #references="{ row }">
+        <Button
+          v-if="references.has(row.sku)"
+          type="link"
+          size="small"
+          @click="showReferences(row.sku)"
+        >
+          {{ references.get(row.sku)?.length }} 项
+</Button><span v-else>—</span>
       </template>
       <template #action="{ row }">
         <template v-if="writable">
@@ -287,12 +532,16 @@ function remove(row: Row) {
               <span class="icon-[lucide--pencil]" aria-hidden="true"></span>
             </Button>
           </Tooltip>
-          <Tooltip v-if="!row.pending" title="删除">
+          <Tooltip
+            v-if="!row.pending"
+            :title="references.has(row.sku) ? '已被引用，可编辑停用' : '删除'"
+          >
             <Button
               type="link"
               size="small"
               danger
               aria-label="删除"
+              :disabled="references.has(row.sku)"
               @click="remove(row)"
             >
               <span class="icon-[lucide--trash-2]" aria-hidden="true"></span>
@@ -301,13 +550,18 @@ function remove(row: Row) {
         </template>
       </template>
     </Grid>
-    <Editor>
+    <Editor class="w-[780px]">
       <Alert
         class="mb-4"
         type="info"
-        message="仅未识别的单位需要换算。原数量 × 换算系数 = 计价数量（件、m 或 m²）。同一 SKU 仅保存一组换算规则。"
-      />
-      <Form />
+        message="来源数量 × 系数 = 计价数量。标准单位按固定系数换算一次，例如 mm 到 m 填 0.001。参考单价仅供后台核价。"
+      /><Form />
     </Editor>
+    <CatalogImport
+      v-if="system && writable"
+      ref="importer"
+      :system="system"
+      @reload="load"
+    />
   </Page>
 </template>

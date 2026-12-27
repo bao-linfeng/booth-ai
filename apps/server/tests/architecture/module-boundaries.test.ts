@@ -80,10 +80,10 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   assets: { dependsOn: ['media', 'schemes'], exposes: ['deliverables.ts'] },
   audit: { dependsOn: [], exposes: [] },
   design: {
-    dependsOn: ['credits', 'generation', 'media', 'prompts'],
+    dependsOn: ['design-materials', 'credits', 'generation', 'media', 'prompts'],
     exposes: ['concepts/prompt.ts', 'records/quote.ts', 'records/promotion.ts', 'bom/types.ts'],
   },
-  'design-materials': { dependsOn: ['design'], exposes: ['materials.ts', 'mappings.ts'] },
+  'design-materials': { dependsOn: [], exposes: ['materials.ts', 'mappings.ts'] },
   'design-promotion': { dependsOn: ['design', 'design-materials', 'schemes'], exposes: [] },
   'design-projects': { dependsOn: ['design-materials', 'design', 'projects', 'match'], exposes: [] },
   'client-sign-in': { dependsOn: ['identity', 'projects', 'match'], exposes: [] },
@@ -106,13 +106,13 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   identity: { dependsOn: [], exposes: ['service.ts', 'client-service.ts', 'roles.ts'] },
   media: { dependsOn: [], exposes: ['links.ts', 'renditions.ts'] },
   projects: {
-    dependsOn: ['dictionaries', 'generation', 'identity', 'media', 'schemes', 'match'],
+    dependsOn: ['design-materials', 'dictionaries', 'generation', 'identity', 'media', 'schemes', 'match'],
     exposes: ['design.ts', 'claims.ts', 'domain.ts', 'follow-up-schedule.ts', 'notification-inbox.ts'],
   },
   'prompt-preview': { dependsOn: ['design', 'generation', 'prompts', 'match'], exposes: [] },
   prompts: { dependsOn: [], exposes: ['service.ts', 'template.ts'] },
   schemes: {
-    dependsOn: ['dictionaries'],
+    dependsOn: ['dictionaries', 'design-materials'],
     exposes: ['promotion.ts', 'publication.ts', 'image-spec.ts', 'readiness.ts', 'bom/repository.ts'],
   },
   match: {

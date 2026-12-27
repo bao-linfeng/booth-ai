@@ -6,6 +6,8 @@ import { transaction } from '../../src/infra/database.js';
 import { prepareAssets } from '../../src/modules/design/records/assets.js';
 import { promote } from '../../src/modules/design-promotion/service.js';
 import { listMappings, saveMapping, removeMapping } from '../../src/modules/design-materials/mappings.js';
+import { getBom } from '../../src/modules/schemes/bom/repository.js';
+import { updateBomItems } from '../../src/modules/schemes/bom/items.js';
 import { projectTestPool } from '../helpers/project-fixtures.js';
 import { promotionFixture } from '../helpers/promotion-fixture.js';
 
@@ -79,6 +81,21 @@ test(
     await pool.query('ALTER TABLE design_promotions DROP CONSTRAINT design_promotions_scheme_code_check');
     assert.equal(files.size, 0);
     assert.equal((await pool.query('SELECT * FROM schemes WHERE source_design_id=$1', [input.designId])).rowCount, 0);
+    const origin = fixture.version.bom.rows.find(row => row.sku && row.unit === '片')!;
+    const archive = {
+      productSystemId,
+      sku: origin.sku,
+      productModel: 'panel',
+      erpCode: 'ERP-01',
+      measurementKind: 'count' as const,
+      sourceUnit: '片',
+      factor: 1,
+      defaultUnit: '片',
+      referencePrice: '25',
+      referenceCurrency: 'CNY',
+      referencePriceBasis: 'included',
+    };
+    await saveMapping(pool, archive, ['CNY']);
     const receipt = await run();
     assert.equal(receipt.status, 'completed');
     assert.deepEqual(await run(), receipt);
@@ -101,6 +118,61 @@ test(
       assets: 5,
       items: result.rows[0].items,
     });
+    if (receipt.status !== 'completed') throw new Error('Promotion failed');
+    const bom = (await getBom(pool, receipt.schemeCode))!;
+    const row = bom.items.find(item => item.materialSku === archive.sku)!;
+    assert.equal(row.productSystemId, productSystemId);
+    assert.equal(row.referencePrice, '25.000000');
+    assert.equal(row.unitPrice, null);
+    assert.equal(row.defaultUnit, '片');
+    const profile = {
+      ...archive,
+      sku: 'LENGTH-PART',
+      sourceUnit: 'mm',
+      measurementKind: 'length' as const,
+      factor: 0.001,
+      defaultUnit: 'm',
+      referencePrice: '85',
+    };
+    await saveMapping(pool, profile, ['CNY']);
+    const selection = { sku: profile.sku, productSystemId };
+    const changes = bom.items.map(item =>
+      item === row
+        ? {
+            ...item,
+            selectMaterial: selection,
+            sourceQuantity: '5000',
+            sourceUnit: 'mm',
+            measurementKind: 'length' as const,
+            unitPrice: '82',
+            totalPrice: '410',
+          }
+        : item,
+    );
+    await assert.rejects(
+      updateBomItems(
+        pool,
+        adminId,
+        receipt.schemeCode,
+        bom.revision,
+        'wrong system',
+        changes.map(item => ({ ...item, selectMaterial: { ...selection, productSystemId: randomUUID() } })),
+      ),
+      { reason: 'BOM_MATERIAL_INVALID' },
+    );
+    const updated = await updateBomItems(pool, adminId, receipt.schemeCode, bom.revision, 'selected profile', changes);
+    const selected = updated.items.find(item => item.id === row.id)!;
+    assert.deepEqual(
+      [selected.quantity, selected.unitPrice, selected.referencePrice, selected.totalPrice],
+      ['5.000000', '82.000000', '85.000000', '410.000000'],
+    );
+    await saveMapping(pool, { ...profile, enabled: false, referencePrice: '99' }, ['CNY']);
+    await assert.rejects(updateBomItems(pool, adminId, receipt.schemeCode, updated.revision, 'disabled profile', changes), {
+      reason: 'BOM_MATERIAL_INVALID',
+    });
+    const retained = await updateBomItems(pool, adminId, receipt.schemeCode, updated.revision, 'preserve snapshot', updated.items);
+    assert.equal(retained.items.find(item => item.id === row.id)?.referencePrice, '85.000000');
+    await assert.rejects(removeMapping(pool, profile), { reason: 'MATERIAL_REFERENCED' });
     failure = 'edit';
     await assert.rejects(run({ ...input, requestKey: randomUUID() }), { reason: 'DESIGN_RECORD_CONFLICT' });
     assert.equal(files.size, 5);
@@ -117,8 +189,8 @@ test(
       factor: 3,
     };
     await saveMapping(pool, mapping);
-    assert.equal((await listMappings(pool, productSystemId)).items[0]?.factor, 3);
+    assert.equal((await listMappings(pool, productSystemId)).items.find(item => item.sku === mapping.sku)?.factor, 3);
     await removeMapping(pool, mapping);
-    assert.equal((await listMappings(pool, productSystemId)).items.length, 0);
+    assert.ok(!(await listMappings(pool, productSystemId)).items.some(item => item.sku === mapping.sku));
   },
 );

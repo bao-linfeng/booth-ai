@@ -10,7 +10,10 @@ import { Button, message, Tag, Tooltip } from 'ant-design-vue';
 import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 
+import { useMaterialOptions } from '../material-options';
+
 const props = defineProps<{ disabled: boolean; door: boolean }>();
+const materialOptions = useMaterialOptions();
 const items = defineModel<(DesignBomSpecification & { width?: number })[]>({
   required: true,
 });
@@ -68,10 +71,10 @@ const [Editor, form] = useVbenForm({
   wrapperClass: 'grid-cols-1',
   schema: [
     {
-      component: 'Input',
+      component: 'Select',
       fieldName: 'sku',
       label: '料号',
-      componentProps: { maxlength: 64 },
+      componentProps: () => materialOptions(),
       rules: 'required',
     },
     {

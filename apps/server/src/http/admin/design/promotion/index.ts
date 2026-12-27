@@ -4,7 +4,7 @@ import type { Config } from '../../../../config.js';
 import type { Storage } from '../../../../modules/design-promotion/assets.js';
 import { promote } from '../../../../modules/design-promotion/service.js';
 import { listPromotionOptions } from '../../../../modules/design/records/promotion.js';
-import { listMappings, saveMapping, removeMapping } from '../../../../modules/design-materials/mappings.js';
+import { registerMaterialCatalog } from './catalog.js';
 import { adminUserId } from '../../../authentication.js';
 import { designParams } from '../../../design/bom-schema.js';
 import { successResponse } from '../../../schemas.js';
@@ -41,22 +41,6 @@ const options = object({ revision, fullModelJobId: nullableId, structureModelJob
   'structureModelJobId',
   'bomVersionId',
 ]);
-const mapping = {
-  sku: text,
-  erpCode: text,
-  productModel: text,
-  sourceUnit: text,
-  measurementKind: { type: 'string', enum: ['count', 'length', 'area'] },
-  factor: { type: 'number', exclusiveMinimum: 0, maximum: 1e9 },
-} as const;
-const mappings = object(
-  {
-    items: { type: 'array', items: object(mapping, ['sku', 'erpCode', 'productModel']) },
-    pending: { type: 'array', items: object({ sku: text, sourceUnit: text, productName: text }, ['sku', 'sourceUnit', 'productName']) },
-  },
-  ['items', 'pending'],
-);
-const success = { 200: successResponse(object({ success: { type: 'boolean' } }, ['success'])) };
 const tags = ['admin-design'];
 const config = { permissions: ['schemes.promote-from-design'] } as const;
 async function checkPromotion(request: FastifyRequest) {
@@ -91,45 +75,5 @@ export async function registerPromotionRoutes(app: FastifyInstance, pool: pg.Poo
       }) as const,
   );
 
-  const path = '/design/material-mappings';
-  routes.get(
-    path,
-    {
-      config: { permissions: ['design-material-mappings.read'] },
-      schema: { tags, querystring: object({ productSystemId: uuid }, ['productSystemId']), response: { 200: successResponse(mappings) } },
-    },
-    async request => {
-      requireAdminPermission(request, 'design-material-mappings.read');
-      return { code: 0, data: await listMappings(pool, request.query.productSystemId) } as const;
-    },
-  );
-  const write = { permissions: ['design-material-mappings.update'] } as const;
-  routes.put(
-    path,
-    {
-      config: write,
-      schema: {
-        tags,
-        body: object({ ...mapping, productSystemId: uuid }, ['productSystemId', 'sku', 'erpCode', 'productModel']),
-        response: success,
-      },
-    },
-    async request => {
-      requireAdminPermission(request, 'design-material-mappings.update');
-      await saveMapping(pool, request.body);
-      return { code: 0, data: { success: true } } as const;
-    },
-  );
-  routes.delete(
-    path,
-    {
-      config: write,
-      schema: { tags, querystring: object({ productSystemId: uuid, sku: text }, ['productSystemId', 'sku']), response: success },
-    },
-    async request => {
-      requireAdminPermission(request, 'design-material-mappings.update');
-      await removeMapping(pool, request.query);
-      return { code: 0, data: { success: true } } as const;
-    },
-  );
+  registerMaterialCatalog(app, pool);
 }

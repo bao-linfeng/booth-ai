@@ -9,6 +9,7 @@ import { editors } from './registry';
 
 const api = vi.hoisted(() => ({
   systems: vi.fn(),
+  materials: vi.fn(async () => []),
   confirm: vi.fn(({ onOk }: { onOk: () => void }) => onOk()),
   select: vi.fn(),
   current: vi.fn(),
@@ -19,6 +20,9 @@ const api = vi.hoisted(() => ({
   validate: vi.fn(),
 }));
 const codes = vi.hoisted(() => new Set<string>());
+vi.mock('#/api/core/design/promotion', () => ({
+  listSelectableMaterials: api.materials,
+}));
 vi.mock('#/api/core/design/bom-rules', () => ({
   listRuleSystems: api.systems,
   ruleApi: api.select,
@@ -213,6 +217,10 @@ afterEach(() => {
   editors.delete('demo');
   codes.clear();
   vi.clearAllMocks();
+});
+it('loads selectable materials for the active product system only when editing is allowed', async () => {
+  await mount('read', 'write');
+  expect(api.materials).toHaveBeenCalledWith(system.id);
 });
 function button(label: string) {
   return [...container.querySelectorAll('button')].find(

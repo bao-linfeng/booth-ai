@@ -68,7 +68,7 @@ const routes: RouteRecordRaw[] = [
         name: 'DesignMaterialMappings',
         path: 'material-mappings',
         component: () => import('#/views/design/material-mappings/index.vue'),
-        meta: { icon: 'lucide:combine', title: '物料映射' },
+        meta: { icon: 'lucide:combine', title: '物料档案' },
       },
       {
         name: 'DesignCanvasTemplates',

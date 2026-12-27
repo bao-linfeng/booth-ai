@@ -12,11 +12,13 @@ import { Button, message, Modal, Tag, Tooltip } from 'ant-design-vue';
 import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 
+import { useMaterialOptions } from '../material-options';
 import { scopeLabels } from './options';
 
 type RuleRow = DesignSupplementalRule & { index: number };
 
 const props = defineProps<{ disabled: boolean }>();
+const materialOptions = useMaterialOptions();
 const rules = defineModel<DesignSupplementalRule[]>({ required: true });
 const canEdit = computed(() => !props.disabled);
 const [RulesGrid, gridApi] = useVbenVxeGrid<RuleRow>({
@@ -99,11 +101,11 @@ const ruleFields = [
     componentProps: { maxlength: 200 },
   },
   {
-    component: 'Input',
+    component: 'Select',
     fieldName: 'sku',
     label: '料号',
     rules: 'required',
-    componentProps: { maxlength: 64 },
+    componentProps: () => materialOptions(),
   },
   {
     component: 'Input',

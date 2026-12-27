@@ -42,6 +42,10 @@ interface PromotionInput {
     measurementKind: string | null;
     erpCode: string | null;
     sku: string;
+    pricingUnit: string;
+    referencePrice: string | null;
+    referenceCurrency: string | null;
+    referencePriceBasis: string | null;
     sources: unknown[];
   }[];
   conversionVersion: number;
@@ -106,6 +110,12 @@ async function createPendingBom(client: pg.PoolClient, schemeId: string, input: 
     }
     return {
       productName,
+      materialSku: line.sku.trim() || null,
+      productSystemId: line.sku.trim() ? input.productSystemId : null,
+      defaultUnit: line.sku.trim() ? line.pricingUnit : null,
+      referencePrice: line.referencePrice,
+      referenceCurrency: line.referenceCurrency,
+      referencePriceBasis: line.referencePriceBasis,
       productModel,
       specificationMm,
       sourceQuantity: compatible ? original : Number(line.quantity).toFixed(6),

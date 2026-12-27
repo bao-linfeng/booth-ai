@@ -146,6 +146,8 @@ test('page grants and business actions are independent and enforce their real de
     ['GET', '/design/records/:designId', 'design-records.detail'],
     ['POST', '/design/records/:designId/promote', 'schemes.promote-from-design'],
     ['GET', '/design/records/:designId/promotion-options', 'schemes.promote-from-design'],
+    ['GET', '/design/material-mappings/workbook', 'design-material-mappings.read'],
+    ['POST', '/design/material-mappings/import', 'design-material-mappings.update'],
     ['GET', '/design/material-mappings', 'design-material-mappings.read'],
     ['PUT', '/design/material-mappings', 'design-material-mappings.update'],
     ['DELETE', '/design/material-mappings', 'design-material-mappings.update'],

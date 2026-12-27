@@ -36,6 +36,7 @@ export type BomResult = DesignBom & { issues: RuleIssue[]; engineVersion: string
 export interface ParsedBomRules {
   validate(): ValidationResult;
   calculate(input: BomCalculationInput): BomResult;
+  materialReferences?(): readonly { sku: string; unit: string; path: string }[];
   extractReferencedSkus(): readonly string[];
   serialize(): unknown;
 }

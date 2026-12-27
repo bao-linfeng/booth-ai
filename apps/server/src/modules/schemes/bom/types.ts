@@ -5,7 +5,16 @@ export type MeasurementKind = 'count' | 'length' | 'area';
 export type ImportStatus = 'ready' | 'invalid' | 'committed' | 'expired';
 export type DbClient = pg.Pool | pg.PoolClient;
 
-export interface BomItem {
+interface MaterialSnapshot {
+  materialSku?: string | null;
+  productSystemId?: string | null;
+  defaultUnit?: string | null;
+  referencePrice?: string | null;
+  referenceCurrency?: string | null;
+  referencePriceBasis?: string | null;
+}
+
+export interface BomItem extends MaterialSnapshot {
   id: string;
   bomId: string;
   ordinal: number;
@@ -26,6 +35,7 @@ export interface BomItem {
 }
 
 export interface BomRecord {
+  productSystemId?: string | null;
   id: string;
   schemeId: string;
   revision: number;
@@ -38,7 +48,8 @@ export interface BomRecord {
   updatedAt: string;
 }
 
-export interface BomItemInput {
+export interface BomItemInput extends MaterialSnapshot {
+  selectMaterial?: { sku: string; productSystemId: string } | null;
   id?: string;
   productName: string;
   productModel?: string | null;

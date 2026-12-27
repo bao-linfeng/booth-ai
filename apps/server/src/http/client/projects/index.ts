@@ -1,7 +1,7 @@
 import type { TypeProvider } from '../../type-provider.js';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
-import { projectDesign } from '../../../modules/projects/design.js';
+import { projectDesign, publicDesignItems } from '../../../modules/projects/design.js';
 import type { createStorage } from '../../../infra/storage.js';
 import { signImageByKey } from '../../../modules/media/links.js';
 import { clientUserId } from '../../authentication.js';
@@ -314,7 +314,7 @@ export async function registerClientProjectRoutes(app: FastifyInstance, pool: pg
           ...(project.sourceType === 'design_quote'
             ? {
                 designSnapshot: await projectDesign(pool, storage, project.projectId, true),
-                designBomItems: project.materials.bom?.items ?? [],
+                designBomItems: publicDesignItems(project.materials.bom?.items ?? []),
               }
             : {}),
           selectedThemeSummary: theme

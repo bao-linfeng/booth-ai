@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { readMappings } from '../../design-materials/mappings.js';
 import type { LayoutSnapshot, ProductSystemContext, ParsedBomRules, RuleIssue } from '../product-systems/types.js';
 import { unsupported } from '../product-systems/registry.js';
 import * as repo from './repository.js';
@@ -47,15 +48,42 @@ export async function loadCalculator(db: repo.Db, system: ProductSystemContext) 
   };
 }
 
+async function materialWarnings(client: pg.PoolClient, id: string, rules: ParsedBomRules) {
+  const skus = [...rules.extractReferencedSkus()];
+  if (!skus.length) return [];
+  const mappings = await readMappings(client, id, skus, true);
+  const bySku = new Map(mappings.map(item => [item.sku, item]));
+  const references = rules.materialReferences?.() ?? skus.map(sku => ({ sku, unit: '', path: '' }));
+  const issues: RuleIssue[] = [];
+  for (const { sku, unit, path } of references) {
+    const entry = bySku.get(sku);
+    const issue = { sku, path, severity: 'warning' } as const;
+    if (!entry) issues.push({ ...issue, code: 'MATERIAL_MISSING', message: '当前产品体系缺少物料档案' });
+    else if (entry.enabled === false) issues.push({ ...issue, code: 'MATERIAL_DISABLED', message: '物料档案已停用' });
+    else if (unit && unit !== entry.sourceUnit)
+      issues.push({
+        ...issue,
+        code: 'MATERIAL_UNIT_MISMATCH',
+        message: `规则单位为 ${unit}，档案来源单位为 ${entry.sourceUnit || '未设置'}`,
+      });
+  }
+  return issues;
+}
+
 export function ruleService(pool: pg.Pool, system: ProductSystemContext) {
   const provider = capability(system);
   const cases = provider.getStandardCases();
   const { id } = system;
-  function inspect(current: repo.Version, snapshot: repo.Draft | null) {
+  async function inspect(client: pg.PoolClient, current: repo.Version, snapshot: repo.Draft | null, checkMaterials = true) {
     const saved = snapshot ?? repo.missing();
     const rules = parse(system, saved);
     const active = bind(system, current.version, parse(system, current));
-    return { active, rules, saved, validation: review(system, active, rules, saved.revision, cases) };
+    return {
+      active,
+      rules,
+      saved,
+      validation: review(system, active, rules, saved.revision, cases, checkMaterials ? await materialWarnings(client, id, rules) : []),
+    };
   }
   return {
     current: (version?: number) => loadPublished(pool, system, version),
@@ -83,17 +111,17 @@ export function ruleService(pool: pg.Pool, system: ProductSystemContext) {
       }),
     discard: (expected: repo.Expected) => repo.withRules(pool, id, expected, repo.discard),
     validate: (expected: repo.Expected) =>
-      repo.withRules(pool, id, expected, async (_client, _id, current, snapshot) => inspect(current, snapshot).validation),
+      repo.withRules(pool, id, expected, async (client, _id, current, snapshot) => (await inspect(client, current, snapshot)).validation),
     simulate: (input: repo.Expected & { source: 'case' | 'design' | 'bom'; id: string }) =>
       repo.withRules(pool, id, input, async (client, _, current, snapshot) => {
-        const { active, rules, validation } = inspect(current, snapshot);
+        const { active, rules, validation } = await inspect(client, current, snapshot, false);
         ensureValid(validation.errors);
         const layout = await simulationLayout(client, id, cases, input.source, input.id);
         return simulate(layout, active, bind(system, current.version + 1, rules));
       }),
     publish: (input: repo.Expected & { reviewToken: string }, admin: string) =>
       repo.withRules(pool, id, input, async (client, _, current, snapshot) => {
-        const { rules, validation, saved } = inspect(current, snapshot);
+        const { rules, validation, saved } = await inspect(client, current, snapshot);
         ensureValid(validation.errors);
         if (validation.reviewToken !== input.reviewToken)
           throw Object.assign(new Error('Review changed'), { statusCode: 409, reason: 'REVISION_CONFLICT' });

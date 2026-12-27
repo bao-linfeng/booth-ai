@@ -368,13 +368,17 @@ export function validationIssueText(
   bom: { id: string; productName: string; ordinal: number }[] = [],
 ): string {
   const [code = '', lineId] = issue.split(':');
-  if (code === 'ERP_MISSING' || code === 'MEASUREMENT_UNCONFIRMED') {
+  const rowIssues: Record<string, string> = {
+    COUNT_INVALID: '件数必须为整数',
+    ERP_MISSING: '缺 ERP 编码',
+    MEASUREMENT_UNCONFIRMED: '未确认计量',
+  };
+  if (rowIssues[code]) {
     const index = items.findIndex((item) => item.clientLineId === lineId);
     return (
       (index === -1
         ? '有报价行'
-        : `第 ${index + 1} 行「${items[index]?.name}」`) +
-      (code === 'ERP_MISSING' ? '缺 ERP 编码' : '未确认计量')
+        : `第 ${index + 1} 行「${items[index]?.name}」`) + rowIssues[code]
     );
   }
   if (code === 'BOM_MISSING' || code === 'BOM_DUPLICATE') {

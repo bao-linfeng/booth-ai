@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import type { Reference } from './design-review';
+
 import type {
+  BomItem,
   ProjectDetail,
   ProjectStatus,
   Quotation,
@@ -36,7 +39,12 @@ import {
 } from '#/api/core/projects';
 import { randomUuid } from '#/utils/random-uuid';
 
-import { designReviewIssues } from './design-review';
+import {
+  canAdopt,
+  designReviewIssues,
+  differenceRequired,
+  referenceText,
+} from './design-review';
 import {
   failureReason,
   operationFailureMessage,
@@ -91,7 +99,7 @@ const sources = computed(
   () => new Map(frozenItems.value.map((row) => [row.id, row])),
 );
 const reviewIssues = computed(() =>
-  designReviewIssues(props.project, items.value),
+  designReviewIssues(props.project, items.value, currency.value, basis.value),
 );
 const displayed = ref<null | Quotation>(null);
 const baseRevision = ref(0);
@@ -103,6 +111,8 @@ const history = ref<number>();
 /** 全部修订（倒序），用于历史修订下拉 */
 const revisions = ref<QuotationRevisionSummary[]>([]);
 const currency = ref('CNY');
+const basis = ref('excluded');
+const latest = ref<Map<string, Reference> | null>(null);
 /** 保存时遇到修订冲突：草稿保留，可载入最新修订号后再保存 */
 const conflict = ref('');
 let adoptLatest = false;
@@ -132,6 +142,7 @@ const [Form, formApi] = useVbenForm({
   wrapperClass: 'grid-cols-2',
   handleValuesChange: (values) => {
     if (typeof values.currency === 'string') currency.value = values.currency;
+    if (typeof values.priceBasis === 'string') basis.value = values.priceBasis;
     if (!initializing) dirty.value = true;
   },
   handleSubmit: async (values: Record<string, unknown>) => {
@@ -146,6 +157,18 @@ const [Form, formApi] = useVbenForm({
     if (sendEmail && !canSend.value) return;
     if (sendEmail && reviewIssues.value.length > 0) {
       message.error(reviewIssues.value[0]);
+      return;
+    }
+    const changed = items.value.findIndex((line) =>
+      differenceRequired(
+        sources.value.get(line.bomItemId ?? ''),
+        line,
+        String(values.currency),
+        String(values.priceBasis),
+      ),
+    );
+    if (changed !== -1) {
+      message.error(`请填写报价第 ${changed + 1} 行的差异原因`);
       return;
     }
     const payload: QuotationInput = {
@@ -372,6 +395,7 @@ async function confirmSend() {
   }
 }
 async function initialize(quotation: null | Quotation, historyMode = false) {
+  latest.value = null;
   initializing = true;
   displayed.value = quotation;
   viewingHistory.value = historyMode;
@@ -524,10 +548,101 @@ function resetMeasurement(record: QuotationItem) {
   if (designQuote.value && record.kind === 'material')
     record.measurementConfirmed = false;
 }
+const loadingPrices = ref(false);
+function systemId(row: BomItem) {
+  return designQuote.value
+    ? props.project.designSnapshot?.productSystemId
+    : row.productSystemId;
+}
+const comparable = computed(() =>
+  frozenItems.value.some((row) => row.sku && systemId(row)),
+);
+async function comparePrices() {
+  if (
+    !canEdit.value ||
+    viewingHistory.value ||
+    locked.value ||
+    saving.value ||
+    loadingPrices.value
+  )
+    return;
+  const project = props.project;
+  const matches = new Map<string, Reference>();
+  loadingPrices.value = true;
+  latest.value = null;
+  try {
+    const { listSelectableMaterials } =
+      await import('#/api/core/design/promotion');
+    const systems = new Set(frozenItems.value.map(systemId));
+    for (const id of systems) {
+      if (!id) continue;
+      const mappings = await listSelectableMaterials(id);
+      const catalog = new Map(
+        mappings.map((mapping) => [mapping.sku, mapping]),
+      );
+      for (const row of frozenItems.value) {
+        if (!row.sku || systemId(row) !== id) continue;
+        const match = catalog.get(row.sku);
+        if (
+          match?.measurementKind &&
+          match.measurementKind === row.measurementKind
+        )
+          matches.set(row.id, match);
+      }
+    }
+    if (project === props.project && !viewingHistory.value)
+      latest.value = matches;
+  } finally {
+    loadingPrices.value = false;
+  }
+}
+const pendingPrice = ref<{
+  line: QuotationItem;
+  reference: Reference;
+  from: string;
+}>();
+const [PriceModal, priceDialog] = useVbenModal({
+  title: '确认正式单价',
+  confirmText: '确认采用',
+  onConfirm: () => {
+    priceDialog.close();
+    const pending = pendingPrice.value;
+    if (
+      !pending ||
+      !canEdit.value ||
+      locked.value ||
+      saving.value ||
+      viewingHistory.value
+    )
+      return;
+    const { line, reference } = pending;
+    if (
+      !items.value.includes(line) ||
+      !canAdopt(reference, line, currency.value, basis.value)
+    )
+      return;
+    line.unitPrice = reference.referencePrice ?? null;
+    dirty.value = true;
+  },
+});
+function confirmPrice(line: QuotationItem, reference: Reference, from: string) {
+  if (!canAdopt(reference, line, currency.value, basis.value)) return;
+  pendingPrice.value = { line, reference, from };
+  priceDialog.open();
+}
+function referenceOptions(line: QuotationItem) {
+  const frozen = sources.value.get(line.bomItemId ?? '');
+  if (!frozen) return [];
+  const options = [{ from: '询价时', reference: frozen as Reference }];
+  if (latest.value && !viewingHistory.value && frozen.sku && systemId(frozen))
+    options.push({
+      from: '当前档案',
+      reference: latest.value.get(frozen.id) ?? {},
+    });
+  return options;
+}
 const columns = [
-  ...(designQuote.value
-    ? [{ title: '清单来源', field: 'source', width: 170 }]
-    : []),
+  { title: '清单来源', field: 'source', width: 170 },
   { title: '类别', field: 'kind', width: 140 },
   { title: '名称', field: 'name', width: 180 },
   { title: '型号', field: 'model', width: 140 },
@@ -545,7 +660,8 @@ const columns = [
   ...(designQuote.value
     ? [{ title: '计量确认', field: 'measurementConfirmed', width: 110 }]
     : []),
-  { title: '单价', field: 'unitPrice', width: 140 },
+  { title: '参考单价（内部）', field: 'referencePrice', width: 230 },
+  { title: '正式单价', field: 'unitPrice', width: 140 },
   {
     title: '行金额',
     field: 'lineAmount',
@@ -627,6 +743,14 @@ watch(
           从项目清单快照复制材料
         </Button>
         <Button
+          v-if="comparable && canEdit && !viewingHistory && items.length"
+          :disabled="locked || saving"
+          :loading="loadingPrices"
+          @click="comparePrices"
+        >
+          比对当前档案价
+        </Button>
+        <Button
           v-access:code="['projects.quotation']"
           :disabled="locked || viewingHistory"
           @click="add"
@@ -639,20 +763,75 @@ watch(
         class="mb-3"
         type="info"
         show-icon
-        message="请逐行核实 ERP 编码、数量和计价单位，勾选计量确认并补价。变更名称、型号、规格、数量或计价单位需填写差异原因。"
+        message="请逐行核实 ERP 编码、数量和计价单位，勾选计量确认并补价。变更名称、型号、规格、数量、计价单位或采用不同价格时，请填写差异原因。"
       />
       <ItemsGrid>
         <template #editor="{ column, row: record }">
           <template v-if="column.field === 'source'">
             <template v-if="record.bomItemId && sources.has(record.bomItemId)">
               #{{ sources.get(record.bomItemId)?.ordinal }} ·
-              {{ sources.get(record.bomItemId)?.sku }}
+              {{ sources.get(record.bomItemId)?.sku || '手工行' }}
               <div>
                 {{ sources.get(record.bomItemId)?.sourceQuantity }}
                 {{ sources.get(record.bomItemId)?.sourceUnit }}
               </div>
+              <div v-if="sources.get(record.bomItemId)?.sourceSheet">
+                {{ sources.get(record.bomItemId)?.sourceSheet }}
+                行 {{ sources.get(record.bomItemId)?.sourceRow ?? '—' }}
+              </div>
             </template>
             <span v-else>新增</span>
+          </template>
+          <template v-else-if="column.field === 'referencePrice'">
+            <div
+              v-if="
+                record.bomItemId &&
+                sources.get(record.bomItemId)?.unitPrice != null
+              "
+            >
+              标准 BOM 单价
+              {{ sources.get(record.bomItemId)?.unitPrice }}（币种及税费待核）
+            </div>
+            <div
+              v-if="
+                record.bomItemId &&
+                sources.get(record.bomItemId)?.totalPrice != null
+              "
+            >
+              标准 BOM 原总价 {{ sources.get(record.bomItemId)?.totalPrice }}
+            </div>
+            <div
+              v-for="{ from, reference } in referenceOptions(record)"
+              :key="from"
+            >
+              {{ from }} ·
+              {{
+                referenceText(
+                  reference,
+                  reference.defaultUnit === record.pricingUnit
+                    ? record.quantity
+                    : undefined,
+                )
+              }}
+              <template
+                v-if="
+                  reference.referencePrice != null && canEdit && !viewingHistory
+                "
+              >
+                <Button
+                  v-if="canAdopt(reference, record, currency, basis)"
+                  type="link"
+                  size="small"
+                  :disabled="locked || saving"
+                  @click="confirmPrice(record, reference, from)"
+                >
+                  采用{{ from }}价格
+                </Button>
+                <div v-else class="text-muted-foreground">
+                  请核对单位、币种和税费口径
+                </div>
+              </template>
+            </div>
           </template>
           <template v-else-if="column.field === 'measurementConfirmed'">
             <Checkbox
@@ -769,7 +948,8 @@ watch(
       </p>
       <p class="text-sm text-muted-foreground">
         单价留空表示待补，0 是有效零价；行金额按币种小数位逐行 HALF_UP
-        舍入，编辑时实时计算，保存后以服务端结果为准。保存、导出不表示发送。数量/规格/单位改变或新增材料须填写差异原因。
+        舍入，编辑时实时计算，保存后以服务端结果为准。保存、导出不表示发送。新增材料、变更清单或正式单价与标准
+        BOM 单价、询价时参考价及其口径有差异时须填写差异原因。
       </p>
       <Alert
         v-if="reviewIssues.length && !viewingHistory"
@@ -811,6 +991,21 @@ watch(
         </Button>
       </Tooltip>
     </div>
+    <PriceModal>
+      <template v-if="pendingPrice">
+        <p>
+          {{ pendingPrice.line.name }} · 原正式单价
+          {{ pendingPrice.line.unitPrice || '未填' }}
+        </p>
+        <p>
+          {{ pendingPrice.from }} ·
+          {{
+            referenceText(pendingPrice.reference, pendingPrice.line.quantity)
+          }}
+        </p>
+        <p>仅替换本行正式单价，保留冻结清单与历史修订。</p>
+      </template>
+    </PriceModal>
     <ReplaceModal>
       将用项目清单覆盖当前
       {{ items.length }}

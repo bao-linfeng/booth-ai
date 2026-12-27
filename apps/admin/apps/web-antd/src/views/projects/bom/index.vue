@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { BomImportResult, BomItem, BomRecord } from '#/api/core/bom';
+import type { MaterialMapping } from '#/api/core/design/promotion';
 import type { DictionaryItemRecord } from '#/api/core/dictionaries';
 
 import { computed, nextTick, ref } from 'vue';
@@ -13,6 +14,7 @@ import {
   Descriptions as ADescriptions,
   Empty as AEmpty,
   Modal as AModal,
+  Select as ASelect,
   Tag as ATag,
   Tooltip as ATooltip,
   message,
@@ -29,12 +31,14 @@ import {
   updateBomItemsApi,
   uploadBomImportApi,
 } from '#/api/core/bom';
+import { listSelectableMaterials } from '#/api/core/design/promotion';
 import {
   getDictionaryItemsApi,
   getDictionaryListApi,
 } from '#/api/core/dictionaries';
 import { randomUuid } from '#/utils/random-uuid';
 
+import { referenceText } from '../design-review';
 import { compareRows } from './summary';
 const props = defineProps<{ published?: boolean }>();
 const emit = defineEmits<{ reload: [] }>();
@@ -84,6 +88,7 @@ const pricingUnits: Record<string, string> = { area: 'm²', length: 'm' };
 const selectedPricingUnit = computed(() => {
   const product = selectedProduct.value;
   return (
+    product?.defaultUnit ??
     (product && pricingUnits[product.measurementKind]) ??
     product?.sourceUnit ??
     '—'
@@ -165,6 +170,82 @@ const [ProductModal, productModal] = useVbenModal({
   footer: false,
 });
 
+const catalog = ref<MaterialMapping[]>([]);
+const catalogLoading = ref(false);
+const candidateSku = ref<string>();
+const selection = ref<null | { productSystemId: string; sku: string }>();
+const candidate = computed(() =>
+  catalog.value.find((item) => item.sku === candidateSku.value),
+);
+const options = computed(() =>
+  catalog.value.map((item) => ({
+    value: item.sku,
+    label: [item.sku, item.productName, item.productModel, item.defaultUnit]
+      .filter(Boolean)
+      .join(' · '),
+    disabled: !item.defaultUnit || !item.measurementKind,
+  })),
+);
+
+function changeMaterial(mapping?: MaterialMapping) {
+  const item = itemDraft.value;
+  const system = bomData.value?.productSystemId;
+  if (!item || (mapping && !system)) return;
+  const kind = mapping?.measurementKind;
+  let nextUnit = item.sourceUnit;
+  if (mapping?.defaultUnit && kind) {
+    if (kind === 'count') nextUnit = mapping.defaultUnit;
+    else if (kind !== item.measurementKind) {
+      const units =
+        kind === 'length' ? ['mm', 'm'] : ['mm²', 'mm2', 'm²', 'm2'];
+      nextUnit =
+        mapping.sourceUnit && units.includes(mapping.sourceUnit)
+          ? mapping.sourceUnit
+          : mapping.defaultUnit;
+    }
+  }
+  AModal.confirm({
+    title: mapping ? '确认采用该物料档案？' : '解除物料档案关联？',
+    content: mapping
+      ? `将采用 ${mapping.sku}，型号 ${mapping.productModel}，ERP 编码 ${mapping.erpCode}，原单位 ${item.sourceUnit} → ${nextUnit}，计价单位 ${mapping.defaultUnit}，参考价 ${referenceText(mapping)}。保留名称、规格、原数量、单价和总价，请复核数量与金额。`
+      : '将移除 SKU 与参考价，保留产品信息、数量和人工价格。',
+    onOk: async () => {
+      if (itemDraft.value !== item) return;
+      if (mapping && system && kind) {
+        selection.value = { productSystemId: system, sku: mapping.sku };
+        itemDraft.value = {
+          ...item,
+          productSystemId: system,
+          materialSku: mapping.sku,
+          defaultUnit: mapping.defaultUnit,
+          referencePrice: mapping.referencePrice,
+          referenceCurrency: mapping.referenceCurrency,
+          referencePriceBasis: mapping.referencePriceBasis,
+          sourceUnit: nextUnit,
+          measurementKind: kind,
+        };
+        await editApi.setValues({
+          erpCode: mapping.erpCode,
+          productModel: mapping.productModel,
+          measurementKind: kind,
+        });
+      } else {
+        selection.value = null;
+        itemDraft.value = {
+          ...item,
+          productSystemId: null,
+          materialSku: null,
+          defaultUnit: null,
+          referencePrice: null,
+          referenceCurrency: null,
+          referencePriceBasis: null,
+        };
+      }
+      candidateSku.value = undefined;
+    },
+  });
+}
+
 const [EditForm, editApi] = useVbenForm({
   showDefaultActions: false,
   wrapperClass: 'grid-cols-1 sm:grid-cols-2',
@@ -175,7 +256,12 @@ const [EditForm, editApi] = useVbenForm({
       fieldName: 'productName',
       rules: 'required',
     },
-    { component: 'Input', label: '产品型号', fieldName: 'productModel' },
+    {
+      component: 'Input',
+      label: '产品型号',
+      fieldName: 'productModel',
+      componentProps: () => ({ disabled: !!selection.value }),
+    },
     { component: 'Input', label: '尺寸规格(mm)', fieldName: 'specificationMm' },
     {
       component: 'Input',
@@ -189,13 +275,19 @@ const [EditForm, editApi] = useVbenForm({
       fieldName: 'measurementKind',
       rules: 'selectRequired',
       componentProps: () => ({
+        disabled: !!itemDraft.value?.materialSku,
         options: measurementKinds.value.map((kind) => ({
           label: kind.itemLabel,
           value: kind.itemValue,
         })),
       }),
     },
-    { component: 'Input', label: 'ERP编码', fieldName: 'erpCode' },
+    {
+      component: 'Input',
+      label: 'ERP编码',
+      fieldName: 'erpCode',
+      componentProps: () => ({ disabled: !!selection.value }),
+    },
     { component: 'Input', label: '单价/¥', fieldName: 'unitPrice' },
     { component: 'Input', label: '总价/¥', fieldName: 'totalPrice' },
     { component: 'Input', label: '重量合计/kg', fieldName: 'totalWeightKg' },
@@ -401,6 +493,27 @@ async function startItemEdit(id: string) {
   const item = bomData.value.items.find((entry) => entry.id === id);
   if (!item) return;
   itemDraft.value = { ...item };
+  candidateSku.value = undefined;
+  selection.value = undefined;
+  catalog.value = [];
+  catalogLoading.value = false;
+  const system = bomData.value.productSystemId;
+  const active = itemDraft.value;
+  if (system && hasAccessByCodes(['scheme-boms.update'])) {
+    catalogLoading.value = true;
+    void listSelectableMaterials(system)
+      .then((items) => {
+        if (itemDraft.value === active)
+          catalog.value = items.filter((m) => m.enabled !== false);
+      })
+      .catch(() => {
+        if (itemDraft.value === active)
+          message.warning('档案加载失败，仍可编辑原有产品信息');
+      })
+      .finally(() => {
+        if (itemDraft.value === active) catalogLoading.value = false;
+      });
+  }
   bomEditRevision.value = bomData.value.revision;
   editModal.open();
   await nextTick();
@@ -498,6 +611,7 @@ async function saveBomDraft(draft: BomItem, changeReason: string) {
         const item = original.id === draft.id ? draft : original;
         return {
           id: item.id,
+          selectMaterial: item.id === draft.id ? selection.value : undefined,
           productName: item.productName,
           productModel: item.productModel,
           specificationMm: item.specificationMm,
@@ -600,6 +714,13 @@ const [ItemsGrid] = useVbenVxeGrid<BomItem>({
   gridOptions: {
     columns: [
       { title: '序号', field: 'ordinal', width: 60 },
+      { title: '物料编码', field: 'materialSku', minWidth: 130 },
+      {
+        title: '参考单价',
+        field: 'referencePrice',
+        minWidth: 220,
+        formatter: ({ row }: { row: BomItem }) => referenceText(row),
+      },
       {
         title: '产品名称',
         field: 'productName',
@@ -858,12 +979,57 @@ defineExpose({ open });
     :confirm-loading="bomSaving"
   >
     <p v-if="published" class="text-destructive">{{ warning }}</p>
+    <div v-if="itemDraft" class="mb-4 space-y-2">
+      <p>
+        当前物料 · {{ itemDraft.materialSku ?? '手工行' }} · 原单位
+        {{ itemDraft.sourceUnit }} · {{ referenceText(itemDraft) }}
+      </p>
+      <p
+        v-if="
+          itemDraft.materialSku &&
+          itemDraft.productSystemId !== bomData?.productSystemId
+        "
+        class="text-destructive"
+      >
+        该行属于其他产品体系，请重新选择物料。
+      </p>
+      <div class="flex flex-wrap items-center gap-2">
+        <ASelect
+          v-if="bomData?.productSystemId"
+          v-model:value="candidateSku"
+          class="min-w-60 flex-1"
+          :options="options"
+          :loading="catalogLoading"
+          show-search
+          option-filter-prop="label"
+          placeholder="按物料编码、名称、型号选择档案"
+        />
+        <span v-else>方案未设置产品体系，暂不能选料</span>
+        <AButton
+          v-if="bomData?.productSystemId"
+          :disabled="!candidate"
+          @click="changeMaterial(candidate)"
+        >
+          采用档案
+        </AButton>
+        <AButton v-if="itemDraft.materialSku" @click="changeMaterial()">
+          解除关联
+        </AButton>
+      </div>
+      <p v-if="candidate">档案参考价 · {{ referenceText(candidate) }}</p>
+    </div>
     <EditForm />
   </EditModal>
   <ProductModal class="w-[720px]">
     <ADescriptions v-if="selectedProduct" bordered size="small" :column="1">
       <ADescriptionsItem label="序号">
         {{ selectedProduct.ordinal }}
+      </ADescriptionsItem>
+      <ADescriptionsItem label="物料编码">
+        {{ selectedProduct.materialSku ?? '手工行' }}
+      </ADescriptionsItem>
+      <ADescriptionsItem label="参考单价">
+        {{ referenceText(selectedProduct, selectedProduct.quantity) }}
       </ADescriptionsItem>
       <ADescriptionsItem label="产品名称">
         <span class="break-all">{{ selectedProduct.productName }}</span>

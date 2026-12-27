@@ -97,6 +97,21 @@ test(
     const fabricDraft = await other.save({ expectedVersion: 2, expectedRevision: 0 }, admin, 1);
     assert.deepEqual(fabricDraft.settings, historical.settings);
     assert.equal(fabricDraft.schemaVersion, 2);
+    const fabricLock = { expectedVersion: 2, expectedRevision: fabricDraft.revision };
+    const missing = await other.validate(fabricLock);
+    const column = missing.warnings.find(issue => issue.path === 'columnSku');
+    assert.equal(column?.code, 'MATERIAL_MISSING');
+    await pool.query(
+      `INSERT INTO design_material_mappings(product_system_id,sku,erp_code,product_model,source_unit,measurement_kind,factor,default_unit,enabled)
+       VALUES($1,$2,'COLUMN','New','个','count',1,'个',true),($3,$2,'COLUMN','Other','根','count',1,'根',false)`,
+      [fabric.id, column!.sku, system.id],
+    );
+    const mismatched = await other.validate(fabricLock);
+    assert.ok(mismatched.warnings.some(issue => issue.path === 'columnSku' && issue.code === 'MATERIAL_UNIT_MISMATCH'));
+    await pool.query('UPDATE design_material_mappings SET enabled=false WHERE product_system_id=$1', [fabric.id]);
+    const disabled = await other.validate(fabricLock);
+    assert.ok(disabled.warnings.some(issue => issue.path === 'columnSku' && issue.code === 'MATERIAL_DISABLED'));
+    await assert.rejects(other.publish({ ...fabricLock, reviewToken: mismatched.reviewToken }, admin), { reason: 'REVISION_CONFLICT' });
     const first = { expectedVersion: 1, expectedRevision: 0 };
     await assert.rejects(service.save(first, admin, { settings: historical.settings, description: '' }), /Invalid packs settings/);
     const draft = await service.save(first, admin, { settings: { packs: 5 }, description: 'Updated packs' });
