@@ -18,7 +18,7 @@ export const CS_LOCALES = [
   'ms',
 ] as const satisfies readonly MessageLocale[];
 export type CsLocale = (typeof CS_LOCALES)[number];
-export const ENTRY_POINTS = ['scheme_detail', 'quote_receipt', 'my_project', 'floating'] as const;
+export const ENTRY_POINTS = ['scheme_detail', 'quote_receipt', 'my_project', 'floating', 'design_editor', 'design_history'] as const;
 export type EntryPoint = (typeof ENTRY_POINTS)[number];
 export type ConversationStatus = 'queued' | 'active' | 'closed';
 export type EventCode = 'claimed' | 'released' | 'transferred' | 'closed' | 'merged' | 'agent_unavailable';
@@ -26,7 +26,10 @@ export const MAX_BODY_LENGTH = 2000;
 
 export type Subject = { kind: 'user'; userId: string } | { kind: 'visitor'; visitorId: string };
 /** themeJobId：附带本人 AI 换主题任务当前选定的效果图（只对登录用户有效） */
-export type ContextInput = { kind: 'scheme'; schemeCode: string; themeJobId?: string } | { kind: 'project'; projectId: string };
+export type ContextInput =
+  | { kind: 'scheme'; schemeCode: string; themeJobId?: string }
+  | { kind: 'project'; projectId: string }
+  | { kind: 'design'; designId: string; revision: number };
 
 export function csError(reason: string, statusCode = 409) {
   return domainError(reason, statusCode);
@@ -68,6 +71,10 @@ export interface SchemeSnapshot {
   openingCount: number | null;
   themeResultId?: string;
 }
+export interface DesignSnapshot {
+  name: string;
+  revision: number;
+}
 export interface ProjectSnapshot {
   projectNo: string;
   schemeCode: string | null;
@@ -81,6 +88,7 @@ export interface ProjectSnapshot {
 }
 export type ContextDto = { id: string; entryPoint: EntryPoint; createdAt: string } & (
   | { kind: 'scheme'; schemeCode: string; snapshot: SchemeSnapshot }
+  | { kind: 'design'; designId: string; snapshot: DesignSnapshot }
   | { kind: 'project'; projectId: string; snapshot: ProjectSnapshot }
 );
 
@@ -229,15 +237,17 @@ export function toAdminConversation(
 
 export interface ContextRow {
   id: string;
-  kind: 'scheme' | 'project';
+  kind: ContextInput['kind'];
+  designId: string | null;
   ref: string;
   entryPoint: EntryPoint;
-  snapshot: SchemeSnapshot | ProjectSnapshot;
+  snapshot: ContextDto['snapshot'];
   createdAt: Date | string;
 }
 
 export function toContext(row: ContextRow): ContextDto {
   const base = { id: row.id, entryPoint: row.entryPoint, createdAt: iso(row.createdAt)! };
+  if (row.kind === 'design') return { ...base, kind: 'design', designId: row.designId!, snapshot: row.snapshot as DesignSnapshot };
   return row.kind === 'scheme'
     ? { ...base, kind: 'scheme', schemeCode: (row.snapshot as SchemeSnapshot).schemeCode, snapshot: row.snapshot as SchemeSnapshot }
     : { ...base, kind: 'project', projectId: row.ref, snapshot: row.snapshot as ProjectSnapshot };
@@ -270,7 +280,7 @@ export const messageColumns = `m.id, m.seq, m.conversation_id AS "conversationId
   m.sender_type AS "senderType", m.sender_admin_id AS "senderAdminId", sa.nickname AS "agentNickname", sa.username AS "agentUsername",
   su.username AS "customerUsername", m.kind, m.visibility, m.body, m.locale, m.event_code AS "eventCode", m.event_params AS "eventParams",
   m.client_message_id AS "clientMessageId", m.created_at AS "createdAt",
-  CASE WHEN x.id IS NULL THEN NULL ELSE json_build_object('id',x.id,'kind',x.kind,'ref',x.ref,'entryPoint',x.entry_point,'snapshot',x.snapshot,'createdAt',x.created_at) END AS context,
+  CASE WHEN x.id IS NULL THEN NULL ELSE json_build_object('id',x.id,'kind',x.kind,'ref',x.ref,'designId',x.design_id,'entryPoint',x.entry_point,'snapshot',x.snapshot,'createdAt',x.created_at) END AS context,
   COALESCE((SELECT json_agg(json_build_object('locale',t.target_locale,'status',t.status,'body',t.body) ORDER BY t.target_locale)
     FROM cs_message_translations t WHERE t.message_id=m.id), '[]') AS translations`;
 export const messageJoins = `LEFT JOIN admins sa ON sa.id=m.sender_admin_id LEFT JOIN users su ON su.id=c.customer_user_id

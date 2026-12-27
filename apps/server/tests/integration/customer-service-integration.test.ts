@@ -988,3 +988,83 @@ test('HTTP: visitor tokens, isolation, rate limits and admin permissions (CS09/C
     conversationId,
   );
 });
+test('design cards freeze only owned saved revisions without BOM or models', enabled, async t => {
+  const pool = await csTestPool(t);
+  const redis = csTestRedis(t);
+  const app = await buildApp(testConfig(), { database: async () => {}, redis: async () => {}, storage: async () => {} }, {
+    pool,
+    redis,
+    storage: {},
+  } as never);
+  t.after(() => app.close());
+  const userId = await seedUser(pool);
+  const subject = { kind: 'user', userId } as const;
+  const token = await createSession(
+    redis,
+    { site: 'client', localId: userId, externalUserId: 1, username: 'test', loginSource: 'password', sessionVersion: 1 },
+    3600,
+    Math.floor(Date.now() / 1000) + 3600,
+  );
+  const headers = { authorization: `Bearer ${token}` };
+  const url = '/api/v1/client/customer-service/conversations';
+  const designId = randomUUID();
+  await pool.query('INSERT INTO design_records(id,user_id,name,draft) VALUES ($1,$2,$3,$4)', [
+    designId,
+    userId,
+    'First',
+    { private: 'hidden' },
+  ]);
+  const draftId = randomUUID();
+  await pool.query(
+    `INSERT INTO design_records(id,user_id,status,source_type,request_id,saved_at,draft)
+      VALUES ($1,$2,'draft','blank',$3,NULL,'{}')`,
+    [draftId, userId, randomUUID()],
+  );
+  const context = { kind: 'design', designId, revision: 1 } as const;
+  const input = { context, entryPoint: 'design_history' } as const;
+  const open = (body: object) => app.inject({ method: 'POST', url, headers, payload: { ...input, context: body } });
+  assert.equal((await open({ kind: 'design', designId })).statusCode, 400);
+  assert.equal((await open({ ...context, name: 'forged' })).statusCode, 400);
+  assert.equal((await open({ ...context, designId: draftId })).statusCode, 404);
+  for (const other of [
+    { kind: 'user', userId: await seedUser(pool) },
+    { kind: 'visitor', visitorId: (await issueVisitor(pool, 'en')).visitorId },
+  ] as const) {
+    await assert.rejects(openConversation(pool, redis, other, input, 'en'), { reason: 'CONTEXT_NOT_FOUND' });
+  }
+  const opened = await open(context);
+  assert.equal(opened.statusCode, 201, opened.body);
+  const { conversation, contexts } = opened.json().data;
+  assert.equal(contexts[0].designId, designId);
+  assert.deepEqual(contexts[0].snapshot, { name: 'First', revision: 1 });
+  const resend = (revision: number) =>
+    app.inject({
+      method: 'POST',
+      url: `${url}/${conversation.id}/contexts`,
+      headers,
+      payload: { entryPoint: 'design_editor', context: { ...context, revision } },
+    });
+  assert.equal((await resend(1)).json().data.message.context.id, contexts[0].id);
+  await pool.query("UPDATE design_records SET name='Second',revision=2 WHERE id=$1", [designId]);
+  const stale = await resend(1);
+  assert.equal(stale.statusCode, 409);
+  assert.equal(stale.json().error.reason, 'DESIGN_RECORD_CONFLICT');
+  const updated = await resend(2);
+  assert.equal(updated.statusCode, 201, updated.body);
+  const card = updated.json().data.message.context;
+  assert.equal(card.designId, designId);
+  assert.equal(card.entryPoint, 'design_editor');
+  assert.notEqual(card.id, contexts[0].id);
+  assert.deepEqual(card.snapshot, { name: 'Second', revision: 2 });
+  assert.deepEqual(
+    (await listCustomerMessages(pool, subject, { limit: 10 })).items.map(m => m.context?.snapshot),
+    [contexts[0].snapshot, contexts[0].snapshot, card.snapshot],
+  );
+  const agent = { adminId: await seedAdmin(pool), supervise: false };
+  const queue = await listConversations(pool, agent, { tab: 'queue', page: 1, pageSize: 20 });
+  assert.deepEqual(queue.items[0]!.contextSummary, ['展台设计 First V1', '展台设计 Second V2']);
+  assert.deepEqual((await getConversationDetail(pool, agent, conversation.id)).contexts, [contexts[0], card]);
+  await assert.rejects(pool.query('DELETE FROM design_records WHERE id=$1', [designId]), {
+    constraint: 'cs_conversation_contexts_design_id_fkey',
+  });
+});

@@ -3,11 +3,12 @@ import type { ProjectStatus } from './projects'
 
 // 在线客服客户端接口（服务端 /api/v1/client/customer-service，契约见在线客服模块开发计划 §6）
 export type CsLocale = 'zh' | 'en' | 'fr' | 'de' | 'ja' | 'ru' | 'it' | 'es' | 'ar' | 'hi' | 'pt' | 'ms'
-export type EntryPoint = 'scheme_detail' | 'quote_receipt' | 'my_project' | 'floating'
+export type EntryPoint = 'scheme_detail' | 'quote_receipt' | 'my_project' | 'design_editor' | 'design_history' | 'floating'
 export type ConversationStatus = 'queued' | 'active' | 'closed'
 export type EventCode = 'claimed' | 'released' | 'transferred' | 'closed' | 'merged' | 'agent_unavailable'
 /** themeJobId：附带本人 AI 换主题任务当前选定的效果图 */
-export type ContextInput = { kind: 'scheme'; schemeCode: string; themeJobId?: string } | { kind: 'project'; projectId: string }
+export interface DesignReference { designId: string; revision: number }
+export type ContextInput = ({ kind: 'design' } & DesignReference) | { kind: 'scheme'; schemeCode: string; themeJobId?: string } | { kind: 'project'; projectId: string }
 
 export interface ConversationDto {
   id: string
@@ -35,7 +36,8 @@ export interface ProjectSnapshot {
   customerType: 'individual' | 'company'; countryCode: string; city: string; exhibitionName: string; submittedAt: string
 }
 export type ContextDto = { id: string; entryPoint: EntryPoint; createdAt: string } &
-  ({ kind: 'scheme'; schemeCode: string; snapshot: SchemeSnapshot } | { kind: 'project'; projectId: string; snapshot: ProjectSnapshot })
+  ({ kind: 'design'; designId: string; snapshot: { name: string; revision: number } }
+    | { kind: 'scheme'; schemeCode: string; snapshot: SchemeSnapshot } | { kind: 'project'; projectId: string; snapshot: ProjectSnapshot })
 
 export interface TranslationDto { locale: CsLocale; status: 'pending' | 'done' | 'failed'; body: string | null }
 

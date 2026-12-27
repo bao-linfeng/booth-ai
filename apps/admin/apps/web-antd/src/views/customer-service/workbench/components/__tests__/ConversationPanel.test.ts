@@ -11,6 +11,7 @@ import { createApp, h, reactive } from 'vue';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import ContextPanel from '../ContextPanel.vue';
 import ConversationPanel from '../ConversationPanel.vue';
 
 const api = vi.hoisted(() => ({
@@ -21,6 +22,14 @@ const api = vi.hoisted(() => ({
   postMessageApi: vi.fn(),
   releaseConversationApi: vi.fn(),
 }));
+
+const access = vi.hoisted(() => ({
+  hasAccessByCodes: vi.fn(),
+  hasRoute: vi.fn(),
+  push: vi.fn(),
+}));
+vi.mock('@vben/access', () => ({ useAccess: () => access }));
+vi.mock('vue-router', () => ({ useRouter: () => access }));
 
 vi.mock('#/api/core/customer-service', () => ({
   ...api,
@@ -73,6 +82,8 @@ vi.mock('ant-design-vue', async () => {
   });
   return {
     Button,
+    Descriptions: passthrough,
+    DescriptionsItem: passthrough,
     Empty: passthrough,
     Image: passthrough,
     Input: { TextArea },
@@ -210,6 +221,80 @@ afterEach(() => {
   app?.unmount();
   container.remove();
   app = undefined;
+});
+
+describe('design consultation', () => {
+  const context = {
+    createdAt: '2026-10-09T00:00:00Z',
+    designId: 'saved-design',
+    entryPoint: 'design_editor',
+    id: 'card',
+    kind: 'design',
+    snapshot: { name: '秋季展台', revision: 3 },
+  } as const;
+
+  it('keeps the name and version of each message for the same design', async () => {
+    api.listMessagesApi.mockResolvedValueOnce({
+      hasMore: false,
+      items: [
+        { ...message('A', 10, ''), context, kind: 'context' },
+        {
+          ...message('A', 11, ''),
+          context: {
+            ...context,
+            id: 'new-card',
+            snapshot: { name: '冬季展台', revision: 4 },
+          },
+          kind: 'context',
+        },
+      ],
+    });
+    await mount('A');
+    expect(text()).toContain('咨询版本 V3');
+    expect(text()).toContain('秋季展台');
+    expect(text()).toContain('咨询版本 V4');
+    expect(text()).toContain('冬季展台');
+  });
+
+  function mountContextPanel(allowed: boolean, hasRoute: boolean) {
+    access.hasAccessByCodes.mockImplementation(
+      (codes: string[]) => allowed && codes.includes('design-records.detail'),
+    );
+    access.hasRoute.mockImplementation(
+      (name: string) => hasRoute && name === 'DesignDetail',
+    );
+    const detail = conversation('A');
+    detail.conversation.customer = { kind: 'visitor', visitorId: 'guest' };
+    detail.contexts = [
+      context,
+      { ...context, entryPoint: 'design_history', id: 'other' },
+    ];
+    container = document.createElement('div');
+    app = createApp(ContextPanel, { detail });
+    app.directive('access', {});
+    app.mount(container);
+    expect(text()).toContain('秋季展台');
+    expect(text()).toContain('咨询版本 V3');
+    expect(text()).toContain('设计编辑器');
+    expect(text()).toContain('设计历史');
+  }
+
+  it.each([
+    [false, true],
+    [true, false],
+  ])('hides the link with permission=%s and route=%s', (allowed, hasRoute) => {
+    mountContextPanel(allowed, hasRoute);
+    expect(text()).not.toContain('查看最新设计');
+  });
+
+  it('shows the link and navigates when both permission and route are present', () => {
+    mountContextPanel(true, true);
+    button('查看最新设计').click();
+    expect(access.push).toHaveBeenCalledWith({
+      name: 'DesignDetail',
+      params: { designId: context.designId },
+    });
+  });
 });
 
 describe('conversation panel switching', () => {

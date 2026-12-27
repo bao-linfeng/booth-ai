@@ -1025,6 +1025,8 @@
     "openFailed": "Tidak dapat menyambung ke sembang. Cuba lagi kemudian",
     "empty": "Tanya apa sahaja di sini",
     "contextScheme": "Reka bentuk",
+    "contextDesign": "Reka bentuk gerai",
+    "designChanged": "Reka bentuk telah berubah. Kad tidak dihantar. Muat semula sejarah untuk mengesahkan versi atau teruskan sembang.",
     "contextProject": "Projek",
     "themedEffect": "Paparan tema AI",
     "openings": "{count} sisi terbuka",

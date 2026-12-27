@@ -39,6 +39,12 @@ const context = {
     {
       type: 'object',
       additionalProperties: false,
+      required: ['kind', 'designId', 'revision'],
+      properties: { kind: { const: 'design' }, designId: uuid, revision: { type: 'integer', minimum: 1, maximum: 2147483647 } },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
       required: ['kind', 'schemeCode'],
       properties: {
         kind: { const: 'scheme' },

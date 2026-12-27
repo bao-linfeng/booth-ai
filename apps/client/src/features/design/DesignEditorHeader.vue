@@ -11,7 +11,9 @@ export type ViewTab = typeof VIEW_TABS[number]['id']
 </script>
 
 <script setup lang="ts">
-import { Save } from 'lucide-vue-next'
+import { useAuthStore } from '@/stores/auth'
+import { useDesignCustomerService } from '@/features/customer-service/useCustomerServiceContext'
+import { MessageCircle, Save } from 'lucide-vue-next'
 import { ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import DraftActions from './DraftActions.vue'
@@ -22,6 +24,12 @@ defineEmits<{ select: [view: ViewTab] }>()
 const { session, name, synced, savingDraft, savedAt, blocked, error, prepare, release, snapshot, released } = useDesign()
 const actions = ref<InstanceType<typeof DraftActions>>()
 const editor = { prepare, release, issue: props.issue }
+const auth = useAuthStore()
+const { consult } = useDesignCustomerService('design_editor')
+function consultDesign() {
+  if (!auth.isLoggedIn || blocked.value || released.value) return consult()
+  return actions.value?.save(snapshot(), { ...editor, consult })
+}
 const groups = [
   { label: '设计编辑', tabs: VIEW_TABS.slice(0, 2) },
   { label: '效果查看', tabs: VIEW_TABS.slice(2, 4) },
@@ -42,6 +50,9 @@ const { config } = session.draft
     <div class="flex flex-wrap gap-2">
       <slot />
       <DraftActions ref="actions" />
+      <Button variant="outline" size="sm" @click="consultDesign">
+        <MessageCircle class="size-4" aria-hidden="true" />咨询客服
+      </Button>
       <Button variant="outline" size="sm" :disabled="blocked || released" @click="actions?.discard(snapshot(), editor)">放弃草稿</Button>
       <Button size="sm" :disabled="blocked || released" @click="actions?.save(snapshot(), editor)">
         <Save class="size-4" aria-hidden="true" />保存方案

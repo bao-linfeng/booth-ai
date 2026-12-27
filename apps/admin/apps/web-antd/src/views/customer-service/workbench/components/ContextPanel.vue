@@ -3,6 +3,7 @@ import type { ConversationDetail } from '#/api/core/customer-service';
 
 import { useRouter } from 'vue-router';
 
+import { useAccess } from '@vben/access';
 import { formatDateTime } from '@vben/utils';
 
 import {
@@ -22,6 +23,13 @@ import {
 defineProps<{ detail: ConversationDetail | null }>();
 const emit = defineEmits<{ select: [id: string] }>();
 const router = useRouter();
+const { hasAccessByCodes } = useAccess();
+
+const contextTags = {
+  design: { color: 'purple', label: '展台设计' },
+  project: { color: 'green', label: '项目' },
+  scheme: { color: 'blue', label: '方案' },
+} as const;
 
 const sourceLabels = {
   custom_request: '定制需求',
@@ -29,6 +37,8 @@ const sourceLabels = {
   quote_request: '报价申请',
 } as const;
 const entryLabels = {
+  design_editor: '设计编辑器',
+  design_history: '设计历史',
   floating: '悬浮按钮',
   my_project: '我的项目',
   quote_receipt: '受理回执',
@@ -75,7 +85,7 @@ const entryLabels = {
           v-if="detail.contexts.length === 0"
           class="text-xs text-muted-foreground"
         >
-          客户未携带方案或项目
+          客户未携带方案、项目或设计
         </div>
         <div
           v-for="context in detail.contexts"
@@ -83,8 +93,8 @@ const entryLabels = {
           class="mb-2 rounded border border-border p-2 text-sm"
         >
           <div class="mb-1 flex items-center justify-between">
-            <Tag :color="context.kind === 'scheme' ? 'blue' : 'green'">
-              {{ context.kind === 'scheme' ? '方案' : '项目' }}
+            <Tag :color="contextTags[context.kind].color">
+              {{ contextTags[context.kind].label }}
             </Tag>
             <span class="text-xs text-muted-foreground">{{
               entryLabels[context.entryPoint]
@@ -118,6 +128,29 @@ const entryLabels = {
               "
             >
               查看方案
+            </Button>
+          </template>
+          <template v-else-if="context.kind === 'design'">
+            <div class="break-words">{{ context.snapshot.name }}</div>
+            <div class="text-xs text-muted-foreground">
+              咨询版本 V{{ context.snapshot.revision }}
+            </div>
+            <Button
+              v-if="
+                hasAccessByCodes(['design-records.detail']) &&
+                router.hasRoute('DesignDetail')
+              "
+              class="h-auto p-0"
+              size="small"
+              type="link"
+              @click="
+                router.push({
+                  name: 'DesignDetail',
+                  params: { designId: context.designId },
+                })
+              "
+            >
+              查看最新设计
             </Button>
           </template>
           <template v-else>

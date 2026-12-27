@@ -29,6 +29,7 @@ interface DesignSummary {
 }
 
 interface DesignListItem extends DesignSummary {
+  revision: number
   preview: {
     width: number
     depth: number

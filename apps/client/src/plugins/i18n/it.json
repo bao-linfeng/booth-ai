@@ -1025,6 +1025,8 @@
     "openFailed": "Chat non raggiungibile. Riprova più tardi",
     "empty": "Chiedici qualsiasi cosa qui",
     "contextScheme": "Stand",
+    "contextDesign": "Design dello stand",
+    "designChanged": "Il design è cambiato. Nessuna scheda inviata. Aggiorna la cronologia per confermare la versione o continua la chat.",
     "contextProject": "Progetto",
     "themedEffect": "Render con tema IA",
     "openings": "{count} lati aperti",

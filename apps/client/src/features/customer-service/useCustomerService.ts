@@ -27,12 +27,12 @@ const state = reactive({
   connection: 'idle' as ConnectionState,
   unreadCount: 0,
   /** 一次性提示：contextUnavailable（上下文不可用）/ openFailed / rateLimited（发送太频繁） */
-  notice: '' as '' | 'contextUnavailable' | 'openFailed' | 'rateLimited',
+  notice: '' as '' | 'contextUnavailable' | 'designChanged' | 'openFailed' | 'rateLimited',
   busy: false,
 })
 /** 当前页面可一键发给客服的上下文（方案详情页登记方案、项目详情页登记项目），离开时清除；不随会话状态重置 */
 /** label：按钮提示里显示的方案编号或项目编号 */
-export interface PageContext { context: ContextInput; entryPoint: EntryPoint; label: string }
+export interface PageContext { context: Exclude<ContextInput, { kind: 'design' }>; entryPoint: EntryPoint; label: string }
 const pageContext = shallowRef<PageContext | null>(null)
 const readSeqs = new Map<string, number>()
 let idleTimer: ReturnType<typeof setTimeout> | undefined
@@ -192,8 +192,9 @@ async function openRound(epoch: number, entryPoint: EntryPoint, context?: Contex
   } catch (failure) {
     // 上下文不存在或无权使用、或发卡片太频繁时仍打开面板，只是不附带上下文
     const { status, reason } = errorReason(failure)
-    if (!context || (status !== 429 && reason !== 'CONTEXT_NOT_FOUND')) throw failure
-    state.notice = status === 429 ? 'rateLimited' : 'contextUnavailable'
+    const changed = context?.kind === 'design' && reason === 'DESIGN_RECORD_CONFLICT'
+    if (!context || (!changed && status !== 429 && reason !== 'CONTEXT_NOT_FOUND')) throw failure
+    state.notice = changed ? 'designChanged' : status === 429 ? 'rateLimited' : 'contextUnavailable'
     applyOpen(await withSubject(epoch, () => openConversation(entryPoint)))
   }
 }

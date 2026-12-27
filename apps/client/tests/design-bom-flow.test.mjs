@@ -34,7 +34,7 @@ const server = await createServer({
       if (id === '\0app') return "export { createApp, h, nextTick, ref } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
       if (id === '\0layout') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0api') return 'export const apiFetch = (...args) => globalThis.__designApi(...args)'
-      if (id === '\0auth') return "export const useAuthStore = () => ({ currentUser: { id: 'design-tester' } })"
+      if (id === '\0auth') return "export const useAuthStore = () => ({ isLoggedIn: true, currentUser: { id: 'design-tester' } })"
       if (id === '\0button') return "import { h } from 'vue'; export const Button = { inheritAttrs: false, setup(props, { attrs, slots }) { return () => h('button', { ...attrs, ...props }, slots.default?.()) } }"
     },
     async transform(source, id) {
@@ -586,11 +586,12 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
   const entities = templateEntities(config)
   if (invalidWall) entities[0].height = 2000
   const original = {
+    revision: 16,
     designId: crypto.randomUUID(), name: '历史方案', updatedAt: new Date().toISOString(),
     layout: toBomLayout(config, entities, []),
     draft: { config, entities, checks: [], entrance: 'bottom', summary: '', brief: { theme: '', decor: '' } },
   }
-  const state = { current: null, edits: [], submissions: [], replacements: [], discards: [], conflict: false, failVersion: false }
+  const state = { consultations: [], current: null, edits: [], submissions: [], replacements: [], discards: [], conflict: false, failVersion: false }
   function conflict(reason) {
     throw Object.assign(new Error(reason), { statusCode: 409, data: { error: { reason } } })
   }
@@ -604,6 +605,11 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
   globalThis.__designApi = async (url, options) => {
     const current = state.current
     const body = options?.body && JSON.parse(JSON.stringify(options.body))
+    if (url.endsWith('/customer-service/conversations')) {
+      state.consultations.push(body)
+      return { code: 0, data: { conversation: { id: 'cs' }, contexts: [], agentsOnline: true } }
+    }
+    if (url.endsWith('/customer-service/messages')) return { code: 0, data: { items: [], hasMore: false } }
     if (url.includes('/design/records?')) return { code: 0, data: { items: [structuredClone(original)], total: 1 } }
     if (url.endsWith('/drafts/browser')) return { code: 0, data: { ready: true } }
     if (url.endsWith('/records/' + original.designId + '/edit')) {
@@ -632,6 +638,7 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
         state.submissions.push(body)
         if (body.target === 'update' && state.conflict) conflict('DESIGN_RECORD_CONFLICT')
         state.current = null
+        if (body.target === 'update') original.revision = 17
         return { code: 0, data: { designId: body.target === 'update' ? original.designId : current.designId, revision: 17 } }
       }
       if (url.endsWith('/discard')) {
@@ -689,6 +696,43 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
   assert.equal(router.currentRoute.value.query.edit, undefined)
   return { root, router, state, original, saves, requests, nextTick, until, click, dialog, confirm }
 }
+
+test('editor and history consult the saved revision even when BOM archiving fails', async t => {
+  const { root, router, original, state, until, click, confirm } = await mountHistoryEditor(t)
+  const cs = await server.ssrLoadModule('/src/features/customer-service/useCustomerService.ts')
+  t.after(() => cs.resetCustomerService())
+  state.failVersion = true
+  click('咨询客服')
+  await confirm('取消')
+  assert.equal(state.submissions.length, 0)
+  assert.deepEqual(state.consultations, [])
+  click('咨询客服')
+  await confirm('保存并咨询')
+  await until(() => router.currentRoute.value.path === '/history/designs' && root.textContent.includes('v17'))
+  const context = { kind: 'design', designId: original.designId, revision: 17 }
+  assert.deepEqual(state.consultations, [{ entryPoint: 'design_editor', context }])
+  assert.match(root.textContent, /清单生成失败/)
+  cs.closePanel()
+  click('咨询客服')
+  await until(() => state.consultations.length === 2)
+  assert.deepEqual(state.consultations[1], { entryPoint: 'design_history', context })
+  assert.equal(state.edits.length, 1)
+})
+
+test('after a failed save the editor can start a general chat without sharing the draft', async t => {
+  const { state, until, click, confirm, dialog } = await mountHistoryEditor(t)
+  const cs = await server.ssrLoadModule('/src/features/customer-service/useCustomerService.ts')
+  t.after(() => cs.resetCustomerService())
+  state.conflict = true
+  click('咨询客服')
+  await confirm('保存并咨询')
+  await until(() => dialog()?.textContent.includes('原方案已更新'))
+  assert.deepEqual(state.consultations, [])
+  await confirm('普通咨询')
+  await until(() => state.consultations.length === 1)
+  assert.deepEqual(state.consultations, [{ entryPoint: 'design_editor' }])
+  assert.ok(state.current)
+})
 
 test('history edits preserve workbench dimensions, refresh the BOM and save the confirmed revision', async t => {
   const { root, router, state, original, saves, requests, nextTick, until, click, dialog, confirm } = await mountHistoryEditor(t)

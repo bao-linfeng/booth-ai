@@ -21,6 +21,8 @@ export type CsLocale =
 export type ConversationStatus = 'active' | 'closed' | 'queued';
 export type ConversationTab = 'all' | 'closed' | 'mine' | 'offline' | 'queue';
 export type EntryPoint =
+  | 'design_editor'
+  | 'design_history'
   | 'floating'
   | 'my_project'
   | 'quote_receipt'
@@ -42,6 +44,10 @@ export interface SchemeSnapshot {
   /** 从换主题结果页发出的卡片：发送时选定的 AI 换主题效果图 */
   themeResultId?: string;
 }
+export interface DesignSnapshot {
+  name: string;
+  revision: number;
+}
 export interface ProjectSnapshot {
   projectNo: string;
   schemeCode: null | string;
@@ -59,6 +65,7 @@ export type ConversationContext = {
   entryPoint: EntryPoint;
   id: string;
 } & (
+  | { designId: string; kind: 'design'; snapshot: DesignSnapshot }
   | { kind: 'project'; projectId: string; snapshot: ProjectSnapshot }
   | { kind: 'scheme'; schemeCode: string; snapshot: SchemeSnapshot }
 );

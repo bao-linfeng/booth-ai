@@ -466,6 +466,24 @@ function toggle(id: string) {
                 </p>
               </div>
             </template>
+            <template v-else-if="item.context.kind === 'design'">
+              <IconifyIcon
+                icon="lucide:panels-top-left"
+                class="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <div class="min-w-0">
+                <p class="text-xs text-muted-foreground">
+                  展台设计 · 咨询版本 V{{ item.context.snapshot.revision }}
+                </p>
+                <p
+                  class="truncate font-medium"
+                  :title="item.context.snapshot.name"
+                >
+                  {{ item.context.snapshot.name }}
+                </p>
+              </div>
+            </template>
             <template v-else>
               <IconifyIcon
                 icon="lucide:briefcase-business"

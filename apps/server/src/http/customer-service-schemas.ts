@@ -14,11 +14,12 @@ export const contextSchema = {
     id: string,
     entryPoint: { type: 'string', enum: ENTRY_POINTS },
     createdAt: string,
-    kind: { type: 'string', enum: ['scheme', 'project'] },
+    kind: { type: 'string', enum: ['scheme', 'project', 'design'] },
     schemeCode: string,
     projectId: string,
-    // 卡片发送时冻结的方案或项目摘要，历史卡片字段可能不同，原样返回
-    snapshot: { description: '发送卡片时冻结的方案或项目摘要' },
+    designId: string,
+    // 卡片发送时冻结的方案、设计或项目摘要，历史卡片字段可能不同，原样返回
+    snapshot: { description: '发送卡片时冻结的方案、设计或项目摘要' },
   },
 } as const;
 

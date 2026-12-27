@@ -134,7 +134,7 @@ export async function loadEmailContent(db: Db, email: CsEmail): Promise<EmailCon
   const info = (
     await db.query<{ username: string | null; visitor: boolean; contactEmail: string | null; contexts: string[] }>(
       `SELECT u.username, c.visitor_id IS NOT NULL AS visitor, c.contact_email AS "contactEmail",
-       ARRAY(SELECT CASE WHEN x.kind='scheme' THEN (x.snapshot->>'schemeCode') || ' ' || (x.snapshot->>'name') ELSE x.snapshot->>'projectNo' END
+       ARRAY(SELECT CASE WHEN x.kind='scheme' THEN (x.snapshot->>'schemeCode') || ' ' || (x.snapshot->>'name') WHEN x.kind='design' THEN (x.snapshot->>'name') || ' V' || (x.snapshot->>'revision') ELSE x.snapshot->>'projectNo' END
              FROM cs_conversation_contexts x WHERE x.conversation_id=c.id ORDER BY x.created_at) AS contexts
      FROM cs_conversations c LEFT JOIN users u ON u.id=c.customer_user_id WHERE c.id=$1`,
       [email.conversationId],

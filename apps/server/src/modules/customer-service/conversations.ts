@@ -38,7 +38,7 @@ export interface Viewer {
 export async function loadContexts(db: Db, conversationId: string): Promise<ContextDto[]> {
   return (
     await db.query<ContextRow>(
-      `SELECT id, kind, ref, entry_point AS "entryPoint", snapshot, created_at AS "createdAt"
+      `SELECT id, kind, ref, design_id AS "designId", entry_point AS "entryPoint", snapshot, created_at AS "createdAt"
     FROM cs_conversation_contexts WHERE conversation_id=$1 ORDER BY created_at, id`,
       [conversationId],
     )
@@ -98,9 +98,18 @@ async function appendContextCard(
 ) {
   const contextId = (
     await client.query<{ id: string }>(
-      `INSERT INTO cs_conversation_contexts(conversation_id,kind,ref,project_id,entry_point,customer_locale,snapshot)
-    VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (conversation_id,kind,ref) DO UPDATE SET ref=EXCLUDED.ref RETURNING id`,
-      [conversationId, resolved.kind, resolved.ref, resolved.projectId, entryPoint, locale, JSON.stringify(resolved.snapshot)],
+      `INSERT INTO cs_conversation_contexts(conversation_id,kind,ref,project_id,entry_point,customer_locale,snapshot,design_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (conversation_id,kind,ref) DO UPDATE SET ref=EXCLUDED.ref RETURNING id`,
+      [
+        conversationId,
+        resolved.kind,
+        resolved.ref,
+        resolved.projectId,
+        entryPoint,
+        locale,
+        JSON.stringify(resolved.snapshot),
+        resolved.designId ?? null,
+      ],
     )
   ).rows[0]!.id;
   return (await insertMessage(client, conversationId, { senderType: 'system', kind: 'context', visibility: 'public', locale, contextId }))
@@ -115,7 +124,6 @@ export async function openConversation(
   input: { context?: ContextInput; entryPoint: EntryPoint },
   locale: CsLocale,
 ) {
-  const resolved = input.context ? await resolveContext(pool, subject, input.context) : null;
   const result = await transaction(pool, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`cs-open:${subjectKey(subject)}`]);
     const [condition, subjectId] = subjectCondition(subject, 'c', 1);
@@ -136,6 +144,7 @@ export async function openConversation(
         )
       ).rows[0]!.id;
     }
+    const resolved = input.context ? await resolveContext(client, subject, input.context) : null;
     const messageId = resolved ? await appendContextCard(client, id, resolved, input.entryPoint, locale) : null;
     return { id, created, messageId };
   });
@@ -162,7 +171,6 @@ export async function sendContext(
   input: { context: ContextInput; entryPoint: EntryPoint },
   locale: CsLocale,
 ) {
-  const resolved = await resolveContext(pool, subject, input.context);
   const result = await transaction(pool, async client => {
     const [condition, subjectId] = subjectCondition(subject, 'c', 2);
     const row = (
@@ -174,6 +182,7 @@ export async function sendContext(
     ).rows[0];
     if (!row) throw notFound();
     if (row.status === 'closed') throw csError('CONVERSATION_CLOSED');
+    const resolved = await resolveContext(client, subject, input.context);
     const messageId = await appendContextCard(client, conversationId, resolved, input.entryPoint, locale);
     const queueChanged = row.status === 'queued' && !row.awaiting;
     if (queueChanged) await client.query('UPDATE cs_conversations SET awaiting_since=now() WHERE id=$1', [conversationId]);
@@ -237,7 +246,7 @@ export function visibleTo(row: Pick<ConversationRow, 'status' | 'agentAdminId'>,
 const adminExtras = `(SELECT left(m.body,100) FROM cs_messages m WHERE m.conversation_id=c.id AND m.deleted_at IS NULL AND m.kind IN ('text','offline','note')
     ORDER BY m.seq DESC LIMIT 1) AS "lastMessagePreview",
   (SELECT count(*)::int FROM cs_messages m WHERE m.conversation_id=c.id AND m.deleted_at IS NULL AND m.sender_type='customer' AND m.seq > c.agent_read_seq) AS "unreadCount",
-  ARRAY(SELECT CASE WHEN x.kind='scheme' THEN '方案 ' || (x.snapshot->>'schemeCode') ELSE '项目 ' || (x.snapshot->>'projectNo') END
+  ARRAY(SELECT CASE WHEN x.kind='scheme' THEN '方案 ' || (x.snapshot->>'schemeCode') WHEN x.kind='design' THEN '展台设计 ' || (x.snapshot->>'name') || ' V' || (x.snapshot->>'revision') ELSE '项目 ' || (x.snapshot->>'projectNo') END
     FROM cs_conversation_contexts x WHERE x.conversation_id=c.id ORDER BY x.created_at, x.id) AS "contextSummary"`;
 
 export type ConversationTab = 'queue' | 'mine' | 'offline' | 'all' | 'closed';

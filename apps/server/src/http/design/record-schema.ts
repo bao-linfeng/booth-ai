@@ -105,7 +105,14 @@ export const clientDesignList = {
   ...designList,
   properties: {
     ...designList.properties,
-    items: { type: 'array', items: { ...summary, properties: { ...summary.properties, preview: { anyOf: [preview, { type: 'null' }] } } } },
+    items: {
+      type: 'array',
+      items: {
+        ...summary,
+        required: [...summary.required, 'revision'],
+        properties: { ...summary.properties, revision: count, preview: { anyOf: [preview, { type: 'null' }] } },
+      },
+    },
   },
 } as const;
 export const clientDesign = { ...summary, properties: { ...summary.properties, layout: {}, draft: {} } } as const;

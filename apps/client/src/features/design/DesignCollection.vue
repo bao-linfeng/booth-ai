@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDesignCustomerService } from '@/features/customer-service/useCustomerServiceContext'
 import { editorPath } from '@/router/editor'
 import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -17,6 +18,7 @@ import DesignThumbnail from './DesignThumbnail.vue'
 const props = defineProps<{ recent?: boolean; from?: string }>()
 const { t } = useI18n()
 const auth = useAuthStore()
+const { consult } = useDesignCustomerService('design_history')
 const router = useRouter()
 const actions = ref<InstanceType<typeof DraftActions>>()
 const state = useLayoutDraft()
@@ -80,20 +82,25 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
     <template v-else-if="designs">
       <p v-if="!designs.items.length" class="text-muted-foreground">{{ t('aiWorkbench.empty') }}</p>
       <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <RouterLink v-for="design in designs.items" :key="design.designId"
-          class="group min-w-0 rounded-xl border bg-card p-4 transition-colors hover:border-primary/60"
-          :to="{ path: editorPath(design.designId), query: { edit: '1', view: 'layout', from } }">
-          <div class="mb-4 flex h-32 justify-center rounded-lg bg-muted/50 p-4 text-primary" aria-hidden="true">
-            <DesignThumbnail v-if="design.preview" class="size-full" :preview="design.preview" />
-            <Box v-else class="size-10 self-center opacity-50" />
-          </div>
-          <h3 class="truncate font-semibold group-hover:text-primary">{{ design.name }}</h3>
-          <p v-if="design.preview" class="mt-1 text-sm text-muted-foreground">{{ design.preview.width / 1000 }} × {{ design.preview.depth / 1000 }} m</p>
-          <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <time class="text-muted-foreground" :datetime="design.updatedAt">{{ new Date(design.updatedAt).toLocaleString() }}</time>
-            <span class="inline-flex items-center gap-1 text-primary">{{ t('aiWorkbench.edit') }}<ArrowRight class="size-3" /></span>
-          </div>
-        </RouterLink>
+        <div v-for="design in designs.items" :key="design.designId"
+          class="min-w-0 rounded-xl border bg-card p-4 transition-colors hover:border-primary/60">
+          <RouterLink class="group block"
+            :to="{ path: editorPath(design.designId), query: { edit: '1', view: 'layout', from } }">
+            <div class="mb-4 flex h-32 justify-center rounded-lg bg-muted/50 p-4 text-primary" aria-hidden="true">
+              <DesignThumbnail v-if="design.preview" class="size-full" :preview="design.preview" />
+              <Box v-else class="size-10 self-center opacity-50" />
+            </div>
+            <h3 class="truncate font-semibold group-hover:text-primary">{{ design.name }}</h3>
+            <p v-if="design.preview" class="mt-1 text-sm text-muted-foreground">{{ design.preview.width / 1000 }} × {{ design.preview.depth / 1000 }} m</p>
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <time class="text-muted-foreground" :datetime="design.updatedAt">{{ new Date(design.updatedAt).toLocaleString() }}</time>
+              <span class="inline-flex items-center gap-1 text-primary">{{ t('aiWorkbench.edit') }}<ArrowRight class="size-3" /></span>
+            </div>
+          </RouterLink>
+          <Button v-if="!recent" variant="outline" size="sm" class="mt-3 w-full" @click="consult(design)">
+            {{ t('customerService.consult') }} · v{{ design.revision }}
+          </Button>
+        </div>
       </div>
       <div v-if="!recent && designs.total > pageSize" class="mt-3 flex justify-end gap-2">
         <Button variant="outline" :disabled="page === 1" @click="page--">{{ t('aiWorkbench.prev') }}</Button>

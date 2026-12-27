@@ -1025,6 +1025,8 @@
     "openFailed": "現在サポートに接続できません。しばらくしてから再度お試しください",
     "empty": "ご不明な点はこちらからお問い合わせください",
     "contextScheme": "デザイン",
+    "contextDesign": "ブースデザイン",
+    "designChanged": "デザインが更新されたためカードを送信しませんでした。履歴を再読み込みしてバージョンを確認するか、そのままご相談ください。",
     "contextProject": "プロジェクト",
     "themedEffect": "AIテーマ変更イメージ",
     "openings": "{count} 面開放",

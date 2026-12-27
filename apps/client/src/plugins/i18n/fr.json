@@ -1025,6 +1025,8 @@
     "openFailed": "Chat indisponible pour le moment. Réessayez plus tard",
     "empty": "Posez-nous vos questions ici",
     "contextScheme": "Stand",
+    "contextDesign": "Conception de stand",
+    "designChanged": "La conception a changé. Aucune fiche envoyée. Actualisez l’historique pour vérifier la version ou poursuivez la discussion.",
     "contextProject": "Projet",
     "themedEffect": "Rendu thématisé par IA",
     "openings": "{count} côtés ouverts",

@@ -1247,6 +1247,8 @@
     "openFailed": "Unable to reach live chat. Please try again later",
     "empty": "Ask us anything here",
     "contextScheme": "Design",
+    "contextDesign": "Booth design",
+    "designChanged": "The design changed. No card was sent. Refresh design history to confirm the version or continue chatting.",
     "contextProject": "Project",
     "themedEffect": "AI themed rendering",
     "openings": "{count} open sides",

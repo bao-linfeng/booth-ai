@@ -220,6 +220,7 @@ test(
     ]);
     assert.equal((await app.inject({ url: path, headers: stranger })).statusCode, 404);
     assert.equal((await app.inject({ url: '/client/design/records', headers: stranger })).json().data.total, 0);
+    assert.equal((await app.inject({ url: '/client/design/records', headers })).json().data.items[0].revision, 1);
     const restored = await app.inject({ url: path, headers });
     assert.equal(restored.statusCode, 200, restored.body);
     assert.deepEqual(restored.json().data.draft, payload.draft);

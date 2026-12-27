@@ -1025,6 +1025,8 @@
     "openFailed": "No se puede conectar con el chat. Inténtalo más tarde",
     "empty": "Pregúntanos lo que necesites",
     "contextScheme": "Diseño",
+    "contextDesign": "Diseño de stand",
+    "designChanged": "El diseño cambió. No se envió la tarjeta. Actualiza el historial para confirmar la versión o sigue con el chat.",
     "contextProject": "Proyecto",
     "themedEffect": "Render con tema IA",
     "openings": "{count} lados abiertos",

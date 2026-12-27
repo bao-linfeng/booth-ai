@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Box, BriefcaseBusiness } from 'lucide-vue-next'
+import { Box, BriefcaseBusiness, DraftingCompass } from 'lucide-vue-next'
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import { getProjectStatusLabels } from '@/features/projects/labels'
 import { contextThemeCoverUrl, type ContextDto } from '@/services/api/customer-service'
@@ -72,6 +72,13 @@ function openPreview() {
         :image-error="previewFailed"
         @image-error="previewFailed = true"
       />
+    </template>
+    <template v-else-if="context.kind === 'design'">
+      <DraftingCompass class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <div class="min-w-0">
+        <p class="text-xs text-muted-foreground">{{ t('customerService.contextDesign') }} · v{{ context.snapshot.revision }}</p>
+        <p class="break-words font-medium">{{ context.snapshot.name }}</p>
+      </div>
     </template>
     <template v-else>
       <BriefcaseBusiness class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, watch } from 'vue'
-import type { EntryPoint } from '@/services/api/customer-service'
+import { useAuthStore } from '@/stores/auth'
+import type { DesignReference, EntryPoint } from '@/services/api/customer-service'
 import { openWith, setPageContext, type PageContext } from './useCustomerService'
 
 interface SchemeContext { schemeCode: string; themeJobId?: string }
@@ -40,4 +41,15 @@ export function useProjectCustomerService(source: () => ProjectContext | null | 
       label: project.projectNo,
     }
   })
+}
+
+/** 编辑器是草稿，历史页有多份设计。只附带本次明确保存或选择的版本。 */
+export function useDesignCustomerService(entryPoint: 'design_editor' | 'design_history') {
+  const auth = useAuthStore()
+  function consult(record?: DesignReference) {
+    return openWith(auth.isLoggedIn && record
+      ? { kind: 'design', designId: record.designId, revision: record.revision }
+      : undefined, entryPoint)
+  }
+  return { consult }
 }

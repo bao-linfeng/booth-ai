@@ -69,7 +69,7 @@ const { createApp, h, nextTick, ref, createRouter, createMemoryHistory } = await
 const { default: ChatLauncher } = await server.ssrLoadModule('/src/features/customer-service/ChatLauncher.vue')
 const timeline = await server.ssrLoadModule('/src/features/customer-service/timeline.ts')
 const cs = await server.ssrLoadModule('/src/features/customer-service/useCustomerService.ts')
-const { useSchemeCustomerService, useProjectCustomerService } = await server.ssrLoadModule('/src/features/customer-service/useCustomerServiceContext.ts')
+const { useSchemeCustomerService, useProjectCustomerService, useDesignCustomerService } = await server.ssrLoadModule('/src/features/customer-service/useCustomerServiceContext.ts')
 const { STALE_MS } = await server.ssrLoadModule('/src/features/customer-service/useCustomerServiceConnection.ts')
 const { appLocale } = await server.ssrLoadModule('/src/plugins/i18n/index.ts')
 
@@ -289,7 +289,7 @@ test('visitors are lazily issued (token stays in an HttpOnly cookie), open with 
   const opens = calls.filter(call => call.path.endsWith('/conversations'))
   assert.deepEqual(opens.map(call => call.body), [{ entryPoint: 'quote_receipt', context: { kind: 'project', projectId: 'p-1' } }, { entryPoint: 'quote_receipt' }])
   assert.equal(calls.filter(call => call.path.endsWith('/visitors')).length, 1, 'concurrent calls share one issue request')
-  assert.match(container.textContent, /无法附带该方案或项目/)
+  assert.match(container.textContent, /无法附带该卡片/)
   assert.equal(FakeEventSource.instances.length, 1)
   assert.match(FakeEventSource.instances[0].url, /\/conversations\/11111111-1111-4111-8111-111111111111\/events\?ticket=ticket-1&after=2$/)
   assert.deepEqual(calls.filter(call => call.path.endsWith('/read')).map(call => call.body), [{ seq: 2 }])
@@ -749,6 +749,30 @@ test('a card sent from the theme result page shows its selected effect through t
   const labels = [...container.querySelectorAll('[data-cs-themed]')].map(node => node.textContent.trim())
   assert.deepEqual(labels, ['品牌定制效果'], 'only the themed card is labelled')
   unmount()
+})
+
+test('a stale design opens general chat with a reconfirmation notice and keeps the historical snapshot', async () => {
+  const designId = '33333333-3333-4333-8333-333333333333'
+  const context = { kind: 'design', designId, entryPoint: 'design_history', snapshot: { name: '旧展台', revision: 3 } }
+  const calls = setup({ loggedIn: true, messages: [message(1, { senderType: 'system', kind: 'context', context })], respond(call) {
+    if (call.path.endsWith('/conversations') && call.body.context) throw failure(409, 'DESIGN_RECORD_CONFLICT')
+  } })
+  const { container, unmount } = await mount()
+  await useDesignCustomerService('design_history').consult({ designId, revision: 4 })
+  await settle()
+  assert.deepEqual(calls.filter(call => call.path.endsWith('/conversations')).map(call => call.body), [
+    { entryPoint: 'design_history', context: { kind: 'design', designId, revision: 4 } },
+    { entryPoint: 'design_history' },
+  ])
+  assert.match(container.textContent, /重新确认版本/)
+  assert.match(container.textContent, /展台设计 · v3旧展台/)
+  unmount()
+})
+
+test('a visitor can consult without attaching a design', async () => {
+  const calls = setup()
+  await useDesignCustomerService('design_editor').consult({ designId: 'private', revision: 1 })
+  assert.deepEqual(calls.find(call => call.path.endsWith('/conversations')).body, { entryPoint: 'design_editor' })
 })
 
 test('the project detail registers its project: the panel offers "send this project" and every consult click opens with the project card', async () => {

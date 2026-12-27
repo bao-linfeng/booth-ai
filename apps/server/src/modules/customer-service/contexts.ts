@@ -1,13 +1,14 @@
 import type pg from 'pg';
-import { csError, type ContextInput, type ProjectSnapshot, type SchemeSnapshot, type Subject } from './domain.js';
+import { csError, type ContextInput, type DesignSnapshot, type ProjectSnapshot, type SchemeSnapshot, type Subject } from './domain.js';
 
 // 上下文白名单快照（设计 §5）：逐个字段构造，禁止展开 request_snapshot，避免成本、联系人等内部信息进入客服数据。
-// ref 是会话内去重键：方案为 schemeCode，带换主题效果图的方案为 theme:<resultId>，项目为 projectId；方案编号一律从快照读取。
+// ref 是会话内去重键：方案为 schemeCode，带换主题效果图的方案为 theme:<resultId>，项目为 projectId，设计为 designId:revision；方案编号一律从快照读取。
 export interface ResolvedContext {
-  kind: 'scheme' | 'project';
+  kind: ContextInput['kind'];
+  designId?: string;
   ref: string;
   projectId: string | null;
-  snapshot: SchemeSnapshot | ProjectSnapshot;
+  snapshot: SchemeSnapshot | ProjectSnapshot | DesignSnapshot;
 }
 
 export const contextNotFound = () => csError('CONTEXT_NOT_FOUND', 404);
@@ -48,8 +49,31 @@ export function projectSnapshot(row: {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** 只读查询；不满足条件一律 404，不区分“不存在”和“无权限” */
+/** 只读查询；来源不存在或无权访问时统一返回 404，不区分“不存在”和“无权限” */
 export async function resolveContext(db: Pick<pg.Pool, 'query'>, subject: Subject, input: ContextInput): Promise<ResolvedContext> {
+  if (input.kind === 'design') {
+    if (subject.kind !== 'user' || !UUID.test(input.designId)) throw contextNotFound();
+    // Hold the saved revision until the card is written. Never copy draft data or signed URLs.
+    const row = (
+      await db.query<DesignSnapshot & { id: string }>(
+        `SELECT d.id,d.revision,coalesce(d.name,
+          (SELECT name FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1),
+          ps.item_label || ' ' || left(d.id::text,8)) AS name
+       FROM design_records d JOIN dictionary_items ps ON ps.id=d.product_system_id
+       WHERE d.id=$1 AND d.user_id=$2 AND d.status='saved' FOR SHARE OF d`,
+        [input.designId, subject.userId],
+      )
+    ).rows[0];
+    if (!row) throw contextNotFound();
+    if (row.revision !== input.revision) throw csError('DESIGN_RECORD_CONFLICT');
+    return {
+      kind: 'design',
+      ref: `${row.id}:${row.revision}`,
+      designId: row.id,
+      projectId: null,
+      snapshot: { name: row.name, revision: row.revision },
+    };
+  }
   if (input.kind === 'scheme') {
     const row = (
       await db.query<{ code: string; name: string; lengthMm: number | null; widthMm: number | null; openingCount: number | null }>(

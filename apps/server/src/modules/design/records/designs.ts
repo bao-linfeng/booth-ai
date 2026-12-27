@@ -58,7 +58,7 @@ type Preview = {
     arches?: Array<{ span: number; reach: number; offset: number; side?: -1 | 1 }>;
   }>;
 };
-const previewSql = `, CASE WHEN d.layout IS NOT NULL THEN jsonb_build_object(
+const previewSql = `, d.revision, CASE WHEN d.layout IS NOT NULL THEN jsonb_build_object(
  'width',d.layout->'width','depth',d.layout->'depth',
  'blocks',ARRAY(
    SELECT jsonb_strip_nulls(jsonb_build_object(
@@ -89,7 +89,7 @@ export function listDesigns(
   pool: pg.Pool,
   q: Filter,
   userId: string,
-): Promise<{ items: (Summary & { preview: Preview | null })[]; total: number }>;
+): Promise<{ items: (Summary & { revision: number; preview: Preview | null })[]; total: number }>;
 export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
   const { page = 1, pageSize = 20 } = q;
   const where = `${source} WHERE ($1::uuid IS NULL OR (d.user_id=$1 AND d.draft IS NOT NULL))
@@ -110,7 +110,7 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
     userId ? 'saved' : q.status,
   ];
   const [list, count] = await Promise.all([
-    pool.query<AdminSummary | (Summary & { preview: Preview | null })>(
+    pool.query<AdminSummary | (Summary & { revision: number; preview: Preview | null })>(
       `SELECT ${fields}${userId ? previewSql : ',d.status'} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $9 OFFSET $10`,
       [...params, pageSize, (page - 1) * pageSize],
     ),

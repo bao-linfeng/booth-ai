@@ -1025,6 +1025,8 @@
     "openFailed": "Live-Chat derzeit nicht erreichbar. Bitte später erneut versuchen",
     "empty": "Stellen Sie uns hier Ihre Fragen",
     "contextScheme": "Standkonzept",
+    "contextDesign": "Standdesign",
+    "designChanged": "Das Design wurde geändert. Keine Karte gesendet. Aktualisieren Sie den Designverlauf und bestätigen Sie die Version oder chatten Sie weiter.",
     "contextProject": "Projekt",
     "themedEffect": "KI-Themenvisualisierung",
     "openings": "{count} offene Seiten",

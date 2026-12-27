@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import type { DesignReference } from '@/services/api/customer-service'
 import { useAuthStore } from '@/stores/auth'
 import { finishDraft, replaceDraft, type DraftStart, type ServerDesignDraft } from '@/services/api/design/drafts'
 import { saveDesignBomVersion } from '@/services/api/design/bom'
@@ -17,6 +18,7 @@ const auth = useAuthStore()
 type Result = ServerDesignDraft | 'continue' | 'done' | null
 type Mode = 'choose' | 'save' | 'discard'
 type Editor = {
+  consult?: (record?: DesignReference) => Promise<void>
   prepare: (discard: boolean) => Promise<ServerDesignDraft>
   release: () => void
   issue: () => string | undefined
@@ -25,6 +27,7 @@ const current = shallowRef<ServerDesignDraft>()
 const mode = ref<Mode>('choose')
 const title = ref('')
 const target = ref<'new' | 'update'>('new')
+const consulting = ref(false)
 const busy = ref(false)
 const error = ref('')
 const conflict = ref(false)
@@ -66,6 +69,7 @@ function open(item: ServerDesignDraft, step: Mode, next?: DraftStart, editor?: E
   if (pending) return Promise.resolve(null)
   current.value = item
   mode.value = step
+  consulting.value = !!editor?.consult
   title.value = item.name || '展台布局方案'
   target.value = item.sourceDesignId ? 'update' : 'new'
   error.value = ''
@@ -82,6 +86,12 @@ defineExpose({
     return await open(item, 'discard', undefined, editor) === 'done'
   },
 })
+
+function consultWithoutSaving() {
+  const consult = pending?.editor?.consult
+  close()
+  void consult?.()
+}
 
 async function confirm() {
   const operation = pending
@@ -128,6 +138,7 @@ async function confirm() {
     if (pending !== operation) return
     saveNotice.value = { owner: auth.currentUser?.id, message }
     close('done')
+    void editor?.consult?.(saved)
     await router.replace('/history/designs')
   } catch (failure) {
     if (pending !== operation) return
@@ -151,7 +162,7 @@ async function confirm() {
     <DialogContent v-if="current">
       <DialogHeader>
         <DialogTitle>{{ mode === 'choose' ? '当前已有未完成的设计' : mode === 'save' ? '保存方案' : '放弃草稿' }}</DialogTitle>
-        <DialogDescription>{{ mode === 'discard' ? '放弃后无法继续编辑此草稿，已保存的原方案不受影响。' : mode === 'save' ? '保存后将结束当前草稿的编辑。' : '请选择如何处理当前草稿。' }}</DialogDescription>
+        <DialogDescription>{{ mode === 'discard' ? '放弃后无法继续编辑此草稿，已保存的原方案不受影响。' : consulting ? '附带设计卡片需要先保存方案。保存后将结束编辑，并将方案名称和版本发送给客服。' : mode === 'save' ? '保存后将结束当前草稿的编辑。' : '请选择如何处理当前草稿。' }}</DialogDescription>
       </DialogHeader>
       <div class="flex items-center gap-3 rounded-lg bg-muted p-3 text-sm">
         <DesignThumbnail v-if="preview" :preview="preview" class="size-20 shrink-0 text-primary" aria-label="草稿布局预览" />
@@ -179,9 +190,10 @@ async function confirm() {
         </template>
         <template v-else>
           <Button variant="outline" :disabled="busy" @click="close()">取消</Button>
+          <Button v-if="consulting" variant="outline" :disabled="busy" @click="consultWithoutSaving">普通咨询</Button>
           <Button v-if="mode === 'save' && !auth.currentUser" @click="router.push({ path: '/login', query: { redirect: route.fullPath } })">登录</Button>
           <Button v-else :variant="mode === 'discard' ? 'destructive' : 'default'" :disabled="busy || (mode === 'save' && (!title.trim() || !!unavailable))" @click="confirm">
-            {{ busy ? (mode === 'discard' ? '放弃中…' : '保存中…') : mode === 'discard' ? '确认放弃' : '确认保存' }}
+            {{ busy ? (mode === 'discard' ? '放弃中…' : '保存中…') : mode === 'discard' ? '确认放弃' : consulting ? '保存并咨询' : '确认保存' }}
           </Button>
         </template>
       </DialogFooter>
