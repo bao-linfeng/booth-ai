@@ -25,6 +25,7 @@ interface DetailValues {
   versions: string;
 }
 
+const emit = defineEmits<{ confirmed: [] }>();
 const detail = shallowRef<DesignBomDetail>();
 const issues = computed(
   () =>
@@ -55,6 +56,7 @@ async function confirmVersion() {
     );
     if (current !== request) return;
     detail.value = { ...value, review };
+    emit('confirmed');
     message.success('该版本的待核事项已确认');
   } catch {
     // 请求失败时保留说明，错误由 requestClient 提示。

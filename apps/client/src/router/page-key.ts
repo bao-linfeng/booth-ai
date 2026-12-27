@@ -6,6 +6,7 @@ import type { RouteLocationNormalizedLoaded } from 'vue-router'
  */
 const identityQuery: Record<string, string[]> = {
   Design: [],
+  DesignQuote: ['revision'],
   Background: [],
   Editor: [],
   SchemeArtwork: ['themeJobId', 'projectId'],

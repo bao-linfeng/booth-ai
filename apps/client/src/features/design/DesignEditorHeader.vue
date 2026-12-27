@@ -11,6 +11,8 @@ export type ViewTab = typeof VIEW_TABS[number]['id']
 </script>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+import { designQuoteEnabled } from '@/features/quote-request/designQuote'
 import { useAuthStore } from '@/stores/auth'
 import { useDesignCustomerService } from '@/features/customer-service/useCustomerServiceContext'
 import { MessageCircle, Save } from 'lucide-vue-next'
@@ -25,6 +27,7 @@ const { session, name, synced, savingDraft, savedAt, blocked, error, prepare, re
 const actions = ref<InstanceType<typeof DraftActions>>()
 const editor = { prepare, release, issue: props.issue }
 const auth = useAuthStore()
+const { t } = useI18n()
 const { consult } = useDesignCustomerService('design_editor')
 function consultDesign() {
   if (!auth.isLoggedIn || blocked.value || released.value) return consult()
@@ -53,6 +56,8 @@ const { config } = session.draft
       <Button variant="outline" size="sm" @click="consultDesign">
         <MessageCircle class="size-4" aria-hidden="true" />咨询客服
       </Button>
+      <Button v-if="designQuoteEnabled && auth.isLoggedIn" variant="outline" size="sm" :disabled="blocked || released"
+        @click="actions?.save(snapshot(), { ...editor, quote: true })">{{ t('titles.quoteRequest') }}</Button>
       <Button variant="outline" size="sm" :disabled="blocked || released" @click="actions?.discard(snapshot(), editor)">放弃草稿</Button>
       <Button size="sm" :disabled="blocked || released" @click="actions?.save(snapshot(), editor)">
         <Save class="size-4" aria-hidden="true" />保存方案

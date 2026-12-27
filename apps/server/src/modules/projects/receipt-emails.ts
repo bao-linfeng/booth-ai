@@ -43,7 +43,7 @@ export interface ReceiptEmail {
   attempts: number;
   projectNo: string;
   requestNo: string;
-  sourceType: 'quote_request' | 'custom_request';
+  sourceType: 'quote_request' | 'custom_request' | 'design_quote';
   contactName: string;
   exhibition: { name: string; city: string; startDate: string; endDate: string } | null;
   schemeName: string | null;
@@ -79,7 +79,7 @@ export function renderReceiptEmail(email: ReceiptEmail, clientPublicUrl: string)
     ? `${clientPublicUrl}/projects/${encodeURIComponent(email.projectId)}`
     : `${clientPublicUrl}/login?redirect=${encodeURIComponent('/projects')}`;
   const rows: [string, string][] = [
-    [m.typeLabel, email.sourceType === 'quote_request' ? m.typeQuote : m.typeManual],
+    [m.typeLabel, email.sourceType === 'design_quote' ? m.typeDesign : email.sourceType === 'quote_request' ? m.typeQuote : m.typeManual],
     [m.projectNo, email.projectNo],
     [m.requestNo, email.requestNo],
     ...(email.exhibition

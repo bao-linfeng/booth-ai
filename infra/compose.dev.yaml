@@ -14,6 +14,7 @@ x-server: &server
   networks: [default, infra]
   environment: &server-env
     NODE_ENV: development
+    DESIGN_QUOTE_ENABLED: ${DESIGN_QUOTE_ENABLED:-true}
     HOST: 0.0.0.0
     PORT: 3000
     LOG_LEVEL: info

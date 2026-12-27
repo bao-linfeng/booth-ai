@@ -210,6 +210,19 @@ describe('operation modal follow-up', () => {
     expect(reloads).toHaveBeenCalledWith('quoted');
   });
 
+  it('requires platform evidence for design quotes even before review', async () => {
+    const modalApi = await mount();
+    await modalApi.open(
+      project({ quotation: null, sourceType: 'design_quote' }),
+      'follow-up',
+    );
+    expect(form.state.values.evidenceType).toBe('platform');
+    expect(form.options('evidenceType')).toEqual([
+      expect.objectContaining({ value: 'platform', disabled: true }),
+    ]);
+    expect(form.field('quotationRevision').help).toContain('工程复核');
+  });
+
   it('defaults to external evidence and disables platform evidence when there is no complete quotation', async () => {
     const modalApi = await mount();
     await modalApi.open(project({ quotation: null }), 'follow-up');

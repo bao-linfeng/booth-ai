@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { designQuoteLink } from '@/features/quote-request/designQuote'
 import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -18,6 +20,7 @@ const auth = useAuthStore()
 type Result = ServerDesignDraft | 'continue' | 'done' | null
 type Mode = 'choose' | 'save' | 'discard'
 type Editor = {
+  quote?: boolean
   consult?: (record?: DesignReference) => Promise<void>
   prepare: (discard: boolean) => Promise<ServerDesignDraft>
   release: () => void
@@ -27,6 +30,8 @@ const current = shallowRef<ServerDesignDraft>()
 const mode = ref<Mode>('choose')
 const title = ref('')
 const target = ref<'new' | 'update'>('new')
+const { t } = useI18n()
+const quoting = ref(false)
 const consulting = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -69,6 +74,7 @@ function open(item: ServerDesignDraft, step: Mode, next?: DraftStart, editor?: E
   if (pending) return Promise.resolve(null)
   current.value = item
   mode.value = step
+  quoting.value = !!editor?.quote
   consulting.value = !!editor?.consult
   title.value = item.name || '展台布局方案'
   target.value = item.sourceDesignId ? 'update' : 'new'
@@ -139,7 +145,7 @@ async function confirm() {
     saveNotice.value = { owner: auth.currentUser?.id, message }
     close('done')
     void editor?.consult?.(saved)
-    await router.replace('/history/designs')
+    await router.replace(editor?.quote ? designQuoteLink(saved) : '/history/designs')
   } catch (failure) {
     if (pending !== operation) return
     const e = failure as { data?: { error?: { reason?: string } }; reason?: string }
@@ -193,7 +199,7 @@ async function confirm() {
           <Button v-if="consulting" variant="outline" :disabled="busy" @click="consultWithoutSaving">普通咨询</Button>
           <Button v-if="mode === 'save' && !auth.currentUser" @click="router.push({ path: '/login', query: { redirect: route.fullPath } })">登录</Button>
           <Button v-else :variant="mode === 'discard' ? 'destructive' : 'default'" :disabled="busy || (mode === 'save' && (!title.trim() || !!unavailable))" @click="confirm">
-            {{ busy ? (mode === 'discard' ? '放弃中…' : '保存中…') : mode === 'discard' ? '确认放弃' : consulting ? '保存并咨询' : '确认保存' }}
+            {{ busy ? (mode === 'discard' ? '放弃中…' : '保存中…') : mode === 'discard' ? '确认放弃' : quoting ? t('designQuote.save') : consulting ? '保存并咨询' : '确认保存' }}
           </Button>
         </template>
       </DialogFooter>

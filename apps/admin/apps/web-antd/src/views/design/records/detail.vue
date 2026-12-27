@@ -4,9 +4,10 @@ import type { DesignBomVersion } from '#/api/core/design/bom';
 import type { DesignConceptJobDetail } from '#/api/core/design/concept-jobs';
 import type { DesignModelJob } from '#/api/core/design/model-jobs';
 import type { DesignDetail } from '#/api/core/design/records';
+import type { Project } from '#/api/core/projects';
 
 import { computed, ref, shallowRef, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
@@ -34,6 +35,10 @@ import {
   listDesignModelJobsApi,
 } from '#/api/core/design/model-jobs';
 import { getDesign } from '#/api/core/design/records';
+import {
+  listProjectsApi,
+  statusLabels as projectStatusLabels,
+} from '#/api/core/projects';
 
 import DesignBomDetailModal from '../bom/components/DesignBomDetailModal.vue';
 import DesignModelViewer from '../model-jobs/components/DesignModelViewer.vue';
@@ -56,6 +61,9 @@ const canViewModel = computed(() =>
   hasAccessByCodes(['design-model-jobs.detail']),
 );
 const route = useRoute();
+const router = useRouter();
+const canReadProjects = computed(() => hasAccessByCodes(['projects.read']));
+const projects = shallowRef<Project[]>([]);
 const design = shallowRef<DesignDetail>();
 const loading = ref(false);
 const tab = ref('info');
@@ -116,6 +124,7 @@ watch(
     tab,
     page,
     canReadBom,
+    canReadProjects,
     canViewConcept,
     canViewBackground,
     canReadModels,
@@ -132,6 +141,7 @@ watch(
     selected.value = '';
     models.value = [];
     versions.value = [];
+    projects.value = [];
     concept.value = undefined;
     artwork.value = undefined;
     if (!record) return;
@@ -149,6 +159,15 @@ watch(
       ) {
         const result = await getBackgroundJobAdminApi(record.backgroundJobId);
         if (current) artwork.value = result;
+      } else if (key === 'projects' && canReadProjects.value) {
+        const result = await listProjectsApi({
+          ...params,
+          sourceType: 'design_quote',
+        });
+        if (current) {
+          projects.value = result.items;
+          total.value = result.total;
+        }
       } else if (key === 'bom' && allowed) {
         const result = await listDesignBomVersionsApi(params);
         if (current) {
@@ -219,6 +238,7 @@ watch(selected, async (id, _, cleanup) => {
               :disabled="!canReadModels"
             />
             <TabPane key="model" tab="效果图 / 3D 模型" />
+            <TabPane v-if="canReadProjects" key="projects" tab="关联项目" />
             <TabPane key="bom" tab="设计清单" :disabled="!canReadBom" />
           </Tabs>
           <Descriptions v-if="tab === 'info'" bordered :column="2">
@@ -404,6 +424,29 @@ watch(selected, async (id, _, cleanup) => {
                   </span>
                   <span v-if="v.area !== null">· {{ v.area }} m²</span>
                   <Button @click="bomModal?.open(v.id)">查看清单</Button>
+                </div>
+              </template>
+              <template v-if="tab === 'projects' && canReadProjects">
+                <Empty v-if="!projects.length" description="暂无关联项目" />
+                <div
+                  v-for="project in projects"
+                  :key="project.projectId"
+                  class="mb-3 flex flex-wrap items-center gap-4"
+                >
+                  <Button
+                    type="link"
+                    @click="
+                      router.push({
+                        name: 'ProjectDetail',
+                        params: { projectId: project.projectId },
+                      })
+                    "
+                  >
+                    {{ project.projectNo }}
+                  </Button>
+                  <span>{{ project.request.exhibition?.name }}</span>
+                  <span>{{ projectStatusLabels[project.status] }}</span>
+                  <span>{{ formatDateTime(project.createdAt) }}</span>
                 </div>
               </template>
               <Pagination

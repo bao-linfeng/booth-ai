@@ -4,6 +4,7 @@ import { DelayedError, Worker, type Job, type Processor } from 'bullmq';
 import { loadConfig } from './config.js';
 import { createDatabase } from './infra/database.js';
 import { createRedis, waitForRedis } from './infra/redis.js';
+import { cleanDesignFiles } from './modules/projects/design.js';
 import { createStorage } from './infra/storage.js';
 import { configureLogger, errorCode, logger } from './infra/logger.js';
 import { createWebhookSender } from './infra/webhook.js';
@@ -408,6 +409,14 @@ async function main() {
       'SMTP not configured; receipt, quotation and customer service emails stay pending in project_receipt_emails / project_quotation_emails / cs_email_outbox',
     );
   }
+  tasks.push({
+    name: 'design-file-cleanup',
+    intervalMs: 300000,
+    staleAfterMs: 900000,
+    critical: false,
+    lane: BACKGROUND_LANE,
+    run: () => cleanDesignFiles(database, storage),
+  });
   // Thumbnails and previews for uploads, backfill and failed inline generation; pages fall back to originals meanwhile.
   tasks.push({
     name: 'image-renditions',

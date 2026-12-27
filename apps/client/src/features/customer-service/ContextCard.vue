@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Box, BriefcaseBusiness, DraftingCompass } from 'lucide-vue-next'
 import ImageLightbox from '@/components/ImageLightbox.vue'
-import { getProjectStatusLabels } from '@/features/projects/labels'
+import { getProjectStatusLabels, getSourceLabels } from '@/features/projects/labels'
 import { contextThemeCoverUrl, type ContextDto } from '@/services/api/customer-service'
 import { schemeCoverUrl } from '@/services/api/match/requirements'
 
@@ -21,6 +21,7 @@ const coverAlt = computed(() => {
   const code = props.context.snapshot.schemeCode
   return themed.value ? `${t('customerService.themedEffect')} · ${code}` : t('gallery.effectAlt', { code, index: 1 })
 })
+const sourceLabels = computed(() => getSourceLabels(t))
 const projectStatusLabels = computed(() => getProjectStatusLabels(t))
 const coverFailed = ref(false)
 const previewOpen = ref(false)
@@ -85,7 +86,7 @@ function openPreview() {
       <div class="min-w-0">
         <p class="text-xs text-muted-foreground">{{ t('customerService.contextProject') }} · <span class="font-mono">{{ context.snapshot.projectNo }}</span></p>
         <p class="truncate font-medium">{{ context.snapshot.exhibitionName }}</p>
-        <p class="text-xs text-muted-foreground">{{ context.snapshot.city }} · {{ projectStatusLabels[context.snapshot.status] ?? context.snapshot.status }}</p>
+        <p class="text-xs text-muted-foreground">{{ sourceLabels[context.snapshot.sourceType] }} · {{ context.snapshot.city }} · {{ projectStatusLabels[context.snapshot.status] ?? context.snapshot.status }}</p>
       </div>
     </template>
   </div>

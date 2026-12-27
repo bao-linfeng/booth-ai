@@ -1,0 +1,138 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type pg from 'pg';
+import { transaction } from '../../infra/database.js';
+import { readDesignQuote } from '../design/records/quote.js';
+import { acceptDesign, priorDesignReceipt, presentDesign, cleanDesignFiles, type Storage, type FrozenFile } from '../projects/design.js';
+import { normalizeQuote, projectError, digest, type QuoteInput } from '../projects/domain.js';
+import type { MessageLocale } from '../match/messages/index.js';
+import { conversionVersion, convertMaterials, type Mapping } from './materials.js';
+
+export type DesignInput = Pick<
+  QuoteInput,
+  'requestKey' | 'exhibition' | 'contact' | 'company' | 'customerType' | 'scopeCodes' | 'scopeNotes' | 'notes' | 'materialBudget'
+> & {
+  designId: string;
+  expectedRevision: number;
+  bomVersionId: string;
+  confirmationToken: string;
+  confirmed: boolean;
+};
+async function capture(db: pg.PoolClient, userId: string, id: string, revision?: number) {
+  const { bom, review, files, ...design } = await readDesignQuote(db, userId, id, revision);
+  const mappings = await db.query<Mapping>(
+    `SELECT sku,erp_code AS "erpCode", product_model AS "productModel" FROM design_material_mappings WHERE product_system_id=$1 AND sku=ANY($2)`,
+    [design.productSystemId, bom?.rows.map(r => r.sku) ?? []],
+  );
+  const items = convertMaterials(design.bomVersionId ?? '', bom?.rows ?? [], mappings.rows);
+  const snapshot = { ...design, version: 1, ruleVersion: bom?.ruleVersion, engineVersion: bom?.engineVersion };
+  const fingerprint = digest({ snapshot, files, items, conversionVersion });
+  return { snapshot, files, items, fingerprint, reviewed: !!review };
+}
+type Capture = Awaited<ReturnType<typeof capture>>;
+function confirmed(state: Capture, files: FrozenFile[]) {
+  if (!state.snapshot.bomVersionId || !state.items.length || state.snapshot.issues.some(i => i.severity === 'error')) return null;
+  return digest([state.fingerprint, files.map(f => [f.name, f.checksum])]);
+}
+async function assets(pool: pg.Pool, storage: Storage, state: Capture, batch?: string) {
+  const result: FrozenFile[] = [];
+  for (const [index, file] of state.files.entries()) {
+    try {
+      const body = file.inlineData
+        ? Buffer.from(file.inlineData, 'base64')
+        : await storage.getBuffer(file.objectKey, 256 * 1024 * 1024).catch((error: unknown) => {
+            if ((error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404) return null;
+            throw error;
+          });
+      if (!body?.length) {
+        state.snapshot.omissions.push(file.kind + ':missing');
+        continue;
+      }
+      const checksum = createHash('sha256').update(body).digest('hex');
+      if (file.checksum && checksum !== file.checksum) {
+        state.snapshot.omissions.push(file.kind + ':stale');
+        continue;
+      }
+      const extension = file.mimeType === 'model/gltf-binary' ? 'glb' : file.mimeType.split('/')[1];
+      const name = file.kind + '-' + index + '.' + extension;
+      const objectKey = batch ? 'project-designs/' + batch + '/' + name : file.objectKey;
+      if (batch) {
+        await pool.query('INSERT INTO project_design_files(object_key,batch_id) VALUES($1,$2)', [objectKey, batch]);
+        await storage.putBuffer(objectKey, body, file.mimeType);
+      }
+      result.push({ objectKey, name, checksum, kind: file.kind, versionId: file.versionId, mimeType: file.mimeType });
+    } catch {
+      throw projectError('DESIGN_QUOTE_FILE_FAILED', 503);
+    }
+  }
+  return result;
+}
+export async function quoteContext(pool: pg.Pool, storage: Storage, userId: string, id: string) {
+  const state = await transaction(pool, db => capture(db, userId, id));
+  const files = await assets(pool, storage, state);
+  const designSnapshot = await presentDesign(storage, { ...state.snapshot, files: files.filter(f => f.objectKey) }, state.reviewed);
+  for (const f of files)
+    if (!f.objectKey) {
+      const { objectKey: _key, ...meta } = f;
+      designSnapshot.files.push({
+        ...meta,
+        url: 'data:' + f.mimeType + ';base64,' + state.files.find(file => file.inlineData && file.checksum === f.checksum)!.inlineData,
+      });
+    }
+  return {
+    designSnapshot,
+    designBomItems: state.items,
+    bomVersionId: state.snapshot.bomVersionId,
+    issues: state.snapshot.issues,
+    confirmationToken: confirmed(state, files),
+  };
+}
+export async function submitDesign(pool: pg.Pool, storage: Storage, userId: string, raw: DesignInput, locale: MessageLocale) {
+  const { schemeCode: _scheme, requestKey, ...normalized } = normalizeQuote({ ...raw, schemeCode: 'design', entryPoint: 'scheme_detail' });
+  const request = { ...normalized, entryPoint: 'design' };
+  const submission = { userId, key: requestKey, hash: digest(request) };
+  const first = await transaction(pool, async db => {
+    const receipt = await priorDesignReceipt(db, submission);
+    if (receipt) return { receipt };
+    return { state: await capture(db, userId, raw.designId) };
+  });
+  if (first.receipt) return { receipt: first.receipt, replayed: true };
+  const state = first.state;
+  if (state.snapshot.revision !== raw.expectedRevision || state.snapshot.bomVersionId !== raw.bomVersionId)
+    throw projectError('DESIGN_QUOTE_CHANGED');
+  if (!raw.confirmed || !confirmed(state, [])) throw projectError('DESIGN_QUOTE_NOT_READY');
+  const batch = randomUUID();
+  let adopted = false;
+  try {
+    const files = await assets(pool, storage, state, batch);
+    if (confirmed(state, files) !== raw.confirmationToken) throw projectError('DESIGN_QUOTE_CHANGED');
+    const result = await transaction(pool, async db => {
+      const existing = await priorDesignReceipt(db, submission);
+      if (existing) return { receipt: existing, replayed: true };
+      const current = await capture(db, userId, raw.designId, raw.expectedRevision);
+      if (current.fingerprint !== state.fingerprint) throw projectError('DESIGN_QUOTE_CHANGED');
+      const snapshot = { ...current.snapshot, omissions: state.snapshot.omissions, files };
+      const materials = {
+        conversionVersion,
+        confirmedAt: new Date().toISOString(),
+        bom: {
+          status: 'confirmed',
+          revision: snapshot.bomRevision,
+          contentHash: digest(current.items),
+          verifiedAt: null,
+          items: current.items,
+        },
+        drawings: { status: 'missing', assets: [], revision: null },
+        artworks: { status: 'missing', assets: [], revision: null },
+      };
+      const receipt = await acceptDesign(db, submission, batch, request, snapshot, materials, locale, request.contact.email);
+      return { receipt, replayed: false };
+    });
+    adopted = !result.replayed;
+    return result;
+  } finally {
+    if (!adopted && state.files.length)
+      await cleanDesignFiles(pool, storage, batch).catch(() => {
+        /* worker retries persisted reservations */
+      });
+  }
+}

@@ -1,6 +1,7 @@
 import { withSmtpDefaults } from './infra/smtp-defaults.js';
 
 export interface Config {
+  designQuoteEnabled?: boolean;
   nodeEnv: 'development' | 'test' | 'production';
   host: string;
   port: number;
@@ -127,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     };
   }
   return {
+    designQuoteEnabled: (env.DESIGN_QUOTE_ENABLED ?? String(nodeEnv !== 'production')) === 'true',
     nodeEnv: nodeEnv as Config['nodeEnv'],
     host: env.HOST ?? '0.0.0.0',
     port,

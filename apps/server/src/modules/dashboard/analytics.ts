@@ -129,7 +129,7 @@ async function projectsSection(pool: pg.Pool, bounds: Bounds) {
       .query<{ inquiryCustomers: number; wonCustomers: number }>(
         `SELECT count(DISTINCT customer_user_id)::int AS "inquiryCustomers",
       count(DISTINCT customer_user_id) FILTER (WHERE status='won')::int AS "wonCustomers"
-      FROM projects WHERE source_type='quote_request' AND created_at >= $1`,
+      FROM projects WHERE source_type IN ('quote_request','design_quote') AND created_at >= $1`,
         [bounds.startAt],
       )
       .then(result => result.rows[0]!),

@@ -1,3 +1,5 @@
+import type { ProjectSource } from './project-source';
+
 import { requestClient } from '#/api/request';
 
 export type NotificationDelivery = 'delivered' | 'failed' | 'pending';
@@ -8,7 +10,7 @@ export interface ProjectNotification {
   kind: string;
   projectId: string;
   projectNo: string;
-  sourceType: 'custom_request' | 'quote_request';
+  sourceType: ProjectSource;
   company: null | string;
   contactName: null | string;
   exhibitionName: null | string;

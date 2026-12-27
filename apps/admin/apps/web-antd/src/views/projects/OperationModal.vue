@@ -128,6 +128,8 @@ function statusOptions(record: ProjectDetail, endOnly: boolean) {
 }
 
 function quotationHelp(record: ProjectDetail) {
+  if (record.sourceType === 'design_quote' && readyRevisions.value.length === 0)
+    return '自主设计询价需先完成工程复核与物料核价，再保存完整的平台报价修订。';
   if (readyRevisions.value.length === 0)
     return record.quotation
       ? '还没有填写完整的报价修订，不能作为发送依据；请先补全报价或登记外部人工报价。'
@@ -250,7 +252,9 @@ function followUpSchema(record: ProjectDetail): VbenFormSchema[] {
             label: '平台报价修订',
             disabled: readyRevisions.value.length === 0,
           },
-          { value: 'external_manual', label: '外部人工报价' },
+          ...(record.sourceType === 'design_quote'
+            ? []
+            : [{ value: 'external_manual', label: '外部人工报价' }]),
         ],
       },
       dependencies: {
@@ -479,7 +483,9 @@ async function open(
       contactedAt: new Date().toISOString(),
       ...(target ? { targetStatus: target } : {}),
       evidenceType:
-        readyRevisions.value.length > 0 ? 'platform' : 'external_manual',
+        record.sourceType === 'design_quote' || readyRevisions.value.length > 0
+          ? 'platform'
+          : 'external_manual',
       quotationRevision: readyRevisions.value[0]?.revision,
       sentAt: new Date().toISOString(),
       channel: 'email',

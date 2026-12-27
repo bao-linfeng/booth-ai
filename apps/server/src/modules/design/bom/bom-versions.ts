@@ -1,5 +1,6 @@
 import { loadCalculator } from '../bom-rules/service.js';
 import { createHash } from 'node:crypto';
+import { digest } from '../../../lib/digest.js';
 import type pg from 'pg';
 import { transaction } from '../../../infra/database.js';
 import type { BomReview, DesignBom } from './types.js';
@@ -29,6 +30,37 @@ type Version = {
 const versionFields = 'v.id, v.design_id AS "designId", v.revision, v.name, v.created_at AS "createdAt"';
 const notFound = () => Object.assign(new Error('Design BOM version not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 
+function serializeLayout(layout: LayoutSnapshot) {
+  return JSON.stringify(layout, (_key, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value,
+  );
+}
+
+function contentHash(name: string, layoutJson: string, productSystemId: string, bom: DesignBom) {
+  return createHash('sha256')
+    .update(JSON.stringify([name, layoutJson, productSystemId, bom.ruleVersion, bom.engineVersion]))
+    .digest('hex');
+}
+
+// The original hash binds the archive to its product system. A matching row count or
+// even identical totals alone do not prove that the geometry is still the same.
+export function matchesArchivedBom(
+  archive: { name: string; layout: LayoutSnapshot; bom: DesignBom; contentHash: string },
+  productSystemId: string,
+  layout: LayoutSnapshot,
+  calculated: DesignBom,
+) {
+  const { brief: _previous, ...previous } = archive.layout;
+  const { brief: _current, ...current } = layout;
+  return (
+    archive.contentHash === contentHash(archive.name, serializeLayout(archive.layout), productSystemId, calculated) &&
+    digest(previous) === digest(current) &&
+    digest(archive.bom) === digest(calculated)
+  );
+}
+
 export async function saveDesignBom(
   pool: pg.Pool,
   userId: string,
@@ -37,11 +69,7 @@ export async function saveDesignBom(
   layout: LayoutSnapshot,
   designRevision?: number,
 ) {
-  const layoutJson = JSON.stringify(layout, (_key, value: unknown) =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
-      : value,
-  );
+  const layoutJson = serializeLayout(layout);
   return transaction(pool, async client => {
     const system = await getDesignSystem(client, designId, userId, true);
     if (
@@ -58,16 +86,14 @@ export async function saveDesignBom(
     system.provider.validateLayout?.(layout);
     const calculator = await loadCalculator(client, system);
     const bom = calculator.calculate(layout);
-    const hash = createHash('sha256')
-      .update(JSON.stringify([name, layoutJson, system.id, calculator.version, bom.engineVersion]))
-      .digest('hex');
+    const hash = contentHash(name, layoutJson, system.id, bom);
     const latest = await client.query<Version & { contentHash: string; bom: DesignBom }>(
       `SELECT ${versionFields}, v.content_hash AS "contentHash", v.bom
        FROM design_bom_versions v WHERE v.design_id = $1 ORDER BY v.revision DESC LIMIT 1`,
       [designId],
     );
     const current = latest.rows[0];
-    if (current && current.contentHash === hash) {
+    if (current && current.contentHash === hash && digest(current.bom) === digest(bom)) {
       const { contentHash: _, ...saved } = current;
       return saved;
     }

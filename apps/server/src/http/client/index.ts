@@ -11,6 +11,7 @@ import { registerClientSchemeAssetRoutes } from './schemes/index.js';
 import { registerArtworkJobRoutes } from './scheme-artwork-jobs/index.js';
 import { registerClientCustomRequestRoutes } from './custom-requests/index.js';
 import { registerClientCreditRoutes } from './credits/index.js';
+import { registerDesignQuotes } from './design-quotes/index.js';
 import { registerQuoteRequestRoutes } from './quote-requests/index.js';
 import { registerClientProjectRoutes } from './projects/index.js';
 import { registerClientMatchHistoryRoutes } from './match/records/index.js';
@@ -35,6 +36,7 @@ export async function registerClientModule(
       await registerClientAuthRoutes(client, config, pool, redis);
       await registerClientCreditRoutes(client, pool);
       await registerQuoteRequestRoutes(client, pool, redis);
+      if (config.designQuoteEnabled) await registerDesignQuotes(client, pool, redis, storage);
       await registerClientProjectRoutes(client, pool, storage);
       await registerClientMatchHistoryRoutes(client, pool, storage);
       await registerMatchRoutes(client, pool, redis, storage, config);

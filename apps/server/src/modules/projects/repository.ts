@@ -29,7 +29,7 @@ export interface ProjectRecord {
   projectId: string;
   projectNo: string;
   requestNo: string;
-  sourceType: 'quote_request' | 'custom_request';
+  sourceType: 'quote_request' | 'custom_request' | 'design_quote';
   customerUserId: string | null;
   /** 待分配项目为空 */
   assigneeAdminId: string | null;
@@ -50,6 +50,7 @@ export interface ProjectRecord {
 export interface ProjectQuery {
   page?: number;
   pageSize?: number;
+  designId?: string;
   projectNo?: string;
   schemeCode?: string;
   status?: ProjectStatus;
@@ -95,6 +96,7 @@ export async function listProjects(db: pg.Pool, query: ProjectQuery, userId?: st
   };
   if (userId) add('p.customer_user_id=?', userId);
   for (const [field, column] of Object.entries({
+    designId: 'p.design_id',
     projectNo: 'p.project_no',
     schemeCode: 'p.scheme_code',
     status: 'p.status',

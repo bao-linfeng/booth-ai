@@ -78,8 +78,8 @@ test(
       ['quote_request', old, 'won', outside],
     ] as const) {
       await pool.query(
-        `INSERT INTO projects(request_no,source_type,customer_user_id,assignee_admin_id,status,request_snapshot,created_at)
-      VALUES($1,$2,$3,$4,$5,'{}',$6)`,
+        `INSERT INTO projects(request_no,source_type,customer_user_id,assignee_admin_id,status,request_snapshot,created_at,scheme_snapshot,materials_snapshot)
+      VALUES($1,$2,$3,$4,$5,'{}',$6,CASE WHEN $2='quote_request' THEN '{}'::jsonb END,'{"bom":{"items":[]}}')`,
         [randomUUID(), sourceType, customer, adminId, status, createdAt],
       );
     }

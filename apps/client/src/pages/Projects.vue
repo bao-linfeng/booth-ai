@@ -13,7 +13,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import MainLayout from '@/layouts/MainLayout.vue'
-import { getProjectStatusLabels, getScopeLabel } from '@/features/projects/labels'
+import DesignQuoteSummary from '@/features/quote-request/DesignQuoteSummary.vue'
+import { getProjectStatusLabels, getScopeLabel, getSourceLabels } from '@/features/projects/labels'
 import { closedStatuses, dateRange, getNextSteps, joinParts, regionName, summarizeRequirement } from '@/features/projects/summary'
 import type { Catalog } from '@/features/selection/types'
 import { useAuthStore } from '@/stores/auth'
@@ -59,10 +60,8 @@ const materialTypeLabels = computed(() => ({
   drawings: t('projects.materialDrawings'),
   artworks: t('projects.materialArtworks'),
 }))
-const sourceLabels = computed(() => ({
-  quote_request: t('projects.sourceQuoteRequest'),
-  custom_request: t('projects.sourceManualRequest'),
-}))
+const sourceLabels = computed(() => getSourceLabels(t))
+const designId = computed(() => typeof route.query.designId === 'string' ? route.query.designId : undefined)
 const exhibitionPlace = (exhibition: MyProjectDetail['request']['exhibition']) =>
   joinParts([regionName(exhibition?.countryCode, appLocale.value), exhibition?.city], ' / ')
 const requirement = computed(() => summarizeRequirement(detail.value?.request.confirmedRequirements, catalog.value, t))
@@ -101,7 +100,7 @@ async function load(next = page.value) {
       detail.value = project
       if (project.request.confirmedRequirements) void loadCatalog()
     } else {
-      const projects = await getMyProjects({ ...filters, page: next, pageSize })
+      const projects = await getMyProjects({ ...filters, designId: designId.value, page: next, pageSize })
       if (current === loadSeq) list.value = projects
     }
   } catch (failure: unknown) {
@@ -115,7 +114,7 @@ async function load(next = page.value) {
 function reset() { detail.value = undefined; list.value = undefined; error.value = '' }
 function login() { void router.push({ path: '/login', query: { redirect: route.fullPath } }) }
 onMounted(() => load())
-watch(() => route.params.projectId, () => { reset(); void load(1) })
+watch([() => route.params.projectId, designId], () => { reset(); void load(1) })
 // 退出或切换账号：清掉上一账号的数据，按当前身份重新读取；已登录会话只是补齐用户资料（'' → id）时不算换账号
 watch(() => (auth.isLoggedIn ? auth.currentUser?.id ?? '' : null), (id, previous) => {
   if (previous === '' && id) return
@@ -146,6 +145,10 @@ onBeforeUnmount(() => { loadSeq++ })
       </Card>
 
       <template v-else>
+        <p v-if="!route.params.projectId && designId" class="flex items-center gap-2 text-sm">
+          {{ t('designQuote.projects') }}
+          <Button variant="link" as-child><RouterLink to="/projects">{{ t('titles.myProjects') }}</RouterLink></Button>
+        </p>
         <form v-if="!route.params.projectId" class="grid items-end gap-4 rounded-xl border bg-card p-5 sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="load(1)">
           <div class="space-y-2"><Label for="project-number">{{ t('projects.filterProjectId') }}</Label><Input id="project-number" v-model="filters.projectNo" maxlength="200" /></div>
           <div class="space-y-2"><Label for="exhibition-filter">{{ t('projects.filterName') }}</Label><Input id="exhibition-filter" v-model="filters.exhibitionName" maxlength="200" /></div>
@@ -194,7 +197,7 @@ onBeforeUnmount(() => { loadSeq++ })
               <div class="min-w-0 space-y-1">
                 <h2 class="break-words text-lg font-medium">{{ project.exhibition?.name ?? t('projects.itemManualLabel') }}</h2>
                 <p class="text-sm text-muted-foreground">
-                  {{ joinParts([sourceLabels[project.sourceType], project.schemeCode ? t('projects.itemScheme', { code: project.schemeCode }) : t('projects.itemNoScheme'), joinParts([regionName(project.exhibition?.countryCode, appLocale), project.exhibition?.city], ' / '), dateRange(project.exhibition?.startDate, project.exhibition?.endDate, t)]) }}
+                  {{ joinParts([sourceLabels[project.sourceType], project.sourceType === 'design_quote' ? '' : project.schemeCode ? t('projects.itemScheme', { code: project.schemeCode }) : t('projects.itemNoScheme'), joinParts([regionName(project.exhibition?.countryCode, appLocale), project.exhibition?.city], ' / '), dateRange(project.exhibition?.startDate, project.exhibition?.endDate, t)]) }}
                 </p>
               </div>
               <StatusBadge domain="project" :status="project.status" class="rounded-full px-3 py-1" />
@@ -296,7 +299,8 @@ onBeforeUnmount(() => { loadSeq++ })
             </CardContent>
           </Card>
 
-          <Card>
+          <DesignQuoteSummary v-if="detail.designSnapshot" :snapshot="detail.designSnapshot" :items="detail.designBomItems ?? []" />
+          <Card v-else-if="detail.sourceType !== 'design_quote'">
             <CardContent class="space-y-4 p-6">
               <h2 class="text-lg font-medium">{{ t('projects.schemeTitle') }}</h2>
               <div v-if="detail.schemeSnapshot" class="space-y-1 text-sm">

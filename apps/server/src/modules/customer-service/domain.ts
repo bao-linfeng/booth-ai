@@ -78,7 +78,7 @@ export interface DesignSnapshot {
 export interface ProjectSnapshot {
   projectNo: string;
   schemeCode: string | null;
-  sourceType: 'quote_request' | 'custom_request';
+  sourceType: 'quote_request' | 'custom_request' | 'design_quote';
   status: string;
   customerType: 'individual' | 'company';
   countryCode: string;

@@ -8,6 +8,7 @@ import { migrateSettings, schemaVersion } from './migration.js';
 import type { Fs62BomRuleVersion } from './bom-rules.js';
 import { calculateFs62Bom } from './bom.js';
 import { fs62ArchFrameSku } from './dimensions.js';
+import { matchesQuoteModel } from './quote-model.js';
 
 type RenderRules = Pick<Fs62BomRuleVersion, 'version' | 'settings'>;
 
@@ -127,6 +128,7 @@ async function renderWithHostBlender(
 }
 
 export const fs62Renderer: DesignRenderer = {
+  matchesQuoteModel,
   async prepare(client, layout, artwork, loadRules) {
     if (!layout.walls.length && !layout.columns.length)
       throw Object.assign(new Error('Add a wall or column before generating a model'), { statusCode: 400, reason: 'REQUEST_ERROR' });

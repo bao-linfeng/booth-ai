@@ -1,11 +1,12 @@
 import { apiFetch } from '@/lib/api-client'
 
+import type { DesignQuoteSnapshot } from './design-quote-requests'
 import type { QuoteRequest } from './quote-requests'
 
 export type { ProjectReceipt } from './quote-requests'
 export type ProjectStatus = 'pending' | 'following' | 'quoted' | 'won' | 'lost' | 'closed'
 export interface MyProject {
-  projectId: string; projectNo: string; schemeCode: string | null; sourceType: 'quote_request' | 'custom_request'; status: ProjectStatus;
+  projectId: string; projectNo: string; schemeCode: string | null; sourceType: 'quote_request' | 'custom_request' | 'design_quote'; status: ProjectStatus;
   exhibition: QuoteRequest['exhibition'] | null; createdAt: string; progressUpdatedAt: string
 }
 /** 客户可见进度节点，由服务端按项目事件推导 */
@@ -18,6 +19,8 @@ export interface ProjectProgress {
   timeline: { step: ProgressStep; at: string }[]
 }
 export interface MyProjectDetail extends Omit<MyProject,'exhibition'|'progressUpdatedAt'> {
+  designSnapshot?: DesignQuoteSnapshot['designSnapshot'] | null
+  designBomItems?: DesignQuoteSnapshot['designBomItems'] | null
   revision: number; artworkJobId: string | null;
   requestNo: string;
   request: { exhibition: QuoteRequest['exhibition'] | null; contact: { name: string; email?: string; phone?: string; legacyDetail?: string }; company?: string;
@@ -28,7 +31,7 @@ export interface MyProjectDetail extends Omit<MyProject,'exhibition'|'progressUp
   progress: ProjectProgress
 }
 export interface ProjectPage { items: MyProject[]; total: number; page: number; pageSize: number }
-export async function getMyProjects(query: { page: number; pageSize: number; projectNo?: string; status?: string; sourceType?: string; exhibitionName?: string }) {
+export async function getMyProjects(query: { page: number; pageSize: number; designId?: string; projectNo?: string; status?: string; sourceType?: string; exhibitionName?: string }) {
   const params = new URLSearchParams(Object.entries(query).filter(([,value])=>value!==undefined && value!=='').map(([key,value])=>[key,String(value)]))
   return (await apiFetch<{code:number;data:ProjectPage}>(`/api/v1/client/projects?${params}`)).data
 }

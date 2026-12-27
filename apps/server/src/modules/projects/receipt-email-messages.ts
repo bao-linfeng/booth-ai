@@ -5,6 +5,7 @@ export interface ReceiptEmailMessages {
   title: string;
   greeting: string;
   typeLabel: string;
+  typeDesign: string;
   typeQuote: string;
   typeManual: string;
   projectNo: string;
@@ -22,6 +23,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: '申请已受理',
     greeting: '{name}，您好：',
     typeLabel: '申请类型',
+    typeDesign: '自主设计询价',
     typeQuote: '报价服务',
     typeManual: '人工需求',
     projectNo: '项目编号',
@@ -37,6 +39,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'Request received',
     greeting: 'Dear {name},',
     typeLabel: 'Request type',
+    typeDesign: 'Custom design quotation',
     typeQuote: 'Quotation service',
     typeManual: 'Advisor-assisted requirements',
     projectNo: 'Project ID',
@@ -52,6 +55,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'Anfrage erhalten',
     greeting: 'Hallo {name},',
     typeLabel: 'Anfragetyp',
+    typeDesign: 'Angebot für eigenen Entwurf',
     typeQuote: 'Angebotsservice',
     typeManual: 'Beratergestützte Anforderungen',
     projectNo: 'Projekt-ID',
@@ -68,6 +72,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'Solicitud recibida',
     greeting: 'Hola, {name}:',
     typeLabel: 'Tipo de solicitud',
+    typeDesign: 'Presupuesto de diseño propio',
     typeQuote: 'Presupuesto',
     typeManual: 'Requisitos especiales',
     projectNo: 'Número de proyecto',
@@ -83,6 +88,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'Demande reçue',
     greeting: 'Bonjour {name},',
     typeLabel: 'Type de demande',
+    typeDesign: 'Devis pour votre conception',
     typeQuote: 'Devis',
     typeManual: 'Besoin spécial',
     projectNo: 'N° de projet',
@@ -98,6 +104,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'आवेदन स्वीकार कर लिया गया है',
     greeting: 'नमस्ते {name},',
     typeLabel: 'आवेदन का प्रकार',
+    typeDesign: 'स्वयं के डिज़ाइन का कोटेशन',
     typeQuote: 'कोटेशन सेवा',
     typeManual: 'विशेष आवश्यकताएँ',
     projectNo: 'प्रोजेक्ट संख्या',
@@ -113,6 +120,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'Richiesta accettata',
     greeting: 'Gentile {name},',
     typeLabel: 'Tipo di richiesta',
+    typeDesign: 'Preventivo per progetto proprio',
     typeQuote: 'Preventivo',
     typeManual: 'Requisiti speciali',
     projectNo: 'Numero progetto',
@@ -128,6 +136,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: '申請を受け付けました',
     greeting: '{name} 様',
     typeLabel: '申請種別',
+    typeDesign: '自主設計の見積もり',
     typeQuote: '見積サービス',
     typeManual: '特別なニーズ',
     projectNo: 'プロジェクト番号',
@@ -143,6 +152,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'Permohonan diterima',
     greeting: 'Salam {name},',
     typeLabel: 'Jenis permohonan',
+    typeDesign: 'Sebut harga reka bentuk sendiri',
     typeQuote: 'Perkhidmatan sebut harga',
     typeManual: 'Keperluan perundingan',
     projectNo: 'ID projek',
@@ -158,6 +168,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'Solicitação recebida',
     greeting: 'Olá, {name},',
     typeLabel: 'Tipo de solicitação',
+    typeDesign: 'Orçamento de design próprio',
     typeQuote: 'Serviço de orçamento',
     typeManual: 'Atendimento humano',
     projectNo: 'Código do projeto',
@@ -173,6 +184,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'Заявка принята',
     greeting: 'Здравствуйте, {name}!',
     typeLabel: 'Тип заявки',
+    typeDesign: 'Расчёт собственного проекта',
     typeQuote: 'Коммерческое предложение',
     typeManual: 'Особые требования',
     projectNo: 'Номер проекта',
@@ -188,6 +200,7 @@ export const receiptEmailMessages: Record<MessageLocale, ReceiptEmailMessages> =
     title: 'تم استلام الطلب',
     greeting: 'مرحبًا {name}،',
     typeLabel: 'نوع الطلب',
+    typeDesign: 'عرض سعر لتصميمك',
     typeQuote: 'خدمة عرض السعر',
     typeManual: 'احتياجات لمراجعة مستشار',
     projectNo: 'رمز المشروع',

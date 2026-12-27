@@ -1,6 +1,7 @@
 import type { TypeProvider } from '../../type-provider.js';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
+import { projectDesign } from '../../../modules/projects/design.js';
 import type { createStorage } from '../../../infra/storage.js';
 import { signImageByKey } from '../../../modules/media/links.js';
 import { clientUserId } from '../../authentication.js';
@@ -142,10 +143,12 @@ const projectDetailSchema = {
     projectId: { type: 'string' },
     projectNo: { type: 'string' },
     requestNo: { type: 'string' },
-    sourceType: { type: 'string', enum: ['quote_request', 'custom_request'] },
+    sourceType: { type: 'string', enum: ['quote_request', 'custom_request', 'design_quote'] },
     status: { type: 'string' },
     revision: { type: 'integer' },
     schemeCode: nullableString,
+    designSnapshot: { description: '冻结设计' },
+    designBomItems: { description: '冻结物料清单' },
     request: {
       type: 'object',
       additionalProperties: false,
@@ -212,7 +215,7 @@ const projectListSchema = {
           projectId: { type: 'string' },
           projectNo: { type: 'string' },
           schemeCode: nullableString,
-          sourceType: { type: 'string', enum: ['quote_request', 'custom_request'] },
+          sourceType: { type: 'string', enum: ['quote_request', 'custom_request', 'design_quote'] },
           exhibition: snapshotValue,
           status: { type: 'string' },
           createdAt: dateTime,
@@ -308,6 +311,12 @@ export async function registerClientProjectRoutes(app: FastifyInstance, pool: pg
         code: 0,
         data: {
           ...data,
+          ...(project.sourceType === 'design_quote'
+            ? {
+                designSnapshot: await projectDesign(pool, storage, project.projectId, true),
+                designBomItems: project.materials.bom?.items ?? [],
+              }
+            : {}),
           selectedThemeSummary: theme
             ? { ...data.selectedThemeSummary!, previewUrl: await signImageByKey(pool, storage, theme.asset.objectKey, 'preview', 300) }
             : null,

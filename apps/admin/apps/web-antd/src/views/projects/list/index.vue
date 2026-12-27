@@ -11,6 +11,7 @@ import { Button, message, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
+import { projectSourceLabels } from '#/api/core/project-source';
 import {
   assigneeStatusLabels,
   getAssigneesApi,
@@ -191,11 +192,7 @@ async function handleClaim(row: Project) {
         </Tag>
       </template>
       <template #source="{ row }">
-        {{
-          (row as Project).sourceType === 'quote_request'
-            ? '报价申请'
-            : '定制需求'
-        }}
+        {{ projectSourceLabels[(row as Project).sourceType] }}
       </template>
 
       <template #budget="{ row }">

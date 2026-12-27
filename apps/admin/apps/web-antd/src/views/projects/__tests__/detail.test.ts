@@ -96,11 +96,13 @@ vi.mock('ant-design-vue', async () => {
         (props, { emit, slots }) =>
         () => {
           const { Fragment } = vue;
-          const panes = (slots.default?.() ?? []).flatMap((node) =>
-            node.type === Fragment
-              ? (node.children as (typeof node)[])
-              : [node],
-          );
+          const panes = (slots.default?.() ?? [])
+            .filter((node) => node.type !== vue.Comment)
+            .flatMap((node) =>
+              node.type === Fragment
+                ? (node.children as (typeof node)[])
+                : [node],
+            );
           return render('section', [
             render(
               'div',
@@ -147,6 +149,15 @@ async function exposedModal(
     }),
   };
 }
+vi.mock('../../design/bom/components/DesignBomDetailModal.vue', () => ({
+  default: { render: () => null },
+}));
+vi.mock('../../design/model-jobs/components/DesignModelViewer.vue', () => ({
+  default: { render: () => h('canvas') },
+}));
+vi.mock('#/adapter/vxe-table', () => ({
+  useVbenVxeGrid: () => [{ render: () => null }],
+}));
 vi.mock('../OperationModal.vue', () =>
   exposedModal(modals.operation, 'operation'),
 );
@@ -256,6 +267,73 @@ async function openTab(name: string) {
   (tab as HTMLButtonElement).click();
   await flush();
 }
+
+it.each([true, false])(
+  'respects project file permissions on design snapshots (allowed=%s)',
+  async (allowed) => {
+    if (!allowed) access.codes.clear();
+    const detail = project([]);
+    detail.sourceType = 'design_quote';
+    detail.designSnapshot = {
+      designId: 'd',
+      revision: 5,
+      title: '客户展台',
+      layout: {
+        width: 3000,
+        depth: 3000,
+        height: 2500,
+        walls: [],
+        columns: [],
+        doors: [],
+        fixtures: [],
+      },
+      files: [
+        {
+          kind: 'front',
+          name: '前视图',
+          url: 'https://test.example/front.png',
+        },
+        ...[
+          'left',
+          'right',
+          'reference',
+          'logo',
+          'product',
+          'face',
+          'background',
+        ].map((kind) => ({
+          kind,
+          name: kind,
+          url: `https://test.example/${kind}.png`,
+        })),
+        { kind: 'full', name: '展台', url: 'https://test.example/model.glb' },
+      ],
+      omissions: ['structure:stale'],
+      bomRevision: 1,
+      bomVersionId: 'b',
+      reviewed: true,
+      issues: [],
+    };
+    api.getProjectApi.mockResolvedValue(detail);
+    app = createApp({ render: () => h(ProjectWorkspace) });
+    app.directive('access', {});
+    app.mount(container);
+    await flush();
+    await openTab('概览');
+    expect(container.textContent).toContain('自主设计询价');
+    expect(container.textContent).not.toContain('确认关联方案');
+    button(container, '客户展台').click();
+    await flush();
+    expect(
+      container.querySelector('svg[aria-label="展台平面布局"]'),
+    ).toBeTruthy();
+    expect(container.querySelectorAll('img')).toHaveLength(allowed ? 8 : 0);
+    expect(!!container.querySelector('canvas')).toBe(allowed);
+    expect(container.textContent).toContain(
+      allowed ? '结构模型版本不匹配' : '需要项目资料下载权限',
+    );
+  },
+);
 
 function asset(versionId: string, name: string, mimeType?: string) {
   return { filename: `${name}.bin`, mimeType, name, type: 'x', versionId };

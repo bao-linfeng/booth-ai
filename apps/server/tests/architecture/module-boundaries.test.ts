@@ -79,7 +79,8 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   'ai-models': { dependsOn: [], exposes: [] },
   assets: { dependsOn: ['media', 'schemes'], exposes: ['deliverables.ts'] },
   audit: { dependsOn: [], exposes: [] },
-  design: { dependsOn: ['credits', 'generation', 'media', 'prompts'], exposes: ['concepts/prompt.ts'] },
+  design: { dependsOn: ['credits', 'generation', 'media', 'prompts'], exposes: ['concepts/prompt.ts', 'records/quote.ts', 'bom/types.ts'] },
+  'design-projects': { dependsOn: ['design', 'projects', 'match'], exposes: [] },
   'client-sign-in': { dependsOn: ['identity', 'projects', 'match'], exposes: [] },
   credits: { dependsOn: [], exposes: ['service.ts', 'management-service.ts'] },
   'customer-service': { dependsOn: ['match'], exposes: [] },
@@ -101,7 +102,7 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   media: { dependsOn: [], exposes: ['links.ts', 'renditions.ts'] },
   projects: {
     dependsOn: ['dictionaries', 'generation', 'identity', 'media', 'schemes', 'match'],
-    exposes: ['claims.ts', 'domain.ts', 'follow-up-schedule.ts', 'notification-inbox.ts'],
+    exposes: ['design.ts', 'claims.ts', 'domain.ts', 'follow-up-schedule.ts', 'notification-inbox.ts'],
   },
   'prompt-preview': { dependsOn: ['design', 'generation', 'prompts', 'match'], exposes: [] },
   prompts: { dependsOn: [], exposes: ['service.ts', 'template.ts'] },

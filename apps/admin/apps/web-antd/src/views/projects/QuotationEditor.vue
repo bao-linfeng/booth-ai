@@ -18,6 +18,7 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Input,
   message,
   Select,
@@ -35,6 +36,7 @@ import {
 } from '#/api/core/projects';
 import { randomUuid } from '#/utils/random-uuid';
 
+import { designReviewIssues } from './design-review';
 import {
   failureReason,
   operationFailureMessage,
@@ -83,6 +85,14 @@ function timeZoneOptions() {
 const { hasAccessByCodes } = useAccess();
 const canEdit = computed(() => hasAccessByCodes(['projects.quotation']));
 const items = ref<QuotationItem[]>([]);
+const designQuote = computed(() => props.project.sourceType === 'design_quote');
+const frozenItems = computed(() => props.project.materials.bom?.items ?? []);
+const sources = computed(
+  () => new Map(frozenItems.value.map((row) => [row.id, row])),
+);
+const reviewIssues = computed(() =>
+  designReviewIssues(props.project, items.value),
+);
 const displayed = ref<null | Quotation>(null);
 const baseRevision = ref(0);
 const baseProjectRevision = ref(0);
@@ -103,8 +113,8 @@ const terminal = computed(() =>
   terminalStatuses.includes(props.project.status),
 );
 /** 保存并发送报价：需同时有报价与跟进权限 */
-const canSend = computed(() =>
-  hasAccessByCodes(['projects.quotation', 'projects.follow-up']),
+const canSend = computed(
+  () => canEdit.value && hasAccessByCodes(['projects.follow-up']),
 );
 /** 报价邮件发到客户联系邮箱 */
 const recipient = computed(() => props.project.request.contact.email?.trim());
@@ -131,6 +141,11 @@ const [Form, formApi] = useVbenForm({
       message.error(
         `第 ${invalidRows.value.join('、')} 行数量或单价格式不正确：数量需大于 0，最多 12 位整数、6 位小数；单价可留空表示待补。`,
       );
+      return;
+    }
+    if (sendEmail && !canSend.value) return;
+    if (sendEmail && reviewIssues.value.length > 0) {
+      message.error(reviewIssues.value[0]);
       return;
     }
     const payload: QuotationInput = {
@@ -295,7 +310,7 @@ const invalidRows = computed(() =>
 );
 const issueTexts = computed(() =>
   (displayed.value?.validationIssues ?? []).map((issue) =>
-    validationIssueText(issue, displayed.value?.items ?? []),
+    validationIssueText(issue, displayed.value?.items ?? [], frozenItems.value),
   ),
 );
 function rowClass(record: QuotationItem) {
@@ -329,6 +344,10 @@ function loadLatest() {
 }
 /** 发送前先在前端拦下不完整的草稿：至少一行且每行都已填价 */
 function openSendDialog() {
+  if (reviewIssues.value.length > 0) {
+    message.error(reviewIssues.value[0]);
+    return;
+  }
   const unpriced = items.value.flatMap((item, index) =>
     blankPrice(item) ? [index + 1] : [],
   );
@@ -397,9 +416,29 @@ watch(
   },
   { immediate: true },
 );
+const [ReplaceModal, replaceDialog] = useVbenModal({
+  title: '覆盖当前报价行',
+  confirmText: '确认覆盖',
+  onConfirm: () => {
+    replaceDialog.close();
+    importBom();
+  },
+});
 function copyBom() {
-  if (locked.value || viewingHistory.value) return;
-  items.value = (props.project.materials.bom?.items ?? []).map((item) => ({
+  if (items.value.length > 0) replaceDialog.open();
+  else importBom();
+}
+function importBom() {
+  if (
+    !canEdit.value ||
+    saving.value ||
+    locked.value ||
+    viewingHistory.value ||
+    frozenItems.value.length === 0
+  )
+    return;
+  items.value = frozenItems.value.map((item) => ({
+    ...(designQuote.value ? { measurementConfirmed: false } : {}),
     clientLineId: randomUuid(),
     kind: 'material',
     bomItemId: item.id,
@@ -479,8 +518,16 @@ function isTextField(field: string): field is TextField {
 }
 function updateNumber(record: QuotationItem, field: string, value: string) {
   if (field === 'quantity' || field === 'unitPrice') record[field] = value;
+  if (field === 'quantity') resetMeasurement(record);
+}
+function resetMeasurement(record: QuotationItem) {
+  if (designQuote.value && record.kind === 'material')
+    record.measurementConfirmed = false;
 }
 const columns = [
+  ...(designQuote.value
+    ? [{ title: '清单来源', field: 'source', width: 170 }]
+    : []),
   { title: '类别', field: 'kind', width: 140 },
   { title: '名称', field: 'name', width: 180 },
   { title: '型号', field: 'model', width: 140 },
@@ -495,6 +542,9 @@ const columns = [
     field: 'pricingUnit',
     width: 100,
   },
+  ...(designQuote.value
+    ? [{ title: '计量确认', field: 'measurementConfirmed', width: 110 }]
+    : []),
   { title: '单价', field: 'unitPrice', width: 140 },
   {
     title: '行金额',
@@ -571,7 +621,7 @@ watch(
       <div class="my-4 flex gap-3">
         <Button
           v-access:code="['projects.quotation']"
-          :disabled="locked || viewingHistory"
+          :disabled="locked || viewingHistory || !frozenItems.length || saving"
           @click="copyBom"
         >
           从项目清单快照复制材料
@@ -584,13 +634,47 @@ watch(
           新增服务 / 材料行
         </Button>
       </div>
+      <Alert
+        v-if="designQuote && !viewingHistory"
+        class="mb-3"
+        type="info"
+        show-icon
+        message="请逐行核实 ERP 编码、数量和计价单位，勾选计量确认并补价。变更名称、型号、规格、数量或计价单位需填写差异原因。"
+      />
       <ItemsGrid>
         <template #editor="{ column, row: record }">
+          <template v-if="column.field === 'source'">
+            <template v-if="record.bomItemId && sources.has(record.bomItemId)">
+              #{{ sources.get(record.bomItemId)?.ordinal }} ·
+              {{ sources.get(record.bomItemId)?.sku }}
+              <div>
+                {{ sources.get(record.bomItemId)?.sourceQuantity }}
+                {{ sources.get(record.bomItemId)?.sourceUnit }}
+              </div>
+            </template>
+            <span v-else>新增</span>
+          </template>
+          <template v-else-if="column.field === 'measurementConfirmed'">
+            <Checkbox
+              v-if="record.kind === 'material'"
+              v-model:checked="record.measurementConfirmed"
+              :disabled="!canEdit || locked || viewingHistory || saving"
+              @change="dirty = true"
+            >
+              已核
+            </Checkbox>
+          </template>
           <Select
-            v-if="column.field === 'kind'"
+            v-else-if="column.field === 'kind'"
             v-model:value="record.kind"
             class="w-full"
-            :disabled="!canEdit || locked || viewingHistory || saving"
+            :disabled="
+              !canEdit ||
+              locked ||
+              viewingHistory ||
+              saving ||
+              (designQuote && !!record.bomItemId)
+            "
             :options="[
               { value: 'material', label: '材料' },
               { value: 'graphic', label: '画面' },
@@ -598,7 +682,10 @@ watch(
               { value: 'installation', label: '搭建' },
               { value: 'other', label: '其他' },
             ]"
-            @change="dirty = true"
+            @change="
+              dirty = true;
+              resetMeasurement(record);
+            "
           />
           <span
             v-else-if="column.field === 'lineAmount'"
@@ -634,7 +721,10 @@ watch(
             v-model:value="record[column.field as TextField]"
             :disabled="!canEdit || locked || viewingHistory || saving"
             :maxlength="column.field === 'notes' ? 2000 : 500"
-            @change="dirty = true"
+            @change="
+              dirty = true;
+              if (column.field === 'pricingUnit') resetMeasurement(record);
+            "
           />
         </template>
         <template #action="{ row: record }">
@@ -681,6 +771,18 @@ watch(
         单价留空表示待补，0 是有效零价；行金额按币种小数位逐行 HALF_UP
         舍入，编辑时实时计算，保存后以服务端结果为准。保存、导出不表示发送。数量/规格/单位改变或新增材料须填写差异原因。
       </p>
+      <Alert
+        v-if="reviewIssues.length && !viewingHistory"
+        type="warning"
+        show-icon
+        :message="`还有 ${reviewIssues.length} 项待核，处理后方可发送`"
+      >
+        <template #description>
+          <ul class="max-h-44 overflow-auto">
+            <li v-for="issue in reviewIssues" :key="issue">{{ issue }}</li>
+          </ul>
+        </template>
+      </Alert>
       <p v-if="issueTexts.length" class="text-sm" data-test="issues">
         已存修订待补项：{{ issueTexts.join('、') }}
       </p>
@@ -709,6 +811,11 @@ watch(
         </Button>
       </Tooltip>
     </div>
+    <ReplaceModal>
+      将用项目清单覆盖当前
+      {{ items.length }}
+      行报价。尚未保存的价格、备注和服务行会丢失。
+    </ReplaceModal>
     <SendModal>
       <p class="text-sm">
         保存新修订后，系统会把报价单（Excel 附件）通过邮件发送到客户联系邮箱

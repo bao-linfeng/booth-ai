@@ -1,3 +1,7 @@
+import type { DesignBomRow } from './design/bom';
+import type { Layout } from './design/records';
+import type { ProjectSource } from './project-source';
+
 import { requestClient } from '#/api/request';
 
 export type ProjectStatus =
@@ -74,7 +78,24 @@ export interface Asset {
   mimeType?: string;
   type: string;
 }
+export interface DesignSnapshot {
+  designId: string;
+  revision: number;
+  title: string;
+  layout: Layout;
+  files: { kind: string; url: string; name: string }[];
+  omissions: string[];
+  bomRevision: null | number;
+  bomVersionId: null | string;
+  issues: { code: string; severity: string; message: string }[];
+  reviewed: boolean;
+}
 export interface BomItem {
+  sku?: string;
+  sources?: DesignBomRow[];
+  sourceQuantity?: number;
+  sourceUnit?: string;
+  measurementKind?: 'area' | 'count' | 'length' | null;
   id: string;
   ordinal: number;
   productName: string;
@@ -88,7 +109,7 @@ export interface Project {
   projectId: string;
   projectNo: string;
   requestNo: string;
-  sourceType: 'custom_request' | 'quote_request';
+  sourceType: ProjectSource;
   customerUserId: null | string;
   /** 待分配项目为 null */
   assigneeAdminId: null | string;
@@ -103,6 +124,7 @@ export interface Project {
   nextFollowUpAt: null | string;
   createdAt: string;
   updatedAt: string;
+  designSnapshot?: DesignSnapshot | null;
   schemeSnapshot: null | {
     code: string;
     name: string;
@@ -170,6 +192,7 @@ export interface QuotationItem {
   clientLineId: string;
   kind: 'graphic' | 'installation' | 'material' | 'other' | 'transport';
   bomItemId?: string;
+  measurementConfirmed?: boolean;
   name: string;
   model?: string;
   specificationMm?: string;
@@ -269,6 +292,7 @@ export type QuotationInput = {
     | 'validationIssues'
   >;
 export interface ProjectQuery {
+  designId?: string;
   page?: number;
   pageSize?: number;
   projectNo?: string;

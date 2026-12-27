@@ -40,7 +40,12 @@ export const REASON_MESSAGES: Record<string, string> = {
   PROJECT_ALREADY_ASSIGNED: '项目已被他人领取，请刷新后查看',
   PROJECT_REVISION_CHANGED: '项目已被他人更新，请刷新项目后重新提交',
   QUOTATION_REVISION_CHANGED: '报价已有更新的修订，请刷新比较后再保存',
-  QUOTATION_INCOMPLETE: '报价不完整：至少需要一行报价且每行都已填写单价',
+  QUOTATION_INCOMPLETE: '报价不完整，请检查物料、计量、单价及工程复核状态',
+  DESIGN_QUOTE_NOT_READY: '设计快照暂不可用，请刷新项目后重试',
+  QUOTATION_RULE_INVALID: '请核对报价名称、数量、计价单位、币种及有效期',
+  INVALID_BOM_REFERENCE: '报价行与冻结物料不匹配，请重新导入清单后核对',
+  DESIGN_QUOTE_REVIEW_REQUIRED: '自主设计询价需要已核价的完整平台报价修订',
+  DIFFERENCE_REASON_REQUIRED: '请填写新增材料或变更清单行的差异原因',
   QUOTATION_EXPIRED: '报价已过有效期，请调整有效期后再发送',
   CUSTOMER_EMAIL_MISSING: '客户未留联系邮箱，无法发送报价邮件',
   QUOTE_EVIDENCE_INVALID:

@@ -76,7 +76,11 @@ vi.mock('#/adapter/vxe-table', async () => {
                     class: gridOptions.rowClassName({ row }),
                   },
                   gridOptions.columns.map((column) =>
-                    h('td', slots[column.slots.default]?.({ column, row })),
+                    h(
+                      'td',
+                      { 'data-field': column.field },
+                      slots[column.slots.default]?.({ column, row }),
+                    ),
                   ),
                 ),
               ),
@@ -95,12 +99,44 @@ vi.mock('#/api/core/projects', () => ({
 }));
 vi.mock('ant-design-vue', async () => {
   const { fakeAntd } = await import('./fake-vben');
-  return fakeAntd();
+  const { defineComponent, h: render } = await import('vue');
+  return {
+    ...(await fakeAntd()),
+    Input: defineComponent({
+      props: { value: String },
+      emits: ['update:value', 'change'],
+      setup:
+        (props, { emit }) =>
+        () =>
+          render('input', {
+            value: props.value,
+            onInput: (event: Event) => {
+              emit('update:value', (event.target as HTMLInputElement).value);
+              emit('change');
+            },
+          }),
+    }),
+    Checkbox: defineComponent({
+      props: { checked: Boolean },
+      emits: ['update:checked', 'change'],
+      setup:
+        (props, { emit }) =>
+        () =>
+          render('input', {
+            type: 'checkbox',
+            checked: props.checked,
+            onChange: () => {
+              emit('update:checked', !props.checked);
+              emit('change');
+            },
+          }),
+    }),
+  };
 });
 vi.mock('@vben/access', () => ({
   useAccess: () => ({
     hasAccessByCodes: (codes: string[]) =>
-      codes.every((code) => access.codes.has(code)),
+      codes.some((code) => access.codes.has(code)),
   }),
 }));
 vi.mock('@vben/utils', () => ({
@@ -238,6 +274,112 @@ afterEach(() => {
 });
 
 describe('quotation editor', () => {
+  it('confirms replacement, reviews a design BOM and sends only after pricing and measurement', async () => {
+    access.codes.add('projects.follow-up');
+    const initial = project({
+      sourceType: 'design_quote',
+      request: { contact: { name: '客户', email: 'buyer@example.test' } },
+      quotation: savedQuotation,
+      designSnapshot: {
+        designId: 'd',
+        revision: 1,
+        title: '客户展台',
+        layout: {
+          width: 3000,
+          depth: 3000,
+          height: 2500,
+          walls: [],
+          columns: [],
+          doors: [],
+          fixtures: [],
+        },
+        files: [],
+        omissions: [],
+        bomRevision: 1,
+        bomVersionId: 'b',
+        reviewed: false,
+        issues: [{ code: 'check', severity: 'warning', message: '需复核' }],
+      },
+    });
+    const frozen = initial.materials.bom?.items[0];
+    if (!frozen || !initial.designSnapshot)
+      throw new Error('Missing design fixture');
+    frozen.id = '3035a619-e379-8fb4-ab80-8a54e2d4db88';
+    frozen.erpCode = null;
+    const current = await mount(initial);
+    button(container, '从项目清单快照复制材料').click();
+    await flush();
+    expect(container.querySelector('table')?.dataset.rows).toBe('2');
+    button(container, '确认覆盖').click();
+    await flush();
+    expect(container.querySelector('table')?.dataset.rows).toBe('1');
+    const send = () => button(container, '保存并发送报价').click();
+    send();
+    expect(message.error).toHaveBeenCalledWith(
+      expect.stringContaining('工程复核'),
+    );
+    current.value = {
+      ...initial,
+      designSnapshot: { ...initial.designSnapshot, reviewed: true },
+    };
+    await flush();
+    send();
+    expect(message.error).toHaveBeenCalledWith(
+      expect.stringContaining('待补 ERP 编码、未确认计量、待补有效单价'),
+    );
+    expect(api.saveQuotationApi).not.toHaveBeenCalled();
+    function input(field: string) {
+      const element = container.querySelector<HTMLInputElement>(
+        `[data-field="${field}"] input`,
+      );
+      if (!element) throw new Error(`Missing ${field}`);
+      return element;
+    }
+    function fill(field: string, value: string) {
+      const control = input(field);
+      control.value = value;
+      control.dispatchEvent(new Event('input'));
+    }
+    fill('erpCode', 'ERP-02');
+    fill('unitPrice', '30');
+    input('measurementConfirmed').click();
+    await flush();
+    fill('quantity', '7');
+    await flush();
+    expect(input('measurementConfirmed').checked).toBe(false);
+    send();
+    expect(message.error).toHaveBeenCalledWith(
+      expect.stringContaining('待填差异原因'),
+    );
+    fill('differenceReason', '含备用件');
+    input('measurementConfirmed').click();
+    form.edit({ changeReason: '完成核价' });
+    await flush();
+    send();
+    await flush();
+    api.saveQuotationApi.mockResolvedValue({
+      projectRevision: 6,
+      quotation: savedQuotation,
+    });
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"]');
+    if (!dialog) throw new Error('Missing send dialog');
+    button(dialog, '保存并发送').click();
+    await flush();
+    expect(saved()[0]).toMatchObject({
+      sendEmail: true,
+      items: [
+        {
+          bomItemId: frozen.id,
+          measurementConfirmed: true,
+          erpCode: 'ERP-02',
+          quantity: '7',
+          unitPrice: '30',
+          differenceReason: '含备用件',
+        },
+      ],
+    });
+    expect(frozen).toMatchObject({ quantity: '6', erpCode: null });
+  });
   it('starts a first revision from the BOM snapshot and saves it against the project revision', async () => {
     await mount(project());
     expect(form.state.values).toMatchObject({

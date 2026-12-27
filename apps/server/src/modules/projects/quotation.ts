@@ -13,6 +13,7 @@ export interface QuotationItem {
   unitPrice: string | null;
   erpCode?: string;
   notes?: string;
+  measurementConfirmed?: boolean;
   differenceReason?: string;
 }
 export interface QuotationInput {
@@ -59,7 +60,7 @@ export function lineAmount(quantity: string, price: string, scale: number): stri
   const divisor = 10n ** BigInt(12 - scale);
   return amount((product + divisor / 2n) / divisor, scale);
 }
-export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[]): CalculatedQuotation {
+export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[], designIssues?: string[]): CalculatedQuotation {
   const scale = currencyScales[input.currency];
   if (
     scale === undefined ||
@@ -76,7 +77,21 @@ export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[]
   const ids = new Set<string>();
   const originals = new Map(bom.map(item => [item.id, item]));
   let total = 0n;
-  const issues: string[] = [];
+  const issues: string[] = [...(designIssues ?? [])];
+  if (designIssues) {
+    const seen = new Set<string>();
+    for (const item of input.items) {
+      if (item.kind !== 'material') continue;
+      if (item.bomItemId) {
+        if (seen.has(item.bomItemId)) issues.push('BOM_DUPLICATE:' + item.bomItemId);
+        seen.add(item.bomItemId);
+      }
+      if (!item.measurementConfirmed) issues.push('MEASUREMENT_UNCONFIRMED:' + item.clientLineId);
+      if (!item.erpCode?.trim()) issues.push('ERP_MISSING:' + item.clientLineId);
+    }
+    for (const id of originals.keys()) if (!seen.has(id)) issues.push('BOM_MISSING:' + id);
+    if (!bom.length) issues.push('DESIGN_BOM_MISSING');
+  }
   if (!input.items.length) issues.push('EMPTY_ITEMS');
   const items = input.items.map(item => {
     if (

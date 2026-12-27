@@ -74,8 +74,8 @@ export async function seedProject(
 ): Promise<string> {
   const id = randomUUID();
   await pool.query(
-    `INSERT INTO projects(id,request_no,source_type,customer_user_id,visitor_id,assignee_admin_id,scheme_code,request_snapshot)
-    VALUES($1,$2,'quote_request',$3,$4,$5,'S-001',$6)`,
+    `INSERT INTO projects(id,request_no,source_type,customer_user_id,visitor_id,assignee_admin_id,scheme_code,request_snapshot,scheme_snapshot,materials_snapshot)
+    VALUES($1,$2,'quote_request',$3,$4,$5,'S-001',$6,'{"code":"S-001"}','{"bom":{"items":[]}}')`,
     [
       id,
       `QR-${id.toUpperCase()}`,

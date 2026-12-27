@@ -1,5 +1,6 @@
 import { reactive, ref, watch } from 'vue'
 import type { ProjectReceipt, QuoteRequest } from '@/services/api/quote-requests'
+import type { DesignQuoteRequest } from '@/services/api/design-quote-requests'
 import type { CustomRequest } from '@/services/api/custom-requests'
 import type { CurrentUser } from '@/services/types/user.type'
 import type { ManualHandoff } from '@/features/selection/handoff'
@@ -8,7 +9,7 @@ import { emptyRequirement, type Requirement } from '@/features/selection/types'
 import { createRequestForm, type RequestForm } from './form'
 
 interface StoredDraft {
-  form: Record<string, unknown>; pending: QuoteRequest | null; pendingManual?: CustomRequest | null
+  form: Record<string, unknown>; pending: QuoteRequest | null; pendingManual?: CustomRequest | null; pendingDesign?: DesignQuoteRequest | null
   originalDescription?: string; confirmedRequirements?: Requirement; unresolvedQuestions?: string[]
   receipt?: ProjectReceipt | null; owner: string | null
 }
@@ -22,7 +23,7 @@ const isSubmission = (value: unknown) => value === null || value === undefined |
 
 function isStoredDraft(value: unknown): value is StoredDraft {
   return isRecord(value) && (value.owner === null || typeof value.owner === 'string') && isRecord(value.form)
-    && isSubmission(value.pending) && isSubmission(value.pendingManual)
+    && isSubmission(value.pending) && isSubmission(value.pendingManual) && isSubmission(value.pendingDesign)
     && (value.receipt === null || value.receipt === undefined || (isRecord(value.receipt) && typeof value.receipt.projectId === 'string' && typeof value.receipt.projectNo === 'string'))
     && (value.originalDescription === undefined || typeof value.originalDescription === 'string')
     && (value.confirmedRequirements === undefined || isRequirement(value.confirmedRequirements))
@@ -66,6 +67,7 @@ function restoreForm(form: RequestForm, saved: Record<string, unknown>) {
 export function useRequestDraft(key: string, user: CurrentUser | null, manualHandoff: ManualHandoff | null) {
   const form = reactive(createRequestForm(user))
   const pending = ref<QuoteRequest | null>(null)
+  const pendingDesign = ref<DesignQuoteRequest | null>(null)
   const pendingManual = ref<CustomRequest | null>(null)
   const receipt = ref<ProjectReceipt | null>(null)
   const owner = ref(user?.id ?? null)
@@ -76,8 +78,9 @@ export function useRequestDraft(key: string, user: CurrentUser | null, manualHan
 
   const draft = readStoredDraft(key)
   if (draft) {
-    const inFlight = !!draft.pending || !!draft.pendingManual
+    const inFlight = !!draft.pending || !!draft.pendingManual || !!draft.pendingDesign
     if (draft.owner === (user?.id ?? null) || (draft.owner === null && !inFlight && !draft.receipt)) {
+      pendingDesign.value = draft.pendingDesign ?? null
       restoreForm(form, draft.form); pending.value = draft.pending ?? null; pendingManual.value = draft.pendingManual ?? null; receipt.value = draft.receipt ?? null
       if (draft.originalDescription) originalDescription.value = draft.originalDescription
       if (draft.confirmedRequirements) confirmedRequirements.value = draft.confirmedRequirements
@@ -86,14 +89,14 @@ export function useRequestDraft(key: string, user: CurrentUser | null, manualHan
   }
 
   function persist(): boolean {
-    const draft: StoredDraft = { form: { ...form }, pending: pending.value, pendingManual: pendingManual.value, originalDescription: originalDescription.value,
+    const draft: StoredDraft = { form: { ...form }, pending: pending.value, pendingManual: pendingManual.value, pendingDesign: pendingDesign.value, originalDescription: originalDescription.value,
       confirmedRequirements: confirmedRequirements.value, unresolvedQuestions: unresolvedQuestions.value, receipt: receipt.value, owner: owner.value }
     try { sessionStorage.setItem(key, JSON.stringify(draft)); return true } catch { return false }
   }
   watch(form, persist, { deep: true })
   watch(originalDescription, persist)
 
-  return { form, pending, pendingManual, receipt, owner, originalDescription, confirmedRequirements, unresolvedQuestions, unconfirmedGuestSubmission, persist }
+  return { form, pending, pendingManual, pendingDesign, receipt, owner, originalDescription, confirmedRequirements, unresolvedQuestions, unconfirmedGuestSubmission, persist }
 }
 
 export type RequestDraft = ReturnType<typeof useRequestDraft>

@@ -20,6 +20,7 @@ import {
   markProjectNotificationReadApi,
   notificationKindLabel,
 } from '#/api/core/project-notifications';
+import { projectSourceLabels } from '#/api/core/project-source';
 import { statusLabels } from '#/api/core/projects';
 
 const emit = defineEmits<{ reload: [] }>();
@@ -100,7 +101,7 @@ defineExpose({ open });
           {{ detail.assigneeName ?? '待分配' }}
         </DescriptionsItem>
         <DescriptionsItem label="来源">
-          {{ detail.sourceType === 'quote_request' ? '报价申请' : '定制需求' }}
+          {{ projectSourceLabels[detail.sourceType] }}
         </DescriptionsItem>
         <DescriptionsItem label="企业">
           {{ detail.company ?? '—' }}

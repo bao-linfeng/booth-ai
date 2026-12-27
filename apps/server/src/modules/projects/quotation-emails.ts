@@ -1,3 +1,4 @@
+import { receiptEmailMessages } from './receipt-email-messages.js';
 import type pg from 'pg';
 import { leasedOutbox } from '../../infra/leased-outbox.js';
 import { escapeHtml, fill } from '../../infra/mail-template.js';
@@ -36,6 +37,7 @@ export interface QuotationEmail {
   locale: MessageLocale;
   attempts: number;
   projectNo: string;
+  sourceType?: 'quote_request' | 'custom_request' | 'design_quote';
   schemeCode: string | null;
   contact: { name: string; email?: string; phone?: string };
   company?: string;
@@ -48,7 +50,7 @@ export async function claimQuotationEmails(database: Pick<pg.Pool, 'query'>, lim
       `${outbox.claim('e')}, projects p, project_quotation_revisions q
      WHERE e.id = claimed.id AND p.id = e.project_id AND q.project_id = e.project_id AND q.revision = e.quotation_revision
      RETURNING e.id, e.project_id AS "projectId", e.recipient, e.locale, e.attempts,
-       p.project_no AS "projectNo", p.scheme_code AS "schemeCode",
+       p.project_no AS "projectNo", p.scheme_code AS "schemeCode",p.source_type AS "sourceType",
        p.request_snapshot->'contact' AS contact, p.request_snapshot->>'company' AS company, q.snapshot AS quotation`,
       [limit, QUOTATION_EMAIL_LEASE_SECONDS],
     )
@@ -92,7 +94,16 @@ export function renderQuotationEmail(email: QuotationEmail) {
   const basis = (quotationWorkbookMessages[email.locale] ?? quotationWorkbookMessages[DEFAULT_MESSAGE_LOCALE]).priceBases[
     quotation.priceBasis
   ];
+  const source = receiptEmailMessages[email.locale] ?? receiptEmailMessages.zh;
   const rows: [string, string][] = [
+    [
+      source.typeLabel,
+      email.sourceType === 'design_quote'
+        ? source.typeDesign
+        : email.sourceType === 'custom_request'
+          ? source.typeManual
+          : source.typeQuote,
+    ],
     [m.quotationNo, `${quotation.quotationNo} (r${quotation.revision})`],
     [m.projectNo, email.projectNo],
     [m.total, `${quotation.currency} ${quotation.totalAmount ?? ''}`],

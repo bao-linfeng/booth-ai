@@ -99,6 +99,9 @@ export const matchTypeLabels: Record<MatchingSummary['matchType'], string> = {
 };
 
 export const entryPointLabels: Record<string, string> = {
+  design: '展台设计',
+  design_editor: '设计编辑器',
+  design_history: '设计历史',
   scheme_detail: '方案详情',
   bill_of_materials: '物料清单',
   theme_result: 'AI 换主题结果',
@@ -116,6 +119,7 @@ export const scopeLabels: Record<string, string> = {
 
 export const materialStatusLabels: Record<string, string> = {
   available: '已就绪',
+  confirmed: '已确认',
   pending: '待生成',
   missing: '缺失',
 };
@@ -348,6 +352,9 @@ type FailureResponse = null | {
  * 后三项只出现在此前保存、不可变的历史修订里。
  */
 export const validationIssueLabels: Record<string, string> = {
+  DESIGN_BOM_MISSING: '没有可用的冻结清单',
+  DESIGN_BOM_INVALID: '工程清单无效，存在算量错误或缺少版本',
+  DESIGN_BOM_REVIEW_REQUIRED: '工程警告待复核放行',
   EMPTY_ITEMS: '没有报价行',
   INCLUSIONS_REQUIRED: '未填写包含范围',
   EXCLUSIONS_REQUIRED: '未填写不包含范围',
@@ -358,8 +365,22 @@ export const validationIssueLabels: Record<string, string> = {
 export function validationIssueText(
   issue: string,
   items: { clientLineId: string; name: string }[],
+  bom: { id: string; productName: string; ordinal: number }[] = [],
 ): string {
   const [code = '', lineId] = issue.split(':');
+  if (code === 'ERP_MISSING' || code === 'MEASUREMENT_UNCONFIRMED') {
+    const index = items.findIndex((item) => item.clientLineId === lineId);
+    return (
+      (index === -1
+        ? '有报价行'
+        : `第 ${index + 1} 行「${items[index]?.name}」`) +
+      (code === 'ERP_MISSING' ? '缺 ERP 编码' : '未确认计量')
+    );
+  }
+  if (code === 'BOM_MISSING' || code === 'BOM_DUPLICATE') {
+    const item = bom.find((row) => row.id === lineId);
+    return `清单第 ${item?.ordinal ?? '—'} 行「${item?.productName ?? lineId}」${code === 'BOM_MISSING' ? '未导入' : '重复导入'}`;
+  }
   if (code === 'PRICE_MISSING') {
     const index = items.findIndex((item) => item.clientLineId === lineId);
     return index === -1

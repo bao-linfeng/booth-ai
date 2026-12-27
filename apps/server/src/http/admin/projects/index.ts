@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
+import { projectDesign } from '../../../modules/projects/design.js';
 import type { createStorage } from '../../../infra/storage.js';
 import type { TypeProvider } from '../../type-provider.js';
-import { adminUserId } from '../../authentication.js';
+import { adminUserId, requirePrincipal } from '../../authentication.js';
 import { fileResponse, successResponse } from '../../schemas.js';
 import {
   assignProject,
@@ -93,7 +94,7 @@ const projectProperties = {
   projectId: string,
   projectNo: string,
   requestNo: string,
-  sourceType: { type: 'string', enum: ['quote_request', 'custom_request'] },
+  sourceType: { type: 'string', enum: ['quote_request', 'custom_request', 'design_quote'] },
   customerUserId: nullableString,
   assigneeAdminId: { ...nullableString, description: '待分配项目为 null' },
   assigneeName: nullableString,
@@ -274,6 +275,7 @@ export async function registerAdminProjectRoutes(app: FastifyInstance, pool: pg.
               required: [...projectRequired, 'statusTransitions', 'requirementOptionLabels', 'events', 'quotation'],
               properties: {
                 ...projectProperties,
+                designSnapshot: frozen('设计询价的版本与项目文件'),
                 statusTransitions: { type: 'array', items: projectStatus },
                 requirementOptionLabels: { type: 'object', additionalProperties: string, description: '确认条件中字典项 ID 对应的名称' },
                 events,
@@ -289,6 +291,16 @@ export async function registerAdminProjectRoutes(app: FastifyInstance, pool: pg.
           code: 0,
           data: {
             ...project,
+            ...(project.sourceType === 'design_quote'
+              ? {
+                  designSnapshot: await projectDesign(
+                    pool,
+                    storage,
+                    project.projectId,
+                    requirePrincipal(request, 'admin').permissions.includes('projects.asset-download'),
+                  ),
+                }
+              : {}),
             statusTransitions: statusTransitions(project.status),
             requirementOptionLabels: await requirementOptionLabels(pool, project.request),
             events: await projectEvents(pool, project.projectId),

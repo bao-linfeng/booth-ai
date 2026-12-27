@@ -14,6 +14,7 @@ interface SubmissionOptions<T extends { requestKey: string }> {
   conflict?: Ref<boolean>
   /** 各类失败提示的 i18n key */
   messages: { accountChanged: string; rejected: string; network: string }
+  reasonMessages?: Record<string, string>
   currentUserId: () => string | null
   /** 没有待确认提交时，是否具备新建提交的前提（如报价上下文已加载） */
   ready: () => boolean
@@ -34,6 +35,7 @@ export function useRequestSubmission<T extends { requestKey: string }>(options: 
   const busy = ref(false)
 
   function rejectionMessage(status: number, reason: string | undefined) {
+    if (reason && options.reasonMessages?.[reason]) return t(options.reasonMessages[reason])
     if (conflict && status === 409) return t('quoteRequest.errorDataChanged')
     if (status === 401) return t('quoteRequest.errorAuthFailed')
     if (reason === 'CLAIM_EMAIL_REQUIRED') return t('quoteRequest.validationEmailRequired')
@@ -57,13 +59,16 @@ export function useRequestSubmission<T extends { requestKey: string }>(options: 
     if (!userId) await ensureVisitor().catch(() => null)
     try { draft.receipt.value = await options.send(pending.value); pending.value = null; draft.persist() }
     catch (failure: unknown) {
-      const status = (failure as { response?: { status?: number } }).response?.status
+      const status = (failure as { response?: { status?: number } }).response?.status ?? (failure as { statusCode?: number }).statusCode
       const reason = (failure as { data?: { error?: { reason?: string } } }).data?.error?.reason
       if (status && status < 500 && status !== 408 && status !== 429) {
         pending.value = null
         if (conflict) conflict.value = status === 409
         error.value = rejectionMessage(status, reason)
-      } else { error.value = saved ? t(messages.network) : t('quoteRequest.errorNetworkUnsaved') }
+      } else {
+        const message = reason && options.reasonMessages?.[reason]
+        error.value = saved ? t(message || messages.network) : t('quoteRequest.errorNetworkUnsaved')
+      }
       draft.persist()
     } finally { busy.value = false }
   }

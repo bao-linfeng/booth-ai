@@ -1,6 +1,6 @@
 import { footprint, nearestPlacement } from '../../placement-geometry'
 import type { DesignBomLayout } from '@/services/api/design/bom'
-import type { LayoutEntity } from '../../types'
+import type { LayoutEntity, PlanBlock } from '../../types'
 
 export const FRAME_WIDTH_MM = 992
 export const TOTAL_HEIGHT_MM = 2495
@@ -74,4 +74,18 @@ export function toBomLayout(config: TemplateLayout, entities: LayoutEntity[], ch
     } else layout.fixtures.push({ ...location, width: Math.round(width), depth: Math.round(depth), height, sku, modelId: entity.modelId, kind: fixtureKind })
   }
   return layout
+}
+
+/** BOM 坐标从左上角起算，编辑器预览从左下角起算。 */
+export function bomPreview(layout: DesignBomLayout) {
+  const blocks: PlanBlock[] = []
+  for (const wall of layout.walls) {
+    const vertical = Math.abs(wall.angle) % 180 === 90
+    blocks.push({ ...wall, kind: 'wall', width: vertical ? wall.thickness : wall.length, depth: vertical ? wall.length : wall.thickness })
+  }
+  for (const item of layout.columns) blocks.push({ ...item, kind: 'column', width: 62, depth: 62 })
+  for (const item of layout.doors) blocks.push({ ...item, kind: 'door', width: FRAME_WIDTH_MM, depth: 62 })
+  for (const item of layout.fixtures) blocks.push({ ...item, kind: 'fixture', fixtureKind: item.kind })
+  for (const block of blocks) block.y = layout.depth - block.y - footprint(block).depth
+  return { width: layout.width, depth: layout.depth, blocks }
 }

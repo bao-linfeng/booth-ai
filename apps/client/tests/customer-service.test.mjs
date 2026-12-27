@@ -803,7 +803,7 @@ test('the project detail registers its project: the panel offers "send this proj
   await settle()
   assert.deepEqual(calls.filter(call => call.path.endsWith('/contexts')).map(call => call.body), [{ entryPoint: 'my_project', context: { kind: 'project', projectId } }])
   assert.match(container.querySelector('[data-cs-panel]').textContent, /PJ-00000076/)
-  assert.match(container.querySelector('[data-cs-panel]').textContent, /常州新能源天津市 · 跟进中/, 'the card shows the localized project status')
+  assert.match(container.querySelector('[data-cs-panel]').textContent, /常州新能源报价申请 · 天津市 · 跟进中/, 'the card shows the localized project source and status')
   assert.doesNotMatch(container.querySelector('[data-cs-panel]').textContent, /following/)
 
   limited = true

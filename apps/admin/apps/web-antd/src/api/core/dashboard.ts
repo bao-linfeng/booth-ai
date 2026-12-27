@@ -1,3 +1,4 @@
+import type { ProjectSource } from './project-source';
 import type { ProjectStatus } from './projects';
 
 import { requestClient } from '#/api/request';
@@ -50,7 +51,7 @@ export interface DashboardWorkspace {
       exhibitionName: null | string;
       projectId: string;
       projectNo: string;
-      sourceType: 'custom_request' | 'quote_request';
+      sourceType: ProjectSource;
     }[];
     total: number;
   };

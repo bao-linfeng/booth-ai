@@ -18,7 +18,11 @@ import { enqueueReceiptEmail } from './receipt-emails.js';
 import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../match/messages/index.js';
 
 /** 受理事件与通知：进入待分配池的项目只通知有分配权限的人 */
-async function recordAcceptance(client: pg.PoolClient, projectId: string, assignment: Awaited<ReturnType<typeof configuredAssignee>>) {
+export async function recordAcceptance(
+  client: pg.PoolClient,
+  projectId: string,
+  assignment: Awaited<ReturnType<typeof configuredAssignee>>,
+) {
   const payload = assignment.assigneeAdminId
     ? { assigneeAdminId: assignment.assigneeAdminId, revision: 1 }
     : { assigneeAdminId: null, poolReason: assignment.poolReason, revision: 1 };

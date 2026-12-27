@@ -172,7 +172,10 @@ it('按清单版本确认待核事项，后续版本仍须独立确认', async (
   });
   const modal = ref<InstanceType<typeof DesignBomDetailModal>>();
   const host = document.createElement('div');
-  const app = createApp(() => h(DesignBomDetailModal, { ref: modal }));
+  const onConfirmed = vi.fn();
+  const app = createApp(() =>
+    h(DesignBomDetailModal, { ref: modal, onConfirmed }),
+  );
   app.mount(host);
   try {
     await modal.value?.open('first');
@@ -188,6 +191,7 @@ it('按清单版本确认待核事项，后续版本仍须独立确认', async (
     submit?.click();
     await vi.waitFor(() => expect(host.textContent).toContain('确认放行'));
     expect(confirmVersion).toHaveBeenCalledWith('first', '核实');
+    expect(onConfirmed).toHaveBeenCalledTimes(1);
     await modal.value?.open('next');
     await nextTick();
     expect(host.textContent).not.toContain('确认放行');

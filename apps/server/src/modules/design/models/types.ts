@@ -34,6 +34,12 @@ export type ModelJob = {
 export type ModelArtwork = { previewFaces: Record<string, string>; artworkFiles: Record<string, string> };
 type LoadRules = (version?: number) => Promise<{ version: number; settings: unknown }>;
 export interface DesignRenderer {
+  matchesQuoteModel?(
+    job: { modelType: DesignModelType; layout: RenderLayout; sourceHash: string },
+    saved: Record<string, unknown>,
+    draft: Record<string, unknown> | null,
+    version: number,
+  ): boolean;
   prepare(client: pg.PoolClient, layout: RenderLayout, artwork: ModelArtwork, loadRules: LoadRules): Promise<RenderLayout>;
   render(pool: pg.Pool, storage: RenderStorage, config: RenderConfig, job: ModelJob, work: string, loadRules: LoadRules): Promise<void>;
 }

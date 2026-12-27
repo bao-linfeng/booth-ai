@@ -15,6 +15,14 @@ export function getScopeLabel(code: string, t: ComposerTranslation): string {
   return getScopeOptions(t).find(scope => scope.code === code)?.label ?? t('projects.sourceOtherLabel')
 }
 
+export function getSourceLabels(t: ComposerTranslation) {
+  return {
+    quote_request: t('projects.sourceQuoteRequest'),
+    custom_request: t('projects.sourceManualRequest'),
+    design_quote: t('projects.sourceDesignQuote'),
+  }
+}
+
 export function getProjectStatusLabels(t: ComposerTranslation): Record<ProjectStatus, string> {
   return {
     pending: t('projects.statusLabelPending'),

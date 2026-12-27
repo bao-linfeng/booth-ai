@@ -4,6 +4,7 @@ import { digest, projectError, terminalStatuses, type ContactMethod, type Projec
 import { getProject, type ProjectRecord } from './repository.js';
 import { operationReceipt, saveOperation } from './service.js';
 import { captureScheme } from './snapshot.js';
+import { engineeringIssues } from './design.js';
 import { calculateQuotation, localCalendarDate, type QuotationInput, type SavedQuotation } from './quotation.js';
 import { resolveAdminPermissions } from '../identity/roles.js';
 import { eligibleAssignee, getAssignmentConfig } from './assignment.js';
@@ -225,6 +226,8 @@ export async function followUpProject(pool: pg.Pool, id: string, adminId: string
         if (['won', 'lost', 'closed'].includes(target) && !input.outcome?.trim()) throw projectError('OUTCOME_REQUIRED', 422);
         if (target === 'quoted') {
           const evidence = input.quoteEvidence;
+          if (project.sourceType === 'design_quote' && evidence?.type === 'external_manual')
+            throw projectError('DESIGN_QUOTE_REVIEW_REQUIRED', 422);
           if (!evidence || !Number.isFinite(Date.parse(evidence.sentAt)) || Date.parse(evidence.sentAt) > now + CLOCK_SKEW_MS)
             throw projectError('QUOTE_EVIDENCE_REQUIRED', 422);
           if (evidence.type === 'platform')
@@ -323,7 +326,8 @@ export async function saveQuotation(pool: pg.Pool, id: string, adminId: string, 
       const previous = await quotationRevision(client, id);
       if ((previous?.revision ?? 0) !== input.expectedQuotationRevision) throw projectError('QUOTATION_REVISION_CHANGED');
       const { sendEmail, ...quotationInput } = input;
-      const calculated = calculateQuotation(quotationInput, project.materials.bom?.items ?? []);
+      const designIssues = project.sourceType === 'design_quote' ? await engineeringIssues(client, id) : undefined;
+      const calculated = calculateQuotation(quotationInput, project.materials.bom?.items ?? [], designIssues);
       const quotation: SavedQuotation = {
         ...calculated,
         quotationNo: `QT-${project.projectNo}`,

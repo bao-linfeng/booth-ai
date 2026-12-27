@@ -1,3 +1,4 @@
+import type { ProjectSource } from './project-source';
 import type { ProjectStatus } from './projects';
 
 import { useAppConfig } from '@vben/hooks';
@@ -52,7 +53,7 @@ export interface ProjectSnapshot {
   projectNo: string;
   schemeCode: null | string;
   /** 历史客服会话保留创建时的项目快照。 */
-  sourceType: 'custom_request' | 'manual_request' | 'quote_request';
+  sourceType: 'manual_request' | ProjectSource;
   status: ProjectStatus;
   customerType: 'company' | 'individual';
   countryCode: string;

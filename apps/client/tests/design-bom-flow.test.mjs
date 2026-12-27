@@ -8,7 +8,7 @@ import ts from 'typescript'
 import { createServer, transformWithEsbuild } from 'vite'
 
 const window = new Window({ url: 'http://localhost/' })
-for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'SVGElement', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLAnchorElement', 'HTMLButtonElement', 'SVGElement', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'].includes(name) ? window[name].bind(window) : window[name] })
 }
 Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_, run) => run() } })
@@ -33,7 +33,7 @@ const server = await createServer({
     load(id) {
       if (id === '\0app') return "export { createApp, h, nextTick, ref } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
       if (id === '\0layout') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
-      if (id === '\0api') return 'export const apiFetch = (...args) => globalThis.__designApi(...args)'
+      if (id === '\0api') return "export const apiFetch = (...args) => globalThis.__designApi(...args); export const lingtongPublicFetch = async path => ({ data: path.endsWith('queryCountries') ? [{ dictKey: 'CN', dictValue: '中国' }] : [{ dictKey: 'SH', dictValue: '上海' }] })"
       if (id === '\0auth') return "export const useAuthStore = () => ({ isLoggedIn: true, currentUser: { id: 'design-tester' } })"
       if (id === '\0button') return "import { h } from 'vue'; export const Button = { inheritAttrs: false, setup(props, { attrs, slots }) { return () => h('button', { ...attrs, ...props }, slots.default?.()) } }"
     },
@@ -577,6 +577,8 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/', alias: ['/design', '/history/matches', '/history/concepts', '/history/backgrounds', '/background'], component: { render: () => null } },
     { path: '/history/designs', component: History },
+    { path: '/design/:designId/quote', name: 'DesignQuote', component: async () => (await server.ssrLoadModule('/src/pages/DesignQuote.vue')).default },
+    { path: '/projects/:projectId?', component: async () => (await server.ssrLoadModule('/src/pages/Projects.vue')).default },
     { path: '/editor/:designId', name: 'Editor', component: Editor, meta: { section: 'design', titleKey: 'titles.designWorkbench' } },
   ] })
   const requests = []
@@ -696,6 +698,107 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
   assert.equal(router.currentRoute.value.query.edit, undefined)
   return { root, router, state, original, saves, requests, nextTick, until, click, dialog, confirm }
 }
+
+test('design quote saves the editor, rechecks BOM, retries one payload and displays frozen project data', async t => {
+  const { root, router, state, original, saves, until, click, confirm, nextTick } = await mountHistoryEditor(t)
+  const previousApi = globalThis.__designApi
+  const { designId } = original
+  const draftKey = 'booth:design-quote:design-tester:' + designId + ':17'
+  const form = { exhibitionName: '上海测试展', city: '上海', startDate: '2030-11-01', endDate: '2030-11-04', amount: '30000', contactName: '王测试', email: 'test@example.com' }
+  sessionStorage.setItem(draftKey, JSON.stringify({ owner: 'design-tester', form }))
+  t.after(() => { sessionStorage.removeItem(draftKey) })
+  const attempts = []
+  const receipt = { projectId: 'project-id', projectNo: 'PROJECT-001', requestNo: 'REQUEST-001',
+    schemeCode: null, status: 'pending', revision: 1, createdAt: new Date().toISOString() }
+  let version = 0
+  let frozen
+  state.failVersion = true
+  globalThis.__designApi = async (url, options) => {
+    const base = '/api/v1/client/design/records/' + designId + '/quote-context'
+    if (url === base || url === base + '/recalculate') {
+      assert.equal(state.current, null)
+      assert.equal(saves[0].designId, designId)
+      if (url.endsWith('/recalculate')) {
+        assert.deepEqual(options.body, { expectedRevision: 17 })
+        version = 1
+      }
+      const bomVersionId = version ? 'bom-' + version : null
+      frozen = {
+        designSnapshot: { designId, title: original.name, revision: original.revision, layout: structuredClone(original.layout), bomRevision: version, bomVersionId, files: [], omissions: ['full:stale'] },
+        designBomItems: version ? [{ id: 'item', productName: '框架横梁', productModel: 'A', sourceQuantity: 3, sourceUnit: '件', erpCode: null }] : [],
+      }
+      return { data: { ...frozen, bomVersionId, issues: [], confirmationToken: version ? 'revision-' + version : null } }
+    }
+    if (url.endsWith('/design-quote-requests')) {
+      attempts.push(JSON.parse(JSON.stringify(options.body)))
+      if (attempts.length === 1) {
+        version++
+        throw Object.assign(new Error('conflict'), { response: { status: 409 }, data: { error: { reason: 'DESIGN_QUOTE_CHANGED' } } })
+      }
+      if (attempts.length === 2) throw new Error('timeout')
+      return { data: receipt }
+    }
+    if (url.startsWith('/api/v1/client/projects?')) {
+      assert.equal(new URL(url, 'http://localhost').searchParams.get('designId'), designId)
+      return { data: { total: 1, items: [receipt] } }
+    }
+    if (url.endsWith('/projects/project-id')) {
+      const now = new Date().toISOString()
+      return { data: { ...receipt, ...frozen, sourceType: 'design_quote', status: 'pending', createdAt: now,
+        progress: { timeline: [], updatedAt: now }, request: { exhibition: { name: form.exhibitionName }, contact: {}, scopeCodes: [], unresolvedQuestions: [] } } }
+    }
+    return previousApi(url, options)
+  }
+  click('申请报价')
+  await confirm('保存并申请报价')
+  await until(() => root.textContent.includes('重新算量'))
+  assert.equal(router.currentRoute.value.params.designId, designId)
+  assert.equal(router.currentRoute.value.query.revision, '17')
+  assert.match(root.textContent, /清单生成失败/)
+  click('重新算量')
+  await until(() => root.textContent.includes('框架横梁'))
+  assert.match(root.textContent, /待核/)
+  assert.match(root.textContent, /已过期/)
+  const submit = () => root.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  const check = () => root.querySelector('form > div:first-child input[type=checkbox]')
+  submit()
+  assert.equal(attempts.length, 0)
+  check().click()
+  await nextTick()
+  submit()
+  await until(() => root.textContent.includes('设计或清单已更新'))
+  assert.equal(attempts[0].bomVersionId, 'bom-1')
+  click('刷新资料并重新确认')
+  await until(() => !!check())
+  assert.equal(check().checked, false)
+  assert.equal(root.querySelector('#exhibition').value, form.exhibitionName)
+  check().click()
+  await nextTick()
+  submit()
+  await until(() => root.textContent.includes('暂未确认受理结果'))
+  await router.push('/')
+  await router.push('/design/' + designId + '/quote?revision=17')
+  await until(() => root.textContent.includes('暂未确认受理结果'))
+  submit()
+  await until(() => root.textContent.includes(receipt.projectNo))
+  assert.deepEqual(attempts[2], attempts[1])
+  assert.notEqual(attempts[0].requestKey, attempts[1].requestKey)
+  assert.equal(attempts[1].expectedRevision, 17)
+  assert.equal(attempts[1].confirmed, true)
+  assert.equal(attempts[1].confirmationToken, 'revision-2')
+  original.name = '新设计名称'
+  original.revision++
+  root.querySelector('a[href="/projects/project-id"]').click()
+  await until(() => root.textContent.includes('框架横梁'))
+  assert.match(root.textContent, /自主设计询价/)
+  assert.match(root.textContent, /历史方案 · v17/)
+  assert.doesNotMatch(root.textContent, /新设计名称/)
+  await router.push('/history/designs')
+  await until(() => root.textContent.includes('关联项目'))
+  click('关联项目')
+  await until(() => router.currentRoute.value.path === '/projects/project-id')
+  await until(() => root.textContent.includes('历史方案 · v17'))
+})
 
 test('editor and history consult the saved revision even when BOM archiving fails', async t => {
   const { root, router, original, state, until, click, confirm } = await mountHistoryEditor(t)

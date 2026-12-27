@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { useDesignCustomerService } from '@/features/customer-service/useCustomerServiceContext'
+import { designQuoteEnabled, designQuoteLink } from '@/features/quote-request/designQuote'
 import { editorPath } from '@/router/editor'
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LegacyDraftImport from './LegacyDraftImport.vue'
 import CurrentDraftCard from './CurrentDraftCard.vue'
 import DraftActions from './DraftActions.vue'
 import { useLayoutDraft } from './useLayoutDraft'
 import { saveNotice } from './save-notice'
+import { getMyProjects } from '@/services/api/projects'
 import { listDesigns } from '@/services/api/design/records'
 import { useAuthStore } from '@/stores/auth'
 import { ArrowRight, Box } from 'lucide-vue-next'
@@ -47,6 +49,23 @@ function saved() {
   page.value = 1
   retry.value++
   void state.load()
+}
+
+const locatingProject = ref('')
+onBeforeUnmount(() => { locatingProject.value = '' })
+async function relatedProjects(designId: string) {
+  if (locatingProject.value) return
+  const owner = auth.currentUser?.id
+  locatingProject.value = designId
+  try {
+    const result = await getMyProjects({ designId, page: 1, pageSize: 1 }).catch(() => null)
+    if (locatingProject.value !== designId || auth.currentUser?.id !== owner || !designs.value?.items.some(item => item.designId === designId)) return
+    if (result?.total === 1 && result.items[0]) {
+      await router.push('/projects/' + result.items[0].projectId)
+    } else {
+      await router.push({ path: '/projects', query: { designId } })
+    }
+  } finally { locatingProject.value = '' }
 }
 
 const page = ref(1)
@@ -97,6 +116,14 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
               <span class="inline-flex items-center gap-1 text-primary">{{ t('aiWorkbench.edit') }}<ArrowRight class="size-3" /></span>
             </div>
           </RouterLink>
+          <div v-if="!recent" class="mt-3 flex flex-wrap gap-2">
+            <Button v-if="designQuoteEnabled" size="sm" as-child>
+              <RouterLink :to="designQuoteLink(design)">{{ t('titles.quoteRequest') }}</RouterLink>
+            </Button>
+            <Button size="sm" variant="outline" :disabled="!!locatingProject" @click="relatedProjects(design.designId)">
+              {{ locatingProject === design.designId ? t('projects.loading') : t('designQuote.projects') }}
+            </Button>
+          </div>
           <Button v-if="!recent" variant="outline" size="sm" class="mt-3 w-full" @click="consult(design)">
             {{ t('customerService.consult') }} · v{{ design.revision }}
           </Button>

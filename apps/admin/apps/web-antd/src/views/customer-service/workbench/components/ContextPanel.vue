@@ -19,6 +19,7 @@ import {
   customerLabel,
   STATUS_LABELS,
 } from '#/api/core/customer-service';
+import { projectSourceLabels } from '#/api/core/project-source';
 
 defineProps<{ detail: ConversationDetail | null }>();
 const emit = defineEmits<{ select: [id: string] }>();
@@ -32,9 +33,8 @@ const contextTags = {
 } as const;
 
 const sourceLabels = {
-  custom_request: '定制需求',
+  ...projectSourceLabels,
   manual_request: '定制需求',
-  quote_request: '报价申请',
 } as const;
 const entryLabels = {
   design_editor: '设计编辑器',

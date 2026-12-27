@@ -30,6 +30,7 @@ import {
   Tooltip,
 } from 'ant-design-vue';
 
+import { projectSourceLabels } from '#/api/core/project-source';
 import {
   assetDownloadApi,
   assetImagesApi,
@@ -42,6 +43,7 @@ import {
 import AssignModal from './AssignModal.vue';
 import { claimProject } from './claim';
 import CustomerServiceCard from './CustomerServiceCard.vue';
+import DesignQuoteSnapshot from './DesignQuoteSnapshot.vue';
 import OperationModal from './OperationModal.vue';
 import {
   endActionLabel,
@@ -375,11 +377,7 @@ onMounted(load);
           <Card>
             <Descriptions bordered :column="2" size="small">
               <DescriptionsItem label="来源">
-                {{
-                  project.sourceType === 'quote_request'
-                    ? '报价申请'
-                    : '定制需求'
-                }}
+                {{ projectSourceLabels[project.sourceType] }}
                 <template v-if="project.request.entryPoint">
                   /
                   {{
@@ -427,7 +425,14 @@ onMounted(load);
                   范围说明：{{ project.request.scopeNotes }}
                 </div>
               </DescriptionsItem>
-              <DescriptionsItem label="已关联方案">
+              <DescriptionsItem v-if="project.designSnapshot" label="询价设计">
+                <Button type="link" @click="activeTab = 'design'">
+                  {{ project.designSnapshot.title }} · v{{
+                    project.designSnapshot.revision
+                  }}
+                </Button>
+              </DescriptionsItem>
+              <DescriptionsItem v-else label="已关联方案">
                 {{ project.schemeCode ?? '未关联' }} /
                 {{ project.schemeSnapshot?.name }}
               </DescriptionsItem>
@@ -449,7 +454,11 @@ onMounted(load);
                 </div>
                 <span v-else class="text-muted-foreground">未提供筛选条件</span>
               </DescriptionsItem>
-              <DescriptionsItem label="参考差异 / 待确认" :span="2">
+              <DescriptionsItem
+                v-if="project.sourceType !== 'design_quote'"
+                label="参考差异 / 待确认"
+                :span="2"
+              >
                 <template v-if="project.request.matchingSummary">
                   <Tag
                     :color="
@@ -497,10 +506,16 @@ onMounted(load);
                 {{ project.request.notes ?? '—' }}
               </DescriptionsItem>
               <DescriptionsItem label="资料快照">
-                清单{{ materialStatus(project.materials.bom?.status) }} / 图纸{{
-                  materialStatus(project.materials.drawings?.status)
-                }}
-                / 素材{{ materialStatus(project.materials.artworks?.status) }}
+                <template v-if="project.designSnapshot">
+                  清单{{ materialStatus(project.materials.bom?.status) }} · v{{
+                    project.designSnapshot.bomRevision
+                  }}
+                </template>
+                <template v-else>
+                  清单{{ materialStatus(project.materials.bom?.status) }} /
+                  图纸{{ materialStatus(project.materials.drawings?.status) }} /
+                  素材{{ materialStatus(project.materials.artworks?.status) }}
+                </template>
               </DescriptionsItem>
               <DescriptionsItem label="客户说明">
                 <span class="whitespace-pre-wrap">{{
@@ -566,6 +581,18 @@ onMounted(load);
               </div>
             </section>
           </Card>
+        </TabPane>
+        <TabPane
+          v-if="project.designSnapshot"
+          key="design"
+          tab="设计与物料快照"
+        >
+          <DesignQuoteSnapshot
+            v-if="activeTab === 'design'"
+            :snapshot="project.designSnapshot"
+            :items="project.materials.bom?.items ?? []"
+            @reload="load"
+          />
         </TabPane>
         <TabPane key="quotation" tab="报价">
           <QuotationEditor :project="project" @reload="onSaved" />

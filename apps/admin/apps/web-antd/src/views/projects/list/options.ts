@@ -109,6 +109,7 @@ export const createFormOptions = () => ({
         placeholder: '请选择来源',
         options: [
           { value: 'quote_request', label: '报价申请' },
+          { value: 'design_quote', label: '自主设计询价' },
           { value: 'custom_request', label: '定制需求' },
         ],
       },
