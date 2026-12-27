@@ -50,3 +50,25 @@ Windows，Blender 5.2.4 LTS Release Candidate，Cycles，常规 36 采样、带�
 | R05 | 51 / 32 / 11 / 1 | `1eaab78982bfae64` |
 | R06 | 128 / 51 / 5 / 0 | `fa50c56a8b185f9c` |
 | R07 | 10 / 3 / 3 / 0 | `a64d5455a0a308e0` |
+
+## Phase 5.3 自动补图对照（2026-12-27）
+
+使用 Blender 5.2.4 LTS Release Candidate 和本地资源。进入 apps/server 后执行下列命令。每次启动临时 Bridge，无需提交业务任务。
+
+```powershell
+node --import tsx ../fs62-renderer/tests/run_render_comparison.mjs R09 R10
+```
+
+| 用例 | 直连耗时（秒） | Bridge 耗时（秒） | 验证结果 |
+|---|---:|---:|---|
+| R09 带贴图背墙 | 80.328 | 90.231 | 三组效果图像素一致，蒙版和底稿逐字节一致 |
+| R10 双墙与两套展具 | 44.586 | 44.729 | 三组效果图像素一致，蒙版和底稿逐字节一致 |
+
+两组样例均经过 Worker 的渲染清单校验。R10 正面、左侧和右侧蒙版覆盖率分别约 27.84%、27.53%、17.51%。抽查可见墙面和展具遮挡，未标记的展具保持受保护。进入 apps/fs62-renderer 执行以下命令可独立验证遮挡、展具标记、空蒙版和 Bridge 文件传输。
+
+```powershell
+blender -b --factory-startup --python-exit-code 1 --python tests/check_visible_mask.py
+node --test tests/bridge.test.mjs tests/compare.test.mjs
+```
+
+以上耗时为单次本机记录，包含资源准备和输出校验。未测生产并发、峰值显存及其他 Blender 版本。正交图上的尺寸供人工核对，正式报馆资料需按项目要求复核。
