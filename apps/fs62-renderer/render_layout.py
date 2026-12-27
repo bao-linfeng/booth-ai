@@ -246,7 +246,9 @@ def face_material(key):
     path=artwork['files'].get(key) if artwork else None
     return print_material(path) if path else None
 
+editable_surfaces=set()
 def label_face(obj,key):
+    editable_surfaces.add(obj)
     if key in preview_faces:
         obj['fs62_face']=preview_faces[key]
 
@@ -878,6 +880,11 @@ for platform in ('OPTIX','CUDA','HIP','ONEAPI'):
     except (TypeError,RuntimeError):
         continue
 
+supplements=None
+if config.get('supplements') is True:
+    from render_supplements import Supplements
+    supplements=Supplements(scene,job,config.get('executionId'),editable_surfaces)
+
 def render(view,bearing,fov,pitch):
     if artwork:
         pixels=(1600,1050) if view!='right' else (1500,1500)
@@ -914,8 +921,12 @@ def render(view,bearing,fov,pitch):
     scene.camera=cam
     scene.render.filepath=str(job/(view+'.png'))
     bpy.ops.render.render(write_still=True)
+    if supplements:
+        supplements.mask(view)
 
 print('LAYOUT',layout['width'],layout['depth'],layout['wallHeight'],len(layout['walls']),len(model.objects),flush=True)
 for args in [('front',0,38,0),('left',-45,30,0),('right',43,42,42)]:
     render(*args)
+if supplements:
+    supplements.drawings(width,depth,max(p.z for p in render_points),studio)
 

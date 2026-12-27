@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const renderer = root;
+const previewFiles = ['model.glb', 'front.png', 'left.png', 'right.png'];
+const extraImages = ['front-mask.png', 'left-mask.png', 'right-mask.png', 'drawing-top.png', 'drawing-front.png', 'drawing-side.png'];
+const outputFiles = new Set(['structure.glb', ...previewFiles, ...extraImages, 'manifest.json']);
 const host = process.env.FS62_BRIDGE_HOST || '0.0.0.0';
 const port = Number(process.env.FS62_BRIDGE_PORT || 5033);
 const tokenFile = resolve(process.env.FS62_BRIDGE_TOKEN_FILE || join(root, '..', '..', '.local', 'fs62-bridge-token'));
@@ -52,7 +55,7 @@ async function ready() {
   try {
     await access(blenderAvailable, constants.X_OK);
     await access(workRoot, constants.W_OK);
-    await Promise.all([supervisor, ...['render_layout_server', 'render_layout', 'layout_model', 'layout_bom', 'fixture_catalog']
+    await Promise.all([supervisor, ...['render_layout_server', 'render_layout', 'render_supplements', 'layout_model', 'layout_bom', 'fixture_catalog']
       .map(script => join(renderer, script + '.py'))].map(path => access(path)));
     const disk = await statfs(workRoot);
     return disk.bavail * disk.bsize >= minFreeBytes;
@@ -162,7 +165,8 @@ function normalizeRequest(body) {
   const fixtureModels = body.fixtureModels ?? [];
   if (!Array.isArray(fixtureModels)) throw new Error('INVALID_FIXTURE_MODELS');
 
-  return { layout, files, previewFaces, structureOnly: body.structureOnly === true, blendUrls, rendererAssets, fixtureModels };
+  return { layout, files, previewFaces, structureOnly: body.structureOnly === true, blendUrls, rendererAssets, fixtureModels,
+    ...(body.supplements === true && body.structureOnly !== true ? { supplements: true } : {}) };
 }
 
 function validAssetUrl(value) {
@@ -277,6 +281,7 @@ async function render(job, normalized, signal) {
     const config = {
       layout: normalized.layout,
       structure: normalized.structureOnly,
+      ...(normalized.supplements ? { supplements: true, executionId: job.id } : {}),
       preview_faces: normalized.previewFaces,
       artwork: Object.keys(artwork).length ? { files: artwork } : null,
       renderer_assets: rendererAssets,
@@ -286,8 +291,15 @@ async function render(job, normalized, signal) {
     await writeFile(join(directory, 'config.json'), JSON.stringify(config), { flag: 'wx' });
     signal.throwIfAborted();
     await runBlender(directory, signal);
-    const files = normalized.structureOnly ? ['structure.glb'] : ['model.glb', 'front.png', 'left.png', 'right.png'];
+    const files = normalized.structureOnly ? ['structure.glb'] : previewFiles;
     for (const filename of files) await validateOutput(join(directory, filename));
+    if (normalized.supplements) {
+      for (const filename of extraImages) await validateOutput(join(directory, filename));
+      const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
+      if (manifest.version !== 1 || manifest.executionId !== job.id ||
+        [...previewFiles.slice(1), ...extraImages].some(name => !manifest.files?.[name]))
+        throw new Error('FS62_RENDER_OUTPUT_INVALID');
+    }
     signal.throwIfAborted();
     job.state = 'done';
   } catch (error) {
@@ -330,7 +342,7 @@ async function cleanupInputs(job) {
   const directory = join(workRoot, job.id);
   for (const file of await readdir(directory)) {
     if (file === 'status.json') continue;
-    if (job.state === 'done' && /^(?:(front|left|right)\.png|(model|structure)\.glb)$/.test(file)) continue;
+    if (job.state === 'done' && outputFiles.has(file)) continue;
     await rm(join(directory, file), { recursive: true, force: true });
   }
 }
@@ -440,9 +452,10 @@ async function handle(request, response) {
   }
 
   if (request.method === 'GET') {
-    const match = /^\/jobs\/([0-9a-f]{32})(?:\/(front\.png|left\.png|right\.png|model\.glb|structure\.glb))?$/.exec(path);
+    const match = /^\/jobs\/([0-9a-f]{32})(?:\/([^/]+))?$/.exec(path);
     if (!match) return respond(response, 404, { error: 'Not found' });
     const [, id, filename] = match;
+    if (filename && !outputFiles.has(filename)) return respond(response, 404, { error: 'Not found' });
     const job = jobs.get(id);
     if (!job) return respond(response, 404, { error: 'Render job not found' });
     if (!filename) {
@@ -450,7 +463,7 @@ async function handle(request, response) {
     }
     if (job.state !== 'done') return respond(response, 409, { error: 'Render output is not ready' });
     try {
-      const contentType = filename.endsWith('.glb') ? 'model/gltf-binary' : 'image/png';
+      const contentType = filename === 'manifest.json' ? 'application/json' : filename.endsWith('.glb') ? 'model/gltf-binary' : 'image/png';
       return respond(response, 200, await readFile(join(workRoot, id, filename)), contentType);
     } catch {
       return respond(response, 404, { error: 'Render output is unavailable' });

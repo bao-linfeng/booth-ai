@@ -90,7 +90,7 @@ export async function compare(dir) {
       for (const name of ['front', 'left', 'right']) {
         const [x, y] = await pair(name + '.png', readImage);
         const { width, height } = x.info;
-        const artwork = report.id === 'R04';
+        const artwork = report.id === 'R04' || report.id === 'R09';
         const expected = name === 'right' ? (artwork ? [1500, 1500] : [1200, 1200]) : artwork ? [1600, 1050] : [1280, 840];
         if (width !== y.info.width || height !== y.info.height || !isDeepStrictEqual([width, height], expected))
           throw new Error('Unexpected resolution: ' + name);
@@ -105,6 +105,18 @@ export async function compare(dir) {
         report.views[name] = { width, height, mean, max };
         if (mean > 1 || max > 32) report.pass = false;
       }
+    if (report.id === 'R09' || report.id === 'R10') {
+      const [direct, bridge] = await pair('manifest.json', async path => JSON.parse(await readFile(path, 'utf8')));
+      report.supplements = {};
+      for (const name of ['front-mask', 'left-mask', 'right-mask', 'drawing-front', 'drawing-top', 'drawing-side']) {
+        const png = name + '.png';
+        const [first, second] = await pair(png, readFile);
+        const item = direct.files[png];
+        const identical = first.equals(second) && digest(first) === item.sha256 && isDeepStrictEqual(item, bridge.files[png]);
+        report.supplements[name] = { identical, coverage: item.coverage };
+        if (!identical || (name.endsWith('-mask') && !(item.coverage > 0 && item.coverage < 1))) report.pass = false;
+      }
+    }
   }
   await writeFile(join(dir, 'comparison.json'), JSON.stringify(report, null, 2));
   return report;

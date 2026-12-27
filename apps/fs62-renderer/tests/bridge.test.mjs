@@ -45,7 +45,19 @@ test('bridge admission, replay, cancellation, timeout and restart', { timeout: 3
     else {
       const data = Buffer.alloc(24);
       data.write('glTF'); data.writeUInt32LE(2,4); data.writeUInt32LE(data.length,8);
-      fs.writeFileSync(path.join(dir,'structure.glb'),data);
+      fs.writeFileSync(path.join(dir,config.structure ? 'structure.glb' : 'model.glb'),data);
+      if (config.supplements) {
+        const files = {};
+        const png = Buffer.alloc(24);
+        Buffer.from('89504e470d0a1a0a', 'hex').copy(png);
+        png.writeUInt32BE(1,16); png.writeUInt32BE(1,20);
+        for (const name of ['front','left','right','front-mask','left-mask','right-mask','drawing-top','drawing-front','drawing-side']) {
+          if (config.layout.incomplete && name === 'right-mask') continue;
+          fs.writeFileSync(path.join(dir,name + '.png'),png);
+          files[name + '.png'] = { width: 1, height: 1 };
+        }
+        fs.writeFileSync(path.join(dir,'manifest.json'),JSON.stringify({version:1,executionId:config.executionId,files}));
+      }
     }
   `);
   const hook = join(root, 'inject.mjs');
@@ -143,5 +155,21 @@ test('bridge admission, replay, cancellation, timeout and restart', { timeout: 3
   assert.equal(index.includes(origin), false);
   const failed = await render(undefined, { ...payload, rendererAssets: { scene: origin + '/busy' } });
   assert.equal((await finish((await failed.json()).id)).errorCode, 'FS62_RENDER_DOWNLOAD_TRANSIENT');
+  const extra = { ...payload, structureOnly: false, supplements: true };
+  const id = randomBytes(16).toString('hex');
+  assert.equal((await render(id, extra)).status, 202);
+  assert.equal((await finish(id)).state, 'done');
+  assert.equal((await render(id, { ...extra, supplements: false })).status, 409);
+  assert.equal((await call('/jobs/' + id + '/config.json')).status, 404);
+  const manifest = await call('/jobs/' + id + '/manifest.json');
+  assert.equal(manifest.headers.get('content-type'), 'application/json');
+  const result = await manifest.json();
+  assert.equal(result.executionId, id);
+  assert.equal(Object.keys(result.files).length, 9);
+  for (const file of Object.keys(result.files)) {
+    assert.equal((await call('/jobs/' + id + '/' + file)).status, 200);
+  }
+  const incomplete = await render(undefined, { ...extra, layout: { ...extra.layout, incomplete: true } });
+  assert.equal((await finish((await incomplete.json()).id)).errorCode, 'FS62_RENDER_OUTPUT_INVALID');
 });
 

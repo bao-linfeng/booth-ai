@@ -10,6 +10,7 @@ import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { parseEnv } from 'node:util';
 import { fs62Renderer } from '../../server/src/modules/design/product-systems/fs62/model.ts';
+import { readSupplements, supplementKinds } from '../../server/src/modules/design/models/supplements.ts';
 import { defaultFs62BomRules as rules } from '../../server/src/modules/design/product-systems/fs62/bom-rules.ts';
 import { createStorage } from '../../server/src/infra/storage.ts';
 
@@ -135,6 +136,7 @@ const samples = {
   R07: { ...sample, structureOnly: true },
   R08: sample,
 };
+samples.R09 = { ...samples.R04, promotionVersion: 2 };
 async function run(id, layout) {
   snapshots.clear();
   urls.clear();
@@ -166,7 +168,12 @@ async function run(id, layout) {
       );
       const dest = join(dir, mode);
       await mkdir(dest);
-      for (const name of layout.structureOnly ? ['structure.glb'] : ['model.glb', 'front.png', 'left.png', 'right.png'])
+      const outputs = layout.structureOnly ? ['structure.glb'] : ['model.glb', 'front.png', 'left.png', 'right.png'];
+      if (layout.promotionVersion === 2) {
+        await readSupplements(work, { execution: config.executionId, id, designId: id, revision: 1 }, new AbortController().signal);
+        outputs.push(...supplementKinds.map(kind => kind + '.png'), 'manifest.json');
+      }
+      for (const name of outputs)
         await copyFile(join(work, name), join(dest, name));
       result.modes[mode] = {
         ms: Math.round(performance.now() - start),
@@ -191,19 +198,20 @@ const bridge = startBridge();
 try {
   await once(bridge.stdout, 'data', { signal: AbortSignal.timeout(8000) });
   const ids = process.argv.length === 2 ? ['R07', 'R01'] : [...new Set(process.argv.slice(2))];
-  if (ids.includes('R05')) {
+  if (ids.includes('R05') || ids.includes('R10')) {
     const { rows } = await db.query(`SELECT id AS "modelId",kind,width_mm AS width,depth_mm AS depth,height_mm AS height
       FROM design_fixtures WHERE enabled AND blend_key IS NOT NULL AND width_mm<=1800 AND depth_mm<=1800 AND height_mm<=2400 ORDER BY id LIMIT 2`);
-    if (rows.length !== 2) throw new Error('R05 requires two available fixtures');
+    if (rows.length !== 2) throw new Error('R05 and R10 require two available fixtures');
     samples.R05 = {
       ...sample,
       width: 6000,
       walls: [wall(5952)],
       fixtures: rows.map((item, i) => ({ ...item, x: 300 + 3000 * i, y: 300, name: 'Fixture ' + i, angle: 0 })),
     };
+    samples.R10 = { ...samples.R05, walls: [wall(5952), samples.R03.walls[1]], promotionVersion: 2 };
   }
   for (const id of ids) {
-    if (!/^R0[1-8]$/.test(id)) throw new Error('Expected R01 to R08');
+    if (!/^R(?:0[1-9]|10)$/.test(id)) throw new Error('Expected R01 to R10');
     await run(id, samples[id]);
   }
 } finally {
