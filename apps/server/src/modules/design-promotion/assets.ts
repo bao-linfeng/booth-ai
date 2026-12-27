@@ -5,7 +5,7 @@ import { checkModel } from '../../infra/glb.js';
 import type { createStorage } from '../../infra/storage.js';
 
 export type Storage = Pick<ReturnType<typeof createStorage>, 'getBuffer' | 'putBuffer' | 'deleteObject'>;
-type File = { kind: 'front' | 'left' | 'right' | 'full' | 'structure'; objectKey: string; mimeType: string };
+import type { PromotionFile as File } from '../design/records/promotion.js';
 const checksum = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 async function copyOne(pool: pg.Pool, storage: Storage, batch: string, file: File) {
   const model = file.kind === 'full' || file.kind === 'structure';
@@ -24,6 +24,7 @@ async function copyOne(pool: pg.Pool, storage: Storage, batch: string, file: Fil
     dimensions = { widthPx: width, heightPx: height };
   }
   const hash = checksum(body);
+  if (file.checksum && hash !== file.checksum) throw new Error();
   await pool.query('INSERT INTO design_promotion_files(object_key,batch_id) VALUES($1,$2)', [objectKey, batch]);
   await storage.putBuffer(objectKey, body, mimeType);
   if (hash !== checksum(await storage.getBuffer(objectKey, body.length))) throw new Error();

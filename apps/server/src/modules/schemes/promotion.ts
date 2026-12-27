@@ -22,6 +22,7 @@ interface PromotionInput {
   draft: unknown;
   layout: unknown;
   schemaVersion: number;
+  renderManifest?: Record<string, unknown>;
   assets: {
     originalFilename: string;
     objectKey: string;
@@ -60,19 +61,44 @@ const assetSlots = new Map([
   ['right.png', { type: 'rendering', name: '右视图', order: 3 }],
 ]);
 
-async function registerAssets(client: pg.PoolClient, schemeId: string, { assets, adminId }: PromotionInput) {
-  const remaining = new Map(assetSlots);
-  for (const file of assets) {
-    const slot = remaining.get(file.originalFilename);
-    if (!slot || (slot.type === 'rendering' && (!file.widthPx || !file.heightPx))) throw bomError('INVALID_INPUT', 400);
-    remaining.delete(file.originalFilename);
+const supplementalSlots = new Map([
+  ['front-mask.png', { type: 'mask', name: '正视图蒙版', order: 1 }],
+  ['left-mask.png', { type: 'mask', name: '左视图蒙版', order: 2 }],
+  ['right-mask.png', { type: 'mask', name: '右视图蒙版', order: 3 }],
+  ['drawing-top.png', { type: 'drawing', name: '俯视图底稿', order: 1 }],
+  ['drawing-front.png', { type: 'drawing', name: '正立面底稿', order: 2 }],
+  ['drawing-side.png', { type: 'drawing', name: '左立面底稿', order: 3 }],
+]);
+
+async function registerAssets(client: pg.PoolClient, schemeId: string, input: PromotionInput) {
+  const { assets, adminId, renderManifest } = input;
+  const files = new Map(assets.map(file => [file.originalFilename, file]));
+  const slots = new Map(assetSlots);
+  if (renderManifest) for (const [key, slot] of supplementalSlots) slots.set(key, slot);
+  if (!files.has('structure.glb')) slots.delete('structure.glb');
+  if (assets.length !== slots.size) throw bomError('INVALID_INPUT', 400);
+
+  const renderings = new Map<number, string>();
+  const generatedVersions: Record<string, string> = {};
+  for (const [filename, slot] of slots) {
+    const file = files.get(filename);
+    if (!file || (slot.type !== 'model' && (!file.widthPx || !file.heightPx))) throw bomError('INVALID_INPUT', 400);
+    const assetId = randomUUID();
+    const versionId = randomUUID();
+    if (slot.type === 'rendering') renderings.set(slot.order, assetId);
+    if (slot.type === 'mask') {
+      const image = files.get(filename.replace('-mask.png', '.png'));
+      if (!image || image.widthPx !== file.widthPx || image.heightPx !== file.heightPx) throw bomError('INVALID_INPUT', 400);
+    }
+    const metadata = slot.type === 'drawing' ? { viewCodes: [['top', 'front', 'left'][slot.order - 1]] } : {};
+    generatedVersions[versionId] = filename;
     await client.query(
       `WITH asset AS (
-        INSERT INTO scheme_baseline_assets (scheme_id, type, name, sort_order, created_by, updated_by)
-        VALUES ($1,$2,$3,$4,$5,$5) RETURNING id
+        INSERT INTO scheme_baseline_assets (scheme_id, type, name, sort_order, created_by, updated_by, id, related_asset_id, metadata)
+        VALUES ($1,$2,$3,$4,$5,$5,$13,$14,$15) RETURNING id
       )
-      INSERT INTO asset_versions (asset_id,object_key,original_filename,mime_type,byte_size,checksum,width_px,height_px,created_by)
-      SELECT id,$6,$7,$8,$9,$10,$11,$12,$5 FROM asset`,
+      INSERT INTO asset_versions (asset_id,object_key,original_filename,mime_type,byte_size,checksum,width_px,height_px,created_by,id)
+      SELECT id,$6,$7,$8,$9,$10,$11,$12,$5,$16 FROM asset`,
       [
         schemeId,
         slot.type,
@@ -80,17 +106,25 @@ async function registerAssets(client: pg.PoolClient, schemeId: string, { assets,
         slot.order,
         adminId,
         file.objectKey,
-        file.originalFilename,
+        filename,
         file.mimeType,
         file.byteSize,
         file.checksum,
         file.widthPx,
         file.heightPx,
+        assetId,
+        slot.type === 'mask' ? renderings.get(slot.order) : null,
+        metadata,
+        versionId,
       ],
     );
   }
-  remaining.delete('structure.glb');
-  if (remaining.size) throw bomError('INVALID_INPUT', 400);
+  if (renderManifest) {
+    await client.query(
+      `INSERT INTO scheme_render_batches (scheme_id,design_id,design_revision,manifest,generated_versions) VALUES ($1,$2,$3,$4,$5)`,
+      [schemeId, input.designId, input.designRevision, renderManifest, generatedVersions],
+    );
+  }
 }
 
 async function createPendingBom(client: pg.PoolClient, schemeId: string, input: PromotionInput) {

@@ -20,6 +20,7 @@ type Input = {
   bomVersionId: string;
   authorizationBasis: string;
   authorizedScope?: string;
+  supplements?: boolean;
 };
 type Renderer = Config['designRenderer'];
 function fail(reason: string, statusCode = 409): never {

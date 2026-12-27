@@ -28,6 +28,7 @@ const body = object(
     bomVersionId: uuid,
     authorizationBasis: text,
     authorizedScope: text,
+    supplements: { type: 'boolean' },
   },
   ['requestKey', 'expectedRevision', 'mode', 'bomVersionId', 'authorizationBasis'],
 );
@@ -65,14 +66,19 @@ export async function registerPromotionRoutes(app: FastifyInstance, pool: pg.Poo
   routes.post(
     '/design/records/:designId/promote',
     { config, preHandler: checkPromotion, schema: { tags, params: designParams, body, response: { 200: successResponse(result) } } },
-    async request =>
-      ({
+    async request => {
+      if (request.body.supplements) {
+        requireAdminPermission(request, 'assets-masks.upload');
+        requireAdminPermission(request, 'assets-drawings.upload');
+      }
+      return {
         code: 0,
         data: await promote(pool, storage, settings.designRenderer, adminUserId(request), {
           ...request.body,
           designId: request.params.designId,
         }),
-      }) as const,
+      } as const;
+    },
   );
 
   registerMaterialCatalog(app, pool);
