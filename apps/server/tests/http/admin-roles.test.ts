@@ -124,6 +124,15 @@ test('page grants and business actions are independent and enforce their real de
   ]);
   assert.equal(new Set(allPermissionCodes).size, allPermissionCodes.length);
   validatePermissionCodes(allPermissionCodes);
+  for (const missing of [
+    'design-records.detail',
+    'schemes.create',
+    'assets-renderings.upload',
+    'assets-models.upload',
+    'scheme-boms.import',
+  ]) {
+    assert.throws(() => validatePermissionCodes(allPermissionCodes.filter(p => p !== missing)), { statusCode: 400 });
+  }
   for (const [method, route, expected] of [
     ['POST', '/credits/recharge', 'credits.recharge'],
     ['PUT', '/credits/sign-in-config', 'credits.sign_in_config'],
@@ -135,6 +144,11 @@ test('page grants and business actions are independent and enforce their real de
     ['GET', '/scheme-artwork-jobs', 'scheme-generation-jobs.read'],
     ['GET', '/scheme-artwork-jobs/:artworkJobId', 'scheme-generation-jobs.detail'],
     ['GET', '/design/records/:designId', 'design-records.detail'],
+    ['POST', '/design/records/:designId/promote', 'schemes.promote-from-design'],
+    ['GET', '/design/records/:designId/promotion-options', 'schemes.promote-from-design'],
+    ['GET', '/design/material-mappings', 'design-material-mappings.read'],
+    ['PUT', '/design/material-mappings', 'design-material-mappings.update'],
+    ['DELETE', '/design/material-mappings', 'design-material-mappings.update'],
     ['GET', '/design/model-jobs', 'design-model-jobs.read'],
     ['GET', '/design/concept-jobs', 'design-concepts.read'],
     ['GET', '/match/analytics', 'match-analytics.read'],
@@ -269,6 +283,11 @@ test('action-only grants cannot mutate other operations, PATCH fields or other a
       403,
     );
   }
+  permissions = ['design-records.read', 'design-records.detail'];
+  assert.equal(
+    (await app.inject({ method: 'POST', url: '/api/v1/admin/design/records/' + assetId + '/promote', headers })).statusCode,
+    403,
+  );
   permissions = ['schemes.read', 'assets-renderings.read', 'assets-renderings.upload'];
   assert.equal((await app.inject({ url: '/api/v1/admin/assets?type=rendering', headers })).statusCode, 200);
   assert.equal((await app.inject({ url: '/api/v1/admin/assets?type=mask', headers })).statusCode, 403);

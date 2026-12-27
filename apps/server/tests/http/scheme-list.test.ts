@@ -47,6 +47,7 @@ test('scheme list protects summary filters, omits restricted fields and tolerate
   const pool = {
     query: async (sql: string, values: unknown[]) => {
       queries++;
+      if (sql.includes('FROM scheme_design_templates')) return { rows: [] };
       if (sql.includes('AS "lastOverallReview"'))
         return {
           rows: [
@@ -99,5 +100,5 @@ test('scheme list protects summary filters, omits restricted fields and tolerate
   assert.equal(queries, 6);
   const detail = await app.inject({ url: '/schemes/A' });
   assert.equal(detail.statusCode, 200, detail.body);
-  assert.deepEqual(detail.json().data, page.data[0]);
+  assert.deepEqual(detail.json().data, { ...page.data[0], designTemplate: null });
 });

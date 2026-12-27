@@ -74,6 +74,16 @@ export type SchemeBomStatus =
   | 'verified';
 
 export interface SchemeListRow extends SchemeRecord {
+  designTemplate?: null | {
+    sourceDesignId: null | string;
+    sourceDesignRevision: number;
+    revision: number;
+    schemaVersion: number;
+    contentHash: string;
+    createdBy: string;
+    createdAt: string;
+    mode: 'full' | 'structure';
+  };
   coverUrl: null | string;
   coverFailed: boolean;
   maintenanceStatus: null | SchemeProgress;

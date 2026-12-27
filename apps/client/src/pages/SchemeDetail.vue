@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useReturnLink } from '@/router/return-link'
-import { computed, ref, onMounted, watch } from "vue";
+import { computed, defineAsyncComponent, ref, onMounted, watch } from "vue";
 import { useI18n } from 'vue-i18n';
 import { useResizeObserver } from "@vueuse/core";
 import { useRoute } from "vue-router";
@@ -31,9 +31,14 @@ import {
   downloadClientBom,
   type ClientBomResponse,
 } from "@/services/api/bom";
-import { downloadSchemeArchive, getSchemeDeliverables, getSchemeDownload, type SchemeAssetType, type SchemeDeliverable } from "@/services/api/scheme-assets";
+import { downloadSchemeArchive, getSchemeDeliverables, getSchemeDownload, type SchemeAssetType, type SchemeDeliverable, type SchemeGlbType } from "@/services/api/scheme-assets";
 
 const { t } = useI18n();
+const ModelViewer = defineAsyncComponent(() => import('@/features/design/DesignModelViewer.vue'));
+const models = computed(() => [
+  { type: 'glb', label: t('designQuote.full') },
+  { type: 'framework', label: t('designQuote.structure') },
+] as const);
 const route = useRoute()
 const back = useReturnLink('/match');
 const liveData = ref<SchemeDetail | null>(null);
@@ -158,9 +163,9 @@ async function downloadAllResources(type: SchemeAssetType) {
   }
 }
 
-async function downloadResource(type: SchemeAssetType | 'model', assetId?: string) {
+async function downloadResource(type: SchemeAssetType | SchemeGlbType | 'model', assetId?: string) {
   if (!item.value?.code || downloadBusy.value) return;
-  downloadingAsset.value = assetId ?? 'model';
+  downloadingAsset.value = assetId ?? type;
   downloadError.value = '';
   try {
     const result = await getSchemeDownload(item.value.code, type, assetId);
@@ -175,6 +180,24 @@ async function downloadResource(type: SchemeAssetType | 'model', assetId?: strin
     downloadError.value = t('schemeDetail.errorLinkFailed');
   } finally {
     downloadingAsset.value = null;
+  }
+}
+
+async function previewModel(type: SchemeGlbType, name: string, event: MouseEvent) {
+  const code = item.value?.code;
+  if (!code || previewLoading.value) return;
+  previewTrigger = event.currentTarget as HTMLElement;
+  previewLoading.value = type;
+  downloadError.value = '';
+  try {
+    const link = await getSchemeDownload(code, type, undefined, true);
+    if (item.value?.code === code && activeTab.value === 'resources') {
+      previewAsset.value = { assetId: type, name, url: link.downloadUrl, mimeType: 'model/gltf-binary' };
+    }
+  } catch {
+    downloadError.value = t('schemeDetail.errorPreviewFailed');
+  } finally {
+    previewLoading.value = null;
   }
 }
 
@@ -445,6 +468,17 @@ onMounted(() => {
               </Button>
               <Button variant="outline" :disabled="!item.resources.model || downloadBusy" :aria-busy="downloadingAsset === 'model'" @click="downloadResource('model')"><Box class="mr-2 size-4" aria-hidden="true" />{{ downloadingAsset === 'model' ? t('schemeDetail.assetDownloadingSkp') : t('schemeDetail.assetDownloadSkp') }}</Button>
             </div>
+            <template v-for="model in models" :key="model.type">
+              <div v-if="item.resources[model.type]" class="flex flex-wrap items-center gap-3">
+                <span class="font-medium">{{ model.label }} · GLB</span>
+                <Button variant="outline" size="sm" :disabled="!!previewLoading" :aria-label="`${t('schemeDetail.assetPreviewBtn')} ${model.label}`" @click="previewModel(model.type, model.label, $event)">
+                  <Eye class="mr-2 size-4" />{{ previewLoading === model.type ? t('schemeDetail.assetPreviewLoading') : t('schemeDetail.assetPreviewBtn') }}
+                </Button>
+                <Button variant="outline" size="sm" :disabled="downloadBusy" :aria-label="`${t('schemeDetail.assetDownloadBtn')} ${model.label}`" @click="downloadResource(model.type)">
+                  <Download class="mr-2 size-4" />{{ downloadingAsset === model.type ? t('schemeDetail.assetDownloadingBtn') : t('schemeDetail.assetDownloadBtn') }}
+                </Button>
+              </div>
+            </template>
             <div id="scheme-resource-list" class="min-w-0 space-y-5">
               <p v-if="!activeResource" class="py-6 text-sm text-muted-foreground">{{ t('schemeDetail.assetsSelectCategory') }}</p>
               <template v-if="activeResource">
@@ -493,8 +527,9 @@ onMounted(() => {
           @image-error="previewImageError = true"
           @close-auto-focus="restorePreviewFocus"
         >
-          <template #content v-if="previewAsset && previewAsset.mimeType === 'application/pdf'">
-            <div class="space-y-4 rounded-lg bg-muted/40 p-4">
+          <template #content v-if="previewAsset && (previewAsset.mimeType === 'model/gltf-binary' || previewAsset.mimeType === 'application/pdf')">
+            <div v-if="previewAsset.mimeType === 'model/gltf-binary'" class="h-[65dvh]"><ModelViewer :src="previewAsset.url" /></div>
+            <div v-else class="space-y-4 rounded-lg bg-muted/40 p-4">
               <p class="text-sm leading-relaxed">{{ t('schemeDetail.pdfDialogNote') }}</p>
               <Button as-child variant="outline" class="h-auto min-h-9 max-w-full whitespace-normal"><a :href="previewAsset.url" target="_blank" rel="noopener noreferrer">{{ t('schemeDetail.pdfOpenBtn') }}<ArrowUpRight class="size-4" aria-hidden="true" /></a></Button>
             </div>

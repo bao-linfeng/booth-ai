@@ -95,9 +95,9 @@ export async function selectSchemePage(
  (SELECT json_build_object('decision',decision,'createdAt',created_at) FROM scheme_reviews
  WHERE scheme_id=s.id AND scheme_revision=s.revision AND phase='overall' ORDER BY created_at DESC,id DESC LIMIT 1) AS "lastOverallReview",
  coalesce((SELECT json_agg(json_build_object('id',a.id,'type',a.type,'sortOrder',a.sort_order,'relatedAssetId',a.related_asset_id,
- 'updatedAt',a.updated_at,'widthPx',v.width_px,'heightPx',v.height_px,'mimeType',v.mime_type,'byteSize',v.byte_size::text,'objectKey',v.object_key))
+ 'updatedAt',a.updated_at,'widthPx',v.width_px,'heightPx',v.height_px,'mimeType',v.mime_type,'byteSize',v.byte_size::text,'objectKey',v.object_key,'originalFilename',v.original_filename))
  FROM scheme_baseline_assets a LEFT JOIN LATERAL (
- SELECT width_px,height_px,mime_type,byte_size,object_key FROM asset_versions WHERE asset_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1
+ SELECT width_px,height_px,mime_type,byte_size,object_key,original_filename FROM asset_versions WHERE asset_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1
  ) v ON true WHERE a.scheme_id=s.id AND a.is_active),'[]') AS assets
  FROM schemes s ${sql}`,
     values,
@@ -130,7 +130,9 @@ export async function selectSchemePage(
       invalid.some(a => a.type !== 'checklist'),
     );
     const missing = options.missingAsset;
-    if (missing && ready.assets[missing].count >= (missing === 'rendering' || missing === 'mask' ? 3 : 1)) continue;
+    if (missing === 'model') {
+      if (!ready.blockers.includes('MISSING_MODEL')) continue;
+    } else if (missing && ready.assets[missing].count >= (missing === 'rendering' || missing === 'mask' ? 3 : 1)) continue;
     if (options.bomStatus && options.bomStatus !== bomStatus) continue;
     if (options.maintenanceStatus && options.maintenanceStatus !== status) continue;
     if (options.canPublish !== undefined && options.canPublish !== ready.canPublish) continue;

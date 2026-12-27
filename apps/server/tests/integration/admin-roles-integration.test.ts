@@ -33,7 +33,7 @@ const historicalGroups: Record<string, string> = {
   'scheme-boms': 'bom',
 };
 const historicalCodes = allPermissionCodes
-  .filter(code => !code.startsWith('design-'))
+  .filter(code => !code.startsWith('design-') && code !== 'schemes.promote-from-design')
   .map(code => code.replace(/^[^.]+/, group => historicalGroups[group] ?? group));
 const introducedAfter061 = ['credits.sign_in_config', ...introducedAfter072];
 const grantedBy061 = historicalCodes.filter(code => !introducedAfter061.includes(code));

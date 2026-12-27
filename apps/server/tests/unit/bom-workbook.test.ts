@@ -11,6 +11,7 @@ test('decimal conversion is exact and rejects unrepresentable fractions', () => 
   assert.equal(quantityFor('2500', 'length'), '2.5');
   assert.equal(quantityFor('2.5', 'length', 'm'), '2.5');
   assert.equal(quantityFor('4', 'count', '个'), '4');
+  assert.equal(quantityFor('2', 'count', '套'), '2');
   assert.throws(() => quantityFor('4', 'area', '件'), /INVALID_INPUT/);
   assert.throws(() => quantityFor('0.000001', 'area'), /INVALID_QUANTITY/);
   assert.throws(() => canonicalDecimal('1e5'), /INVALID_QUANTITY/);

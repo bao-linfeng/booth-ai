@@ -57,6 +57,7 @@ export const permissionGroups = [
       ['read', '查看方案与详情'],
       ['readiness', '检查发布条件'],
       ['create', '新建方案'],
+      ['promote-from-design', '从展台设计转正'],
       ['update', '编辑方案'],
       ['delete', '删除方案'],
       ['import', '批量导入方案'],
@@ -290,6 +291,15 @@ export const permissionGroups = [
       ['disable', '停用模板'],
     ],
   },
+  {
+    key: 'design-material-mappings',
+    label: '物料映射',
+    routes: ['DesignMaterialMappings'],
+    actions: [
+      ['read', '查看物料映射'],
+      ['update', '维护物料映射'],
+    ],
+  },
   { key: 'design-bom', label: '设计清单', routes: ['DesignBom'], actions: [['read', '查看与下载设计清单']] },
   {
     key: 'design-bom-rules',
@@ -337,6 +347,7 @@ export type PermissionCode = PermissionGroup extends infer G
   : never;
 
 const moduleDependencies: Record<string, string[]> = {
+  'design-material-mappings': ['dictionaries.read'],
   'scheme-boms': ['schemes.read', 'dictionaries.read'],
   credits: ['users.read'],
   'match-records': ['users.read', 'schemes.read'],
@@ -347,6 +358,15 @@ const actionDependencies: Record<string, string[]> = {
   'assets-masks.preview': ['assets-renderings.read', 'assets-renderings.preview'],
   'prompts.create': ['prompts.preview'],
   'prompts.update': ['prompts.preview'],
+  'schemes.promote-from-design': [
+    'design-records.detail',
+    'schemes.create',
+    'assets-models.upload',
+    'assets-renderings.upload',
+    'scheme-boms.import',
+    'design-model-jobs.read',
+    'design-bom.read',
+  ],
   'schemes.review': ['schemes.readiness'],
   'schemes.publish': ['schemes.readiness'],
   'customer-service.supervise': ['customer-service.reply'],

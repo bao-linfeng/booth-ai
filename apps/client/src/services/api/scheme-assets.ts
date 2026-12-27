@@ -1,6 +1,7 @@
 import { apiFetch } from '@/lib/api-client';
 
 export type SchemeAssetType = 'drawings' | 'artworks';
+export type SchemeGlbType = 'glb' | 'framework';
 
 export interface SchemeDeliverable {
   assetId: string;
@@ -44,8 +45,8 @@ export async function getSchemeDeliverables(code: string, type: SchemeAssetType)
   return result.data;
 }
 
-export async function getSchemeDownload(code: string, type: SchemeAssetType | 'model', assetId?: string, preview = false): Promise<DownloadLink> {
-  const suffix = type === 'model' ? 'model/download' : `${type}/${encodeURIComponent(assetId!)}/download`;
+export async function getSchemeDownload(code: string, type: SchemeAssetType | SchemeGlbType | 'model', assetId?: string, preview = false): Promise<DownloadLink> {
+  const suffix = type === 'drawings' || type === 'artworks' ? `${type}/${encodeURIComponent(assetId!)}/download` : `${type}/download`;
   const result = await apiFetch<{ code: number; data: DownloadLink }>(
     `/api/v1/client/schemes/${encodeURIComponent(code)}/${suffix}${preview ? '?disposition=preview' : ''}`,
   );

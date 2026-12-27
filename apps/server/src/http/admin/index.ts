@@ -25,6 +25,7 @@ import { registerAdminAuthorization } from './authorization.js';
 import { registerAdminRoleRoutes } from './roles/index.js';
 import { registerAdminDashboardRoutes } from './dashboard/index.js';
 import { registerAdminBoothDesignRoutes } from './design/concept-jobs/index.js';
+import { registerPromotionRoutes } from './design/promotion/index.js';
 import { registerAdminDesignRecordRoutes } from './design/records/index.js';
 import { registerAdminDesignBomRoutes } from './design/bom/index.js';
 import { registerAdminCustomerServiceRoutes } from './customer-service/index.js';
@@ -65,6 +66,7 @@ export async function registerAdminModule(
       await registerAdminGenerationJobRoutes(admin, pool, storage, redis);
       await registerAdminBoothDesignRoutes(admin, pool, storage);
       await registerAdminDesignRecordRoutes(admin, pool, storage);
+      await registerPromotionRoutes(admin, pool, storage, config);
       await registerAdminDesignBomRoutes(admin, pool, storage);
       await registerAdminCustomerServiceRoutes(admin, pool, redis);
       await registerAdminCanvasTemplateRoutes(admin, pool);

@@ -163,7 +163,7 @@ export async function loadCandidatePool(
   const assets = await pool.query<AssetRow>(
     `
     SELECT a.id, a.scheme_id AS "schemeId", a.type, a.sort_order AS "order", a.related_asset_id AS "relatedAssetId",
-      v.object_key AS "objectKey", v.renditions, v.width_px AS width, v.height_px AS height, v.mime_type AS mime, v.byte_size::text AS "byteSize"
+      v.object_key AS "objectKey", v.original_filename AS "originalFilename", v.renditions, v.width_px AS width, v.height_px AS height, v.mime_type AS mime, v.byte_size::text AS "byteSize"
     FROM scheme_baseline_assets a
     LEFT JOIN LATERAL (SELECT * FROM asset_versions WHERE asset_id = a.id ORDER BY created_at DESC, id DESC LIMIT 1) v ON true
     WHERE a.scheme_id = ANY($1::uuid[]) AND a.is_active = true

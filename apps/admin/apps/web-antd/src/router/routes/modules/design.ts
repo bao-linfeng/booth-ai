@@ -65,6 +65,12 @@ const routes: RouteRecordRaw[] = [
         meta: { icon: 'lucide:sliders-horizontal', title: '物料计算规则' },
       },
       {
+        name: 'DesignMaterialMappings',
+        path: 'material-mappings',
+        component: () => import('#/views/design/material-mappings/index.vue'),
+        meta: { icon: 'lucide:combine', title: '物料映射' },
+      },
+      {
         name: 'DesignCanvasTemplates',
         path: 'canvas-templates',
         component: () => import('#/views/design/canvas-templates/index.vue'),

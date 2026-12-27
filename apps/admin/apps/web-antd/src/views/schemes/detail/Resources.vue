@@ -43,6 +43,7 @@ import {
 import { renderingDeletePlan } from '../../assets/shared/pairing';
 import { createUploadKey } from '../../assets/shared/upload-key';
 import DrawingUpload from '../../assets/venue-materials/components/UploadModal.vue';
+import DesignModelViewer from '../../design/model-jobs/components/DesignModelViewer.vue';
 import { assetLabel } from './resource-checklist';
 import { labels, resourceGroups } from './resource-groups';
 
@@ -59,6 +60,28 @@ const drawingUpload = ref<InstanceType<typeof DrawingUpload>>();
 const overlay = ref<InstanceType<typeof Overlay>>();
 const pair = ref<InstanceType<typeof Pair>>();
 const modelKey = createUploadKey();
+const modelPreview = ref<{ name: string; url: string }>();
+const previewing = ref('');
+
+function modelLabel(asset: Asset) {
+  if (asset.type !== 'model') return;
+  const filename = asset.currentVersion?.originalFilename;
+  if (filename?.endsWith('.glb'))
+    return filename === 'structure.glb' ? '结构模型 · GLB' : '展台模型 · GLB';
+}
+
+async function previewModel(asset: Asset) {
+  const name = modelLabel(asset);
+  if (!name || previewing.value) return;
+  previewing.value = asset.id;
+  try {
+    const { url } = await getAssetDownloadUrlApi(asset.schemeCode, asset.id);
+    if (!disposed && props.scheme.code === asset.schemeCode)
+      modelPreview.value = { name, url };
+  } finally {
+    previewing.value = '';
+  }
+}
 const busy = ref(false);
 const orders = reactive<Record<string, number | undefined>>({});
 const links = {
@@ -229,6 +252,16 @@ async function download(asset: Asset) {
 
 <template>
   <Spin :spinning="busy">
+    <Modal
+      v-if="modelPreview"
+      open
+      :title="modelPreview.name"
+      :footer="null"
+      width="80vw"
+      @cancel="modelPreview = undefined"
+    >
+      <DesignModelViewer :src="modelPreview.url" />
+    </Modal>
     <div class="flex flex-col gap-4">
       <div class="flex flex-wrap items-center gap-2">
         <template v-for="(path, type) in links" :key="type">
@@ -328,7 +361,8 @@ async function download(asset: Asset) {
             />
             <div class="min-w-0 flex-1">
               <div class="break-all">
-                <Tag>{{ labels[item.type] }}</Tag>{{
+                <Tag>{{ modelLabel(item) || labels[item.type] }}</Tag>
+                {{
                   ['mask', 'rendering'].includes(item.type)
                     ? assetLabel(item)
                     : item.name
@@ -382,6 +416,14 @@ async function download(asset: Asset) {
                   @click="changePair(item)"
                 >
                   调整配对
+                </Button>
+                <Button
+                  v-if="modelLabel(item) && can(item.type, 'download')"
+                  size="small"
+                  :loading="previewing === item.id"
+                  @click="previewModel(item)"
+                >
+                  三维预览
                 </Button>
                 <Button
                   v-if="item.currentVersion && can(item.type, 'download')"

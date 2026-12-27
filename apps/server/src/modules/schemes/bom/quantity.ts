@@ -5,7 +5,7 @@ const SCALE = 1000000n;
 const QUANTITY_LIMIT = 1000000000000000000n;
 const MAX_ITEMS = 10000;
 const ALLOWED_UNITS: Record<MeasurementKind, readonly string[]> = {
-  count: ['个', '件'],
+  count: ['个', '件', '套'],
   length: ['mm', 'm'],
   area: ['mm2', 'mm²', 'm2', 'm²'],
 };

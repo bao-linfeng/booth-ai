@@ -16,6 +16,18 @@ const notFound = () => Object.assign(new Error('Design model job not found'), { 
 const unavailable = () =>
   Object.assign(new Error('Blender renderer is not configured'), { statusCode: 503, reason: 'FS62_RENDERER_UNAVAILABLE' });
 
+export async function assertRendererAvailable(config: RenderConfig) {
+  if (!config.enabled || (!config.bridgeUrl && (!config.blenderExecutable || !config.assetsDirectory))) throw unavailable();
+  if (config.bridgeUrl) {
+    try {
+      const token = (await readFile(config.bridgeTokenFile, 'utf8')).trim();
+      if (token.length < 48) throw new Error('Invalid Blender bridge token');
+    } catch {
+      throw unavailable();
+    }
+  }
+}
+
 export async function createDesignModelJob(
   pool: pg.Pool,
   userId: string,
@@ -27,15 +39,7 @@ export async function createDesignModelJob(
   artwork: ModelArtwork,
   access?: DraftAccess,
 ) {
-  if (!config.enabled || (!config.bridgeUrl && (!config.blenderExecutable || !config.assetsDirectory))) throw unavailable();
-  if (config.bridgeUrl) {
-    try {
-      const token = (await readFile(config.bridgeTokenFile, 'utf8')).trim();
-      if (token.length < 48) throw new Error('Invalid Blender bridge token');
-    } catch {
-      throw unavailable();
-    }
-  }
+  await assertRendererAvailable(config);
   const artworkEntries = Object.entries(artwork.artworkFiles);
   if (
     artworkEntries.length > 56 ||
@@ -54,33 +58,49 @@ export async function createDesignModelJob(
     system.provider.validateLayout?.(rawLayout);
     const layout: RenderLayout = { ...(rawLayout as DesignLayout), structureOnly: modelType === 'structure' };
     const storedLayout = await renderer.prepare(client, layout, artwork, v => loadPublished(client, system, v));
-    const params = [userId, designId, modelType, sourceHash, JSON.stringify(storedLayout)];
-    // sourceHash 用于客户端查找，不能替代对实际渲染输入的校验。仅复用 latest 接口会返回的同一条记录。
-    const existing = await client.query<{ id: string; status: DesignModelJobStatus; matches: boolean }>(
-      `SELECT id, status, layout = $5::jsonb AS matches FROM design_model_jobs
-       WHERE user_id = $1 AND design_id = $2 AND model_type = $3 AND source_hash = $4
-       ORDER BY created_at DESC, id DESC LIMIT 1`,
-      params,
-    );
-    const latest = existing.rows[0];
-    if (latest?.matches && latest.status !== 'failed') {
-      await client.query('COMMIT');
-      return { id: latest.id, status: latest.status };
-    }
-    const { rows } = await client.query<{ id: string }>(
-      `INSERT INTO design_model_jobs(user_id, design_id, model_type, source_hash, layout, content_hash,design_revision)
-       VALUES($1, $2, $3, $4, $5::jsonb, encode(sha256(convert_to($5::jsonb::text, 'UTF8')), 'hex'),$6) RETURNING id`,
-      [...params, access?.revision],
-    );
-    await client.query('INSERT INTO design_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
+    const job = await enqueueModel(client, userId, designId, modelType, sourceHash, storedLayout, access?.revision);
     await client.query('COMMIT');
-    return { id: rows[0]!.id, status: 'pending' };
+    return job;
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally {
     client.release();
   }
+}
+
+// Callers hold the design lock until both the job and its outbox entry commit.
+export async function enqueueModel(
+  client: pg.PoolClient,
+  userId: string,
+  designId: string,
+  modelType: DesignModelType,
+  sourceHash: string,
+  storedLayout: RenderLayout,
+  revision?: number,
+  promotion = false,
+) {
+  const params = [userId, designId, modelType, sourceHash, JSON.stringify(storedLayout)];
+  // sourceHash 用于客户端查找，不能替代对实际渲染输入的校验。仅复用 latest 接口会返回的同一条记录。
+  const existing = await client.query<{ id: string; status: DesignModelJobStatus; matches: boolean }>(
+    `SELECT id, status, layout = $5::jsonb AS matches FROM design_model_jobs
+       WHERE user_id = $1 AND design_id = $2 AND model_type = $3 AND source_hash = $4
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+    params,
+  );
+  const latest = existing.rows[0];
+  if (promotion && latest && !latest.matches)
+    throw Object.assign(new Error('Promotion render inputs changed'), { statusCode: 409, reason: 'DESIGN_PROMOTION_MODEL_INVALID' });
+  if (latest?.matches && (promotion || latest.status !== 'failed')) {
+    return { id: latest.id, status: latest.status };
+  }
+  const { rows } = await client.query<{ id: string }>(
+    `INSERT INTO design_model_jobs(user_id, design_id, model_type, source_hash, layout, content_hash,design_revision)
+       VALUES($1, $2, $3, $4, $5::jsonb, encode(sha256(convert_to($5::jsonb::text, 'UTF8')), 'hex'),$6) RETURNING id`,
+    [...params, revision],
+  );
+  await client.query('INSERT INTO design_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
+  return { id: rows[0]!.id, status: 'pending' as const };
 }
 
 export async function designModelJobStatus(pool: pg.Pool, userId: string, jobId: string) {
@@ -151,7 +171,7 @@ export async function getLatestDesignModelJob(
     `SELECT id FROM design_model_jobs WHERE (design_id=$1 OR design_id=(
          SELECT source_design_id FROM design_records WHERE id=$1 AND status='draft' AND source_type='history'
        )) AND user_id = $2 AND model_type = $3 AND source_hash = $4
-       AND layout->>'ruleVersion' = (
+       AND NOT (layout ? 'promotionVersion') AND layout->>'ruleVersion' = (
          SELECT max(v.version)::text FROM design_bom_rule_versions v
          JOIN design_records d ON d.product_system_id = v.product_system_id WHERE d.id = $1 AND d.status IN ('saved','draft')
        )

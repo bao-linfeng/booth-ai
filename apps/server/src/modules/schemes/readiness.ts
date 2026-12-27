@@ -88,6 +88,7 @@ export interface SchemeReadinessData {
     mimeType: string | null;
     byteSize: string | null;
     objectKey: string | null;
+    originalFilename?: string | null;
     updatedAt: Date | string;
   }>;
   bomVerified: boolean;
@@ -128,7 +129,8 @@ export function checkSchemeContent(
   if (scheme.verificationStatus === 'failed') blockers.push('VERIFICATION_FAILED');
   if (renderingCount !== 3) blockers.push('RENDERING_COUNT');
   if (maskCount !== 3) blockers.push('MASK_COUNT');
-  if (modelCount === 0) blockers.push('MISSING_MODEL');
+  // 仅有结构预览时不能替代完整模型。
+  if (!assets.some(a => a.type === 'model' && a.originalFilename !== 'structure.glb')) blockers.push('MISSING_MODEL');
   if (checklistCount === 0) blockers.push('MISSING_CHECKLIST');
   if (!byType.get('drawing')) blockers.push('MISSING_DRAWING');
   if (!byType.get('artwork')) blockers.push('MISSING_ARTWORK');
@@ -202,7 +204,7 @@ export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
     publishStatus: scheme.publishStatus,
     verificationStatus: scheme.verificationStatus,
     assets: {
-      model: { count: modelCount, verified: bomVerified && modelCount > 0 },
+      model: { count: modelCount, verified: bomVerified && !blockers.includes('MISSING_MODEL') },
       checklist: { count: checklistCount, verified: bomVerified && checklistCount > 0 },
       rendering: { count: renderingCount },
       mask: { count: maskCount },
@@ -222,10 +224,10 @@ export async function loadAndEvaluate(client: DbClient, scheme: SchemeRow): Prom
     SELECT a.id::text AS id, a.type, a.sort_order AS "sortOrder",
       a.related_asset_id::text AS "relatedAssetId", a.updated_at AS "updatedAt",
       v.width_px AS "widthPx", v.height_px AS "heightPx",
-      v.mime_type AS "mimeType", v.byte_size::text AS "byteSize", v.object_key AS "objectKey"
+      v.mime_type AS "mimeType", v.byte_size::text AS "byteSize", v.object_key AS "objectKey", v.original_filename AS "originalFilename"
     FROM scheme_baseline_assets a
     LEFT JOIN LATERAL (
-      SELECT width_px, height_px, mime_type, byte_size, object_key
+      SELECT width_px, height_px, mime_type, byte_size, object_key, original_filename
       FROM asset_versions WHERE asset_id = a.id
       ORDER BY created_at DESC, id DESC LIMIT 1
     ) v ON true

@@ -201,6 +201,15 @@ export const fs62Renderer: DesignRenderer = {
         blendAssets[modelId] = { path: dest, height: typeof fixtureHeight === 'number' ? fixtureHeight : 1000 };
       }
 
+      const files: Record<string, string> = {};
+      for (const [face, encoded] of Object.entries(job.layout.artworkFiles ?? {})) {
+        if (!/^w\d{1,2}-(front|back)$/.test(face)) throw new Error('INVALID_ARTWORK');
+        const bytes = Buffer.from(encoded, 'base64');
+        if (!bytes.length || bytes.length > 4_000_000) throw new Error('INVALID_ARTWORK');
+        const path = join(work, face + '.jpg');
+        await writeFile(path, bytes, { flag: 'wx' });
+        files[face] = path;
+      }
       const configPath = join(work, 'config.json');
       await writeFile(
         configPath,
@@ -210,7 +219,7 @@ export const fs62Renderer: DesignRenderer = {
           renderer_assets: rendererAssetPaths,
           fixture_models: job.layout.fixtures,
           preview_faces: job.layout.previewFaces ?? {},
-          artwork: null,
+          artwork: Object.keys(files).length ? { files } : null,
           ...(Object.keys(blendAssets).length ? { blend_assets: blendAssets } : {}),
         }),
         'utf8',

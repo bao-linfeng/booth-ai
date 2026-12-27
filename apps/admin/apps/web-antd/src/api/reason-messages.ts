@@ -21,6 +21,16 @@ export const REASON_MESSAGES: Record<string, string> = {
   PURPOSE_UNSUPPORTED: '所选模型不能用于该用途',
   REVISION_CONFLICT: '配置已被他人修改，请刷新后重试',
   DESIGN_BOM_RULES_INVALID: '物料计算规则无效，请检查规格、物料和待核事项',
+  DESIGN_PROMOTION_BOM_INVALID: '清单与当前设计不匹配，请重新算量并保存',
+  DESIGN_PROMOTION_MODEL_INVALID: '模型与当前设计不匹配，请重新生成模型',
+  DESIGN_PROMOTION_REVIEW_REQUIRED: '请先在设计清单中确认工程警告',
+  DESIGN_PROMOTION_RENDER_FAILED: '结构转正渲染失败，请重试',
+  DESIGN_PROMOTION_CONFLICT: '转正内容或设计版本已变化，请刷新设计后重试',
+  DESIGN_PROMOTION_UNIT_INVALID:
+    '发现无法识别的计量单位，请在物料映射中处理后重试',
+  DESIGN_PROMOTION_ASSET_INVALID: '转正资产缺失或校验失败，请检查模型及效果图',
+  DESIGN_PROMOTION_BUSY: '转正任务处理中，请稍后重试',
+  DESIGN_PROMOTION_AUTH_REQUIRED: '请核实转正授权依据及素材公开和再编辑范围',
   DESIGN_BOM_RULES_UNINITIALIZED: '当前产品体系尚未初始化算量规则',
   DESIGN_PRODUCT_SYSTEM_CONFLICT:
     '产品体系字典存在重复映射，请检查体系编码和别名',

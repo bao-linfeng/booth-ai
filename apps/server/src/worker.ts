@@ -4,6 +4,7 @@ import { DelayedError, Worker, type Job, type Processor } from 'bullmq';
 import { loadConfig } from './config.js';
 import { createDatabase } from './infra/database.js';
 import { createRedis, waitForRedis } from './infra/redis.js';
+import { cleanPromotionFiles } from './modules/design-promotion/assets.js';
 import { cleanDesignFiles } from './modules/projects/design.js';
 import { createStorage } from './infra/storage.js';
 import { configureLogger, errorCode, logger } from './infra/logger.js';
@@ -415,7 +416,10 @@ async function main() {
     staleAfterMs: 900000,
     critical: false,
     lane: BACKGROUND_LANE,
-    run: () => cleanDesignFiles(database, storage),
+    run: async () => {
+      await cleanDesignFiles(database, storage);
+      await cleanPromotionFiles(database, storage);
+    },
   });
   // Thumbnails and previews for uploads, backfill and failed inline generation; pages fall back to originals meanwhile.
   tasks.push({

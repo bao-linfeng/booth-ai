@@ -133,4 +133,6 @@ export async function registerClientSchemeAssetRoutes(
   download('/schemes/:code/drawings/:assetId/download', 'drawing', assetParams);
   download('/schemes/:code/artworks/:assetId/download', 'artwork', assetParams);
   download('/schemes/:code/model/download', 'model', codeParams);
+  download('/schemes/:code/glb/download', 'glb', codeParams);
+  download('/schemes/:code/framework/download', 'framework', codeParams);
 }

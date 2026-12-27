@@ -1,14 +1,17 @@
 import { digest } from '../../lib/digest.js';
 import type { BomRow } from '../design/bom/types.js';
 
-export const conversionVersion = 1;
+export const conversionVersion = 2;
 export interface Mapping {
   sku: string;
   erpCode: string;
   productModel: string;
+  sourceUnit?: string;
+  measurementKind?: 'length' | 'count' | 'area';
+  factor?: number;
 }
-const counts = new Set(['件', '套', '个', '块', '根', '片', '组', '台', '张', '支', '只', '把', '条', '对', 'pcs', 'pc']);
-function measure(source: string, qty: number) {
+const counts = new Set(['件', '面', '樘', '套', '个', '块', '根', '片', '组', '台', '张', '支', '只', '把', '条', '对', 'pcs', 'pc']);
+function measure(source: string, qty: number, mapping?: Mapping) {
   const unit = source.trim().toLowerCase();
   if (counts.has(unit) && Number.isInteger(qty)) return { measurementKind: 'count', pricingUnit: unit, quantity: String(qty) };
   const length = new Map([
@@ -33,6 +36,12 @@ function measure(source: string, qty: number) {
   if (length || area) {
     const value = Number((qty / (length ?? area!)).toFixed(6));
     if (value > 0) return { measurementKind: length ? 'length' : 'area', pricingUnit: length ? 'm' : 'm²', quantity: String(value) };
+  }
+  if (mapping?.measurementKind && mapping.factor && mapping.sourceUnit === source.trim()) {
+    const measurementKind = mapping.measurementKind;
+    const quantity = Number((qty * mapping.factor).toFixed(6));
+    if (quantity > 0 && quantity < 1e12 && (measurementKind !== 'count' || Number.isInteger(quantity)))
+      return { measurementKind, pricingUnit: { count: '件', length: 'm', area: 'm²' }[measurementKind], quantity: String(quantity) };
   }
   return { measurementKind: null, pricingUnit: '', quantity: String(Number(qty.toFixed(6))) };
 }
@@ -66,7 +75,7 @@ export function convertMaterials(version: string, rows: BomRow[], mappings: Mapp
       productModel: mapped?.productModel ?? row.sku,
       erpCode: mapped?.erpCode ?? null,
       specificationMm: /^\d+(?:\s*[xX×*]\s*\d+)*\s*mm$/i.test(spec) ? spec.replace(/\s*mm$/i, '').replace(/\s*[xX×*]\s*/g, '×') : spec,
-      ...measure(row.unit, sourceQuantity),
+      ...measure(row.unit, sourceQuantity, mapped),
       unitPrice: null,
     };
   });

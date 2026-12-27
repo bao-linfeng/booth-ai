@@ -342,6 +342,8 @@ export const schemeRouteSchema = {
           required: ['model', 'bom', 'renderings', 'masks', 'drawings', 'artworks'],
           properties: {
             model: { type: 'boolean' },
+            glb: { type: 'boolean' },
+            framework: { type: 'boolean' },
             bom: { type: 'boolean' },
             renderings: { type: 'boolean' },
             masks: { type: 'boolean' },

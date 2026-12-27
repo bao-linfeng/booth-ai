@@ -179,6 +179,30 @@ test('the view passed from the result card is selected by default and carried in
   } finally { await mounted.close() }
 })
 
+test('GLB booth and structure have independent links alongside SKP', async () => {
+  const mounted = await mount({ api: {
+    apiFetch: async () => ({ code: 0, data: { ...detail, resources: { ...detail.resources, glb: true, framework: true } } }),
+    getSchemeDownload: async (code, type, id, preview) => {
+      if (preview) throw new Error('expired')
+      return assetLink(type === 'model' ? 'old.skp' : type + '.glb')
+    },
+  } })
+  try {
+    await selectTab(mounted.container, '图纸与素材')
+    button(mounted.container, '预览 结构模型').click()
+    await settle()
+    assert.ok(mounted.container.querySelector('[role="alert"]'))
+    for (const label of ['下载 展台模型', '下载 结构模型', '下载 SKP 模型']) {
+      button(mounted.container, label).click()
+      await settle()
+    }
+    assert.deepEqual(mounted.calls.filter(c => c.name === 'getSchemeDownload').map(c => c.args.slice(1)), [
+      ['framework', undefined, true], ['glb', undefined], ['framework', undefined], ['model', undefined],
+    ])
+    assert.deepEqual(downloads.map(d => d.filename), ['glb.glb', 'framework.glb', 'old.skp'])
+  } finally { await mounted.close() }
+})
+
 test('resource filenames, real Dialog preview, Escape/close, and trigger focus restoration', async () => {
   const mounted = await mount()
   try {

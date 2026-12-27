@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { getDesignTemplateSummary } from '../../../modules/schemes/promotion.js';
 import type { TypeProvider } from '../../type-provider.js';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
@@ -198,6 +199,20 @@ const detailSchema = {
   ...schemeSchema,
   properties: {
     ...schemeSchema.properties,
+    designTemplate: {
+      type: ['object', 'null'],
+      additionalProperties: false,
+      properties: {
+        revision: { type: 'integer' },
+        schemaVersion: { type: 'integer' },
+        sourceDesignId: nullableString,
+        sourceDesignRevision: { type: 'integer' },
+        mode: { type: 'string', enum: ['structure', 'full'] },
+        contentHash: string,
+        createdBy: string,
+        createdAt: { type: 'string', format: 'date-time' },
+      },
+    },
     assetCounts: { type: ['object', 'null'], additionalProperties: { type: 'integer' } },
     latestReview: {
       type: ['object', 'null'],
@@ -382,7 +397,10 @@ export async function registerAdminSchemesRoutes(
       );
       const data = result.data[0];
       if (!data) throw Object.assign(new Error('Scheme not found'), { statusCode: 404 });
-      return { code: 0, data } as const;
+      const designTemplate = hasAdminPermission(requirePrincipal(request, 'admin').permissions, 'design-records.detail')
+        ? await getDesignTemplateSummary(pool, data.id)
+        : null;
+      return { code: 0, data: { ...data, designTemplate } } as const;
     },
   );
   routes.post(

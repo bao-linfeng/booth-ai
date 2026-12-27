@@ -260,7 +260,13 @@ test(
         (await listDeliverables(pool, code, 'artwork')).map(item => item.assetId),
         [baseline.get('artwork')!.id],
       );
-      assert.deepEqual(await deliverableAvailability(pool, code), { model: true, drawing: true, artwork: true });
+      assert.deepEqual(await deliverableAvailability(pool, code), {
+        model: true,
+        glb: false,
+        framework: false,
+        drawing: true,
+        artwork: true,
+      });
       await assert.rejects(
         signDeliverable(pool, { signDownload: async () => '', signDownloadWithName: async () => '' }, code, 'artwork', artwork.id),
         { statusCode: 404 },
@@ -561,6 +567,46 @@ test(
 
       await updateAsset(pool, admin, code, mask.id, { sortOrder: 32 }, repaired.revision);
       assert.equal((await getAsset(pool, code, target.id)).sortOrder, 32);
+    });
+
+    await t.test('GLB delivery separates complete and structural models from SKP and requires publication', async () => {
+      const modelCode = 'GLB-SCOPE';
+      const modelScheme = randomUUID();
+      await pool.query('INSERT INTO schemes(id,code,name) VALUES($1,$2,$2)', [modelScheme, modelCode]);
+      async function addModel(name: string, position: number) {
+        const id = randomUUID();
+        await pool.query("INSERT INTO scheme_assets(id,scheme_id,name,type,sort_order) VALUES($1,$2,$3,'model',$4)", [
+          id,
+          modelScheme,
+          name,
+          position,
+        ]);
+        await pool.query(
+          'INSERT INTO asset_versions(asset_id,object_key,original_filename,mime_type,byte_size,checksum) VALUES($1,$2,$2,$3,20,$4)',
+          [id, name, name.endsWith('.glb') ? 'model/gltf-binary' : 'application/octet-stream', 'a'.repeat(64)],
+        );
+      }
+      await addModel('structure.glb', 1);
+      assert.ok((await getSchemeReadiness(pool, modelCode)).blockers.includes('MISSING_MODEL'));
+      await addModel('model.glb', 2);
+      assert.ok(!(await getSchemeReadiness(pool, modelCode)).blockers.includes('MISSING_MODEL'));
+      await addModel('model.skp', 3);
+      const signer = {
+        signDownload: async (key: string) => 'preview/' + key,
+        signDownloadWithName: async (key: string) => 'download/' + key,
+      };
+      await assert.rejects(signDeliverable(pool, signer, modelCode, 'glb'), { statusCode: 404 });
+      await pool.query("UPDATE schemes SET publish_status='published' WHERE id=$1", [modelScheme]);
+      assert.deepEqual(await deliverableAvailability(pool, modelCode), {
+        model: true,
+        glb: true,
+        framework: true,
+        drawing: false,
+        artwork: false,
+      });
+      assert.equal((await signDeliverable(pool, signer, modelCode, 'model')).downloadUrl, 'download/model.skp');
+      assert.equal((await signDeliverable(pool, signer, modelCode, 'glb', undefined, true)).downloadUrl, 'preview/model.glb');
+      assert.equal((await signDeliverable(pool, signer, modelCode, 'framework')).downloadUrl, 'download/structure.glb');
     });
 
     await t.test('asset mutation services enforce metadata rules without changing rows on failure', async () => {

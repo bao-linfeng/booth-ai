@@ -455,13 +455,20 @@ export async function updateSchemeRecord(
       "verification_status = 'unverified'",
     );
   values.push(code, expectedRevision);
-  const result = await pool.query<SchemeRow>(
-    `UPDATE schemes SET ${updates.join(', ')} WHERE code = $${values.length - 1} AND revision = $${values.length} RETURNING ${schemeColumns}`,
+  const result = await pool.query<SchemeRow & { promoted: boolean }>(
+    `UPDATE schemes SET ${updates.join(', ')} WHERE code = $${values.length - 1} AND revision = $${values.length} RETURNING ${schemeColumns},
+      EXISTS (SELECT FROM scheme_design_templates t WHERE t.scheme_id=schemes.id) AS promoted`,
     values,
   );
-  const row = result.rows[0];
-  if (row) {
-    await ensureSelectionSizes(pool, [row]);
+  if (result.rows[0]) {
+    const { promoted, ...row } = result.rows[0];
+    // 转入的草稿需人工补录开口面数，编辑名称、备注等字段时不应污染公共尺寸字典。
+    if (
+      !promoted ||
+      (row.openingCount !== null && changed.some(key => ['lengthMm', 'widthMm', 'heightMm', 'openingCount'].includes(key)))
+    ) {
+      await ensureSelectionSizes(pool, [row]);
+    }
     await writeAuditLog(pool, {
       adminId,
       action: 'scheme.update',

@@ -1,0 +1,73 @@
+import { requestClient } from '#/api/request';
+
+export interface PromotionOptions {
+  revision: number;
+  fullModelJobId: null | string;
+  structureModelJobId: null | string;
+  bomVersionId: null | string;
+}
+
+export interface PromotionInput {
+  requestKey: string;
+  expectedRevision: number;
+  mode: 'full' | 'structure';
+  fullModelJobId?: string;
+  structureModelJobId?: string;
+  bomVersionId: string;
+  authorizationBasis: string;
+  authorizedScope?: string;
+}
+
+const record = (id: string) =>
+  `/v1/admin/design/records/${encodeURIComponent(id)}`;
+
+export function getPromotionOptions(id: string) {
+  return requestClient.get<PromotionOptions>(`${record(id)}/promotion-options`);
+}
+
+export function promoteDesign(id: string, input: PromotionInput) {
+  return requestClient.post<
+    | { status: 'completed'; schemeCode: string; fullModelJobId: string }
+    | { status: 'rendering'; fullModelJobId: string }
+  >(`${record(id)}/promote`, input, { timeout: 120_000 });
+}
+
+export interface MaterialMapping {
+  sku: string;
+  erpCode: string;
+  productModel: string;
+  sourceUnit?: string;
+  measurementKind?: 'area' | 'count' | 'length';
+  factor?: number;
+}
+
+export interface PendingMaterial {
+  sku: string;
+  sourceUnit: string;
+  productName: string;
+}
+
+const mappings = '/v1/admin/design/material-mappings';
+
+export function listMaterialMappings(productSystemId: string) {
+  return requestClient.get<{
+    items: MaterialMapping[];
+    pending: PendingMaterial[];
+  }>(mappings, { params: { productSystemId } });
+}
+
+export function saveMaterialMapping(
+  productSystemId: string,
+  input: MaterialMapping,
+) {
+  return requestClient.put<{ success: true }>(mappings, {
+    productSystemId,
+    ...input,
+  });
+}
+
+export function deleteMaterialMapping(productSystemId: string, sku: string) {
+  return requestClient.delete<{ success: true }>(mappings, {
+    params: { productSystemId, sku },
+  });
+}

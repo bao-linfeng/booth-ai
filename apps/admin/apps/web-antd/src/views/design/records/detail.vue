@@ -45,6 +45,7 @@ import DesignModelViewer from '../model-jobs/components/DesignModelViewer.vue';
 import ArtworkPreview from './ArtworkPreview.vue';
 import DesignStatusTag from './DesignStatusTag.vue';
 import LayoutPreview from './LayoutPreview.vue';
+import PromoteDesign from './PromoteDesign.vue';
 
 const { hasAccessByCodes } = useAccess();
 const canReadBom = computed(() => hasAccessByCodes(['design-bom.read']));
@@ -222,7 +223,17 @@ watch(selected, async (id, _, cleanup) => {
   <Page>
     <Card>
       <template #title>{{ design?.name || '设计详情' }}</template>
-      <template #extra><Button @click="refresh++">重新加载</Button></template>
+      <template #extra>
+        <PromoteDesign
+          v-if="
+            design?.status === 'saved' &&
+            hasAccessByCodes(['schemes.promote-from-design'])
+          "
+          :key="design.designId"
+          :design-id="design.designId"
+        />
+        <Button @click="refresh++">重新加载</Button>
+      </template>
       <Spin v-if="loading" />
       <template v-else>
         <Empty v-if="!design" description="设计不存在或加载失败" />

@@ -49,7 +49,7 @@ type Model = {
   valid: boolean;
 };
 
-async function savedRecord(db: pg.Pool | pg.PoolClient, userId: string, designId: string, expectedRevision?: number, lock = false) {
+export async function savedRecord(db: pg.Pool | pg.PoolClient, userId: string, designId: string, expectedRevision?: number, lock = false) {
   // Rule publication also locks the product dictionary entry, so the version
   // checked during submission remains current until the project commits.
   const { rows } = await db.query<Saved>(
@@ -86,7 +86,7 @@ async function quoteModels(
     `SELECT DISTINCT ON (model_type) id, model_type AS "modelType", source_hash AS "sourceHash", layout,
        model_object_key AS "objectKey", preview_object_keys AS previews,
        (design_revision=$3 AND content_hash=encode(sha256(convert_to(layout::text,'UTF8')),'hex')) AS valid
-     FROM design_model_jobs WHERE design_id=$1 AND user_id=$2 AND status='succeeded'
+     FROM design_model_jobs WHERE design_id=$1 AND user_id=$2 AND status='succeeded' AND NOT (layout ? 'promotionVersion')
      ORDER BY model_type, created_at DESC, id DESC`,
     [saved.designId, userId, saved.revision],
   );
@@ -109,7 +109,7 @@ async function quoteModels(
   }
 }
 
-async function quoteAttachments(db: pg.PoolClient, saved: Saved, userId: string, files: File[], omissions: string[]) {
+export async function quoteAttachments(db: pg.PoolClient, saved: Saved, userId: string, files: File[], omissions: string[]) {
   if (saved.referenceIds.length) {
     const refs = await db.query<File>(
       `SELECT 'reference' AS kind, a.id AS "versionId", a.object_key AS "objectKey", a.mime_type AS "mimeType"

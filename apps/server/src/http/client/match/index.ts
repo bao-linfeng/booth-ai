@@ -94,6 +94,8 @@ export async function registerMatchRoutes(
           description: candidate.description,
           resources: {
             model: availability.model,
+            glb: availability.glb,
+            framework: availability.framework,
             bom: true,
             renderings: candidate.images.length > 0,
             masks: candidate.images.length === 3,

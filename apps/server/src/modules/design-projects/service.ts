@@ -5,7 +5,8 @@ import { readDesignQuote } from '../design/records/quote.js';
 import { acceptDesign, priorDesignReceipt, presentDesign, cleanDesignFiles, type Storage, type FrozenFile } from '../projects/design.js';
 import { normalizeQuote, projectError, digest, type QuoteInput } from '../projects/domain.js';
 import type { MessageLocale } from '../match/messages/index.js';
-import { conversionVersion, convertMaterials, type Mapping } from './materials.js';
+import { readMappings } from '../design-materials/mappings.js';
+import { conversionVersion, convertMaterials } from '../design-materials/materials.js';
 
 export type DesignInput = Pick<
   QuoteInput,
@@ -19,11 +20,8 @@ export type DesignInput = Pick<
 };
 async function capture(db: pg.PoolClient, userId: string, id: string, revision?: number) {
   const { bom, review, files, ...design } = await readDesignQuote(db, userId, id, revision);
-  const mappings = await db.query<Mapping>(
-    `SELECT sku,erp_code AS "erpCode", product_model AS "productModel" FROM design_material_mappings WHERE product_system_id=$1 AND sku=ANY($2)`,
-    [design.productSystemId, bom?.rows.map(r => r.sku) ?? []],
-  );
-  const items = convertMaterials(design.bomVersionId ?? '', bom?.rows ?? [], mappings.rows);
+  const mappings = await readMappings(db, design.productSystemId, bom?.rows.map(r => r.sku) ?? []);
+  const items = convertMaterials(design.bomVersionId ?? '', bom?.rows ?? [], mappings);
   const snapshot = { ...design, version: 1, ruleVersion: bom?.ruleVersion, engineVersion: bom?.engineVersion };
   const fingerprint = digest({ snapshot, files, items, conversionVersion });
   return { snapshot, files, items, fingerprint, reviewed: !!review };

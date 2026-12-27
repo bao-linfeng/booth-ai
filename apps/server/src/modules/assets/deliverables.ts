@@ -5,7 +5,13 @@ import type { createStorage } from '../../infra/storage.js';
 import { signImage } from '../media/links.js';
 import type { Renditions } from '../media/renditions.js';
 
-export type DeliverableType = 'drawing' | 'artwork' | 'model';
+export type DeliverableType = 'drawing' | 'artwork' | 'model' | 'glb' | 'framework';
+
+// GLB 与 SKP 共用模型资产权限，依据最新版本的文件名区分交付类型。
+function modelType(filename: string | null): DeliverableType {
+  if (filename === 'structure.glb') return 'framework';
+  return filename?.toLowerCase().endsWith('.glb') ? 'glb' : 'model';
+}
 
 export interface Deliverable {
   assetId: string;
@@ -74,13 +80,14 @@ export async function getDeliverableSet(
     WHERE s.code = $1 AND s.publish_status = 'published'
     ORDER BY a.sort_order, a.created_at, a.id
   `,
-    [code, type],
+    [code, type === 'framework' || type === 'glb' ? 'model' : type],
   );
+  const rows = type === 'drawing' || type === 'artwork' ? result.rows : result.rows.filter(row => modelType(row.originalFilename) === type);
   // 衍生图由 Worker 异步补齐，不属于资料内容，不参与摘要，否则补齐前后打包下载会误判资料已变
   const revision = createHash('sha256')
-    .update(JSON.stringify([code, type, result.rows.map(({ renditions: _renditions, ...row }) => row)]))
+    .update(JSON.stringify([code, type, rows.map(({ renditions: _renditions, ...row }) => row)]))
     .digest('hex');
-  return { revision, rows: result.rows };
+  return { revision, rows };
 }
 
 export async function listDeliverables(pool: pg.Pool, code: string, type: DeliverableType): Promise<DeliverableRow[]> {
@@ -170,18 +177,24 @@ export async function assertPublished(pool: pg.Pool, code: string): Promise<void
 }
 
 export async function deliverableAvailability(pool: pg.Pool, code: string): Promise<Record<DeliverableType, boolean>> {
-  const result = await pool.query<{ type: DeliverableType }>(
+  const result = await pool.query<{ type: DeliverableType; filename: string }>(
     `
-    SELECT DISTINCT a.type FROM schemes s
+    SELECT DISTINCT a.type,v.original_filename AS filename FROM schemes s
     JOIN scheme_baseline_assets a ON a.scheme_id = s.id AND a.is_active = true
+    JOIN LATERAL (SELECT original_filename, byte_size FROM asset_versions WHERE asset_id = a.id
+      ORDER BY created_at DESC, id DESC LIMIT 1) v ON v.byte_size > 0
     WHERE s.code = $1 AND s.publish_status = 'published' AND a.type IN ('model', 'drawing', 'artwork')
-      AND (SELECT v.byte_size FROM asset_versions v WHERE v.asset_id = a.id
-           ORDER BY v.created_at DESC, v.id DESC LIMIT 1) > 0
   `,
     [code],
   );
-  const types = new Set(result.rows.map(row => row.type));
-  return { model: types.has('model'), drawing: types.has('drawing'), artwork: types.has('artwork') };
+  const types = new Set(result.rows.map(row => (row.type === 'model' ? modelType(row.filename) : row.type)));
+  return {
+    model: types.has('model'),
+    glb: types.has('glb'),
+    framework: types.has('framework'),
+    drawing: types.has('drawing'),
+    artwork: types.has('artwork'),
+  };
 }
 
 export async function signDeliverable(
@@ -195,14 +208,17 @@ export async function signDeliverable(
   const items = await listDeliverables(pool, code, type);
   const asset = assetId ? items.find(item => item.assetId === assetId) : items[0];
   if (!asset) throw deliverableError(404);
-  if (preview && (type === 'model' || ![...PREVIEWABLE_IMAGE_TYPES, 'application/pdf'].includes(asset.mimeType))) {
+  const glb = type === 'glb' || type === 'framework';
+  if (preview && !glb && (type === 'model' || ![...PREVIEWABLE_IMAGE_TYPES, 'application/pdf'].includes(asset.mimeType))) {
     throw deliverableError(415);
   }
   const expiresIn = 60;
   const filename = asset.originalFilename;
   // 图片预览给预览图，PDF 预览与下载给原文件
   const downloadUrl = preview
-    ? await signImage(storage, asset, 'preview', expiresIn)
+    ? glb
+      ? await storage.signDownload(asset.objectKey, expiresIn)
+      : await signImage(storage, asset, 'preview', expiresIn)
     : await storage.signDownloadWithName(asset.objectKey, filename, expiresIn);
   await assertPublished(pool, code);
   return { downloadUrl, filename, mimeType: asset.mimeType, expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() };
