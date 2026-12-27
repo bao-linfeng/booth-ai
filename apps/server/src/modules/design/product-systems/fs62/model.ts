@@ -1,7 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
-import type { DesignRenderer, RenderConfig, RenderLayout, RenderStorage } from '../../models/types.js';
+import { renderDirect, renderViaBridge, fetchRenderAsset } from './render-transport.js';
+import type { DesignRenderer, RenderLayout, RenderStorage } from '../../models/types.js';
 import { assertFixtureModelsAvailable, getFixtureBlendUrls } from '../../fixtures/service.js';
 import { listDesignRendererAssetObjectKeys, listDesignRendererAssetUrls } from '../../renderer-assets/service.js';
 import { migrateSettings, schemaVersion } from './migration.js';
@@ -24,16 +24,16 @@ function requiredStockCodes(layout: RenderLayout, rules: RenderRules): Set<strin
   return codes;
 }
 
-async function downloadRendererAssets(storage: RenderStorage, assetKeys: Record<string, string>, work: string) {
+async function downloadRendererAssets(storage: RenderStorage, assetKeys: Record<string, string>, work: string, signal: AbortSignal) {
   const assetsDirectory = join(work, 'renderer-assets');
   await mkdir(assetsDirectory, { recursive: true });
   const paths: Record<string, string> = {};
   for (const [key, objectKey] of Object.entries(assetKeys)) {
     const filename = key === 'scene' ? 'scene.blend' : key === 'parts-library' ? 'parts-library.blend' : `${key.slice(4)}.STL`;
     const path = join(assetsDirectory, filename);
-    const data = await storage.getBuffer(objectKey, 100 * 1024 * 1024);
+    const data = await storage.getBuffer(objectKey, 100 * 1024 * 1024, signal);
     if (!data.length) throw Object.assign(new Error('FS62_RENDERER_ASSET_INVALID'), { code: 'FS62_RENDERER_ASSET_INVALID' });
-    await writeFile(path, data);
+    await writeFile(path, data, { signal });
     paths[key] = path;
   }
   return paths;
@@ -77,56 +77,6 @@ function blenderLayout(layout: RenderLayout, rules: RenderRules) {
   };
 }
 
-async function renderWithHostBlender(
-  config: RenderConfig,
-  layout: RenderLayout,
-  rules: RenderRules,
-  work: string,
-  blendUrls: Record<string, string>,
-  rendererAssets: Record<string, string>,
-) {
-  const token = (await readFile(config.bridgeTokenFile, 'utf8')).trim();
-  if (!token) throw new Error('FS62_RENDER_BRIDGE_TOKEN_MISSING');
-  const baseUrl = config.bridgeUrl.replace(/\/$/, '');
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const response = await fetch(`${baseUrl}/render`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      structureOnly: layout.structureOnly === true,
-      layout: blenderLayout(layout, rules),
-      preview_faces: layout.previewFaces ?? {},
-      artworkFiles: layout.artworkFiles ?? {},
-      ...(Object.keys(blendUrls).length ? { blendUrls } : {}),
-      rendererAssets,
-      fixtureModels: layout.fixtures,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error(`FS62_RENDER_BRIDGE_HTTP_${response.status}`);
-  const created = (await response.json()) as { id?: unknown };
-  if (typeof created.id !== 'string' || !/^[0-9a-f]{32}$/.test(created.id)) throw new Error('FS62_RENDER_BRIDGE_INVALID_JOB');
-  const deadline = Date.now() + 15 * 60_000;
-  while (Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    const statusResponse = await fetch(`${baseUrl}/jobs/${created.id}`, { headers, signal: AbortSignal.timeout(10_000) });
-    if (!statusResponse.ok) throw new Error(`FS62_RENDER_BRIDGE_HTTP_${statusResponse.status}`);
-    const status = (await statusResponse.json()) as { state?: string; error?: string; errorCode?: string };
-    if (status.state === 'error') {
-      const code = status.errorCode && /^FS62_[A-Z0-9_]+$/.test(status.errorCode) ? status.errorCode : 'FS62_RENDER_FAILED';
-      throw Object.assign(new Error('FS62_RENDER_FAILED'), { code });
-    }
-    if (status.state !== 'done') continue;
-    for (const filename of layout.structureOnly ? ['structure.glb'] : ['model.glb', 'front.png', 'left.png', 'right.png']) {
-      const asset = await fetch(`${baseUrl}/jobs/${created.id}/${filename}`, { headers, signal: AbortSignal.timeout(60_000) });
-      if (!asset.ok) throw new Error(`FS62_RENDER_BRIDGE_HTTP_${asset.status}`);
-      await writeFile(join(work, filename), Buffer.from(await asset.arrayBuffer()));
-    }
-    return;
-  }
-  throw new Error('FS62_RENDER_BRIDGE_TIMEOUT');
-}
-
 export const fs62Renderer: DesignRenderer = {
   matchesQuoteModel,
   async prepare(client, layout, artwork, loadRules) {
@@ -163,51 +113,66 @@ export const fs62Renderer: DesignRenderer = {
     };
   },
   async render(pool, storage, config, job, work, loadRules) {
-    // 计算有 S3 blend 文件的 modelIds 对应的 presigned URL
-    const modelIds =
-      job.modelType === 'structure'
-        ? []
-        : job.layout.fixtures.map(f => f.modelId).filter((id): id is string => typeof id === 'string' && id.length > 0);
-    const blendUrls = modelIds.length ? await getFixtureBlendUrls(pool, storage, modelIds) : {};
-    const allRendererAssetKeys = await listDesignRendererAssetObjectKeys(pool);
-    const { version, settings } = await loadRules(job.layout.ruleVersion);
-    const rules = { version, settings: migrateSettings(settings, schemaVersion) };
-    const requiredCodes = requiredStockCodes(job.layout, rules);
-    const selectedRendererAssetKeys = Object.fromEntries(
-      Object.entries(allRendererAssetKeys).filter(
-        ([key]) => !key.startsWith('stl:') || requiredCodes.has(key.slice(4).replaceAll('×', 'x')),
-      ),
-    );
-    if (!selectedRendererAssetKeys['scene'] || !selectedRendererAssetKeys['parts-library']) {
-      throw Object.assign(new Error('FS62 renderer assets are not configured'), { code: 'FS62_RENDERER_ASSETS_MISSING' });
+    const signal = config.signal ?? AbortSignal.timeout(config.timeoutMs ?? 1_200_000);
+    const structureOnly = job.modelType === 'structure';
+    async function prepareResources() {
+      signal.throwIfAborted();
+      // 计算有 S3 blend 文件的 modelIds 对应的 presigned URL
+      const modelIds =
+        job.modelType === 'structure'
+          ? []
+          : job.layout.fixtures.map(f => f.modelId).filter((id): id is string => typeof id === 'string' && id.length > 0);
+      const blendUrls = modelIds.length ? await getFixtureBlendUrls(pool, storage, modelIds) : {};
+      const allRendererAssetKeys = await listDesignRendererAssetObjectKeys(pool);
+      const { version, settings } = await loadRules(job.layout.ruleVersion);
+      const rules = { version, settings: migrateSettings(settings, schemaVersion) };
+      const requiredCodes = requiredStockCodes(job.layout, rules);
+      const selectedRendererAssetKeys = Object.fromEntries(
+        Object.entries(allRendererAssetKeys).filter(
+          ([key]) => !key.startsWith('stl:') || requiredCodes.has(key.slice(4).replaceAll('×', 'x')),
+        ),
+      );
+      if (!selectedRendererAssetKeys['scene'] || !selectedRendererAssetKeys['parts-library']) {
+        throw Object.assign(new Error('FS62 renderer assets are not configured'), { code: 'FS62_RENDERER_ASSETS_MISSING' });
+      }
+      return { blendUrls, selectedRendererAssetKeys, rules };
     }
     if (config.bridgeUrl) {
-      const rendererAssetUrls = await listDesignRendererAssetUrls(pool, storage, Object.keys(selectedRendererAssetKeys));
-      await renderWithHostBlender(config, job.layout, rules, work, blendUrls, rendererAssetUrls);
+      await renderViaBridge({ ...config, signal }, work, structureOnly, async () => {
+        const { blendUrls, selectedRendererAssetKeys, rules } = await prepareResources();
+        const rendererAssets = await listDesignRendererAssetUrls(pool, storage, Object.keys(selectedRendererAssetKeys));
+        const { layout } = job;
+        return {
+          structureOnly,
+          layout: blenderLayout(layout, rules),
+          preview_faces: layout.previewFaces ?? {},
+          artworkFiles: layout.artworkFiles ?? {},
+          ...(Object.keys(blendUrls).length ? { blendUrls } : {}),
+          rendererAssets,
+          fixtureModels: layout.fixtures,
+        };
+      });
     } else {
-      const rendererAssetPaths = await downloadRendererAssets(storage, selectedRendererAssetKeys, work);
+      const { blendUrls, selectedRendererAssetKeys, rules } = await prepareResources();
+      const rendererAssetPaths = await downloadRendererAssets(storage, selectedRendererAssetKeys, work, signal);
       // 下载 blend 文件到 work 目录，写入 blend_assets 供 Python 读取
-      const blendAssets: Record<string, { path: string; height: number }> = {};
+      const blendAssets: Record<string, { path: string; height: number; name: string }> = {};
       for (const [modelId, url] of Object.entries(blendUrls)) {
-        const resp = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-        if (!resp.ok) {
-          throw Object.assign(new Error('FS62_BLEND_DOWNLOAD_FAILED'), { code: 'FS62_BLEND_DOWNLOAD_FAILED' });
-        }
-        const data = Buffer.from(await resp.arrayBuffer());
+        const data = await fetchRenderAsset(url, signal);
         if (data.length < 12) throw Object.assign(new Error('FS62_BLEND_INVALID'), { code: 'FS62_BLEND_INVALID' });
         const dest = join(work, `${modelId}.blend`);
-        await writeFile(dest, data);
-        const fixtureHeight = job.layout.fixtures.find(f => f.modelId === modelId)?.height;
-        blendAssets[modelId] = { path: dest, height: typeof fixtureHeight === 'number' ? fixtureHeight : 1000 };
+        await writeFile(dest, data, { signal });
+        const fixture = job.layout.fixtures.find(f => f.modelId === modelId);
+        blendAssets[modelId] = { path: dest, height: fixture?.height ?? 1000, name: fixture?.name ?? modelId };
       }
 
       const files: Record<string, string> = {};
       for (const [face, encoded] of Object.entries(job.layout.artworkFiles ?? {})) {
-        if (!/^w\d{1,2}-(front|back)$/.test(face)) throw new Error('INVALID_ARTWORK');
+        if (!/^w\d{1,2}-(front|back)$/.test(face)) throw Object.assign(new Error('INVALID_ARTWORK'), { code: 'FS62_INVALID_ARTWORK' });
         const bytes = Buffer.from(encoded, 'base64');
-        if (!bytes.length || bytes.length > 4_000_000) throw new Error('INVALID_ARTWORK');
+        if (!bytes.length || bytes.length > 4_000_000) throw Object.assign(new Error('INVALID_ARTWORK'), { code: 'FS62_INVALID_ARTWORK' });
         const path = join(work, face + '.jpg');
-        await writeFile(path, bytes, { flag: 'wx' });
+        await writeFile(path, bytes, { flag: 'wx', signal });
         files[face] = path;
       }
       const configPath = join(work, 'config.json');
@@ -222,20 +187,9 @@ export const fs62Renderer: DesignRenderer = {
           artwork: Object.keys(files).length ? { files } : null,
           ...(Object.keys(blendAssets).length ? { blend_assets: blendAssets } : {}),
         }),
-        'utf8',
+        { encoding: 'utf8', signal },
       );
-      const renderer = config.assetsDirectory;
-      const scene = rendererAssetPaths['scene']!;
-      const script = join(renderer, 'render_layout_server.py');
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(
-          config.blenderExecutable,
-          ['--background', scene, '--disable-autoexec', '--python-exit-code', '1', '--python', script, '--', work],
-          { cwd: renderer, stdio: 'ignore', timeout: 900_000, windowsHide: true },
-        );
-        child.once('error', reject);
-        child.once('close', code => (code === 0 ? resolve() : reject(new Error(`Blender exited with code ${code ?? 'unknown'}`))));
-      });
+      await renderDirect({ ...config, signal }, work, rendererAssetPaths.scene!, structureOnly);
     }
   },
 };

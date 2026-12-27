@@ -178,7 +178,11 @@ const tableOwners: { tables: RegExp; writers: string[] }[] = [
     tables: /^design_concept_(jobs|assets|job_results|job_outbox|job_provider_attempts|job_directions)$/,
     writers: ['modules/design/', 'modules/generation/execution.ts', 'modules/generation/credit-reconciliation.ts'],
   },
-  { tables: /^design_model_job(s|_outbox)$/, writers: ['modules/design/models/model-jobs.ts'] },
+  {
+    tables: /^design_model_job(s|_outbox)$/,
+    writers: ['modules/design/models/model-jobs.ts', 'modules/design/models/render-execution.ts'],
+  },
+  { tables: /^design_model_job_attempts$/, writers: ['modules/design/models/render-execution.ts'] },
   { tables: /^credit_(transactions|reservations)$/, writers: ['modules/credits/'] },
   {
     tables: /^(scheme_theme|scheme_artwork)_job(s|_[a-z_]+)$|^\$\{generationPrefix\[[a-z.]+\]\}_job(s|_[a-z_]+)$/,

@@ -35,9 +35,9 @@ export function createStorage(config: Config) {
   const publicClient = new S3Client({ ...options, endpoint: config.s3.publicEndpoint });
   const Bucket = config.s3.bucket;
   // Bounded streaming read; the returned iterable must be consumed (or returned) to release the connection.
-  async function openRead(key: string, maxBytes: number): Promise<AsyncIterable<Uint8Array>> {
+  async function openRead(key: string, maxBytes: number, abortSignal?: AbortSignal): Promise<AsyncIterable<Uint8Array>> {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('Invalid object size limit');
-    const response = await client.send(new GetObjectCommand({ Bucket, Key: key }));
+    const response = await client.send(new GetObjectCommand({ Bucket, Key: key }), { abortSignal });
     if (!response.Body) throw new Error('Object body unavailable');
     const reader = response.Body.transformToWebStream().getReader();
     const release = async () => {
@@ -89,17 +89,17 @@ export function createStorage(config: Config) {
     async put(key: string, body: string, contentType = 'text/plain') {
       await client.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType }));
     },
-    async putBuffer(key: string, body: Buffer | Uint8Array, contentType: string) {
-      await client.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType }));
+    async putBuffer(key: string, body: Buffer | Uint8Array, contentType: string, abortSignal?: AbortSignal) {
+      await client.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType }), { abortSignal });
     },
     async get(key: string) {
       const response = await client.send(new GetObjectCommand({ Bucket, Key: key }));
       return response.Body?.transformToString();
     },
-    async getBuffer(key: string, maxBytes: number): Promise<Buffer> {
+    async getBuffer(key: string, maxBytes: number, abortSignal?: AbortSignal): Promise<Buffer> {
       const chunks: Uint8Array[] = [];
       let size = 0;
-      for await (const chunk of await openRead(key, maxBytes)) {
+      for await (const chunk of await openRead(key, maxBytes, abortSignal)) {
         chunks.push(chunk);
         size += chunk.byteLength;
       }

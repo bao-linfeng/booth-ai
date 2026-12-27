@@ -1,3 +1,4 @@
+import { rendererConfig } from '../../src/config.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -40,7 +41,7 @@ test(
     const fixture = await promotionFixture(pool, true, 'data:image/png;base64,' + png.toString('base64'));
     const { adminId, productSystemId } = fixture;
     const input = { ...fixture.input, authorizationBasis: 'confirmed', authorizedScope: 'GLB and images, public and editable' };
-    const config = { enabled: false, bridgeUrl: '', bridgeTokenFile: '', assetsDirectory: '', blenderExecutable: '' };
+    const config = rendererConfig({});
     const files = new Map<string, Buffer>();
     const source = new Map<string, Buffer>();
     let failure = 'copy';

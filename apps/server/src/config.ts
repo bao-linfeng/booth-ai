@@ -14,7 +14,7 @@ export interface Config {
   sessionTtlSeconds: number;
   csVisitorCookieSecure: boolean;
   externalApiUrl: string;
-  designRenderer: { blenderExecutable: string; assetsDirectory: string; bridgeUrl: string; bridgeTokenFile: string; enabled: boolean };
+  designRenderer: ReturnType<typeof rendererConfig>;
   s3: { endpoint: string; publicEndpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
   projectNotificationWebhook?: { url: string; secret: string };
   // 反向代理信任范围：false 时 request.ip 为直连地址；部署在代理后必须配置，否则按 IP 的限流会共用代理地址
@@ -141,13 +141,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sessionTtlSeconds,
     csVisitorCookieSecure: csVisitorCookieSecure ? csVisitorCookieSecure === 'true' : nodeEnv === 'production',
     externalApiUrl: url('EXTERNAL_API_URL', ['http:', 'https:']),
-    designRenderer: {
-      blenderExecutable: env.FS62_BLENDER_EXE?.trim() || 'blender',
-      assetsDirectory: env.FS62_ASSETS_DIR?.trim() || '/app/fs62-renderer',
-      bridgeUrl: env.FS62_BRIDGE_URL?.trim() || '',
-      bridgeTokenFile: env.FS62_BRIDGE_TOKEN_FILE?.trim() || '/run/secrets/fs62_bridge_token',
-      enabled: env.FS62_RENDER_ENABLED?.trim() === 'true',
-    },
+    designRenderer: rendererConfig(env),
     s3: {
       endpoint: url('S3_ENDPOINT', ['http:', 'https:']),
       publicEndpoint: url('S3_PUBLIC_ENDPOINT', ['http:', 'https:']),
@@ -159,5 +153,36 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...(projectNotificationWebhook ? { projectNotificationWebhook } : {}),
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     ...(receiptEmail ? { receiptEmail } : {}),
+  };
+}
+
+export function rendererConfig(env: NodeJS.ProcessEnv) {
+  function int(key: string, fallback: number, limit = 86_400_000) {
+    const value = Number(env[key]?.trim() || fallback);
+    if (!Number.isSafeInteger(value) || value < 1 || value > limit) throw new Error('Invalid ' + key);
+    return value;
+  }
+  const bridgeUrl = env.FS62_BRIDGE_URL?.trim() || '';
+  const mode = env.DESIGN_RENDER_MODE?.trim() || (bridgeUrl ? 'bridge' : 'direct');
+  if (!['bridge', 'direct'].includes(mode) || (mode === 'bridge' && !bridgeUrl))
+    throw new Error('Invalid DESIGN_RENDER_MODE or FS62_BRIDGE_URL');
+  const timeoutMs = int('DESIGN_RENDER_TIMEOUT_MS', 1_200_000);
+  const processTimeoutMs = int('BLENDER_PROCESS_TIMEOUT_MS', 900_000);
+  const heartbeatMs = int('DESIGN_RENDER_HEARTBEAT_MS', 15_000);
+  const leaseMs = int('DESIGN_RENDER_LEASE_MS', 90_000);
+  if (timeoutMs <= processTimeoutMs || leaseMs < 3 * heartbeatMs || leaseMs >= timeoutMs) throw new Error('Invalid design render timeouts');
+  return {
+    concurrency: int('DESIGN_RENDER_CONCURRENCY', 1, 32),
+    maxAttempts: int('DESIGN_RENDER_MAX_ATTEMPTS', 3, 10),
+    retryDelayMs: int('DESIGN_RENDER_RETRY_DELAY_MS', 10_000, 600_000),
+    timeoutMs,
+    processTimeoutMs,
+    heartbeatMs,
+    leaseMs,
+    blenderExecutable: env.FS62_BLENDER_EXE?.trim() || 'blender',
+    assetsDirectory: env.FS62_ASSETS_DIR?.trim() || '/app/fs62-renderer',
+    bridgeUrl: mode === 'bridge' ? bridgeUrl : '',
+    bridgeTokenFile: env.FS62_BRIDGE_TOKEN_FILE?.trim() || '/run/secrets/fs62_bridge_token',
+    enabled: env.FS62_RENDER_ENABLED?.trim() === 'true',
   };
 }

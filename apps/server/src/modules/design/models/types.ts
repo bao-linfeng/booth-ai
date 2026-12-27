@@ -9,6 +9,16 @@ export type RenderConfig = {
   bridgeUrl: string;
   bridgeTokenFile: string;
   enabled: boolean;
+  executionId?: string;
+  signal?: AbortSignal;
+  resume?: boolean;
+  processTimeoutMs?: number;
+  timeoutMs?: number;
+  heartbeatMs?: number;
+  leaseMs?: number;
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  concurrency?: number;
 };
 export type DesignModelJobStatus = 'pending' | 'queued' | 'running' | 'succeeded' | 'failed';
 export type DesignModelType = 'structure' | 'full';

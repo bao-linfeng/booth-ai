@@ -1,11 +1,9 @@
-import { spawn } from 'node:child_process';
-import { randomBytes, timingSafeEqual as compareTokens } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import { fork } from 'node:child_process';
+import { createHash, randomBytes, timingSafeEqual as compareTokens } from 'node:crypto';
 import { createServer } from 'node:http';
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, constants, lstat, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
-import { finished } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -16,10 +14,16 @@ const tokenFile = resolve(process.env.FS62_BRIDGE_TOKEN_FILE || join(root, '..',
 const blender = process.env.BLENDER_EXE || process.env.FS62_BLENDER_EXE || 'D:\\Programs\\blender\\blender.exe';
 const blenderAvailable = await findBlender();
 const jobs = new Map();
-const queue = [];
-let rendering = false;
+const active = new Map();
+const metrics = { accepted: 0, replayed: 0, busy: 0, completed: 0, failed: 0, elapsedMs: 0, failures: {} };
+const capacity = positiveInteger('BLENDER_MAX_CONCURRENCY', 1, 64);
+const processTimeout = positiveInteger('BLENDER_PROCESS_TIMEOUT_MS', 900_000);
+const minFreeBytes = positiveInteger('FS62_BRIDGE_MIN_FREE_MB', 512) * 1024 ** 2;
+const retentionMs = positiveInteger('FS62_BRIDGE_RETENTION_MS', 30 * 60_000);
+const origins = (process.env.FS62_BRIDGE_ASSET_ORIGINS || '').split(',').filter(Boolean).map(url => new URL(url.trim()).origin);
+const supervisor = join(root, 'blender-supervisor.mjs');
 let shuttingDown = false;
-let queueWork;
+let initialized = false;
 let token;
 
 try {
@@ -30,7 +34,32 @@ try {
 if (token.length < 48) throw new Error('FS62 bridge token must contain at least 48 characters');
 await access(join(renderer, 'render_layout_server.py'));
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('FS62 bridge port is invalid');
-const workRoot = await mkdtemp(join(tmpdir(), 'fs62-render-bridge-'));
+const workRoot = join(resolve(process.env.FS62_BRIDGE_DATA_DIR || tmpdir()), 'fs62-render-bridge-' + port);
+await mkdir(workRoot, { recursive: true, mode: 0o700 });
+const workspace = await lstat(workRoot);
+if (!workspace.isDirectory() || (process.getuid && (workspace.uid !== process.getuid() || (workspace.mode & 0o077)))) {
+  throw new Error('FS62 bridge requires a private data directory');
+}
+
+function positiveInteger(key, fallback, max = 2_147_483_647) {
+  const value = Number(process.env[key] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new Error('Invalid ' + key);
+  return value;
+}
+
+async function ready() {
+  if (!initialized || shuttingDown || !blenderAvailable) return false;
+  try {
+    await access(blenderAvailable, constants.X_OK);
+    await access(workRoot, constants.W_OK);
+    await Promise.all([supervisor, ...['render_layout_server', 'render_layout', 'layout_model', 'layout_bom', 'fixture_catalog']
+      .map(script => join(renderer, script + '.py'))].map(path => access(path)));
+    const disk = await statfs(workRoot);
+    return disk.bavail * disk.bsize >= minFreeBytes;
+  } catch {
+    return false;
+  }
+}
 
 async function findBlender() {
   const extensions = process.platform === 'win32' ? (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';') : [''];
@@ -40,7 +69,8 @@ async function findBlender() {
     : process.env.PATH.split(delimiter).flatMap(directory => extensions.map(extension => join(directory, `${blender}${extension}`)));
   for (const candidate of candidates) {
     try {
-      await access(candidate);
+      if (!(await stat(candidate)).isFile()) continue;
+      await access(candidate, constants.X_OK);
       return candidate;
     } catch {
       continue;
@@ -91,25 +121,12 @@ function normalizeRequest(body) {
   if (!Array.isArray(layout.walls) || !Array.isArray(layout.doors) || !Array.isArray(layout.columns) || !Array.isArray(layout.fixtures))
     throw new Error('INVALID_LAYOUT');
 
-  for (const [index, door] of layout.doors.entries()) {
+  // The common Python entrypoint expands doors and applies finishes in both modes.
+  for (const door of layout.doors) {
     if (!door || typeof door.name !== 'string' || !Number.isFinite(door.x) || !Number.isFinite(door.y) || !Number.isInteger(door.height))
       throw new Error('INVALID_LAYOUT');
-    layout.walls.push({
-      id: `door-${index + 1}`,
-      name: door.name,
-      x: door.x,
-      y: door.y,
-      length: 992,
-      thickness: 62,
-      angle: door.angle ?? 0,
-      finish: 'bare',
-      doorSku: `FS62-992x${door.height}M`,
-      height: door.height,
-    });
   }
-  delete layout.doors;
-  for (const wall of layout.walls) wall.finish = wall.bare ? 'bare' : 'purple';
-  if (!layout.walls.length && !layout.columns.length) throw new Error('INVALID_LAYOUT');
+  if (!layout.walls.length && !layout.columns.length && !layout.doors.length) throw new Error('INVALID_LAYOUT');
 
   const artworkFiles = body.artworkFiles ?? {};
   const previewFaces = body.preview_faces ?? {};
@@ -120,7 +137,7 @@ function normalizeRequest(body) {
   const files = {};
   for (const [face, encoded] of Object.entries(artworkFiles)) {
     if (!/^w\d{1,2}-(?:front|back)$/.test(face) || typeof encoded !== 'string' || encoded.length > 8_000_000 ||
-      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))
+      encoded.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))
       throw new Error('INVALID_ARTWORK');
     files[face] = encoded;
   }
@@ -132,14 +149,14 @@ function normalizeRequest(body) {
   const blendUrls = body.blendUrls ?? {};
   if (typeof blendUrls !== 'object' || Array.isArray(blendUrls)) throw new Error('INVALID_BLEND_URLS');
   for (const [modelId, url] of Object.entries(blendUrls)) {
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(modelId) || typeof url !== 'string' || !/^https?:\/\//.test(url))
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(modelId) || typeof url !== 'string' || !validAssetUrl(url))
       throw new Error('INVALID_BLEND_URLS');
   }
 
   const rendererAssets = body.rendererAssets ?? {};
   if (!rendererAssets || typeof rendererAssets !== 'object' || Array.isArray(rendererAssets)) throw new Error('INVALID_RENDERER_ASSETS');
   for (const [key, url] of Object.entries(rendererAssets)) {
-    if (!/^(?:scene|parts-library|stl:[A-Za-z0-9_-]+)$/.test(key) || typeof url !== 'string' || !/^https?:\/\//.test(url))
+    if (!/^(?:scene|parts-library|stl:[A-Za-z0-9_-]+)$/.test(key) || typeof url !== 'string' || !validAssetUrl(url))
       throw new Error('INVALID_RENDERER_ASSETS');
   }
   const fixtureModels = body.fixtureModels ?? [];
@@ -148,50 +165,89 @@ function normalizeRequest(body) {
   return { layout, files, previewFaces, structureOnly: body.structureOnly === true, blendUrls, rendererAssets, fixtureModels };
 }
 
-function runBlender(child, job) {
-  return new Promise((resolveRun, rejectRun) => {
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      job.errorCode = 'FS62_RENDER_TIMEOUT';
-      terminateBlender(child);
-    }, 900_000);
+function validAssetUrl(value) {
+  const url = new URL(value);
+  return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password &&
+    (!origins.length || origins.includes(url.origin));
+}
 
-    child.once('error', error => {
-      clearTimeout(timer);
-      job.errorCode = 'FS62_BLENDER_START_FAILED';
-      rejectRun(Object.assign(error, { code: 'FS62_BLENDER_START_FAILED' }));
-    });
-    child.once('close', (code, signal) => {
-      clearTimeout(timer);
-      if (timedOut) rejectRun(new Error('FS62_RENDER_TIMEOUT'));
-      else if (code === 0) resolveRun();
-      else {
-        job.errorCode = `FS62_BLENDER_EXIT_${code ?? signal ?? 'UNKNOWN'}`;
-        rejectRun(new Error(job.errorCode));
-      }
+function fingerprint(normalized) {
+  // S3 signatures change between retries. The identity is the object path.
+  const assets = items => Object.entries(items).map(([key, value]) => {
+    const url = new URL(value);
+    return [key, url.origin + url.pathname];
+  }).sort();
+  const data = { ...normalized, blendUrls: assets(normalized.blendUrls), rendererAssets: assets(normalized.rendererAssets) };
+  const canonical = JSON.stringify(data, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value);
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+async function download(url, path, signal, fixture = false) {
+  const limit = (fixture ? 20 : 50) * 1024 ** 2;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+  const response = await fetch(url, { signal: deadline, redirect: 'manual' })
+    .catch(() => { throw new Error('FS62_RENDER_DOWNLOAD_TRANSIENT'); });
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel();
+    if ([408, 429, 500, 502, 503, 504].includes(response.status)) throw new Error('FS62_RENDER_DOWNLOAD_TRANSIENT');
+    throw new Error(fixture ? 'FS62_BLEND_DOWNLOAD_FAILED' : 'FS62_RENDERER_ASSET_DOWNLOAD_FAILED');
+  }
+  const file = await open(path, 'wx');
+  let size = 0;
+  try {
+    for await (const bytes of response.body) {
+      size += bytes.length;
+      if (size > limit) throw new Error('FS62_RENDER_ASSET_TOO_LARGE');
+      await file.writeFile(bytes);
+    }
+    if (size < (fixture ? 12 : 1)) throw new Error(fixture ? 'FS62_BLEND_INVALID' : 'FS62_RENDERER_ASSET_INVALID');
+  } catch (error) {
+    if (deadline.aborted || error instanceof TypeError) throw new Error('FS62_RENDER_DOWNLOAD_TRANSIENT');
+    throw error;
+  } finally {
+    await file.close();
+  }
+}
+
+function runBlender(directory, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolveRun, reject) => {
+    const child = fork(supervisor, [blenderAvailable, join(renderer, 'render_layout_server.py'), directory, String(processTimeout)],
+      { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+    const abort = () => { if (child.connected) child.send('cancel', () => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    let failure = 'FS62_RENDER_INTERRUPTED';
+    child.once('message', result => { failure = result.errorCode; });
+    child.once('error', () => reject(new Error('FS62_BLENDER_START_FAILED')));
+    child.once('exit', () => {
+      signal.removeEventListener('abort', abort);
+      if (signal.aborted) reject(signal.reason);
+      else if (failure) reject(new Error(failure));
+      else resolveRun();
     });
   });
 }
 
-function terminateBlender(child) {
-  if (process.platform !== 'win32' || !child.pid) {
-    child.kill();
-    return;
-  }
-  const killer = spawn('taskkill.exe', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-  killer.once('error', () => child.kill());
+function publicJob({ id, state, images, startedAt, updatedAt, error, errorCode }) {
+  return { id, state, images, startedAt, updatedAt, error, errorCode };
 }
 
-async function render(jobId, normalized) {
-  const job = jobs.get(jobId);
-  const directory = join(workRoot, jobId);
-  job.state = 'running';
+async function persist(job) {
+  const directory = join(workRoot, job.id);
+  const staging = join(directory, 'status.tmp');
+  await writeFile(staging, JSON.stringify({ ...publicJob(job), fingerprint: job.fingerprint }));
+  await rename(staging, join(directory, 'status.json'));
+}
+
+async function render(job, normalized, signal) {
+  const directory = join(workRoot, job.id);
   try {
-    await mkdir(directory);
     const artwork = {};
     for (const [face, encoded] of Object.entries(normalized.files)) {
-      if (shuttingDown) throw new Error('FS62_BRIDGE_SHUTTING_DOWN');
+      signal.throwIfAborted();
       const path = join(directory, `${face}.jpg`);
       const image = Buffer.from(encoded, 'base64');
       if (!image.length || image.length > 4_000_000) throw new Error('INVALID_ARTWORK');
@@ -202,160 +258,185 @@ async function render(jobId, normalized) {
     // 下载 S3 blend 文件到 job 目录
     const blendAssets = {};
     for (const [modelId, url] of Object.entries(normalized.blendUrls ?? {})) {
-      if (shuttingDown) throw new Error('FS62_BRIDGE_SHUTTING_DOWN');
-      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-      if (!response.ok) throw new Error('FS62_BLEND_DOWNLOAD_FAILED');
-      const data = Buffer.from(await response.arrayBuffer());
-      if (data.length < 12) throw new Error('FS62_BLEND_INVALID');
-      const blendPath = join(directory, `${modelId}.blend`);
-      await writeFile(blendPath, data, { flag: 'wx' });
+      signal.throwIfAborted();
+      const blendPath = join(directory, 'fixture-' + modelId + '.blend');
+      await download(url, blendPath, signal, true);
       const fixture = normalized.layout.fixtures.find(f => f.modelId === modelId);
       blendAssets[modelId] = { path: blendPath, height: fixture?.height ?? 1000, name: fixture?.name ?? modelId };
     }
 
     const rendererAssets = {};
     for (const [key, url] of Object.entries(normalized.rendererAssets ?? {})) {
-      rendererAssets[key] = url;
-      if (key.startsWith('stl:')) continue;
-      if (shuttingDown) throw new Error('FS62_BRIDGE_SHUTTING_DOWN');
-      const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-      if (!response.ok) throw new Error('FS62_RENDERER_ASSET_DOWNLOAD_FAILED');
-      const data = Buffer.from(await response.arrayBuffer());
-      if (!data.length) throw new Error('FS62_RENDERER_ASSET_INVALID');
-      const filename = key === 'scene' ? 'scene.blend' : key === 'parts-library' ? 'parts-library.blend' : `${key.slice(4)}.STL`;
+      signal.throwIfAborted();
+      const filename = key.startsWith('stl:') ? key.slice(4) + '.STL' : key + '.blend';
       const assetPath = join(directory, filename);
-      await writeFile(assetPath, data, { flag: 'wx' });
+      await download(url, assetPath, signal);
       rendererAssets[key] = assetPath;
     }
     if (!rendererAssets.scene || !rendererAssets['parts-library']) throw new Error('FS62_RENDERER_ASSETS_MISSING');
-    const fixtureModels = {};
-    for (const fixture of normalized.fixtureModels ?? []) {
-      if (!fixture.modelId) continue;
-      const blendAsset = blendAssets[fixture.modelId];
-      if (!blendAsset) continue;
-      fixtureModels[fixture.modelId] = {
-        id: fixture.modelId,
-        kind: fixture.kind ?? 'other',
-        name: fixture.name ?? fixture.modelId,
-        width: fixture.width,
-        depth: fixture.depth,
-        height: fixture.height ?? blendAsset.height ?? 1000,
-        path: blendAsset.path,
-      };
-    }
     const config = {
       layout: normalized.layout,
       structure: normalized.structureOnly,
       preview_faces: normalized.previewFaces,
       artwork: Object.keys(artwork).length ? { files: artwork } : null,
       renderer_assets: rendererAssets,
-      fixture_models: fixtureModels,
+      fixture_models: normalized.fixtureModels,
       ...(Object.keys(blendAssets).length ? { blend_assets: blendAssets } : {}),
     };
     await writeFile(join(directory, 'config.json'), JSON.stringify(config), { flag: 'wx' });
-    if (shuttingDown) throw new Error('FS62_BRIDGE_SHUTTING_DOWN');
-    const script = join(renderer, 'render_layout_server.py');
-    const logPath = join(directory, 'render.log');
-    const log = createWriteStream(logPath, { flags: 'wx' });
-    const child = spawn(blenderAvailable, [
-      '--background', rendererAssets.scene,
-      '--disable-autoexec',
-      '--python-exit-code', '1',
-      '--python', script,
-      '--', directory,
-    ], { cwd: renderer, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-    job.child = child;
-    job.close = new Promise(resolveClose => child.once('close', resolveClose));
-    child.stdout.pipe(log, { end: false });
-    child.stderr.pipe(log, { end: false });
-    try {
-      await runBlender(child, job);
-    } finally {
-      log.end();
-      await finished(log);
-    }
-    for (const filename of normalized.structureOnly ? ['structure.glb'] : ['model.glb', 'front.png', 'left.png', 'right.png']) {
-      const output = await stat(join(directory, filename));
-      if (!output.isFile() || output.size === 0) throw new Error('FS62_RENDER_OUTPUT_INVALID');
-    }
+    signal.throwIfAborted();
+    await runBlender(directory, signal);
+    const files = normalized.structureOnly ? ['structure.glb'] : ['model.glb', 'front.png', 'left.png', 'right.png'];
+    for (const filename of files) await validateOutput(join(directory, filename));
+    signal.throwIfAborted();
     job.state = 'done';
   } catch (error) {
+    const code = (signal.reason ?? error)?.message;
     job.state = 'error';
-    job.error = shuttingDown ? 'FS62_RENDER_INTERRUPTED' : 'FS62_RENDER_FAILED';
-    job.errorCode = job.errorCode || (error instanceof Error && 'code' in error ? String(error.code) :
-      error instanceof Error && /^FS62_[A-Z0-9_]+$/.test(error.message) ? error.message : 'FS62_RENDER_FAILED');
-    let diagnostic = '';
-    try {
-      const log = await readFile(join(directory, 'render.log'), 'utf8');
-      diagnostic = log.split(/\r?\n/).filter(Boolean).slice(-12).join('\n');
-    } catch {
-      diagnostic = '';
-    }
-    console.error(`FS62 render ${jobId} failed (${job.errorCode})${diagnostic ? `\n${diagnostic}` : ''}`);
+    job.error = 'FS62_RENDER_FAILED';
+    job.errorCode = /^FS62_[A-Z0-9_]+$/.test(code) ? code : 'FS62_RENDER_FAILED';
+    console.error('FS62 render failed', job.id, job.errorCode);
+  }
+  job.updatedAt = Date.now();
+  metrics.elapsedMs += job.updatedAt - job.startedAt;
+  if (job.state === 'done') metrics.completed++;
+  else {
+    metrics.failed++;
+    metrics.failures[job.errorCode] = (metrics.failures[job.errorCode] || 0) + 1;
+  }
+  try {
+    await persist(job);
   } finally {
-    delete job.child;
-    delete job.close;
-    job.updatedAt = Date.now();
+    await cleanupInputs(job);
   }
 }
 
+async function validateOutput(path) {
+  const file = await open(path, 'r').catch(() => { throw new Error('FS62_RENDER_OUTPUT_INVALID'); });
+  try {
+    const header = Buffer.alloc(24);
+    const { bytesRead } = await file.read(header);
+    const { size } = await file.stat();
+    const valid = path.endsWith('.glb')
+      ? header.toString('ascii', 0, 4) === 'glTF' && header.readUInt32LE(4) === 2 && header.readUInt32LE(8) === size
+      : header.toString('hex', 0, 8) === '89504e470d0a1a0a' && header.readUInt32BE(16) && header.readUInt32BE(20);
+    if (bytesRead !== header.length || !valid) throw new Error('FS62_RENDER_OUTPUT_INVALID');
+  } finally {
+    await file.close();
+  }
+}
+
+async function cleanupInputs(job) {
+  const directory = join(workRoot, job.id);
+  for (const file of await readdir(directory)) {
+    if (file === 'status.json') continue;
+    if (job.state === 'done' && /^(?:(front|left|right)\.png|(model|structure)\.glb)$/.test(file)) continue;
+    await rm(join(directory, file), { recursive: true, force: true });
+  }
+}
+
+async function restore() {
+  for (const entry of await readdir(workRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^[a-f0-9]{32}$/.test(entry.name)) continue;
+    const directory = join(workRoot, entry.name);
+    let job;
+    try {
+      job = JSON.parse(await readFile(join(directory, 'status.json'), 'utf8'));
+      if (job.id !== entry.name || !['running', 'done', 'error'].includes(job.state)) throw new Error();
+    } catch {
+      // No acknowledged render starts before status.json is committed.
+      console.error('FS62 bridge skipped invalid index', entry.name);
+      continue;
+    }
+    if (job.state === 'running') {
+      Object.assign(job, { state: 'error', error: 'FS62_RENDER_FAILED', errorCode: 'FS62_RENDER_INTERRUPTED', updatedAt: Date.now() });
+      await persist(job);
+    }
+    jobs.set(job.id, job);
+    await cleanupInputs(job).catch(() => console.error('FS62 bridge cleanup failed', job.id));
+  }
+  pruneJobs();
+  initialized = true;
+}
+
 function pruneJobs() {
-  const now = Date.now();
-  const finished = [...jobs.entries()].filter(([, job]) => job.state === 'done' || job.state === 'error');
-  finished.sort((left, right) => left[1].updatedAt - right[1].updatedAt);
-  const expired = finished.filter(([, job]) => now - job.updatedAt > 30 * 60_000);
-  const excess = finished.slice(0, Math.max(0, finished.length - 100));
-  for (const [id] of new Map([...expired, ...excess])) {
-    jobs.delete(id);
-    void rm(join(workRoot, id), { recursive: true, force: true });
+  for (const [id, job] of jobs) {
+    if (job.pruning || active.has(id) || Date.now() - job.updatedAt <= retentionMs) continue;
+    job.pruning = true;
+    void rm(join(workRoot, id), { recursive: true, force: true })
+      .then(() => jobs.delete(id))
+      .catch(() => { job.pruning = false; });
   }
 }
 
 const cleanupTimer = setInterval(pruneJobs, 60_000);
 cleanupTimer.unref();
 
-async function processQueue() {
-  if (rendering) return;
-  rendering = true;
-  queueWork = (async () => {
-    while (queue.length && !shuttingDown) {
-      const next = queue.shift();
-      if (next) await render(next.id, next.normalized);
-      pruneJobs();
-    }
-  })();
+async function submit(request, response) {
+  const id = request.headers['x-execution-id'] ?? randomBytes(16).toString('hex');
+  if (!/^[a-f0-9]{32}$/.test(id)) return respond(response, 422, { error: 'Invalid execution id' });
+  if (!request.headers['content-type']?.toLowerCase().startsWith('application/json'))
+    return respond(response, 415, { error: 'Expected application/json' });
+  let normalized;
   try {
-    await queueWork;
-  } finally {
-    queueWork = undefined;
-    rendering = false;
-    if (queue.length && !shuttingDown) void processQueue();
+    normalized = normalizeRequest(await readJson(request));
+  } catch {
+    return respond(response, 422, { error: 'Invalid FS62 render request' });
   }
+  const hash = fingerprint(normalized);
+  const available = await ready();
+  const existing = jobs.get(id);
+  if (existing) {
+    if (existing.pruning || shuttingDown) return respond(response, 503, { error: 'Unavailable' });
+    if (existing.fingerprint !== hash) return respond(response, 409, { error: 'Execution id conflict' });
+    await active.get(id)?.accepted;
+    metrics.replayed++;
+    return respond(response, 202, { id });
+  }
+  if (!available || shuttingDown) return respond(response, 503, { error: 'Blender renderer is unavailable' });
+  if (active.size >= capacity) {
+    metrics.busy++;
+    return respond(response, 429, { error: 'Render capacity exhausted' });
+  }
+  const now = Date.now();
+  const job = { id, state: 'running', images: {}, startedAt: now, updatedAt: now, fingerprint: hash };
+  const controller = new AbortController();
+  const accepted = mkdir(join(workRoot, id), { mode: 0o700 }).then(() => persist(job));
+  const entry = { controller, accepted };
+  jobs.set(id, job);
+  active.set(id, entry);
+  entry.work = accepted.then(async () => {
+    metrics.accepted++;
+    await render(job, normalized, controller.signal);
+  }, () => { jobs.delete(id); })
+    .catch(() => console.error('FS62 bridge persistence or cleanup failed', id))
+    .finally(() => active.delete(id));
+  await accepted;
+  return respond(response, 202, { id });
 }
 
 async function handle(request, response) {
   if (!authorized(request)) return respond(response, 401, { error: 'Unauthorized' });
   const path = new URL(request.url || '/', 'http://localhost').pathname;
-  if (request.method === 'GET' && path === '/health')
-    return respond(response, 200, { service: 'FS62-render-bridge', available: Boolean(blenderAvailable) });
-
-  if (request.method === 'POST' && path === '/render') {
-    if (!request.headers['content-type']?.toLowerCase().startsWith('application/json'))
-      return respond(response, 415, { error: 'Expected application/json' });
-    let normalized;
-    try {
-      normalized = normalizeRequest(await readJson(request));
-    } catch {
-      return respond(response, 422, { error: 'Invalid FS62 render request' });
-    }
-    if (!blenderAvailable) return respond(response, 503, { error: 'Blender renderer is unavailable' });
-    const active = [...jobs.values()].filter(job => job.state === 'queued' || job.state === 'running').length;
-    if (active >= 12) return respond(response, 429, { error: 'Render queue is full' });
-    const id = randomBytes(16).toString('hex');
-    jobs.set(id, { id, state: 'queued', images: {}, updatedAt: Date.now() });
-    queue.push({ id, normalized });
-    void processQueue();
-    return respond(response, 202, { id });
+  if (request.method === 'GET' && path === '/health/live') return respond(response, 200, { live: true });
+  if (!initialized || shuttingDown) return respond(response, 503, { error: 'Unavailable' });
+  if (request.method === 'GET' && ['/health', '/health/ready'].includes(path)) {
+    const available = await ready();
+    return respond(response, available || path === '/health' ? 200 : 503, { service: 'FS62-render-bridge', available });
+  }
+  if (request.method === 'GET' && ['/capacity', '/metrics'].includes(path)) {
+    const load = { capacity, active: active.size, free: capacity - active.size };
+    return respond(response, 200, path === '/metrics' ? { ...load, ...metrics } : load);
+  }
+  if (request.method === 'POST' && path === '/render') return submit(request, response);
+  if (request.method === 'DELETE' && /^\/jobs\/[a-f0-9]{32}$/.test(path)) {
+    const id = path.slice(6);
+    const job = jobs.get(id);
+    if (!job) return respond(response, 404, { error: 'Render job not found' });
+    const entry = active.get(id);
+    entry?.controller.abort(new Error('FS62_RENDER_CANCELLED'));
+    await entry?.work;
+    return respond(response, 200, publicJob(job));
   }
 
   if (request.method === 'GET') {
@@ -365,8 +446,7 @@ async function handle(request, response) {
     const job = jobs.get(id);
     if (!job) return respond(response, 404, { error: 'Render job not found' });
     if (!filename) {
-      const { child: _child, close: _close, ...publicJob } = job;
-      return respond(response, 200, publicJob);
+      return respond(response, 200, publicJob(job));
     }
     if (job.state !== 'done') return respond(response, 409, { error: 'Render output is not ready' });
     try {
@@ -386,19 +466,18 @@ const server = createServer((request, response) => {
   });
 });
 
-server.listen(port, host, () => console.log(`FS62 Blender bridge listening on ${host}:${port}`));
+server.listen(port, host, async () => {
+  await restore();
+  console.log('FS62 Blender bridge listening on ' + host + ':' + port);
+});
 
 async function shutdown() {
+  if (shuttingDown) return;
   shuttingDown = true;
-  queue.length = 0;
   clearInterval(cleanupTimer);
-  const activeChildren = [...jobs.values()].filter(job => job.child);
-  for (const job of activeChildren) terminateBlender(job.child);
+  for (const entry of active.values()) entry.controller.abort(new Error('FS62_RENDER_INTERRUPTED'));
   await new Promise(resolveClose => server.close(resolveClose));
-  await Promise.all(activeChildren.map(job => job.close));
-  await queueWork;
-  await rm(workRoot, { recursive: true, force: true });
-  process.exit(0);
+  await Promise.all([...active.values()].map(entry => entry.work));
 }
 process.once('SIGINT', () => void shutdown());
 process.once('SIGTERM', () => void shutdown());

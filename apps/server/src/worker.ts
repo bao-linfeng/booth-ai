@@ -52,12 +52,8 @@ import { processPendingRenditions } from './modules/media/sweeper.js';
 import { dispatchConceptOutbox, processConceptJob, recoverConceptJobs, settleConceptJob } from './modules/design/concepts/service.js';
 import { dispatchLayoutJobs, processLayoutJob, recoverLayoutJobs } from './modules/design/layouts/jobs.js';
 import { inferBoothPlan } from './modules/design/layouts/service.js';
-import {
-  dispatchDesignModelJobs,
-  failDesignModelJob,
-  failStaleDesignModelJobs,
-  processDesignModelJob,
-} from './modules/design/models/model-jobs.js';
+import { deliveryId, recoverDesignModelJobs } from './modules/design/models/render-execution.js';
+import { dispatchDesignModelJobs, processDesignModelJob } from './modules/design/models/model-jobs.js';
 
 // Liveness marker for the container healthcheck (mtime) and a JSON status report for diagnosis.
 const heartbeatPath = '/tmp/worker-ready';
@@ -223,20 +219,18 @@ async function main() {
   const designRenderWorker = new Worker(
     DESIGN_RENDER_QUEUE_NAME,
     observed(DESIGN_RENDER_QUEUE_NAME, async job => {
-      if (job.name !== DESIGN_RENDER_TASK_NAME || typeof job.data.jobId !== 'string' || job.data.jobId !== job.id)
+      if (
+        job.name !== DESIGN_RENDER_TASK_NAME ||
+        typeof job.data.jobId !== 'string' ||
+        !Number.isSafeInteger(job.data.version ?? 0) ||
+        deliveryId(job.data.jobId, job.data.version ?? 0) !== job.id
+      )
         throw new Error('Invalid design model job');
-      return processDesignModelJob(database, storage, config.designRenderer, job.data.jobId, publishModelEvent);
+      return processDesignModelJob(database, storage, config.designRenderer, job.data.jobId, publishModelEvent, job.data.version ?? 0);
     }),
-    { connection: consumerRedis, concurrency: 1 },
+    { connection: consumerRedis, concurrency: config.designRenderer.concurrency },
   );
   designRenderWorker.on('error', () => log.error({ queue: DESIGN_RENDER_QUEUE_NAME }, 'Worker connection error'));
-  designRenderWorker.on('failed', (job, error) => {
-    if (!job?.id) return;
-    void failDesignModelJob(database, job.id, errorCode(error), publishModelEvent).catch(failure =>
-      log.error({ queue: DESIGN_RENDER_QUEUE_NAME, jobId: job.id, code: errorCode(failure) }, 'Unable to persist failed design model job'),
-    );
-  });
-
   // 客服翻译：每次尝试按主备顺序调用全部模型，3 次都失败后标记 failed，前端显示原文
   const csTranslation = (data: unknown): { messageId: string; locale: CsLocale } | null => {
     const value = data as { messageId?: unknown; locale?: unknown } | null;
@@ -321,8 +315,8 @@ async function main() {
       critical: false,
       lane: BACKGROUND_LANE,
       run: async () => {
-        const failed = await failStaleDesignModelJobs(database, publishModelEvent);
-        if (failed) log.warn({ failed }, 'Stale design model jobs marked interrupted');
+        const recovered = await recoverDesignModelJobs(database, designRenderQueue, publishModelEvent);
+        if (recovered) log.warn({ recovered }, 'Expired design model leases reconciled');
       },
     },
     {

@@ -1,3 +1,4 @@
+import { claimRender, heartbeat, classifyFailure, settleRender, deliveryId, type Publish } from './render-execution.js';
 import { artifactOwner, lockDraftRevision, type DraftAccess } from '../records/browser.js';
 import { loadPublished } from '../bom-rules/service.js';
 import { unsupported } from '../product-systems/registry.js';
@@ -10,7 +11,7 @@ import { DESIGN_RENDER_TASK_NAME } from '../../../infra/queue.js';
 import { getDesignSystem } from '../product-systems/index.js';
 import type { LayoutSnapshot } from '../product-systems/types.js';
 import type { DesignLayout } from '../layouts/types.js';
-import type { DesignModelJobStatus, DesignModelType, ModelArtwork, ModelJob, RenderConfig, RenderLayout, RenderStorage } from './types.js';
+import type { DesignModelJobStatus, DesignModelType, ModelArtwork, RenderConfig, RenderLayout, RenderStorage } from './types.js';
 
 const notFound = () => Object.assign(new Error('Design model job not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 const unavailable = () =>
@@ -230,104 +231,92 @@ export async function listAdminDesignModelJobs(
   return { items: items.rows, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize };
 }
 
-type Publish = (jobId: string, status: DesignModelJobStatus) => Promise<void>;
-
-export async function processDesignModelJob(pool: pg.Pool, storage: RenderStorage, config: RenderConfig, id: string, publish: Publish) {
-  const claimed = await pool.query<ModelJob>(
-    `UPDATE design_model_jobs SET status = 'running', started_at = COALESCE(started_at, now()), updated_at = now()
-     WHERE id = $1 AND (status IN ('pending', 'queued') OR (status = 'running' AND updated_at < now() - interval '30 minutes'))
-       RETURNING id, user_id AS "userId", design_id AS "designId", layout, model_type AS "modelType", status`,
-    [id],
-  );
-  const job = claimed.rows[0];
+export async function processDesignModelJob(
+  pool: pg.Pool,
+  storage: RenderStorage,
+  config: RenderConfig,
+  id: string,
+  publish: Publish,
+  version = 0,
+) {
+  const job = await claimRender(pool, id, version, config);
   if (!job) return;
-  await publish(id, 'running');
-  const work = await mkdtemp(join(tmpdir(), 'design-model-'));
+  const lease = heartbeat(pool, job, config);
+  const deadline = AbortSignal.timeout(config.timeoutMs ?? 1200000);
+  const signal = AbortSignal.any([deadline, lease.signal]);
+  let work: string | undefined;
   const objectKeys: string[] = [];
+  let committing = false;
   try {
+    await publish(id, 'running');
+    work = await mkdtemp(join(tmpdir(), 'design-model-'));
     const system = await getDesignSystem(pool, job.designId, job.userId, false, 'model');
-    await (system.provider.renderer ?? unsupported()).render(pool, storage, config, job, work, v => loadPublished(pool, system, v));
-    const jobPrefix = `booth-designs/${job.userId}/fs62-models/${job.designId}/${job.id}`;
-    const model = await readFile(join(work, job.modelType === 'structure' ? 'structure.glb' : 'model.glb'));
-    const modelKey = `${jobPrefix}/${job.modelType === 'structure' ? 'structure.glb' : 'model.glb'}`;
-    objectKeys.push(modelKey);
-    await storage.putBuffer(modelKey, model, 'model/gltf-binary');
-    const previews: Record<string, string> = {};
-    for (const view of job.modelType === 'structure' ? [] : ['front', 'left', 'right']) {
-      const key = `${jobPrefix}/${view}.png`;
+    const execution = { ...config, signal, executionId: job.execution, resume: job.resume };
+    await (system.provider.renderer ?? unsupported()).render(pool, storage, execution, job, work, v => loadPublished(pool, system, v));
+    // Even when resuming the same Bridge job each lease owns separate S3 objects.
+    const prefix = `booth-designs/${job.userId}/fs62-models/${job.designId}/${job.id}/attempts/${job.execution}-${version}`;
+    async function upload(filename: string, contentType: string) {
+      const key = prefix + '/' + filename;
+      const bytes = await readFile(join(work!, filename), { signal });
+      signal.throwIfAborted();
       objectKeys.push(key);
-      await storage.putBuffer(key, await readFile(join(work, `${view}.png`)), 'image/png');
-      previews[view] = key;
+      await storage.putBuffer(key, bytes, contentType, signal);
+      return key;
     }
-    await pool.query(
-      `UPDATE design_model_jobs SET status = 'succeeded', model_object_key = $2, preview_object_keys = $3,
-         error_code = NULL, error_message = NULL, completed_at = now(), updated_at = now() WHERE id = $1`,
-      [id, modelKey, job.modelType === 'structure' ? null : JSON.stringify(previews)],
-    );
+    const modelKey = await upload(job.modelType === 'structure' ? 'structure.glb' : 'model.glb', 'model/gltf-binary');
+    const previews: Record<string, string> = {};
+    if (job.modelType === 'full') for (const view of ['front', 'left', 'right']) previews[view] = await upload(view + '.png', 'image/png');
+    signal.throwIfAborted();
+    // If PostgreSQL drops the response after COMMIT, deleting objects would corrupt the success.
+    committing = true;
+    const status = await settleRender(pool, job, 'succeeded', null, 0, false, modelKey, job.modelType === 'structure' ? null : previews);
+    if (status) await publish(id, status);
+    else await Promise.allSettled(objectKeys.map(key => storage.deleteObject(key)));
   } catch (error) {
-    await Promise.all(objectKeys.map(key => storage.deleteObject(key).catch(() => {})));
-    const code = error instanceof Error && 'code' in error ? String(error.code) : 'FS62_RENDER_FAILED';
-    await pool.query(
-      `UPDATE design_model_jobs SET status = 'failed', model_object_key = NULL, preview_object_keys = NULL,
-         error_code = $2, error_message = '三维模型生成失败，请稍后重试。',
-         completed_at = now(), updated_at = now() WHERE id = $1`,
-      [id, code],
-    );
-    await publish(id, 'failed');
-    throw error;
+    if (committing) throw error;
+    const failure = deadline.aborted ? { code: 'FS62_RENDER_TIMEOUT', retryable: false, restart: false } : classifyFailure(error);
+    const busy = failure.code === 'FS62_RENDER_BUSY';
+    const delay = config.retryDelayMs ?? 10000;
+    const capacityExpired = busy && Number(job.elapsed) >= (config.timeoutMs ?? 1200000);
+    const retry = busy ? !capacityExpired : failure.retryable && job.attempt < job.limit;
+    const wait = retry ? Math.ceil(delay * (busy ? 1 : Math.min(9, 3 ** (job.attempt - 1))) * (1 + Math.random() * 0.15)) : 0;
+    const status = lease.signal.aborted
+      ? undefined
+      : await settleRender(
+          pool,
+          job,
+          retry ? (busy ? 'busy' : 'retry') : 'failed',
+          capacityExpired ? 'FS62_RENDER_CAPACITY_TIMEOUT' : failure.code,
+          wait,
+          failure.restart || busy || !config.bridgeUrl,
+        );
+    await Promise.allSettled(objectKeys.map(key => storage.deleteObject(key)));
+    if (status) await publish(id, status);
+    if (status !== 'queued') throw error;
   } finally {
-    await rm(work, { recursive: true, force: true });
+    lease.stop();
+    if (work) await rm(work, { recursive: true, force: true });
   }
-  await publish(id, 'succeeded');
 }
 
 export async function dispatchDesignModelJobs(pool: pg.Pool, queue: Pick<Queue, 'add'>, publish: Publish) {
-  const client = await pool.connect();
-  const queued: string[] = [];
-  try {
-    await client.query('BEGIN');
-    const pending = await client.query<{ id: string }>(
-      `SELECT o.job_id AS id FROM design_model_job_outbox o JOIN design_model_jobs j ON j.id = o.job_id
-       WHERE o.picked_at IS NULL AND j.status IN ('pending', 'queued') ORDER BY o.created_at LIMIT 5 FOR UPDATE OF o, j SKIP LOCKED`,
+  const pending = await pool.query<{ id: string; version: number }>(`
+    SELECT j.id,j.dispatch_version AS version FROM design_model_job_outbox o JOIN design_model_jobs j ON j.id=o.job_id
+    WHERE o.picked_at IS NULL AND j.status IN ('pending','queued') AND (j.next_retry_at IS NULL OR j.next_retry_at<=now())
+    ORDER BY o.created_at LIMIT 5`);
+  for (const { id, version } of pending.rows) {
+    await queue.add(DESIGN_RENDER_TASK_NAME, { jobId: id, version }, { jobId: deliveryId(id, version), attempts: 1 });
+    const result = await pool.query(
+      `WITH sent AS (
+      UPDATE design_model_jobs SET status='queued',updated_at=now()
+      WHERE id=$1 AND dispatch_version=$2 AND status IN ('pending','queued') RETURNING id
+    ) UPDATE design_model_job_outbox SET picked_at=now() WHERE job_id IN (SELECT id FROM sent) AND picked_at IS NULL`,
+      [id, version],
     );
-    for (const { id } of pending.rows) {
-      await queue.add(DESIGN_RENDER_TASK_NAME, { jobId: id }, { jobId: id, attempts: 1 });
-      await client.query('UPDATE design_model_job_outbox SET picked_at = now() WHERE job_id = $1', [id]);
-      await client.query("UPDATE design_model_jobs SET status = 'queued', updated_at = now() WHERE id = $1 AND status = 'pending'", [id]);
-      queued.push(id);
-    }
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw error;
-  } finally {
-    client.release();
+    if (result.rowCount) await publish(id, 'queued');
   }
-  for (const id of queued) await publish(id, 'queued');
-  return queued.length;
+  return pending.rowCount ?? 0;
 }
-
-export async function failStaleDesignModelJobs(pool: pg.Pool, publish: Publish) {
-  const result = await pool.query<{ id: string }>(
-    `UPDATE design_model_jobs
-     SET status = 'failed', error_code = 'FS62_RENDER_INTERRUPTED',
-         error_message = '三维模型生成中断，请重新提交任务。', completed_at = now(), updated_at = now()
-     WHERE status = 'running' AND updated_at < now() - interval '30 minutes' RETURNING id`,
-  );
-  for (const { id } of result.rows) await publish(id, 'failed');
-  return result.rowCount ?? 0;
-}
-
-export async function failDesignModelJob(pool: pg.Pool, id: string, code: string, publish: Publish) {
-  const result = await pool.query(
-    `UPDATE design_model_jobs SET status = 'failed', model_object_key = NULL, preview_object_keys = NULL,
-       error_code = $2, error_message = '三维模型生成失败，请稍后重试。', completed_at = now(), updated_at = now()
-     WHERE id = $1 AND status NOT IN ('succeeded', 'failed')`,
-    [id, code],
-  );
-  if (result.rowCount) await publish(id, 'failed');
-}
-
 export async function attachDraftModels(db: pg.PoolClient, id: string, revision: number, record: { designId: string; revision: number }) {
   await db.query('UPDATE design_model_jobs SET design_id=$2,design_revision=$3 WHERE design_id=$1 AND design_revision=$4', [
     id,
