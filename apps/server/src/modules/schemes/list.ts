@@ -55,7 +55,15 @@ export function maintenanceStatus(
   if (
     invalidResource ||
     issues.some(code =>
-      ['RENDERING_COUNT', 'MASK_COUNT', 'MISSING_MODEL', 'MISSING_DRAWING', 'MISSING_ARTWORK', 'RENDERING_MASK_MISMATCH'].includes(code),
+      [
+        'RENDERING_COUNT',
+        'MASK_COUNT',
+        'MISSING_MODEL',
+        'MISSING_DRAWING',
+        'RENDER_REVIEW_REQUIRED',
+        'MISSING_ARTWORK',
+        'RENDERING_MASK_MISMATCH',
+      ].includes(code),
     )
   )
     return 'resources';
@@ -68,6 +76,8 @@ export function maintenanceStatus(
 
 interface Candidate extends SchemeRow {
   assets: SchemeReadinessData['assets'];
+  renderReviewPending: boolean;
+  renderReviewedAt: Date | null;
   bomStatus: string;
   productSystemExists: boolean;
   hasInvalidTags: boolean;
@@ -84,7 +94,7 @@ export async function selectSchemePage(
 ) {
   const result = await pool.query<Candidate>(
     `
- SELECT s.id,s.code,s.revision,s.publish_status AS "publishStatus",s.verification_status AS "verificationStatus",
+ SELECT coalesce(rr.pending,false) AS "renderReviewPending",rr.reviewed_at AS "renderReviewedAt",s.id,s.code,s.revision,s.publish_status AS "publishStatus",s.verification_status AS "verificationStatus",
  s.length_mm AS "lengthMm",s.width_mm AS "widthMm",s.height_mm AS "heightMm",s.area_sqm::text AS "areaM2",
  s.opening_count AS "openingCount",s.product_system_id AS "productSystemId",
  EXISTS(SELECT FROM dictionary_items i JOIN dictionaries d ON d.id=i.dictionary_id
@@ -99,7 +109,7 @@ export async function selectSchemePage(
  FROM scheme_baseline_assets a LEFT JOIN LATERAL (
  SELECT width_px,height_px,mime_type,byte_size,object_key,original_filename FROM asset_versions WHERE asset_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1
  ) v ON true WHERE a.scheme_id=s.id AND a.is_active),'[]') AS assets
- FROM schemes s ${sql}`,
+ FROM schemes s LEFT JOIN scheme_render_review_status rr ON rr.scheme_id=s.id ${sql}`,
     values,
   );
   const counts: Record<string, number> = {
@@ -116,6 +126,8 @@ export async function selectSchemePage(
     const ready = evaluateReadiness({
       scheme: row,
       assets,
+      renderReviewPending: row.renderReviewPending,
+      renderReviewedAt: row.renderReviewedAt,
       bomVerified: bomStatus === 'verified',
       lastOverallReview,
       productSystemExists,

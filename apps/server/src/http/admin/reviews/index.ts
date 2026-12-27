@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import type { TypeProvider } from '../../type-provider.js';
-import { adminUserId } from '../../authentication.js';
+import { listRenderReviews, reviewRenderAsset } from '../../../modules/schemes/render-reviews.js';
+import { hasAdminPermission, requireAdminPermission } from '../authorization.js';
+import { adminUserId, requirePrincipal } from '../../authentication.js';
 import { successResponse } from '../../schemas.js';
 import { createReview, publishScheme, unpublishScheme } from '../../../modules/schemes/reviews.js';
 import { getSchemeReadiness, BLOCKER_MESSAGES, type SchemeReadiness } from '../../../modules/schemes/readiness.js';
@@ -96,8 +98,103 @@ const publishedSchemeSchema = {
   properties: { id: string, code: string, revision: integer, publishStatus: string, verificationStatus: string, updatedAt: string },
 } as const;
 
+const renderTarget = {
+  type: { type: 'string', enum: ['mask', 'drawing'] },
+  assetId: { type: 'string', format: 'uuid' },
+  assetRevision: { type: 'integer', minimum: 1 },
+  versionId: { type: 'string', format: 'uuid' },
+  renderingVersionId: { type: ['string', 'null'], format: 'uuid' },
+} as const;
+const renderItems = {
+  type: 'array',
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: [
+      'assetId',
+      'assetRevision',
+      'versionId',
+      'type',
+      'renderingVersionId',
+      'generated',
+      'coverage',
+      'decision',
+      'notes',
+      'adminId',
+      'adminName',
+      'createdAt',
+    ],
+    properties: {
+      ...renderTarget,
+      generated: { type: 'boolean' },
+      coverage: { type: ['number', 'null'] },
+      decision: { type: ['string', 'null'] },
+      notes: { type: ['string', 'null'] },
+      adminId: { type: ['string', 'null'] },
+      adminName: { type: ['string', 'null'] },
+      createdAt: { type: ['string', 'null'], format: 'date-time' },
+    },
+  },
+} as const;
 export async function registerAdminReviewsRoutes(app: FastifyInstance, pool: pg.Pool): Promise<void> {
   const routes = app.withTypeProvider<TypeProvider>();
+  routes.get(
+    '/schemes/:code/render-reviews',
+    {
+      config: { permissions: ['schemes.read'] },
+      schema: {
+        tags: ['admin-reviews'],
+        params: codeParams,
+        response: {
+          200: successResponse({
+            type: 'object',
+            additionalProperties: false,
+            required: ['enabled', 'items', 'history'],
+            properties: { enabled: { type: 'boolean' }, items: renderItems, history: renderItems },
+          }),
+        },
+      },
+    },
+    async request => {
+      const permissions = requirePrincipal(request, 'admin').permissions;
+      const types: ('mask' | 'drawing')[] = [];
+      if (hasAdminPermission(permissions, 'assets-masks.read') && hasAdminPermission(permissions, 'assets-renderings.read'))
+        types.push('mask');
+      if (hasAdminPermission(permissions, 'assets-drawings.read')) types.push('drawing');
+      return {
+        code: 0,
+        data: await listRenderReviews(pool, request.params.code, types, hasAdminPermission(permissions, 'schemes.review')),
+      } as const;
+    },
+  );
+  routes.post(
+    '/schemes/:code/render-reviews',
+    {
+      config: { permissions: ['schemes.review'] },
+      schema: {
+        tags: ['admin-reviews'],
+        params: codeParams,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['type', 'assetId', 'assetRevision', 'versionId', 'renderingVersionId', 'decision'],
+          properties: {
+            ...renderTarget,
+            decision: { type: 'string', enum: ['pass', 'reject'] },
+            notes: { type: ['string', 'null'], maxLength: 1000 },
+          },
+        },
+        response: {
+          200: successResponse({ type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } }),
+        },
+      },
+    },
+    async request => {
+      requireAdminPermission(request, 'schemes.review');
+      requireAdminPermission(request, request.body.type === 'mask' ? 'assets-masks.preview' : 'assets-drawings.download');
+      return { code: 0, data: await reviewRenderAsset(pool, request.params.code, adminUserId(request), request.body) } as const;
+    },
+  );
   routes.get(
     '/schemes/:code/readiness',
     {

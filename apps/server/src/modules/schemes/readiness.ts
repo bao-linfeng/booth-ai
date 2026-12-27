@@ -11,6 +11,7 @@ export type BlockerCode =
   | 'RENDERING_MASK_MISMATCH'
   | 'MISSING_MODEL'
   | 'MISSING_CHECKLIST'
+  | 'RENDER_REVIEW_REQUIRED'
   | 'MISSING_DRAWING'
   | 'MISSING_ARTWORK'
   | 'BOM_NOT_VERIFIED'
@@ -29,6 +30,7 @@ export const BLOCKER_MESSAGES: Record<BlockerCode, string> = {
   RENDERING_MASK_MISMATCH: '效果图与蒙版未逐一配对或图片规格不符',
   MISSING_MODEL: '缺少模型文件',
   MISSING_CHECKLIST: '缺少清单资产',
+  RENDER_REVIEW_REQUIRED: '请完成蒙版与报馆底稿逐图复核，并核对三视向是否齐全',
   MISSING_DRAWING: '缺少三视图资产',
   MISSING_ARTWORK: '缺少平面素材资产',
   BOM_NOT_VERIFIED: '清单未核验',
@@ -91,6 +93,8 @@ export interface SchemeReadinessData {
     originalFilename?: string | null;
     updatedAt: Date | string;
   }>;
+  renderReviewPending?: boolean;
+  renderReviewedAt?: Date | string | null;
   bomVerified: boolean;
   lastOverallReview: { decision: string; createdAt: Date | string } | null;
   productSystemExists: boolean;
@@ -185,6 +189,7 @@ export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
   const { scheme, assets, bomVerified, lastOverallReview, productSystemExists, hasInvalidTags } = data;
 
   const { blockers, byType, modelCount, checklistCount, renderingCount, maskCount } = checkSchemeContent(scheme, assets);
+  if (data.renderReviewPending) blockers.push('RENDER_REVIEW_REQUIRED');
   if (!bomVerified) blockers.push('BOM_NOT_VERIFIED');
   if (!productSystemExists) blockers.push('PRODUCT_SYSTEM_UNMAPPED');
   if (hasInvalidTags) blockers.push('INVALID_TAGS');
@@ -192,7 +197,10 @@ export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
   // 审核有效性
   if (lastOverallReview?.decision !== 'pass') {
     blockers.push('NO_OVERALL_REVIEW');
-  } else if (assets.some(asset => new Date(asset.updatedAt).getTime() > new Date(lastOverallReview.createdAt).getTime())) {
+  } else if (
+    (data.renderReviewedAt && new Date(data.renderReviewedAt).getTime() > new Date(lastOverallReview.createdAt).getTime()) ||
+    assets.some(asset => new Date(asset.updatedAt).getTime() > new Date(lastOverallReview.createdAt).getTime())
+  ) {
     blockers.push('ASSETS_CHANGED_AFTER_REVIEW');
   }
 
@@ -235,8 +243,8 @@ export async function loadAndEvaluate(client: DbClient, scheme: SchemeRow): Prom
     [scheme.id],
   );
 
-  const bom = await client.query<{ status: string | null }>(
-    'SELECT b.status FROM schemes s LEFT JOIN scheme_boms b ON b.scheme_id = s.id WHERE s.id = $1',
+  const bom = await client.query<{ status: string | null; pending: boolean | null; reviewed_at: Date | null }>(
+    'SELECT b.status, rr.pending, rr.reviewed_at FROM schemes s LEFT JOIN scheme_boms b ON b.scheme_id = s.id LEFT JOIN scheme_render_review_status rr ON rr.scheme_id=s.id WHERE s.id = $1',
     [scheme.id],
   );
   const bomVerified = bom.rows[0]?.status === 'verified';
@@ -280,6 +288,8 @@ export async function loadAndEvaluate(client: DbClient, scheme: SchemeRow): Prom
   return evaluateReadiness({
     scheme,
     assets: assetRows.rows,
+    renderReviewPending: bom.rows[0]?.pending === true,
+    renderReviewedAt: bom.rows[0]?.reviewed_at,
     bomVerified,
     lastOverallReview,
     productSystemExists,
