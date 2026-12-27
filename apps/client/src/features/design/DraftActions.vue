@@ -154,6 +154,8 @@ async function confirm() {
       target.value = 'new'
       conflict.value = true
       error.value = '原方案已更新，请另存为新方案。'
+    } else if (reason === 'DESIGN_TEMPLATE_UNAVAILABLE') {
+      error.value = t('schemeDetail.templateUnavailable')
     } else if (reason?.startsWith('DESIGN_DRAFT_')) {
       error.value = '草稿状态已变化，请重新加载后再操作。'
     } else error.value = '操作失败，请检查网络后重试。'

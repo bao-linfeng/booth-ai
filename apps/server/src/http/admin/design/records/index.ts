@@ -1,3 +1,6 @@
+import { promotedSchemeCodes } from '../../../../modules/schemes/promotion.js';
+import { hasAdminPermission } from '../../authorization.js';
+import { requirePrincipal } from '../../../authentication.js';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import type { createStorage } from '../../../../infra/storage.js';
@@ -24,7 +27,9 @@ export async function registerAdminDesignRecordRoutes(app: FastifyInstance, pool
     },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
-      return { code: 0, data: await inspectDesign(pool, storage, request.params.designId) } as const;
+      const data = await inspectDesign(pool, storage, request.params.designId);
+      if (!hasAdminPermission(requirePrincipal(request, 'admin').permissions, 'schemes.read')) return { code: 0, data } as const;
+      return { code: 0, data: { ...data, promotedSchemeCodes: await promotedSchemeCodes(pool, request.params.designId) } } as const;
     },
   );
 }

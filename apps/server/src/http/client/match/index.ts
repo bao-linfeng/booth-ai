@@ -1,3 +1,4 @@
+import { canDeriveDesign } from '../../../modules/design-promotion/derivation.js';
 import type { TypeProvider } from '../../type-provider.js';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
@@ -89,6 +90,7 @@ export async function registerMatchRoutes(
         code: 0,
         data: {
           code: candidate.code,
+          canDeriveDesign: await canDeriveDesign(pool, candidate.code),
           images: candidate.images,
           specifications: candidate.specifications,
           description: candidate.description,

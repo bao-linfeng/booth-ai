@@ -1056,6 +1056,8 @@ test('design cards freeze only owned saved revisions without BOM or models', ena
   assert.equal(card.entryPoint, 'design_editor');
   assert.notEqual(card.id, contexts[0].id);
   assert.deepEqual(card.snapshot, { name: 'Second', revision: 2 });
+  await pool.query('UPDATE design_records SET archived=true WHERE id=$1', [designId]);
+  assert.equal((await resend(2)).statusCode, 404);
   assert.deepEqual(
     (await listCustomerMessages(pool, subject, { limit: 10 })).items.map(m => m.context?.snapshot),
     [contexts[0].snapshot, contexts[0].snapshot, card.snapshot],

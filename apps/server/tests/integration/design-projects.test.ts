@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import sharp from 'sharp';
+import { transaction } from '../../src/infra/database.js';
+import { prepareAssets } from '../../src/modules/design/records/assets.js';
 import type { Redis } from 'ioredis';
 import { registerDesignQuotes } from '../../src/http/client/design-quotes/index.js';
 import { registerClientProjectRoutes } from '../../src/http/client/projects/index.js';
@@ -40,18 +42,24 @@ test(
     const logo = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } })
       .png()
       .toBuffer();
+    const designDraft = { artwork: { logo: 'data:image/png;base64,' + logo.toString('base64') } };
     await pool.query("INSERT INTO design_records(id,user_id,name,layout,draft) VALUES($1,$2,'Saved',$3,$4)", [
       designId,
       owner,
       layout,
-      { artwork: { logo: 'data:image/png;base64,' + logo.toString('base64') } },
+      designDraft,
     ]);
     const objects = new Map<string, Buffer>();
+    const source = new Map<string, Buffer>();
     let mode = 'fail';
     const storage = {
       signDownload: async (key: string) => 'https://storage.test/' + key,
-      getBuffer: async (key: string) => objects.get(key)!,
+      getBuffer: async (key: string) => (source.get(key) ?? objects.get(key))!,
       putBuffer: async (key: string, body: Buffer) => {
+        if (key.startsWith('design-assets/')) {
+          source.set(key, body);
+          return;
+        }
         objects.set(key, body);
         if (mode === 'fail') throw new Error('upload failed');
         if (mode === 'edit') await pool.query('UPDATE design_records SET revision=2 WHERE id=$1', [designId]);
@@ -74,6 +82,14 @@ test(
     assert.equal(result.statusCode, 200, result.body);
     const { confirmationToken, bomVersionId } = result.json().data;
     assert.ok(confirmationToken, result.body);
+    // Changing the storage representation must not invalidate a confirmed quote.
+    const prepared = await prepareAssets(pool, storage, designId, designDraft);
+    await transaction(pool, async db => {
+      await prepared.commit(db, 1);
+      await db.query('UPDATE design_records SET draft=$2 WHERE id=$1', [designId, prepared.data]);
+    });
+    assert.equal(source.size, 1);
+    assert.equal((await app.inject(path)).json().data.confirmationToken, confirmationToken);
     const body = {
       requestKey: randomUUID(),
       designId,
@@ -115,7 +131,11 @@ test(
     const id = responses[0]!.json().data.projectId;
     assert.equal(objects.size, 1);
     assert.deepEqual([...objects.values()][0], logo);
-    await pool.query("UPDATE design_records SET name='Changed',revision=2,draft=null WHERE id=$1", [designId]);
+    source.clear();
+    await pool.query("UPDATE design_records SET name='Changed',revision=2,draft=null,archived=true WHERE id=$1", [designId]);
+    assert.equal((await app.inject(path)).statusCode, 404);
+    const fresh = await app.inject({ url: '/design-quote-requests', method: 'POST', payload: { ...body, requestKey: randomUUID() } });
+    assert.equal(fresh.statusCode, 404, fresh.body);
     assert.equal((await submit()).json().data.projectId, id);
     for (const table of [
       'projects',

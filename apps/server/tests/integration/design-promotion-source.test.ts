@@ -59,5 +59,8 @@ test(
     await assert.rejects(read(), { reason: 'DESIGN_PROMOTION_MODEL_INVALID' });
     await pool.query("UPDATE design_records SET draft=jsonb_set(draft,'{entities,0,y}','33') WHERE id=$1", [designId]);
     await assert.rejects(read(replacement), { reason: 'DESIGN_DRAFT_LAYOUT_REQUIRED' });
+    await pool.query('UPDATE design_records SET archived=true WHERE id=$1', [designId]);
+    await assert.rejects(listPromotionOptions(pool, designId), { reason: 'RESOURCE_NOT_FOUND' });
+    await assert.rejects(read(), { reason: 'RESOURCE_NOT_FOUND' });
   },
 );

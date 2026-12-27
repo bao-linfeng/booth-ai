@@ -28,7 +28,7 @@ interface DesignSummary {
   backgroundJobId?: string | null
 }
 
-interface DesignListItem extends DesignSummary {
+export interface DesignListItem extends DesignSummary {
   revision: number
   preview: {
     width: number
@@ -50,4 +50,10 @@ export async function listDesigns(page: number, pageSize = 10) {
 
 export async function getDesign(id: string) {
   return (await apiFetch<{ data: Design }>(`${base}/${encodeURIComponent(id)}`)).data
+}
+
+export async function archiveDesign({ designId, revision }: DesignListItem) {
+  await apiFetch(`${base}/${encodeURIComponent(designId)}/archive`, {
+    method: 'POST', body: { expectedRevision: revision },
+  })
 }

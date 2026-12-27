@@ -4,6 +4,7 @@ import { transaction } from '../../infra/database.js';
 import type { Config } from '../../config.js';
 import { digest } from '../../lib/digest.js';
 import { readPromotionSource } from '../design/records/promotion.js';
+import { preloadSavedAssets, type SavedAssets } from '../design/records/quote.js';
 import { readMappings } from '../design-materials/mappings.js';
 import { conversionVersion, convertMaterials } from '../design-materials/materials.js';
 import { createPromotedScheme } from '../schemes/promotion.js';
@@ -25,8 +26,8 @@ function fail(reason: string, statusCode = 409): never {
   throw Object.assign(new Error(reason), { reason, statusCode });
 }
 
-async function capture(db: pg.PoolClient, input: Input, config: Renderer) {
-  const source = await readPromotionSource(db, input, config);
+async function capture(db: pg.PoolClient, input: Input, config: Renderer, images?: SavedAssets) {
+  const source = await readPromotionSource(db, input, config, images);
   if (source.status === 'rendering') return source;
   const mappings = await readMappings(
     db,
@@ -38,7 +39,7 @@ async function capture(db: pg.PoolClient, input: Input, config: Renderer) {
   return { ...source, items };
 }
 
-async function reserve(db: pg.PoolClient, adminId: string, input: Input, config: Renderer, batch: string) {
+async function reserve(db: pg.PoolClient, adminId: string, input: Input, config: Renderer, batch: string, images?: SavedAssets) {
   const hash = digest({ adminId, input });
   const { requestKey } = input;
   await db.query(
@@ -55,7 +56,7 @@ async function reserve(db: pg.PoolClient, adminId: string, input: Input, config:
   if (!op || op.input_hash !== hash) fail('DESIGN_PROMOTION_CONFLICT');
   if (op.scheme_code) return { status: 'completed', schemeCode: op.scheme_code, fullModelJobId: op.full_model_job_id } as const;
   if (op.busy) fail('DESIGN_PROMOTION_BUSY');
-  const state = await capture(db, input, config);
+  const state = await capture(db, input, config, images);
   await db.query('UPDATE design_promotions SET full_model_job_id=$2 WHERE request_key=$1', [requestKey, state.fullModelJobId]);
   if (state.status === 'rendering') return state;
   const pending = state.items.filter(i => !i.measurementKind);
@@ -80,7 +81,8 @@ export async function promote(pool: pg.Pool, storage: Storage, config: Renderer,
     fail('DESIGN_PROMOTION_AUTH_REQUIRED', 400);
   if (input.mode === 'full' && !input.fullModelJobId) fail('DESIGN_PROMOTION_MODEL_INVALID', 400);
   const batch = randomUUID();
-  const state = await transaction(pool, db => reserve(db, adminId, input, config, batch));
+  const images = await preloadSavedAssets(pool, storage, input.designId, input);
+  const state = await transaction(pool, db => reserve(db, adminId, input, config, batch, images));
   if (state.status === 'unresolved') fail('DESIGN_PROMOTION_UNIT_INVALID');
   if (state.status !== 'ready') return state;
   try {
@@ -91,7 +93,7 @@ export async function promote(pool: pg.Pool, storage: Storage, config: Renderer,
         batch,
       ]);
       if (!locked.rowCount) fail('DESIGN_PROMOTION_CONFLICT');
-      const current = await capture(db, input, config);
+      const current = await capture(db, input, config, images);
       if (digest(state) !== digest(current)) fail('DESIGN_PROMOTION_CONFLICT');
       const adopted = await db.query('DELETE FROM design_promotion_files WHERE batch_id=$1 AND expires_at>clock_timestamp()', [batch]);
       if (adopted.rowCount !== assets.length) fail('DESIGN_PROMOTION_ASSET_INVALID');

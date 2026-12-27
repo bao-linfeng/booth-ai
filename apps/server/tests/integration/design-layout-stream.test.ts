@@ -67,7 +67,12 @@ test(
     app.addHook('onRequest', async request => {
       request.principal = { site: 'client', localId: user } as Principal;
     });
-    await registerDraftRoutes(app, pool, redis, false, { signDownload: async () => 'https://storage.test/preview' });
+    await registerDraftRoutes(app, pool, redis, false, {
+      signDownload: async () => 'https://storage.test/preview',
+      signDownloadWithName: async () => 'download',
+      putBuffer: async () => {},
+      getBuffer: async () => Buffer.alloc(0),
+    });
     const base = await app.listen({ host: '127.0.0.1', port: 0 });
     const path = '/design/drafts';
     const headers = { 'x-design-browser': '1', cookie: '' };

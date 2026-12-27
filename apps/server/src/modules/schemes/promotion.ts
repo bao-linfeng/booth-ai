@@ -199,12 +199,43 @@ interface TemplateSummary {
   createdBy: string;
 }
 
-export async function getDesignTemplateSummary(pool: pg.Pool, schemeId: string) {
-  const result = await pool.query<TemplateSummary>(
-    `SELECT revision, schema_version AS "schemaVersion", source_design_id AS "sourceDesignId", source_design_revision AS "sourceDesignRevision",
-       mode, content_hash AS "contentHash", created_at AS "createdAt", created_by AS "createdBy"
-     FROM scheme_design_templates WHERE scheme_id=$1 ORDER BY revision DESC LIMIT 1`,
-    [schemeId],
+type TemplateRow = TemplateSummary & {
+  id: string;
+  confirmedRevision: number;
+  productSystemId: string;
+  draft: Record<string, unknown>;
+  layout: Record<string, unknown>;
+  scheme: import('./readiness.js').SchemeRow & { name: string; archived: boolean };
+};
+
+export async function readSchemeTemplate(db: pg.Pool | pg.PoolClient, code: string, lock: 'share' | 'update' | 'none') {
+  const { rows } = await db.query<TemplateRow>(
+    `SELECT t.id,t.revision,t.schema_version AS "schemaVersion",t.source_design_id AS "sourceDesignId",
+      t.source_design_revision AS "sourceDesignRevision",t.mode,t.content_hash AS "contentHash",t.created_at AS "createdAt",
+      t.created_by AS "createdBy",t.confirmed_scheme_revision AS "confirmedRevision",t.product_system_id AS "productSystemId",
+      t.draft,t.layout,json_build_object('id',s.id,'code',s.code,'name',s.name,'archived',s.archived,'revision',s.revision,
+        'publishStatus',s.publish_status,'verificationStatus',s.verification_status,'lengthMm',s.length_mm,
+        'widthMm',s.width_mm,'heightMm',s.height_mm,'areaM2',s.area_sqm::text,'openingCount',s.opening_count,
+        'productSystemId',s.product_system_id) AS scheme
+     FROM schemes s JOIN scheme_design_templates t ON t.scheme_id=s.id WHERE s.code=$1 ORDER BY t.revision DESC LIMIT 1
+     ${lock === 'update' ? 'FOR UPDATE OF s,t' : lock === 'share' ? 'FOR SHARE OF s,t' : ''}`,
+    [code],
   );
-  return result.rows[0] ?? null;
+  return rows[0];
+}
+
+export async function confirmSchemeTemplate(db: pg.PoolClient, adminId: string, row: TemplateRow) {
+  await db.query('UPDATE scheme_design_templates SET confirmed_scheme_revision=$2 WHERE id=$1', [row.id, row.scheme.revision]);
+  await writeAuditLog(db, {
+    adminId,
+    action: 'scheme.design-template.confirm',
+    targetType: 'scheme',
+    targetId: row.scheme.code,
+    detail: { revision: row.scheme.revision, templateRevision: row.revision, contentHash: row.contentHash },
+  });
+}
+
+export async function promotedSchemeCodes(pool: pg.Pool, designId: string) {
+  const { rows } = await pool.query<{ code: string }>('SELECT code FROM schemes WHERE source_design_id=$1 ORDER BY code', [designId]);
+  return rows.map(row => row.code);
 }

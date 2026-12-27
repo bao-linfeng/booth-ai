@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import sharp from 'sharp';
+import { transaction } from '../../src/infra/database.js';
+import { prepareAssets } from '../../src/modules/design/records/assets.js';
 import { promote } from '../../src/modules/design-promotion/service.js';
 import { listMappings, saveMapping, removeMapping } from '../../src/modules/design-materials/mappings.js';
 import { projectTestPool } from '../helpers/project-fixtures.js';
@@ -30,21 +32,27 @@ test(
   { skip: !process.env.PROJECT_TEST_DATABASE_URL },
   async t => {
     const pool = await projectTestPool(t);
-    const fixture = await promotionFixture(pool);
-    const { adminId, productSystemId } = fixture;
-    const input = { ...fixture.input, authorizationBasis: 'confirmed', authorizedScope: 'GLB and images, public and editable' };
-    const config = { enabled: false, bridgeUrl: '', bridgeTokenFile: '', assetsDirectory: '', blenderExecutable: '' };
     const png = await sharp({ create: { width: 32, height: 32, channels: 3, background: 'white' } })
       .png()
       .toBuffer();
+    const fixture = await promotionFixture(pool, true, 'data:image/png;base64,' + png.toString('base64'));
+    const { adminId, productSystemId } = fixture;
+    const input = { ...fixture.input, authorizationBasis: 'confirmed', authorizedScope: 'GLB and images, public and editable' };
+    const config = { enabled: false, bridgeUrl: '', bridgeTokenFile: '', assetsDirectory: '', blenderExecutable: '' };
     const files = new Map<string, Buffer>();
+    const source = new Map<string, Buffer>();
     let failure = 'copy';
     const storage = {
       async getBuffer(key: string) {
+        if (key.startsWith('design-assets/')) return source.get(key)!;
         if (key.startsWith('scheme-promotions/')) return files.get(key)!;
         return key.endsWith('.png') ? png : glb();
       },
       async putBuffer(key: string, body: Uint8Array) {
+        if (key.startsWith('design-assets/')) {
+          source.set(key, Buffer.from(body));
+          return;
+        }
         files.set(key, Buffer.from(body));
         if (failure === 'copy') throw new Error();
         if (failure === 'edit') {
@@ -56,6 +64,11 @@ test(
         files.delete(key);
       },
     };
+    const prepared = await prepareAssets(pool, storage, input.designId, fixture.draft);
+    await transaction(pool, async db => {
+      await prepared.commit(db, 1);
+      await db.query('UPDATE design_records SET draft=$2 WHERE id=$1', [input.designId, prepared.data]);
+    });
     const run = (request = input) => promote(pool, storage, config, adminId, request);
     await assert.rejects(run({ ...input, authorizedScope: '' }), { reason: 'DESIGN_PROMOTION_AUTH_REQUIRED' });
     await assert.rejects(run(), { reason: 'DESIGN_PROMOTION_ASSET_INVALID' });
@@ -92,6 +105,8 @@ test(
     await assert.rejects(run({ ...input, requestKey: randomUUID() }), { reason: 'DESIGN_RECORD_CONFLICT' });
     assert.equal(files.size, 5);
     assert.equal((await pool.query('SELECT * FROM design_promotion_files')).rowCount, 0);
+    source.clear();
+    assert.deepEqual(await run(), receipt);
     const mapping = {
       productSystemId,
       sku: 'part',

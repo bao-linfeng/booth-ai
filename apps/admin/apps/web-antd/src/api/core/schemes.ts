@@ -75,6 +75,8 @@ export type SchemeBomStatus =
 
 export interface SchemeListRow extends SchemeRecord {
   designTemplate?: null | {
+    status: 'confirmed' | 'incompatible' | 'pending';
+    schemeRevision: number;
     sourceDesignId: null | string;
     sourceDesignRevision: number;
     revision: number;
@@ -182,6 +184,16 @@ export async function getSchemeListApi(params?: SchemeListParams) {
 export async function getSchemeDetailApi(code: string) {
   return requestClient.get<SchemeListRow>(
     `/v1/admin/schemes/${encodeURIComponent(code)}`,
+  );
+}
+
+export function confirmDesignTemplateApi(
+  code: string,
+  data: { expectedSchemeRevision: number; expectedTemplateRevision: number },
+) {
+  return requestClient.post<{ confirmed: true }>(
+    `/v1/admin/schemes/${encodeURIComponent(code)}/design-template/confirm`,
+    data,
   );
 }
 

@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import sharp from 'sharp';
+import type { createStorage } from '../../../infra/storage.js';
+import { digest } from '../../../lib/digest.js';
+import { hasAssetRefs, hydrateAssets } from './assets.js';
 import { matchesArchivedBom, saveDesignBom } from '../bom/bom-versions.js';
 import type { BomReview, DesignBom } from '../bom/types.js';
 import { loadCalculator } from '../bom-rules/service.js';
@@ -49,6 +52,35 @@ type Model = {
   valid: boolean;
 };
 
+export type SavedAssets = { source: string; draft: Saved['draft'] };
+
+// Resolve immutable objects before taking submission locks. Never require the
+// original files again to replay an already completed promotion.
+export async function preloadSavedAssets(
+  pool: pg.Pool,
+  storage: Pick<ReturnType<typeof createStorage>, 'getBuffer'>,
+  designId: string,
+  scope: { userId: string } | { requestKey: string; expectedRevision: number },
+) {
+  const client = 'userId' in scope;
+  const { rows } = await pool.query<Pick<Saved, 'draft'>>(
+    "SELECT draft FROM design_records WHERE id=$1 AND status='saved' AND NOT archived AND " +
+      (client
+        ? 'user_id=$2'
+        : 'revision=$2 AND NOT EXISTS (SELECT 1 FROM design_promotions WHERE request_key=$3 AND scheme_code IS NOT NULL)'),
+    client ? [designId, scope.userId] : [designId, scope.expectedRevision, scope.requestKey],
+  );
+  const draft = rows[0]?.draft;
+  if (!draft || !hasAssetRefs(draft)) return;
+  return { source: digest([designId, draft]), draft: await hydrateAssets(pool, storage, designId, draft) };
+}
+
+export function restoreSavedAssets(saved: Saved, assets?: SavedAssets) {
+  if (!assets && !hasAssetRefs(saved.draft)) return;
+  if (!assets || assets.source !== digest([saved.designId, saved.draft])) fail('DESIGN_RECORD_CONFLICT');
+  saved.draft = assets.draft;
+}
+
 export async function savedRecord(db: pg.Pool | pg.PoolClient, userId: string, designId: string, expectedRevision?: number, lock = false) {
   // Rule publication also locks the product dictionary entry, so the version
   // checked during submission remains current until the project commits.
@@ -58,7 +90,7 @@ export async function savedRecord(db: pg.Pool | pg.PoolClient, userId: string, d
        d.concept_job_id AS "conceptJobId", d.layout_job_id AS "layoutJobId", d.reference_asset_ids AS "referenceIds"
      FROM design_records d JOIN dictionary_items i ON i.id=d.product_system_id
      JOIN dictionaries dict ON dict.id=i.dictionary_id AND dict.code='product_system'
-     WHERE d.id=$1 AND d.user_id=$2 AND d.status='saved'` + (lock ? ' FOR UPDATE OF d FOR SHARE OF i' : ''),
+     WHERE d.id=$1 AND d.user_id=$2 AND d.status='saved' AND NOT d.archived` + (lock ? ' FOR UPDATE OF d FOR SHARE OF i' : ''),
     [designId, userId],
   );
   const saved = rows[0] ?? fail('RESOURCE_NOT_FOUND', 404);
@@ -158,8 +190,15 @@ export async function quoteAttachments(db: pg.PoolClient, saved: Saved, userId: 
   for (const wall of saved.layout.walls as { id: string }[]) await inline('face', faces?.[wall.id]?.image);
 }
 
-export async function readDesignQuote(db: pg.PoolClient, userId: string, designId: string, expectedRevision?: number) {
+export async function readDesignQuote(
+  db: pg.PoolClient,
+  userId: string,
+  designId: string,
+  expectedRevision?: number,
+  assets?: SavedAssets,
+) {
   const saved = await savedRecord(db, userId, designId, expectedRevision, expectedRevision !== undefined);
+  restoreSavedAssets(saved, assets);
   const provider = resolveDesignSystem(saved.productSystemValue);
   const system = { id: saved.productSystemId, code: provider.code, provider };
   provider.validateLayout?.(saved.layout);

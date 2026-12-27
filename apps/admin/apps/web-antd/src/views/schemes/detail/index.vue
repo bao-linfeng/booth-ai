@@ -25,6 +25,7 @@ import DesignDetailAction from '#/views/design/DesignDetailAction.vue';
 import { readCode, resources } from '../list/progress';
 import Basic from './Basic.vue';
 import Checklist from './Checklist.vue';
+import DesignTemplateStatus from './DesignTemplateStatus.vue';
 import Header from './Header.vue';
 import History from './History.vue';
 import Overview from './Overview.vue';
@@ -56,6 +57,9 @@ function allowed(tab: string) {
     }
     case 'publish': {
       return hasAccessByCodes(['schemes.readiness']);
+    }
+    case 'template': {
+      return !!scheme.value?.designTemplate;
     }
     default: {
       return ['basic', 'history', 'overview'].includes(tab);
@@ -98,7 +102,7 @@ watch(
   { immediate: true },
 );
 watch(
-  () => [code.value, route.query.tab],
+  [code, () => route.query.tab, () => !!scheme.value?.designTemplate],
   () => {
     const tab = String(route.query.tab ?? 'overview');
     let resolved = tab;
@@ -174,6 +178,13 @@ function back() {
             key="template"
             tab="设计模板与来源"
           >
+            <DesignTemplateStatus
+              :key="scheme.code"
+              :code="scheme.code"
+              :info="scheme.designTemplate"
+              :disabled="dirty || busy || failed"
+              @refresh="refresh"
+            />
             <Descriptions bordered :column="2">
               <DescriptionsItem label="转正方式">
                 {{
@@ -182,7 +193,10 @@ function back() {
                     : '结构转正'
                 }}
               </DescriptionsItem>
-              <DescriptionsItem label="来源设计">
+              <DescriptionsItem
+                v-if="hasAccessByCodes(['design-records.detail'])"
+                label="来源设计"
+              >
                 {{ scheme.designTemplate.sourceDesignId || '原记录已移除' }} ·
                 v{{ scheme.designTemplate.sourceDesignRevision }}
                 <DesignDetailAction

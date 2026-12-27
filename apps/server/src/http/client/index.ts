@@ -49,7 +49,7 @@ export async function registerClientModule(
       await registerBoothDesignRoutes(client, pool, redis, storage);
       await registerClientCanvasTemplateRoutes(client, pool);
       await registerCanvasArtworkJobRoutes(client, pool, redis, storage);
-      await registerClientDesignRecordRoutes(client, pool);
+      await registerClientDesignRecordRoutes(client, pool, storage);
       await registerDraftRoutes(client, pool, redis, config.nodeEnv === 'production', storage);
       await registerClientDesignBomRoutes(client, pool, redis, storage, config);
     },

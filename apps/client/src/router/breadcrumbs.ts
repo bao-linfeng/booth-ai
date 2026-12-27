@@ -45,17 +45,19 @@ export function breadcrumbs(route: RouteLocationNormalizedLoaded, context: Bread
   }
 
   const parents: Breadcrumb[] = [{ titleKey: 'titles.aiWorkbench', to: '/' }]
-  if (route.name === 'Editor') {
+  const schemeCode = route.name === 'Editor' && typeof route.query.schemeCode === 'string'
+    ? route.query.schemeCode : route.params.code
+  if (route.name === 'Editor' && !schemeCode) {
     parents.push({ titleKey: 'titles.designStudio', to: '/design' })
   }
-  if (route.params.code || ['CustomRequest', 'Theme', 'Artwork'].includes(String(route.name))) {
+  if (schemeCode || ['CustomRequest', 'Theme', 'Artwork'].includes(String(route.name))) {
     parents.push({ titleKey: 'titles.aiSelection', to: '/match' })
   }
-  if (route.params.code && route.name !== 'SchemeDetail') {
+  if (schemeCode && route.name !== 'SchemeDetail') {
     const { matchId, image } = route.query
     parents.push({
       titleKey: 'titles.schemeDetail',
-      to: { name: 'SchemeDetail', params: { code: route.params.code }, query: { matchId, image: context.image || image } },
+      to: { name: 'SchemeDetail', params: { code: schemeCode }, query: { matchId, image: context.image || image } },
     })
   }
   if (context.themeJobId) {

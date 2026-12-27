@@ -10,6 +10,7 @@ defineProps<{ status: DesignStatus }>();
 const colors: Record<DesignStatus, string> = {
   draft: 'blue',
   saved: 'green',
+  archived: 'orange',
   discarded: 'default',
 };
 </script>

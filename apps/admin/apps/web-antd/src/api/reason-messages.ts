@@ -30,6 +30,8 @@ export const REASON_MESSAGES: Record<string, string> = {
     '发现无法识别的计量单位，请在物料映射中处理后重试',
   DESIGN_PROMOTION_ASSET_INVALID: '转正资产缺失或校验失败，请检查模型及效果图',
   DESIGN_PROMOTION_BUSY: '转正任务处理中，请稍后重试',
+  DESIGN_TEMPLATE_UNAVAILABLE:
+    '设计模板不可用或版本已变化，请刷新后核对方案和模板',
   DESIGN_PROMOTION_AUTH_REQUIRED: '请核实转正授权依据及素材公开和再编辑范围',
   DESIGN_BOM_RULES_UNINITIALIZED: '当前产品体系尚未初始化算量规则',
   DESIGN_PRODUCT_SYSTEM_CONFLICT:

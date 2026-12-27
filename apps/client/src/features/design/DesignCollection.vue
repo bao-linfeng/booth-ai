@@ -10,11 +10,12 @@ import DraftActions from './DraftActions.vue'
 import { useLayoutDraft } from './useLayoutDraft'
 import { saveNotice } from './save-notice'
 import { getMyProjects } from '@/services/api/projects'
-import { listDesigns } from '@/services/api/design/records'
+import { archiveDesign, listDesigns, type DesignListItem } from '@/services/api/design/records'
 import { useAuthStore } from '@/stores/auth'
 import { ArrowRight, Box } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import DesignThumbnail from './DesignThumbnail.vue'
 
 const props = defineProps<{ recent?: boolean; from?: string }>()
@@ -70,7 +71,33 @@ async function relatedProjects(designId: string) {
 
 const page = ref(1)
 const pageSize = props.recent ? 3 : 10
-watch(() => auth.currentUser?.id, () => { page.value = 1 })
+const archiveTarget = ref<DesignListItem>()
+const archiving = ref(false)
+const archiveFailed = ref(false)
+function resetArchive() {
+  archiveTarget.value = undefined
+  archiving.value = false
+  archiveFailed.value = false
+}
+watch(() => auth.currentUser?.id, () => { page.value = 1; resetArchive() })
+async function confirmArchive() {
+  const target = archiveTarget.value
+  if (!target || archiving.value) return
+  archiving.value = true
+  archiveFailed.value = false
+  try {
+    await archiveDesign(target)
+    if (archiveTarget.value !== target) return
+    notice.value = { owner: auth.currentUser?.id, message: t('aiWorkbench.archiveSuccess') }
+    resetArchive()
+    if (page.value > 1 && designs.value?.items.length === 1) page.value--
+    retry.value++
+  } catch {
+    if (archiveTarget.value !== target) return
+    archiveFailed.value = true
+    archiving.value = false
+  }
+}
 const designs = ref<Awaited<ReturnType<typeof listDesigns>>>()
 const failed = ref(false)
 const retry = ref(0)
@@ -123,6 +150,7 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
             <Button size="sm" variant="outline" :disabled="!!locatingProject" @click="relatedProjects(design.designId)">
               {{ locatingProject === design.designId ? t('projects.loading') : t('designQuote.projects') }}
             </Button>
+            <Button size="sm" variant="ghost" @click="archiveTarget = design">{{ t('aiWorkbench.archive') }}</Button>
           </div>
           <Button v-if="!recent" variant="outline" size="sm" class="mt-3 w-full" @click="consult(design)">
             {{ t('customerService.consult') }} · v{{ design.revision }}
@@ -135,5 +163,19 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
       </div>
     </template>
     <p v-else>{{ t('aiWorkbench.loading') }}</p>
+    <Dialog :open="!!archiveTarget" @update:open="open => { if (!open && !archiving) resetArchive() }">
+      <DialogContent v-if="archiveTarget">
+        <DialogHeader>
+          <DialogTitle>{{ t('aiWorkbench.archiveTitle') }}</DialogTitle>
+          <DialogDescription>{{ t('aiWorkbench.archiveDescription') }}</DialogDescription>
+        </DialogHeader>
+        <p class="break-words">{{ archiveTarget.name }} · v{{ archiveTarget.revision }}</p>
+        <p v-if="archiveFailed" role="alert" class="text-sm text-destructive">{{ t('aiWorkbench.archiveError') }}</p>
+        <DialogFooter>
+          <Button variant="outline" :disabled="archiving" @click="resetArchive">{{ t('aiWorkbench.archiveCancel') }}</Button>
+          <Button :disabled="archiving" @click="confirmArchive">{{ t(archiving ? 'aiWorkbench.archiving' : 'aiWorkbench.archiveConfirm') }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>

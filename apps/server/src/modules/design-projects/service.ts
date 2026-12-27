@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { transaction } from '../../infra/database.js';
-import { readDesignQuote } from '../design/records/quote.js';
+import { preloadSavedAssets, readDesignQuote, type SavedAssets } from '../design/records/quote.js';
 import { acceptDesign, priorDesignReceipt, presentDesign, cleanDesignFiles, type Storage, type FrozenFile } from '../projects/design.js';
 import { normalizeQuote, projectError, digest, type QuoteInput } from '../projects/domain.js';
 import type { MessageLocale } from '../match/messages/index.js';
@@ -18,8 +18,8 @@ export type DesignInput = Pick<
   confirmationToken: string;
   confirmed: boolean;
 };
-async function capture(db: pg.PoolClient, userId: string, id: string, revision?: number) {
-  const { bom, review, files, ...design } = await readDesignQuote(db, userId, id, revision);
+async function capture(db: pg.PoolClient, userId: string, id: string, images?: SavedAssets, revision?: number) {
+  const { bom, review, files, ...design } = await readDesignQuote(db, userId, id, revision, images);
   const mappings = await readMappings(db, design.productSystemId, bom?.rows.map(r => r.sku) ?? []);
   const items = convertMaterials(design.bomVersionId ?? '', bom?.rows ?? [], mappings);
   const snapshot = { ...design, version: 1, ruleVersion: bom?.ruleVersion, engineVersion: bom?.engineVersion };
@@ -65,7 +65,8 @@ async function assets(pool: pg.Pool, storage: Storage, state: Capture, batch?: s
   return result;
 }
 export async function quoteContext(pool: pg.Pool, storage: Storage, userId: string, id: string) {
-  const state = await transaction(pool, db => capture(db, userId, id));
+  const images = await preloadSavedAssets(pool, storage, id, { userId });
+  const state = await transaction(pool, db => capture(db, userId, id, images));
   const files = await assets(pool, storage, state);
   const designSnapshot = await presentDesign(storage, { ...state.snapshot, files: files.filter(f => f.objectKey) }, state.reviewed);
   for (const f of files)
@@ -88,13 +89,10 @@ export async function submitDesign(pool: pg.Pool, storage: Storage, userId: stri
   const { schemeCode: _scheme, requestKey, ...normalized } = normalizeQuote({ ...raw, schemeCode: 'design', entryPoint: 'scheme_detail' });
   const request = { ...normalized, entryPoint: 'design' };
   const submission = { userId, key: requestKey, hash: digest(request) };
-  const first = await transaction(pool, async db => {
-    const receipt = await priorDesignReceipt(db, submission);
-    if (receipt) return { receipt };
-    return { state: await capture(db, userId, raw.designId) };
-  });
-  if (first.receipt) return { receipt: first.receipt, replayed: true };
-  const state = first.state;
+  const receipt = await transaction(pool, db => priorDesignReceipt(db, submission));
+  if (receipt) return { receipt, replayed: true };
+  const images = await preloadSavedAssets(pool, storage, raw.designId, { userId });
+  const state = await transaction(pool, db => capture(db, userId, raw.designId, images));
   if (state.snapshot.revision !== raw.expectedRevision || state.snapshot.bomVersionId !== raw.bomVersionId)
     throw projectError('DESIGN_QUOTE_CHANGED');
   if (!raw.confirmed || !confirmed(state, [])) throw projectError('DESIGN_QUOTE_NOT_READY');
@@ -106,7 +104,7 @@ export async function submitDesign(pool: pg.Pool, storage: Storage, userId: stri
     const result = await transaction(pool, async db => {
       const existing = await priorDesignReceipt(db, submission);
       if (existing) return { receipt: existing, replayed: true };
-      const current = await capture(db, userId, raw.designId, raw.expectedRevision);
+      const current = await capture(db, userId, raw.designId, images, raw.expectedRevision);
       if (current.fingerprint !== state.fingerprint) throw projectError('DESIGN_QUOTE_CHANGED');
       const snapshot = { ...current.snapshot, omissions: state.snapshot.omissions, files };
       const materials = {

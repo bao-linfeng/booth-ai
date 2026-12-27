@@ -1,5 +1,6 @@
 import type { DesignLayout } from '../layouts/types.js';
 import { designArtwork } from './design-artwork.js';
+import { hydrateAssets } from './assets.js';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
 import { getLatestDesignRendering } from '../renderings/renderings.js';
@@ -17,7 +18,8 @@ type Summary = {
   createdAt: Date;
   updatedAt: Date;
 };
-type AdminSummary = Summary & { status: 'draft' | 'saved' | 'discarded' };
+type AdminSummary = Summary & { status: 'draft' | 'saved' | 'discarded' | 'archived' };
+const statusSql = "CASE WHEN d.archived THEN 'archived' ELSE d.status END";
 type Filter = {
   status?: AdminSummary['status'];
   page?: number;
@@ -98,7 +100,7 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
  AND ($5::text IS NULL OR strpos(lower(${usernameSql}),lower($5))>0)
  AND ($6::text IS NULL OR strpos(lower(${nameSql}),lower($6))>0 OR d.id::text=$6)
  AND ($7::uuid IS NULL OR d.product_system_id=$7)
- AND ($8::text IS NULL OR d.status=$8)`;
+ AND ($8::text IS NULL OR ${statusSql}=$8)`;
   const params = [
     userId,
     q.designId,
@@ -111,7 +113,7 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
   ];
   const [list, count] = await Promise.all([
     pool.query<AdminSummary | (Summary & { revision: number; preview: Preview | null })>(
-      `SELECT ${fields}${userId ? previewSql : ',d.status'} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $9 OFFSET $10`,
+      `SELECT ${fields}${userId ? previewSql : ',' + statusSql + ' AS status'} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $9 OFFSET $10`,
       [...params, pageSize, (page - 1) * pageSize],
     ),
     pool.query<{ total: number }>(`SELECT count(*)::int AS total ${where}`, params),
@@ -119,21 +121,36 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
   return { items: list.rows, total: count.rows[0]!.total };
 }
 
-export async function loadDesign(pool: pg.Pool, userId: string, id: string) {
+export async function loadDesign(pool: pg.Pool, userId: string, id: string, storage?: Pick<ReturnType<typeof createStorage>, 'getBuffer'>) {
   const result = await pool.query<Summary & { layout: object; draft: Record<string, unknown> }>(
     `SELECT ${fields},d.layout,d.draft ${source}
- WHERE d.id=$1 AND d.user_id=$2 AND d.status='saved' AND d.draft IS NOT NULL`,
+ WHERE d.id=$1 AND d.user_id=$2 AND d.status='saved' AND NOT d.archived AND d.draft IS NOT NULL`,
     [id, userId],
   );
   if (!result.rows[0]) throw missing();
-  return result.rows[0];
+  const design = result.rows[0];
+  return { ...design, draft: (await hydrateAssets(pool, storage, id, design.draft))! };
+}
+
+export async function archiveDesign(pool: pg.Pool, userId: string, id: string, revision: number) {
+  const result = await pool.query(
+    `UPDATE design_records SET archived=true
+     WHERE id=$1 AND user_id=$2 AND status='saved' AND revision=$3`,
+    [id, userId, revision],
+  );
+  if (!result.rowCount) {
+    const owned = await pool.query("SELECT id FROM design_records WHERE id=$1 AND user_id=$2 AND status='saved'", [id, userId]);
+    if (!owned.rowCount) throw missing();
+    throw Object.assign(new Error('Design changed'), { statusCode: 409, reason: 'DESIGN_RECORD_CONFLICT' });
+  }
+  return { archived: true };
 }
 
 export async function inspectDesign(pool: pg.Pool, storage: ReturnType<typeof createStorage>, id: string) {
   const result = await pool.query<
     AdminSummary & { owner: string | null; layout: DesignLayout | null; draft: Record<string, unknown> | null }
   >(
-    `SELECT ${fields},d.status,d.user_id AS owner, d.draft,
+    `SELECT ${fields},${statusSql} AS status,d.user_id AS owner, d.draft,
  coalesce(d.layout,v.layout,(SELECT layout - 'artworkFiles' - 'previewFaces' FROM design_model_jobs WHERE design_id=d.id ORDER BY created_at DESC LIMIT 1)) AS layout
  ${source} WHERE d.id=$1`,
     [id],
@@ -141,8 +158,10 @@ export async function inspectDesign(pool: pg.Pool, storage: ReturnType<typeof cr
   if (!result.rows[0]) throw missing();
   const { owner, draft, ...design } = result.rows[0];
   const [rendering, artwork] = await Promise.all([
-    owner && design.status === 'saved' ? getLatestDesignRendering(pool, storage, owner, id) : null,
-    designArtwork(pool, draft, design.layout),
+    owner && (design.status === 'saved' || design.status === 'archived') ? getLatestDesignRendering(pool, storage, owner, id) : null,
+    design.status === 'discarded'
+      ? designArtwork(pool, draft, design.layout)
+      : hydrateAssets(pool, storage, id, draft).then(data => designArtwork(pool, data, design.layout)),
   ]);
   return { ...design, artwork, renderingUrl: rendering?.images.front ?? null, renderingImages: rendering?.images ?? null };
 }

@@ -60,7 +60,7 @@ export async function resolveContext(db: Pick<pg.Pool, 'query'>, subject: Subjec
           (SELECT name FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1),
           ps.item_label || ' ' || left(d.id::text,8)) AS name
        FROM design_records d JOIN dictionary_items ps ON ps.id=d.product_system_id
-       WHERE d.id=$1 AND d.user_id=$2 AND d.status='saved' FOR SHARE OF d`,
+       WHERE d.id=$1 AND d.user_id=$2 AND d.status='saved' AND NOT d.archived FOR SHARE OF d`,
         [input.designId, subject.userId],
       )
     ).rows[0];

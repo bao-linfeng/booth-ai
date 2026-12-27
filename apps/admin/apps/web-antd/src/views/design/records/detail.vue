@@ -283,6 +283,29 @@ watch(selected, async (id, _, cleanup) => {
             <DescriptionsItem v-if="canReadBom" label="清单版本数">
               {{ design.bomVersionCount }}
             </DescriptionsItem>
+            <DescriptionsItem
+              v-if="
+                design.promotedSchemeCodes?.length &&
+                hasAccessByCodes(['schemes.read']) &&
+                router.hasRoute('SchemeDetail')
+              "
+              label="已转正方案"
+              :span="2"
+            >
+              <div class="flex flex-wrap gap-3">
+                <RouterLink
+                  v-for="code in design.promotedSchemeCodes"
+                  :key="code"
+                  :to="{
+                    name: 'SchemeDetail',
+                    params: { code },
+                    query: { tab: 'template' },
+                  }"
+                >
+                  {{ code }}
+                </RouterLink>
+              </div>
+            </DescriptionsItem>
           </Descriptions>
           <LayoutPreview v-if="tab === 'layout'" :layout="design.layout" />
           <div v-if="tab === 'model'" class="mb-4 flex flex-wrap gap-3">

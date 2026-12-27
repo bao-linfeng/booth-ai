@@ -330,8 +330,9 @@ export const schemeRouteSchema = {
     200: successResponse({
       type: 'object',
       additionalProperties: false,
-      required: ['code', 'images', 'specifications', 'description', 'resources', 'actions'],
+      required: ['code', 'images', 'specifications', 'description', 'resources', 'actions', 'canDeriveDesign'],
       properties: {
+        canDeriveDesign: { type: 'boolean' },
         code: string,
         images: { type: 'array', items: publicImageSchema },
         specifications: specificationsSchema,

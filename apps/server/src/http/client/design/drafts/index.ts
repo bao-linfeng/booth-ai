@@ -4,8 +4,11 @@ import type { Redis } from 'ioredis';
 import type pg from 'pg';
 import type { createStorage } from '../../../../infra/storage.js';
 import { streamEvents } from '../../../sse.js';
+import { loadTemplate, preflightTemplate } from '../../../../modules/design-promotion/derivation.js';
 import {
   presentDraft,
+  uploadAsset,
+  designAssetLink,
   retryLayout,
   cancelLayout,
   layoutProgress,
@@ -55,13 +58,20 @@ const edit = { ...base, required: ['requestId'], properties: { requestId: uuid }
 const finished = {
   200: successResponse({ ...base, required: ['designId', 'revision'], properties: { designId: uuid, revision } } as const),
 };
-const replace = {
+const previousDraft = {
   ...base,
-  required: ['designId', 'revision', 'action', 'next'],
+  required: ['designId', 'revision', 'action'],
   properties: {
     ...save.properties,
     designId: uuid,
     action: { type: 'string', enum: ['save', 'discard'] },
+  },
+} as const;
+const replace = {
+  ...base,
+  required: [...previousDraft.required, 'next'],
+  properties: {
+    ...previousDraft.properties,
     next: {
       ...create,
       properties: { ...create.properties, sourceType: { type: 'string', enum: [...sourceType.enum, 'history'] }, sourceDesignId: uuid },
@@ -129,11 +139,74 @@ export async function registerDraftRoutes(
   pool: pg.Pool,
   redis: Redis,
   secure: boolean,
-  storage: Pick<ReturnType<typeof createStorage>, 'signDownload'>,
+  storage: Pick<ReturnType<typeof createStorage>, 'signDownload' | 'signDownloadWithName' | 'putBuffer' | 'getBuffer'>,
 ) {
   const routes = app.withTypeProvider<TypeProvider>();
   const path = '/design/drafts';
   const write = { bodyLimit: 8 * 1024 * 1024, preHandler: rateLimit(redis, 'designDraftWrite', 'designDraftGuest') };
+  const assetResponse = {
+    200: successResponse({
+      ...base,
+      required: ['assetId', 'url', 'checksum', 'mimeType', 'byteSize'],
+      properties: {
+        assetId: uuid,
+        url: { type: 'string' },
+        checksum: { type: 'string' },
+        mimeType: { type: 'string' },
+        byteSize: { type: 'integer' },
+      },
+    } as const),
+  };
+  routes.post(
+    path + '/:designId/assets',
+    {
+      ...write,
+      schema: {
+        tags,
+        params: designParams,
+        body: {
+          ...base,
+          required: ['revision', 'image', 'checksum'],
+          properties: { revision, image: { type: 'string' }, checksum: { type: 'string', pattern: '^[a-f0-9]{64}$' } },
+        } as const,
+        response: assetResponse,
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      return { code: 0, data: await uploadAsset(pool, identity(request), storage, request.params.designId, request.body) } as const;
+    },
+  );
+  for (const operation of ['preview', 'download']) {
+    routes.get(
+      '/design/:designId/assets/:assetId/' + operation,
+      {
+        schema: {
+          tags,
+          params: {
+            ...base,
+            required: ['designId', 'assetId'],
+            properties: { designId: uuid, assetId: uuid },
+          } as const,
+          response: assetResponse,
+        },
+      },
+      async (request, reply) => {
+        reply.header('Cache-Control', 'private, no-store');
+        return {
+          code: 0,
+          data: await designAssetLink(
+            pool,
+            identity(request),
+            storage,
+            request.params.designId,
+            request.params.assetId,
+            operation === 'download',
+          ),
+        } as const;
+      },
+    );
+  }
   routes.post(
     path + '/browser',
     {
@@ -159,17 +232,23 @@ export async function registerDraftRoutes(
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
       const current = await getDraft(pool, identity(request));
-      return { code: 0, data: current ? await presentDraft(storage, current) : null } as const;
+      return { code: 0, data: current ? await presentDraft(pool, storage, current) : null } as const;
     },
   );
   routes.get(path + '/:designId', { schema: { tags, params: designParams, response } }, async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store');
-    return { code: 0, data: await presentDraft(storage, (await getDraft(pool, identity(request), request.params.designId))!) } as const;
+    return {
+      code: 0,
+      data: await presentDraft(pool, storage, (await getDraft(pool, identity(request), request.params.designId))!),
+    } as const;
   });
   routes.post(path, { ...write, schema: { tags, body: create, response } }, async (request, reply) => {
     if (request.principal && ['reference', 'concept'].includes(request.body.sourceType))
       await rateLimit(redis, 'generation')(request, reply);
-    return { code: 0, data: await presentDraft(storage, await createDraft(pool, identity(request), request.body)) } as const;
+    return {
+      code: 0,
+      data: await presentDraft(pool, storage, await createDraft(pool, identity(request), request.body, undefined, storage)),
+    } as const;
   });
   routes.patch(
     path + '/:designId',
@@ -177,7 +256,7 @@ export async function registerDraftRoutes(
     async request =>
       ({
         code: 0,
-        data: await presentDraft(storage, await patchDraft(pool, identity(request), request.params.designId, request.body)),
+        data: await presentDraft(pool, storage, await patchDraft(pool, identity(request), request.params.designId, request.body, storage)),
       }) as const,
   );
 
@@ -206,6 +285,36 @@ export async function registerDraftRoutes(
       }) as const,
   );
   routes.post(
+    '/design/records/from-scheme/:code',
+    {
+      ...write,
+      schema: {
+        tags,
+        params: { ...base, required: ['code'], properties: { code: { type: 'string', minLength: 1, maxLength: 200 } } } as const,
+        body: { ...edit, properties: { ...edit.properties, previous: previousDraft } } as const,
+        response,
+      },
+    },
+    async (request, reply) => {
+      requirePrincipal(request, 'client');
+      reply.header('Cache-Control', 'private, no-store');
+      const draft = await createDraft(
+        pool,
+        identity(request),
+        {
+          requestId: request.body.requestId,
+          sourceType: 'scheme',
+          schemeCode: request.params.code,
+          preflightTemplate,
+          loadTemplate,
+        },
+        request.body.previous,
+        storage,
+      );
+      return { code: 0, data: await presentDraft(pool, storage, draft) } as const;
+    },
+  );
+  routes.post(
     '/design/records/:designId/edit',
     {
       ...write,
@@ -215,6 +324,7 @@ export async function registerDraftRoutes(
       ({
         code: 0,
         data: await presentDraft(
+          pool,
           storage,
           await createDraft(pool, identity(request), {
             sourceType: 'history',
@@ -233,7 +343,10 @@ export async function registerDraftRoutes(
       next.sourceType === 'history'
         ? { sourceType: next.sourceType, sourceDesignId: next.sourceDesignId!, requestId: next.requestId }
         : { ...next, sourceType: next.sourceType };
-    return { code: 0, data: await presentDraft(storage, await createDraft(pool, identity(request), input, previous)) } as const;
+    return {
+      code: 0,
+      data: await presentDraft(pool, storage, await createDraft(pool, identity(request), input, previous, storage)),
+    } as const;
   });
   const jobs = path + '/:designId/layout-jobs';
   routes.post(
@@ -242,7 +355,7 @@ export async function registerDraftRoutes(
     async request =>
       ({
         code: 0,
-        data: await presentDraft(storage, await retryLayout(pool, identity(request), request.params.designId, request.body)),
+        data: await presentDraft(pool, storage, await retryLayout(pool, identity(request), request.params.designId, request.body)),
       }) as const,
   );
   routes.post(
@@ -257,7 +370,7 @@ export async function registerDraftRoutes(
       await redis
         .publish('design-layout-job:' + jobId, JSON.stringify({ status: 'cancelled', stage: data.layoutJob?.stage, reason: null }))
         .catch(() => undefined);
-      return { code: 0, data: await presentDraft(storage, data) } as const;
+      return { code: 0, data: await presentDraft(pool, storage, data) } as const;
     },
   );
   routes.get(

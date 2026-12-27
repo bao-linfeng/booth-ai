@@ -93,6 +93,7 @@ export interface ParseResponse {
 }
 export interface SchemeDetail {
   code: string
+  canDeriveDesign: boolean
   images: SchemeImage[]
   specifications: Specifications
   description: string

@@ -21,10 +21,10 @@ export async function saveDesignRendering(
 ) {
   async function check(client: pg.PoolClient) {
     if (access) return lockDraftRevision(client, designId, userId, access);
-    const design = await client.query("SELECT id FROM design_records WHERE id=$1 AND user_id=$2 AND status='saved' FOR UPDATE", [
-      designId,
-      userId,
-    ]);
+    const design = await client.query(
+      "SELECT id FROM design_records WHERE id=$1 AND user_id=$2 AND status='saved' AND NOT archived FOR UPDATE",
+      [designId, userId],
+    );
     if (!design.rowCount) throw notFound();
   }
   await transaction(pool, check);

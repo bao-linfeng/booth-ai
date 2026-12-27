@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { getDesignTemplateSummary } from '../../../modules/schemes/promotion.js';
+import { confirmTemplate, getDesignTemplateSummary } from '../../../modules/design-promotion/derivation.js';
 import type { TypeProvider } from '../../type-provider.js';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
@@ -205,6 +205,8 @@ const detailSchema = {
       properties: {
         revision: { type: 'integer' },
         schemaVersion: { type: 'integer' },
+        status: { type: 'string', enum: ['confirmed', 'pending', 'incompatible'] },
+        schemeRevision: { type: 'integer' },
         sourceDesignId: nullableString,
         sourceDesignRevision: { type: 'integer' },
         mode: { type: 'string', enum: ['structure', 'full'] },
@@ -398,9 +400,36 @@ export async function registerAdminSchemesRoutes(
       const data = result.data[0];
       if (!data) throw Object.assign(new Error('Scheme not found'), { statusCode: 404 });
       const designTemplate = hasAdminPermission(requirePrincipal(request, 'admin').permissions, 'design-records.detail')
-        ? await getDesignTemplateSummary(pool, data.id)
+        ? await getDesignTemplateSummary(pool, data.code)
         : null;
       return { code: 0, data: { ...data, designTemplate } } as const;
+    },
+  );
+  routes.post(
+    '/schemes/:code/design-template/confirm',
+    {
+      config: { permissions: ['schemes.promote-from-design'] },
+      schema: {
+        tags: ['admin-schemes'],
+        params: codeParamsSchema,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['expectedSchemeRevision', 'expectedTemplateRevision'],
+          properties: {
+            expectedSchemeRevision: { type: 'integer', minimum: 1 },
+            expectedTemplateRevision: { type: 'integer', minimum: 1 },
+          },
+        },
+        response: { 200: successResponse({ type: 'object', required: ['confirmed'], properties: { confirmed: { type: 'boolean' } } }) },
+      },
+    },
+    async request => {
+      requireAdminPermission(request, 'schemes.read');
+      requireAdminPermission(request, 'design-records.detail');
+      requireAdminPermission(request, 'schemes.promote-from-design');
+      await confirmTemplate(pool, adminUserId(request), request.params.code, request.body);
+      return { code: 0, data: { confirmed: true } } as const;
     },
   );
   routes.post(

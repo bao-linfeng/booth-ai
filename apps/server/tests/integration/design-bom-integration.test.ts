@@ -5,6 +5,7 @@ import test from 'node:test';
 import { Readable } from 'node:stream';
 import multipart from '@fastify/multipart';
 import ExcelJS from 'exceljs';
+import sharp from 'sharp';
 import type { Redis } from 'ioredis';
 import { registerClientDesignRecordRoutes } from '../../src/http/client/design/records/index.js';
 import { registerAdminDesignRecordRoutes } from '../../src/http/admin/design/records/index.js';
@@ -82,11 +83,17 @@ test(
             : ['design-bom-rules.read'],
       } as Principal;
     });
-    const storedObjects = new Set<string>();
+    const storedObjects = new Map<string, Buffer>();
     let failSigning = false;
     const storage = {
-      async putBuffer(key: string) {
-        storedObjects.add(key);
+      async putBuffer(key: string, bytes: Uint8Array) {
+        storedObjects.set(key, Buffer.from(bytes));
+      },
+      async getBuffer(key: string) {
+        return storedObjects.get(key)!;
+      },
+      async signDownloadWithName(key: string, filename: string) {
+        return 'https://assets.example/' + key + '?name=' + filename;
       },
       async deleteObject(key: string) {
         storedObjects.delete(key);
@@ -122,7 +129,7 @@ test(
     await app.register(client => registerDraftRoutes(client, pool, { eval: async () => 1 } as unknown as Redis, false, storage), {
       prefix: '/client',
     });
-    await app.register(client => registerClientDesignRecordRoutes(client, pool), {
+    await app.register(client => registerClientDesignRecordRoutes(client, pool, storage), {
       prefix: '/client',
     });
     await app.register(
@@ -298,7 +305,15 @@ test(
     assert.equal(edit.statusCode, 200, edit.body);
     const copyId = edit.json().data.designId;
     const copyPath = '/client/design/drafts/' + copyId;
-    assert.equal((await app.inject({ method: 'PATCH', url: copyPath, headers: scoped, payload: { revision: 1, draft } })).statusCode, 200);
+    const patchCopy = () => app.inject({ method: 'PATCH', url: copyPath, headers: scoped, payload: { revision: 1, draft } });
+    assert.equal((await patchCopy()).statusCode, 400);
+    const sample = sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } });
+    draft.artwork.product = 'data:image/webp;base64,' + (await sample.webp().toBuffer()).toString('base64');
+    assert.equal((await patchCopy()).statusCode, 400);
+    draft.faces.w2.image = 'data:image/png;base64,' + (await sample.png().toBuffer()).toString('base64');
+    const patched = await patchCopy();
+    assert.equal(patched.statusCode, 200, patched.body);
+    assert.deepEqual(patched.json().data.draft, draft);
     const copyRendering = designRenderingMultipart(copyId, 2);
     const upload = await app.inject({
       method: 'POST',
@@ -361,6 +376,10 @@ test(
       ],
     });
     assert.ok(!('draft' in summary) && !('layout' in summary));
+    const savedDraft = (await pool.query('SELECT draft FROM design_records WHERE id=$1', [designId])).rows[0].draft;
+    assert.match(savedDraft.artwork.product, /^design-asset:/);
+    assert.match(savedDraft.faces.w2.image, /^design-asset:/);
+    assert.deepEqual((await app.inject({ url: path, headers })).json().data.draft, draft);
     const artworkDetail = await app.inject({ url: adminDesign, headers: manager });
     assert.equal(artworkDetail.statusCode, 200, artworkDetail.body);
     const { artwork, backgroundJobId } = artworkDetail.json().data;
@@ -372,7 +391,7 @@ test(
     assert.equal(artwork.templates.find((item: { key: string }) => item.key === artwork.style).name, '极简杂志');
     assert.deepEqual(artwork.faces, [
       { id: 'w1', name: '背墙', direction: 'back' },
-      { id: 'w2', name: '侧墙', direction: 'front', title: '限定', style: 'launch' },
+      { id: 'w2', name: '侧墙', direction: 'front', title: '限定', style: 'launch', image: draft.faces.w2.image },
     ]);
     const found = await app.inject({ url: '/admin/design/records?designId=' + designId, headers: manager });
     assert.equal(found.statusCode, 200, found.body);
@@ -601,7 +620,7 @@ test(
     });
     assert.equal(rendering.statusCode, 200, rendering.body);
     assert.deepEqual(Object.keys(rendering.json().data.images).sort(), ['front', 'left', 'right']);
-    assert.equal([...storedObjects].filter(key => key.includes('/fs62-renderings/')).length, 6);
+    assert.equal([...storedObjects.keys()].filter(key => key.includes('/fs62-renderings/')).length, 6);
     const latestRendering = await app.inject({
       url: `/client/design/renderings/latest?designId=${designId}`,
       headers: { 'x-test-actor': 'owner' },

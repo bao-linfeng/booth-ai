@@ -101,10 +101,22 @@ export async function cancelLayoutJob(id: string, jobId: string, revision: numbe
   })).data
 }
 
-export type DraftStart = CreateDesignDraft | { sourceType: 'history'; sourceDesignId: string; requestId: string }
+type SchemeStart = { sourceType: 'scheme'; schemeCode: string; requestId: string }
+export type DraftStart = CreateDesignDraft | { sourceType: 'history'; sourceDesignId: string; requestId: string } | SchemeStart
 export type DraftDecision = { action: 'discard' } | { action: 'save'; name: string; target: 'new' | 'update' }
 
+async function deriveDesign({ schemeCode, requestId }: SchemeStart, previous?: DraftDecision & { designId: string; revision: number }) {
+  const url = '/api/v1/client/design/records/from-scheme/' + encodeURIComponent(schemeCode)
+  return (await apiFetch<{ data: ServerDesignDraft }>(url, {
+    method: 'POST', headers, body: previous ? { requestId, previous } : { requestId },
+  })).data
+}
+
 export async function startDraft(next: DraftStart) {
+  if (next.sourceType === 'scheme') {
+    await initializeBrowser(false)
+    return deriveDesign(next)
+  }
   if (next.sourceType !== 'history') return createDesignDraft(next)
   await initializeBrowser(false)
   const url = '/api/v1/client/design/records/' + encodeURIComponent(next.sourceDesignId) + '/edit'
@@ -114,6 +126,7 @@ export async function startDraft(next: DraftStart) {
 }
 
 export async function replaceDraft({ designId, revision }: ServerDesignDraft, decision: DraftDecision, next: DraftStart) {
+  if (next.sourceType === 'scheme') return deriveDesign(next, { designId, revision, ...decision })
   return (await apiFetch<{ data: ServerDesignDraft }>(base + '/replace', {
     method: 'POST', headers, body: { designId, revision, ...decision, next },
   })).data

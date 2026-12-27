@@ -141,6 +141,7 @@ test('detail presents facts and quote before optional theme; quote links track l
     const header = mounted.container.querySelector('header').textContent
     for (const fact of ['方案编号 SC-6030', '18 ㎡', '2 面开口', '实际高度 4.5 m']) assert.ok(header.includes(fact))
     const aside = mounted.container.querySelector('aside')
+    assert.doesNotMatch(aside.textContent, /进入展台设计器微调/)
     const actions = [...aside.querySelectorAll('a')]
     assert.deepEqual(actions.map(el => el.textContent.trim()), ['申请报价', '品牌定制'])
     assert.deepEqual(quoteQueries(mounted), [{ entryPoint: 'scheme_detail', matchId: 'search-42' }, { entryPoint: 'scheme_detail', matchId: 'search-42' }])

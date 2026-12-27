@@ -7,6 +7,7 @@ import { listDesigns } from '#/api/core/design/records';
 export const statusLabels: Record<DesignStatus, string> = {
   draft: '草稿',
   saved: '正式方案',
+  archived: '已归档',
   discarded: '已放弃',
 };
 

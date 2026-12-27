@@ -6,7 +6,7 @@ import type { ArtworkDirection } from './background-jobs';
 
 import { requestClient } from '#/api/request';
 
-export type DesignStatus = 'discarded' | 'draft' | 'saved';
+export type DesignStatus = 'archived' | 'discarded' | 'draft' | 'saved';
 
 export interface Design {
   designId: string;
@@ -62,6 +62,7 @@ export interface DesignArtwork extends ArtworkConfig {
   templates: Array<Omit<StyleValue, 'desc'> & { key: string }>;
 }
 export interface DesignDetail extends Design {
+  promotedSchemeCodes?: string[];
   artwork: DesignArtwork | null;
   layout: Layout | null;
   renderingImages: null | Record<'front' | 'left' | 'right', string>;

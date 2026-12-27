@@ -35,7 +35,7 @@ const server = await createServer({
       if (path.endsWith('/plugins/i18n') || path.endsWith('/plugins/i18n/index')) return '\0test-locale'
     },
     load(id) {
-      if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory } from 'vue-router'"
+      if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
       if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0test-api') return 'export const apiFetch = (...args) => globalThis.__fs62ConceptFetch(...args); export const API_BASE_URL = ""; export const getVisitorId = () => "visitor-test"; export const handleUnauthorized = async () => {}'
       if (id === '\0test-auth') return 'export const useAuthStore = () => ({ isLoggedIn: true, currentUser: { id: "test-owner" }, token: "test-token" })'
@@ -81,6 +81,106 @@ function fill(root, selector, value) {
 
 const dialogSelector = '[role="dialog"]'
 const resultsSelector = '.design-task-results'
+
+test('scheme detail creates an independent draft, switches atomically and restores editable entities in the editor', async () => {
+  const { RouterView } = await server.ssrLoadModule('virtual:test-vue')
+  const { default: SchemeDetail } = await server.ssrLoadModule('/src/pages/SchemeDetail.vue')
+  const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
+  await server.ssrLoadModule('/src/features/design/SchemeDesignAction.vue')
+  await server.ssrLoadModule('/src/pages/EditorLayout.vue')
+  const base = '/api/v1/client/design'
+  const template = {
+    designId: 'derived', sourceType: 'template', revision: 1, updatedAt: new Date().toISOString(),
+    draft: {
+      config: { width: 5, depth: 4, height: 2.5, wings: 'none', stations: 0, carpet: 'gray' },
+      entities: [{ id: 'back', name: '后墙', kind: 'wall', x: 0, y: 3938, width: 992, depth: 62 }],
+      brief: { theme: '', decor: '' }, checks: [], entrance: 'bottom', summary: '',
+    },
+    layout: { width: 5000, depth: 4000, height: 2500 },
+  }
+  const calls = []
+  const writes = []
+  let mode = 'stale'
+  globalThis.__fs62ConceptFetch = async (url, options) => {
+    if (url === '/api/v1/client/schemes/S-3') return { code: 0, data: {
+      code: 'S-3', canDeriveDesign: true, resources: {}, images: [{ assetId: 'front', previewUrl: '/front.png' }],
+      specifications: { lengthMm: 5000, widthMm: 4000, heightMm: 2500, areaM2: 20, openingCount: 1, productSystemLabel: 'FS62' },
+    } }
+    if (url === base + '/drafts/browser') return { data: { ready: true } }
+    if (url === base + '/drafts/current') return { data: { ...template, designId: 'previous', revision: 9, name: '原草稿' } }
+    if (url === base + '/records/from-scheme/S-3') {
+      calls.push(options)
+      if (mode === 'stale') throw { data: { error: { reason: 'DESIGN_TEMPLATE_UNAVAILABLE' } } }
+      if (mode === 'conflict' && !options.body.previous) throw { data: { error: { reason: 'DESIGN_DRAFT_EXISTS' } } }
+      return { data: structuredClone(template) }
+    }
+    if (url === base + '/drafts/derived') {
+      if (options.method === 'PATCH') writes.push(options.body)
+      return { data: { ...structuredClone(template), revision: 1 + writes.length } }
+    }
+    return { data: [] }
+  }
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/schemes/:code', name: 'SchemeDetail', component: SchemeDetail },
+    { path: '/editor/:designId', name: 'Editor', component: Editor, meta: { section: 'design', titleKey: 'titles.designStudio' } },
+    { path: '/:pathMatch(.*)*', component: { render: () => null } },
+  ] })
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(RouterView) }).use(router)
+  async function click(label) {
+    const button = [...document.querySelectorAll('button')].find(el => el.textContent.trim() === label)
+    assert.equal(Boolean(button), true, label)
+    button.click()
+    await settle()
+  }
+  const detail = '/schemes/S-3?matchId=m1'
+  const derive = '进入展台设计器微调'
+  try {
+    await router.push(detail)
+    app.mount(container)
+    await settle()
+    await click(derive)
+    assert.match(container.textContent, /此方案暂时无法用于微调/)
+    mode = 'conflict'
+    await click(derive)
+    await click('放弃并新建')
+    await click('取消')
+    assert.equal(calls.length, 2)
+    assert.equal(router.currentRoute.value.fullPath, detail)
+    for (const action of ['discard', 'save', 'create']) {
+      mode = action === 'create' ? 'create' : 'conflict'
+      await click(derive)
+      const start = calls.at(-1)
+      assert.equal(start.method, 'POST')
+      assert.equal(start.headers['X-Design-Browser'], '1')
+      assert.deepEqual(Object.keys(start.body), ['requestId'])
+      assert.ok(start.body.requestId)
+      if (action !== 'create') {
+        await click(action === 'save' ? '保存后新建' : '放弃并新建')
+        await click(action === 'save' ? '确认保存' : '确认放弃')
+        assert.deepEqual(calls.at(-1).body, {
+          requestId: start.body.requestId, previous: { designId: 'previous', revision: 9, action,
+            ...(action === 'save' ? { name: '原草稿', target: 'new' } : {}) },
+        })
+      }
+      for (let i = 0; i < 100 && !container.querySelector('.design-plan-svg'); i++) await settle()
+      assert.equal(router.currentRoute.value.path, '/editor/derived')
+      assert.equal(container.querySelectorAll('.design-plan-entity--wall').length, 1)
+      assert.match(find(container, '.design-layout-page header').textContent, /5 × 4 m/)
+      assert.equal(writes.length, 0)
+      if (action === 'create') await click('添加成品门')
+      await router.push(detail)
+      await settle()
+    }
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0].revision, 1)
+    assert.deepEqual(writes[0].draft.entities.map(entity => entity.kind), ['wall', 'door'])
+    assert.equal(template.draft.entities.length, 1)
+  } finally {
+    app.unmount()
+    container.remove()
+  }
+})
 
 async function submitForm(dialog) {
   assert.equal(find(dialog, 'button[type="submit"]').disabled, false)
@@ -875,13 +975,23 @@ test('workbench prioritizes tasks and opens the paginated design history with th
     ],
   })
   const requests = []
-  globalThis.__fs62ConceptFetch = async url => {
+  let archiveRequests = 0
+  globalThis.__fs62ConceptFetch = async (url, options) => {
     requests.push(url)
     if (url.endsWith('/drafts/current')) return { code: 0, data: null }
+    if (url.endsWith('/archive')) {
+      assert.equal(url, '/api/v1/client/design/records/design-10/archive')
+      assert.equal(options.method, 'POST')
+      assert.deepEqual(options.body, { expectedRevision: 3 })
+      if (++archiveRequests === 1) throw new Error('temporary')
+      return { code: 0, data: { archived: true } }
+    }
     const { searchParams } = new URL(url, 'http://localhost')
     const size = Number(searchParams.get('pageSize'))
     const start = (Number(searchParams.get('page')) - 1) * size
-    const items = Array.from({ length: Math.min(size, 11 - start) }, (_, i) => ({
+    const total = archiveRequests === 2 ? 10 : 11
+    const items = Array.from({ length: Math.min(size, total - start) }, (_, i) => ({
+      revision: 3,
       designId: 'design-' + (i + start), name: '展台 ' + (i + start), updatedAt: '2026-01-01T00:00:00Z',
       preview: { width: 6000, depth: 3000, blocks: [
         { kind: 'wall', x: 0, y: 2938, width: 5952, depth: 62, arches: [{ offset: 0, span: 496, reach: 2480 }] },
@@ -889,7 +999,7 @@ test('workbench prioritizes tasks and opens the paginated design history with th
         { kind: 'wall', x: 5890, y: 458, width: 62, depth: 2480, angle: 90, bare: true },
       ] },
     }))
-    return { code: 0, data: { items, total: 11 } }
+    return { code: 0, data: { items, total } }
   }
   await router.push('/')
   const container = document.body.appendChild(document.createElement('div'))
@@ -921,6 +1031,24 @@ test('workbench prioritizes tasks and opens the paginated design history with th
     link.click()
     await settle()
     assert.equal(router.currentRoute.value.path, '/editor/design-10')
+    await router.push('/history/designs')
+    await settle()
+    const click = async (root, label) => {
+      Array.from(root.querySelectorAll('button')).find(button => button.textContent.trim() === label).click()
+      await settle()
+    }
+    await click(container, '下一页')
+    await click(container, '归档')
+    const dialog = find(document.body, dialogSelector)
+    assert.match(dialog.textContent, /展台 10 · v3/)
+    assert.equal(archiveRequests, 0)
+    await click(dialog, '确认归档')
+    assert.match(dialog.textContent, /归档失败/)
+    await click(dialog, '确认归档')
+    assert.equal(archiveRequests, 2)
+    assert.match(container.textContent, /方案已归档/)
+    assert.equal(container.querySelectorAll('time').length, 10)
+    assertNoNode(container.querySelector('a[href^="/editor/design-10"]'), 'archived design')
   } finally {
     app.unmount()
     container.remove()

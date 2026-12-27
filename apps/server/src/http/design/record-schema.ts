@@ -5,7 +5,7 @@ const string = { type: 'string' } as const;
 const nullable = { type: ['string', 'null'] } as const;
 const date = { type: 'string', format: 'date-time' } as const;
 const count = { type: 'integer' } as const;
-const status = { type: 'string', enum: ['draft', 'saved', 'discarded'] } as const;
+const status = { type: 'string', enum: ['draft', 'saved', 'discarded', 'archived'] } as const;
 export const designQuery = { type: 'object', additionalProperties: false, properties: { page, pageSize, keyword } } as const;
 export const adminDesignQuery = {
   ...designQuery,
@@ -120,6 +120,7 @@ export const adminDesign = {
   ...adminSummary,
   properties: {
     ...adminSummary.properties,
+    promotedSchemeCodes: { type: 'array', items: string },
     layout: {},
     artwork: {
       anyOf: [

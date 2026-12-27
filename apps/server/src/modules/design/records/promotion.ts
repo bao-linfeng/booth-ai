@@ -6,10 +6,10 @@ import { loadCalculator, loadPublished } from '../bom-rules/service.js';
 import { assertRendererAvailable, enqueueModel } from '../models/model-jobs.js';
 import type { DesignModelType, RenderConfig, RenderLayout } from '../models/types.js';
 import { editableTemplate, officialArtwork, templateFaces } from '../product-systems/fs62/promotion.js';
-import { defaultDesignSystem, resolveDesignSystem } from '../product-systems/index.js';
+import { defaultDesignSystem, resolveDesignSystem, systemByCode } from '../product-systems/index.js';
 import { unsupported } from '../product-systems/registry.js';
 import { fail } from './browser.js';
-import { quoteAttachments, savedRecord } from './quote.js';
+import { quoteAttachments, savedRecord, restoreSavedAssets, type SavedAssets } from './quote.js';
 
 type Input = {
   designId: string;
@@ -44,7 +44,7 @@ export async function listPromotionOptions(pool: pg.Pool, designId: string) {
    (SELECT j.id FROM design_model_jobs j WHERE j.design_id=d.id AND j.user_id=d.user_id AND j.design_revision=d.revision AND j.status='succeeded'
      AND j.model_type='structure' ORDER BY j.created_at DESC,j.id DESC LIMIT 1) AS "structureModelJobId",
    (SELECT v.id FROM design_bom_versions v WHERE v.design_id=d.id ORDER BY v.revision DESC LIMIT 1) AS "bomVersionId"
-  FROM design_records d WHERE d.status='saved' AND d.id=$1`,
+  FROM design_records d WHERE d.status='saved' AND NOT d.archived AND d.id=$1`,
     [designId],
   );
   return rows[0] ?? fail('RESOURCE_NOT_FOUND', 404);
@@ -62,12 +62,13 @@ async function model(db: pg.PoolClient, saved: Saved, userId: string, id: string
 
 // Called inside a short transaction before copying and again before publication
 // of the draft. Only the worker renders, using the existing transactional outbox.
-export async function readPromotionSource(db: pg.PoolClient, input: Input, config: RenderConfig) {
+export async function readPromotionSource(db: pg.PoolClient, input: Input, config: RenderConfig, assets?: SavedAssets) {
   const { designId, expectedRevision, bomVersionId, structureModelJobId } = input;
   const userId =
     (await db.query<{ user_id: string }>("SELECT user_id FROM design_records WHERE id=$1 AND status='saved'", [designId])).rows[0]
       ?.user_id ?? fail('RESOURCE_NOT_FOUND', 404);
   const saved = await savedRecord(db, userId, designId, expectedRevision, true);
+  restoreSavedAssets(saved, assets);
   const provider = resolveDesignSystem(saved.productSystemValue);
   if (provider !== defaultDesignSystem) unsupported();
   const system = { id: saved.productSystemId, code: provider.code, provider };
@@ -150,4 +151,39 @@ export async function readPromotionSource(db: pg.PoolClient, input: Input, confi
     files,
     attachments: attachments.filter(a => a.objectKey).map(({ objectKey, versionId, checksum }) => ({ objectKey, versionId, checksum })),
   };
+}
+
+// Only v1 FS62 templates can currently be projected back into the editor.
+export async function restoreTemplate(
+  db: pg.Pool | pg.PoolClient,
+  template: {
+    draft: Record<string, unknown>;
+    layout: Record<string, unknown>;
+    productSystemId: string;
+    schemaVersion: number;
+    contentHash: string;
+  },
+) {
+  const { draft, layout, productSystemId, schemaVersion, contentHash } = template;
+  if (schemaVersion !== 1 || digest({ draft, layout, schemaVersion, productSystemId }) !== contentHash) return null;
+  try {
+    const system = await systemByCode(db, defaultDesignSystem.code);
+    if (system.id !== productSystemId) return null;
+    const restored = editableTemplate(draft, layout);
+    const artwork = draft.artwork as { style?: unknown } | null;
+    const images = draft.faces as Record<string, { image?: unknown }> | null;
+    if (typeof artwork?.style !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(artwork.style)) return null;
+    const faces: Record<string, { image: string }> = {};
+    for (const wall of restored.layout.walls) {
+      const image = images?.[wall.id]?.image;
+      if (typeof image !== 'string' || !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(image)) return null;
+      faces[wall.id] = { image };
+    }
+    const calculator = await loadCalculator(db, system);
+    if (!calculator.calculate(restored.layout).rows.length) return null;
+    return { draft: { ...restored.draft, artwork: { source: 'official', style: artwork.style }, faces }, layout: restored.layout };
+  } catch (error) {
+    if (error instanceof Error && 'statusCode' in error && (error.statusCode === 400 || error.statusCode === 409)) return null;
+    throw error;
+  }
 }

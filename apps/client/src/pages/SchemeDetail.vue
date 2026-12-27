@@ -35,6 +35,7 @@ import { downloadSchemeArchive, getSchemeDeliverables, getSchemeDownload, type S
 
 const { t } = useI18n();
 const ModelViewer = defineAsyncComponent(() => import('@/features/design/DesignModelViewer.vue'));
+const SchemeDesignAction = defineAsyncComponent(() => import('@/features/design/SchemeDesignAction.vue'));
 const models = computed(() => [
   { type: 'glb', label: t('designQuote.full') },
   { type: 'framework', label: t('designQuote.structure') },
@@ -395,6 +396,7 @@ onMounted(() => {
               <Button v-if="item.actions?.theme !== 'unavailable'" as-child variant="outline" class="w-full"><RouterLink :to="themeLocation"><Palette class="mr-2 size-4" aria-hidden="true" />{{ t('schemeDetail.themeBtn') }}</RouterLink></Button>
               <Button v-else disabled variant="outline" class="w-full">{{ t('schemeDetail.themeUnavailable') }}</Button>
             </div>
+            <SchemeDesignAction v-if="item.canDeriveDesign" :key="item.code" :code="item.code" :image="item.images[activeImageIndex]?.assetId" />
           </aside>
         </div>
 
