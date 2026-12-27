@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
 import { listDesigns, loadDesign } from '../../src/modules/design/records/designs.js';
+import { getLatestDesignRendering } from '../../src/modules/design/renderings/renderings.js';
 import { migrateTestSchema } from '../helpers/migrate-test-schema.js';
 
 test(
@@ -73,6 +74,34 @@ test(
       (await pool.query("SELECT id FROM design_records WHERE status='saved' AND saved_at=updated_at AND browser_id IS NULL")).rowCount,
       2,
     );
+    const storage = { signDownload: async (key: string) => 'signed/' + key };
+    const latest = () => getLatestDesignRendering(pool, storage, user, design);
+    const historical = await latest();
+    assert.equal(historical?.id, before.find(row => row.id === design).rendering);
+    assert.deepEqual(historical?.images, { front: 'signed/a', left: 'signed/b', right: 'signed/c' });
+    await pool.query('UPDATE design_records SET revision=2 WHERE id=$1', [design]);
+    assert.equal(await latest(), null);
+    await pool.query('UPDATE design_render_versions SET design_id=$1,revision=2,design_revision=2 WHERE design_id=$2', [
+      design,
+      placeholder,
+    ]);
+    await pool.query(
+      "INSERT INTO design_render_versions(design_id,revision,design_revision,front_key,left_key,right_key) VALUES($1,3,2,'d','e','f')",
+      [design],
+    );
+    assert.equal((await latest())?.revision, 3);
+    assert.deepEqual(await links(), before);
+    await pool.query(await readFile(new URL('../../src/scripts/rollback-design-renderings.sql', import.meta.url), 'utf8'));
+    const restored = await pool.query(
+      'SELECT id,revision,design_revision,images FROM design_renderings WHERE design_id=$1 ORDER BY revision',
+      [design],
+    );
+    assert.deepEqual(
+      restored.rows.map(row => row.design_revision),
+      [null, 2, 2],
+    );
+    assert.equal(restored.rows[1].id, before.find(row => row.id === placeholder).rendering);
+    assert.deepEqual(restored.rows[2].images, { front: 'd', left: 'e', right: 'f' });
     const saved = await listDesigns(pool, {}, user);
     assert.equal(saved.total, 1);
     assert.equal(saved.items[0]?.designId, design);

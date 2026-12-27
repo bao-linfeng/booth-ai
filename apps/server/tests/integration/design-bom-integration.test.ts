@@ -322,6 +322,9 @@ test(
       payload: copyRendering.payload,
     });
     assert.equal(upload.statusCode, 200, upload.body);
+    const draftLatest = '/client/design/renderings/latest?designId=' + copyId;
+    assert.equal((await app.inject({ url: draftLatest, headers })).json().data, null);
+    assert.equal((await app.inject({ url: draftLatest, headers: scoped })).json().data.id, upload.json().data.id);
     const source = 'e'.repeat(64);
     const model = (draftRevision: number) =>
       app.inject({
@@ -349,10 +352,13 @@ test(
       designId,
     );
     assert.equal(
-      (await pool.query('SELECT design_id FROM design_renderings WHERE id=$1', [upload.json().data.id])).rows[0].design_id,
+      (await pool.query('SELECT design_id FROM design_render_versions WHERE id=$1', [upload.json().data.id])).rows[0].design_id,
       designId,
     );
     assert.equal((await pool.query('SELECT revision FROM design_records WHERE id=$1', [designId])).rows[0].revision, 2);
+    const savedRendering = await app.inject({ url: '/client/design/renderings/latest?designId=' + designId, headers });
+    assert.deepEqual(savedRendering.json().data, upload.json().data);
+    assert.equal((await app.inject({ url: draftLatest, headers: scoped })).json().data, null);
     const listed = await app.inject({ url: '/client/design/records', headers });
     assert.equal(listed.statusCode, 200, listed.body);
     const summary = listed.json().data.items.find((item: { designId: string }) => item.designId === designId);

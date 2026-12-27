@@ -9,8 +9,8 @@ test('FS62 rendering images are stored in object storage and can be loaded for t
     async query(sql: string, values: unknown[] = []) {
       executed.push(sql.trim().split(/\s+/).slice(0, 3).join(' '));
       if (sql.includes('SELECT id FROM design_records')) return { rowCount: 1, rows: [{ id: values[0] }] };
-      if (sql.includes('SELECT revision FROM design_renderings')) return { rowCount: 0, rows: [] };
-      if (sql.includes('INSERT INTO design_renderings')) {
+      if (sql.includes('SELECT revision FROM design_render_versions')) return { rowCount: 0, rows: [] };
+      if (sql.includes('INSERT INTO design_render_versions')) {
         return { rowCount: 1, rows: [{ id: 'render-id', revision: values[1], createdAt: new Date('2026-12-13T00:00:00Z') }] };
       }
       return { rowCount: 1, rows: [] };
@@ -106,7 +106,7 @@ test('FS62 rendering upload deletes partial objects when an upload fails', async
   const client = {
     async query(sql: string, values: unknown[] = []) {
       if (sql.includes('SELECT id FROM design_records')) return { rowCount: 1, rows: [{ id: values[0] }] };
-      if (sql.includes('SELECT revision FROM design_renderings')) return { rowCount: 0, rows: [] };
+      if (sql.includes('SELECT revision FROM design_render_versions')) return { rowCount: 0, rows: [] };
       return { rowCount: 1, rows: [] };
     },
     release() {},
