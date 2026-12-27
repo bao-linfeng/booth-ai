@@ -217,7 +217,7 @@ export async function readSchemeTemplate(db: pg.Pool | pg.PoolClient, code: stri
         'publishStatus',s.publish_status,'verificationStatus',s.verification_status,'lengthMm',s.length_mm,
         'widthMm',s.width_mm,'heightMm',s.height_mm,'areaM2',s.area_sqm::text,'openingCount',s.opening_count,
         'productSystemId',s.product_system_id) AS scheme
-     FROM schemes s JOIN scheme_design_templates t ON t.scheme_id=s.id WHERE s.code=$1 ORDER BY t.revision DESC LIMIT 1
+     FROM scheme_design_templates t JOIN schemes s ON s.id=t.scheme_id WHERE s.code=$1 ORDER BY t.revision DESC LIMIT 1
      ${lock === 'update' ? 'FOR UPDATE OF s,t' : lock === 'share' ? 'FOR SHARE OF s,t' : ''}`,
     [code],
   );

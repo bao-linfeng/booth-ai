@@ -146,6 +146,57 @@ export function editableTemplate(raw: RecordData | null, geometry: RecordData) {
   return { draft: sanitized, layout };
 }
 
+// Reproject from the editor's bottom-left origin after validating the frozen pair.
+// Do not carry over annotations, recognition state or other layout metadata.
+export function deriveLayout({ draft }: ReturnType<typeof editableTemplate>): DesignLayout {
+  const { config, entities } = draft;
+  const layout = {
+    width: Math.round(config.width * 1000),
+    depth: Math.round(config.depth * 1000),
+    height: Math.round(config.height * 1000),
+    outer: config.outer,
+    carpet: config.carpet,
+    walls: [] as RecordData[],
+    columns: [] as RecordData[],
+    doors: [] as RecordData[],
+    fixtures: [] as RecordData[],
+    checks: [],
+  };
+  for (const entity of entities) {
+    const kind = entity.kind as Kind;
+    const { x, top, width, depth, rotation, vertical } = projection(entity, kind, layout.depth);
+    const position = {
+      name: entity.name,
+      x,
+      y: top,
+      angle: rotation,
+      height: entity.height,
+    };
+    if (kind === 'wall')
+      layout.walls.push({
+        ...position,
+        id: entity.id,
+        length: Math.round(vertical ? depth : width),
+        thickness: Math.round(vertical ? width : depth),
+        bare: entity.bare,
+        arches: entity.arches,
+      });
+    else if (kind === 'door') layout.doors.push(position);
+    else if (kind === 'column') layout.columns.push(position);
+    else
+      layout.fixtures.push({
+        ...position,
+        width: Math.round(width),
+        depth: Math.round(depth),
+        sku: entity.sku,
+        modelId: entity.modelId,
+        kind: entity.fixtureKind,
+      });
+  }
+  validateFs62Layout(layout);
+  return layout;
+}
+
 // Use only the palette of an enabled official template. No prompt, custom
 // artwork or private URLs are carried over into the new render job.
 export async function officialArtwork(db: pg.PoolClient, layout: DesignLayout) {

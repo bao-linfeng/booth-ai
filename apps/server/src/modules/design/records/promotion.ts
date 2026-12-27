@@ -5,7 +5,7 @@ import type { DesignBom } from '../bom/types.js';
 import { loadCalculator, loadPublished } from '../bom-rules/service.js';
 import { assertRendererAvailable, enqueueModel } from '../models/model-jobs.js';
 import type { DesignModelType, RenderConfig, RenderLayout } from '../models/types.js';
-import { editableTemplate, officialArtwork, templateFaces } from '../product-systems/fs62/promotion.js';
+import { deriveLayout, editableTemplate, officialArtwork, templateFaces } from '../product-systems/fs62/promotion.js';
 import { defaultDesignSystem, resolveDesignSystem, systemByCode } from '../product-systems/index.js';
 import { unsupported } from '../product-systems/registry.js';
 import { fail } from './browser.js';
@@ -170,6 +170,7 @@ export async function restoreTemplate(
     const system = await systemByCode(db, defaultDesignSystem.code);
     if (system.id !== productSystemId) return null;
     const restored = editableTemplate(draft, layout);
+    const projected = deriveLayout(restored);
     const artwork = draft.artwork as { style?: unknown } | null;
     const images = draft.faces as Record<string, { image?: unknown }> | null;
     if (typeof artwork?.style !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(artwork.style)) return null;
@@ -180,8 +181,8 @@ export async function restoreTemplate(
       faces[wall.id] = { image };
     }
     const calculator = await loadCalculator(db, system);
-    if (!calculator.calculate(restored.layout).rows.length) return null;
-    return { draft: { ...restored.draft, artwork: { source: 'official', style: artwork.style }, faces }, layout: restored.layout };
+    if (!calculator.calculate(projected).rows.length) return null;
+    return { draft: { ...restored.draft, artwork: { source: 'official', style: artwork.style }, faces }, layout: projected };
   } catch (error) {
     if (error instanceof Error && 'statusCode' in error && (error.statusCode === 400 || error.statusCode === 409)) return null;
     throw error;
