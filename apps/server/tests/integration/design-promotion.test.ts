@@ -1,3 +1,9 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { renderImages } from '../helpers/render-images.js';
+import { processDesignModelJob } from '../../src/modules/design/models/model-jobs.js';
+import { fs62Renderer } from '../../src/modules/design/product-systems/fs62/model.js';
+import type { RenderConfig } from '../../src/modules/design/models/types.js';
 import { rendererConfig } from '../../src/config.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -193,5 +199,58 @@ test(
     assert.equal((await listMappings(pool, productSystemId)).items.find(item => item.sku === mapping.sku)?.factor, 3);
     await removeMapping(pool, mapping);
     assert.ok(!(await listMappings(pool, productSystemId)).items.some(item => item.sku === mapping.sku));
+  },
+);
+
+test(
+  'automatic promotion uses one new render, verifies stored bytes and adopts three pairs and three drafts',
+  { skip: !process.env.PROJECT_TEST_DATABASE_URL },
+  async t => {
+    const pool = await projectTestPool(t);
+    const fixture = await promotionFixture(pool);
+    const request = { ...fixture.input, authorizationBasis: 'confirmed', authorizedScope: 'public', supplements: true };
+    const config = { ...rendererConfig({}), enabled: true, bridgeUrl: '', assetsDirectory: '.', blenderExecutable: 'blender' };
+    const objects = new Map<string, Buffer>([['structure.glb', glb()]]);
+    const storage = {
+      getBuffer: async (key: string) => objects.get(key)!,
+      putBuffer: async (key: string, body: Uint8Array) => {
+        objects.set(key, Buffer.from(body));
+      },
+      deleteObject: async (key: string) => {
+        objects.delete(key);
+      },
+      signDownload: async (key: string) => key,
+    };
+    const run = () => promote(pool, storage, config, fixture.adminId, request);
+    const pending = await run();
+    assert.equal(pending.status, 'rendering');
+    assert.notEqual(pending.fullModelJobId, request.fullModelJobId);
+    assert.deepEqual(await run(), pending);
+    t.mock.method(fs62Renderer, 'render', async (_db: unknown, _storage: unknown, execution: RenderConfig, _job: unknown, work: string) => {
+      await writeFile(join(work, 'model.glb'), glb());
+      await renderImages(work, execution.executionId!);
+    });
+    const statuses: string[] = [];
+    await processDesignModelJob(pool, storage, config, pending.fullModelJobId, async (_, status) => {
+      statuses.push(status);
+    });
+    assert.deepEqual(statuses, ['running', 'succeeded']);
+    const key = [...objects.keys()].find(key => key.endsWith('/right-mask.png'))!;
+    const original = objects.get(key)!;
+    objects.set(key, objects.get(key.replace('right-mask', 'right'))!);
+    await assert.rejects(run(), { reason: 'DESIGN_PROMOTION_ASSET_INVALID' });
+    objects.set(key, original);
+    const receipt = await run();
+    assert.equal(receipt.status, 'completed');
+    assert.deepEqual(await run(), receipt);
+    const batch = (await pool.query('SELECT * FROM scheme_render_batches WHERE design_id=$1', [request.designId])).rows[0];
+    assert.equal(batch.manifest.jobId, pending.fullModelJobId);
+    assert.equal(batch.manifest.designRevision, 1);
+    const pairs = await pool.query(
+      "SELECT m.id FROM scheme_assets m JOIN scheme_assets r ON m.related_asset_id=r.id AND m.sort_order=r.sort_order AND r.type='rendering' AND m.scheme_id=r.scheme_id WHERE m.type='mask' AND m.scheme_id=$1",
+      [batch.scheme_id],
+    );
+    assert.equal(pairs.rowCount, 3);
+    assert.equal((await pool.query("SELECT id FROM scheme_assets WHERE scheme_id=$1 AND type='drawing'", [batch.scheme_id])).rowCount, 3);
   },
 );

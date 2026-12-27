@@ -46,6 +46,7 @@ vi.mock('#/api/core/projects', () => ({
 vi.mock('@vben/utils', () => ({ formatDateTime: (s: string) => s }));
 
 let app: App;
+let root: HTMLElement;
 beforeEach(async () => {
   vi.resetAllMocks();
   state.codes.clear();
@@ -56,7 +57,7 @@ beforeEach(async () => {
     structureModelJobId: 'structure',
     bomVersionId: 'bom',
   });
-  const root = document.createElement('div');
+  root = document.createElement('div');
   app = createApp(() => h(PromoteDesign, { designId: 'design' }));
   app.mount(root);
   button(root, '转为标准方案').click();
@@ -69,6 +70,42 @@ afterEach(() => {
 });
 
 describe('设计转正', () => {
+  it('具有两类上传权限时默认自动补图，渲染失败重试换键，成功后进入方案资源', async () => {
+    state.codes.add('assets-masks.upload');
+    state.codes.add('assets-drawings.upload');
+    state.codes.add('schemes.read');
+    button(root, '转为标准方案').click();
+    await flush();
+    expect(form.state.values.supplements).toBe(true);
+    form.edit({
+      authorizationBasis: '授权文件 123',
+      mode: 'full',
+      authorizedScope: '模型及全部视图',
+    });
+    state.promoteDesign
+      .mockRejectedValueOnce({
+        response: {
+          data: { error: { reason: 'DESIGN_PROMOTION_RENDER_FAILED' } },
+        },
+      })
+      .mockResolvedValueOnce({ status: 'completed', schemeCode: 'B' });
+    await modal.confirm();
+    await modal.confirm();
+    const [first, second] = state.promoteDesign.mock.calls;
+    expect(first?.[1]).toMatchObject({ supplements: true, mode: 'full' });
+    expect(second?.[1].requestKey).not.toBe(first?.[1].requestKey);
+    expect(state.push).toHaveBeenCalledWith({
+      name: 'SchemeDetail',
+      params: { code: 'B' },
+      query: { tab: 'assets' },
+    });
+  });
+  it('缺少报馆图上传权限时不得提交自动补图', async () => {
+    state.codes.add('assets-masks.upload');
+    form.edit({ supplements: true });
+    await modal.confirm();
+    expect(state.promoteDesign).not.toHaveBeenCalled();
+  });
   it('结构转正轮询沿用请求键和设计版本，不传私有模型，成功后按权限跳转', async () => {
     state.codes.add('schemes.read');
     state.promoteDesign
