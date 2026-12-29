@@ -60,6 +60,8 @@ import {
   terminalStatuses,
 } from './presentation';
 import PublicResultModal from './PublicResultModal.vue';
+import { deliveryFailureHint } from './quotation-delivery';
+import QuotationDeliveryTag from './QuotationDeliveryTag.vue';
 import QuotationEditor from './QuotationEditor.vue';
 const route = useRoute();
 const { hasAccessByCodes } = useAccess();
@@ -189,7 +191,7 @@ async function load() {
   if (project.value && overviewVisited.value)
     await loadImageUrls(project.value.projectId);
 }
-/** 状态变化会自动出现在客户的进度时间线中；保存后提示顾问按需补充给客户的说明 */
+/** 销售阶段与客户看到的报价发送进度分别更新。 */
 async function onSaved(changedStatus?: ProjectStatus) {
   await load();
   const record = project.value;
@@ -197,7 +199,10 @@ async function onSaved(changedStatus?: ProjectStatus) {
     return;
   Modal.confirm({
     title: '是否同时更新客户说明？',
-    content: `项目已变为「${statusLabels[changedStatus]}」，客户在「我的项目」中会自动看到这一进度节点。如需告知后续安排，可补充一段客户说明。`,
+    content:
+      changedStatus === 'quoted'
+        ? '销售阶段已更新为「已报价」。客户仅在邮件服务接受报价邮件或登记有效人工发送凭据后看到「报价已发送」。如需告知后续安排，可补充一段客户说明。'
+        : `项目已变为「${statusLabels[changedStatus]}」，客户在「我的项目」中会自动看到这一进度节点。如需告知后续安排，可补充一段客户说明。`,
     okText: '更新客户说明',
     cancelText: '暂不',
     onOk: () => publicResult.value?.open(record),
@@ -269,6 +274,18 @@ onMounted(load);
             : '项目已受理，原负责人及历史记录保留。该人员不能继续跟进，请由有分配权限的人员改派。'
         "
       />
+      <Alert
+        v-if="project.quotationDelivery?.status === 'failed' && !terminal"
+        type="error"
+        show-icon
+        :message="`报价邮件 r${project.quotationDelivery.revision} 发送失败，${deliveryFailureHint(project.quotationDelivery.errorCode)}`"
+      >
+        <template #action>
+          <Button size="small" @click="activeTab = 'quotation'">
+            查看报价
+          </Button>
+        </template>
+      </Alert>
       <Card>
         <template #title>
           {{ project.projectNo }}
@@ -340,6 +357,12 @@ onMounted(load);
         <Descriptions bordered :column="3" size="small" data-test="summary">
           <DescriptionsItem label="状态">
             {{ statusLabels[project.status] }}
+          </DescriptionsItem>
+          <DescriptionsItem
+            v-if="project.quotationDelivery"
+            label="最近报价发送"
+          >
+            <QuotationDeliveryTag :delivery="project.quotationDelivery" />
           </DescriptionsItem>
           <DescriptionsItem label="承接人">
             <Tag v-if="unassigned" color="orange">待分配</Tag>
@@ -456,7 +479,7 @@ onMounted(load);
               </DescriptionsItem>
               <DescriptionsItem
                 v-if="project.sourceType !== 'design_quote'"
-                label="参考差异 / 待确认"
+                label="结构适配"
                 :span="2"
               >
                 <template v-if="project.request.matchingSummary">
@@ -485,22 +508,33 @@ onMounted(load);
                     </li>
                   </ul>
                 </template>
+                <span v-else class="text-muted-foreground">无匹配记录</span>
+              </DescriptionsItem>
+              <DescriptionsItem
+                v-if="project.request.matchingSummary"
+                label="偏好差异"
+                :span="2"
+              >
+                {{
+                  project.request.matchingSummary.preferenceMisses?.join(
+                    '、',
+                  ) ||
+                  (project.request.matchingSummary.preferenceMisses
+                    ? '无已记录差异'
+                    : '未记录')
+                }}
+              </DescriptionsItem>
+              <DescriptionsItem
+                v-if="project.sourceType !== 'design_quote'"
+                label="待确认事项"
+                :span="2"
+              >
                 <ul v-if="pendingItems.length" class="mt-2 list-disc pl-5">
                   <li v-for="item in pendingItems" :key="item">
                     待确认：{{ item }}
                   </li>
                 </ul>
-                <span
-                  v-if="
-                    !pendingItems.length &&
-                    !project.request.matchingSummary?.differences.length
-                  "
-                  class="text-muted-foreground"
-                >
-                  {{
-                    project.request.matchingSummary ? '与确认条件一致，' : ''
-                  }}无待确认事项
-                </span>
+                <span v-else class="text-muted-foreground">无待确认事项</span>
               </DescriptionsItem>
               <DescriptionsItem label="补充说明" :span="2">
                 {{ project.request.notes ?? '—' }}

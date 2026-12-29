@@ -48,9 +48,12 @@ import {
 import {
   failureReason,
   operationFailureMessage,
+  quotationGaps,
+  scopeLabels,
   terminalStatuses,
   validationIssueText,
 } from './presentation';
+import { deliveryLabel } from './quotation-delivery';
 import {
   currencyScales,
   isDecimal,
@@ -98,9 +101,25 @@ const frozenItems = computed(() => props.project.materials.bom?.items ?? []);
 const sources = computed(
   () => new Map(frozenItems.value.map((row) => [row.id, row])),
 );
-const reviewIssues = computed(() =>
-  designReviewIssues(props.project, items.value, currency.value, basis.value),
+const partial = ref(false);
+const exclusions = ref('');
+const gaps = computed(() => quotationGaps(props.project, items.value));
+const requestedScope = computed(() =>
+  props.project.request.scopeCodes
+    ?.map((code) => scopeLabels[code] ?? code)
+    .join('、'),
 );
+const reviewIssues = computed(() => {
+  const issues = designReviewIssues(
+    props.project,
+    items.value,
+    currency.value,
+    basis.value,
+  );
+  if (!partial.value) issues.push(...gaps.value);
+  else if (!exclusions.value.trim()) issues.push('分项报价须填写不包含范围');
+  return issues;
+});
 const displayed = ref<null | Quotation>(null);
 const baseRevision = ref(0);
 const baseProjectRevision = ref(0);
@@ -141,6 +160,8 @@ const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
   wrapperClass: 'grid-cols-2',
   handleValuesChange: (values) => {
+    partial.value = values.scopeMode === 'partial';
+    exclusions.value = String(values.exclusions ?? '');
     if (typeof values.currency === 'string') currency.value = values.currency;
     if (typeof values.priceBasis === 'string') basis.value = values.priceBasis;
     if (!initializing) dirty.value = true;
@@ -175,6 +196,7 @@ const [Form, formApi] = useVbenForm({
       expectedRevision: baseProjectRevision.value,
       expectedQuotationRevision: baseRevision.value,
       requestKey: '',
+      scopeMode: values.scopeMode === 'partial' ? 'partial' : 'full',
       currency: String(values.currency),
       priceBasis: values.priceBasis as QuotationInput['priceBasis'],
       validUntil: String(values.validUntil),
@@ -270,6 +292,18 @@ const [Form, formApi] = useVbenForm({
       },
     },
     {
+      component: 'Select',
+      fieldName: 'scopeMode',
+      label: '报价范围',
+      rules: 'selectRequired',
+      componentProps: {
+        options: [
+          { value: 'full', label: '完整报价' },
+          { value: 'partial', label: '分项报价' },
+        ],
+      },
+    },
+    {
       component: 'Textarea',
       fieldName: 'inclusions',
       label: '包含范围',
@@ -342,7 +376,7 @@ function rowClass(record: QuotationItem) {
 const revisionOptions = computed(() =>
   revisions.value.map((revision) => ({
     value: revision.revision,
-    label: `r${revision.revision} · ${revision.completeness === 'ready' ? '完整' : '待补'} · ${
+    label: `r${revision.revision} · ${deliveryLabel(revision.deliveryStatus, revision.deliveryErrorCode)} · ${revision.completeness === 'ready' ? '已核齐' : '待补'} · ${
       revision.totalAmount === null
         ? '待补价格'
         : `${revision.currency} ${revision.totalAmount}`
@@ -404,18 +438,24 @@ async function initialize(quotation: null | Quotation, historyMode = false) {
   items.value = quotation ? cloneDeep(quotation.items) : [];
   await formApi.reset();
   await formApi.setValues(
-    quotation ?? {
-      currency: props.project.request.materialBudget?.currency ?? 'CNY',
-      priceBasis: 'excluded',
-      validUntil: new Date(Date.now() + 30 * 86_400_000)
-        .toISOString()
-        .slice(0, 10),
-      validityTimeZone: 'Asia/Shanghai',
-      terms: '',
-      inclusions: '',
-      exclusions: '',
-      changeReason: '',
-    },
+    quotation
+      ? {
+          ...quotation,
+          scopeMode: quotation.scopeMode ?? (historyMode ? undefined : 'full'),
+        }
+      : {
+          scopeMode: 'full',
+          currency: props.project.request.materialBudget?.currency ?? 'CNY',
+          priceBasis: 'excluded',
+          validUntil: new Date(Date.now() + 30 * 86_400_000)
+            .toISOString()
+            .slice(0, 10),
+          validityTimeZone: 'Asia/Shanghai',
+          terms: '',
+          inclusions: '',
+          exclusions: '',
+          changeReason: '',
+        },
   );
   await nextTick();
   dirty.value = false;
@@ -722,7 +762,7 @@ watch(
       <Button v-if="viewingHistory" @click="backToCurrent">回到当前</Button>
       <Button v-else-if="dirty" @click="discardDraft">放弃草稿</Button>
       <Button
-        v-access:code="['projects.quotation-download']"
+        v-if="hasAccessByCodes(['projects.quotation-download'])"
         :disabled="!displayed || displayed.completeness !== 'ready'"
         @click="download"
       >
@@ -733,7 +773,28 @@ watch(
       class="min-w-0"
       :disabled="!canEdit || saving || locked || viewingHistory"
     >
+      <p v-if="requestedScope" class="mb-3 text-sm">
+        客户询价范围：{{ requestedScope }}
+      </p>
+      <p
+        v-if="displayed && !displayed.scopeMode"
+        class="mb-3 text-sm text-muted-foreground"
+      >
+        原修订未记录报价范围。{{
+          viewingHistory ? '' : '本次编辑默认按完整报价核对。'
+        }}
+      </p>
       <Form />
+      <Alert
+        v-if="partial && !viewingHistory"
+        show-icon
+        type="info"
+        message="分项报价须填写不包含范围，邮件和 Excel 会列出排除项。"
+      >
+        <template v-if="gaps.length" #description>
+          {{ gaps.join('、') }}
+        </template>
+      </Alert>
       <div class="my-4 flex gap-3">
         <Button
           v-access:code="['projects.quotation']"
@@ -1012,12 +1073,28 @@ watch(
       行报价。尚未保存的价格、备注和服务行会丢失。
     </ReplaceModal>
     <SendModal>
+      <p class="mb-2 text-sm">
+        {{ partial ? '分项报价' : '完整报价' }} · {{ currency }} {{ liveTotal }}
+      </p>
+      <p v-if="partial" class="mb-2 text-sm">
+        不包含范围：{{ exclusions }}
+        <span v-if="gaps.length">（{{ gaps.join('、') }}）</span>
+      </p>
       <p class="text-sm">
-        保存新修订后，系统会把报价单（Excel 附件）通过邮件发送到客户联系邮箱
+        保存新修订后，报价邮件（含 Excel 附件）将进入发送队列，收件邮箱为
         <strong data-test="send-recipient">{{ recipient }}</strong>，项目转为「已报价」。
       </p>
       <p class="mt-2 text-sm text-muted-foreground">
-        邮件进入发送队列，送达或失败都会记录在时间线中；修订已过有效期时整体不保存。
+        发送结果会记录在时间线中。保存时已过期的修订无法保存，排队期间过期则保留修订并停止发送。
+      </p>
+      <p
+        v-if="
+          revisions.some((revision) => revision.deliveryStatus === 'pending') ||
+          project.quotationDelivery?.status === 'pending'
+        "
+        class="mt-2 text-sm text-orange-500"
+      >
+        仍有报价邮件在排队，发送新修订不会取消此前的邮件。
       </p>
     </SendModal>
   </Card>

@@ -10,7 +10,7 @@ export interface MyProject {
   exhibition: QuoteRequest['exhibition'] | null; createdAt: string; progressUpdatedAt: string
 }
 /** 客户可见进度节点，由服务端按项目事件推导 */
-export type ProgressStep = 'submitted' | 'advisor_assigned' | 'advisor_changed' | 'following' | 'quote_sent' | 'won' | 'lost' | 'closed' | 'reopened'
+export type ProgressStep = 'submitted' | 'advisor_assigned' | 'advisor_changed' | 'following' | 'quote_pending' | 'quote_failed' | 'quote_unknown' | 'quote_sent' | 'won' | 'lost' | 'closed' | 'reopened'
 export interface ProjectProgress {
   /** 客户可见内容最近一次变化的时间，内部操作不计入 */
   updatedAt: string

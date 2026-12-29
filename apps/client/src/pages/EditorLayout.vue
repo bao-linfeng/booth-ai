@@ -53,7 +53,7 @@ function showWorkbenchView(value: 'orbit' | 'visual' | 'art' | 'framework') {
 const { selected, editError, selectEntity: select, addEntity, changeConfig, duplicate, toggleLock, rotateStep, makeEntity, place, updateSelected: applyEdit } = useLayoutEditing(config, entities, selectedId)
 watch(selectedId, () => { selectedArch.value = null }, { flush: 'sync' })
 const ready = ref(false)
-const { result, previewError, productionIssue, exportError, downloading, retry, download } = useDesignBom(() => ready.value && view.value === 'bom', () => fixtureModels.value)
+const { result, previousPreview, previewError, productionIssue, exportError, downloading, retry, download } = useDesignBom(() => ready.value && view.value === 'bom', () => fixtureModels.value)
 const infoLine = computed(() => {
   const size = `${Math.round(config.width * 1000)} × ${Math.round(config.depth * 1000)} mm`
   return `${size} · ${entities.value.filter(entity => entity.kind === 'wall').length} 道墙 · ${entities.value.filter(entity => entity.kind === 'fixture').length} 件展具`
@@ -218,7 +218,7 @@ onBeforeUnmount(() => {
       <div class="design-layout-workspace editor-workspace" :class="{ 'is-fullscreen': fullscreen, 'is-single': collapsed || view === 'bom', 'is-collapsed': collapsed }">
         <DesignBomPanel
           v-if="view === 'bom'" :width="config.width" :depth="config.depth"
-          :result="result" :error="previewError" :export-error="exportError"
+          :result="result" :previous-preview="previousPreview" :error="previewError" :export-error="exportError"
           :downloading="downloading" @retry="retry" @download="download"
         />
         <DesignPreviewPanel v-else class="design-layout-preview">

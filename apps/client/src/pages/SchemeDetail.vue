@@ -22,6 +22,8 @@ import { Badge } from "@/components/ui/badge";
 import ImagePreviewDialog from "@/components/ImagePreviewDialog.vue";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import MainLayout from '@/layouts/MainLayout.vue'
+import { readSelectionQuoteHandoff } from "@/features/selection/handoff";
+import MatchSummary from "@/features/selection/MatchSummary.vue";
 import SchemeGallery from "@/features/selection/SchemeGallery.vue";
 import type { SchemeDetail } from "@/features/selection/types";
 import { apiFetch } from "@/lib/api-client";
@@ -312,6 +314,9 @@ const specifications = computed(() => {
 // 客服输入框的“发送当前方案”：只登记已加载的正式方案，预览示例方案服务端不存在
 const { consult: consultCustomerService } = useSchemeCustomerService(() =>
   liveData.value?.code ? { schemeCode: liveData.value.code } : null);
+const matchingSummary = computed(() => liveData.value && typeof route.query.matchId === 'string'
+  ? readSelectionQuoteHandoff(liveData.value.code, route.query.matchId)?.matchingSummary
+  : null);
 const quoteLocation = computed(() => ({
   path: `/schemes/${encodeURIComponent(item.value?.code ?? '')}/quote`,
   query: {
@@ -386,6 +391,7 @@ onMounted(() => {
             <div class="space-y-3 py-6">
               <h3 class="font-medium">{{ t('schemeDetail.quoteCallout') }}</h3>
               <p class="text-sm leading-relaxed text-muted-foreground">{{ t('schemeDetail.quoteNote') }}</p>
+              <MatchSummary v-if="matchingSummary" :summary="matchingSummary" />
               <Button as-child class="w-full"><RouterLink :to="quoteLocation">{{ t('schemeDetail.requestQuote') }}<ArrowUpRight class="ml-2 size-4" aria-hidden="true" /></RouterLink></Button>
               <p class="text-sm leading-relaxed text-muted-foreground">{{ t('schemeDetail.quoteDisclaimer') }}</p>
               <Button variant="outline" class="w-full" @click="consultCustomerService"><MessageCircle class="mr-2 size-4" aria-hidden="true" />{{ t('customerService.consult') }}</Button>

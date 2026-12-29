@@ -52,7 +52,7 @@ test('design APIs use the unified template response and distinguish model types'
   }
 })
 
-test('draft BOM preview only scopes existing records to their saved design', async () => {
+test('BOM preview distinguishes a browser draft from saved and anonymous layouts', async () => {
   const { requests } = await server.ssrLoadModule('virtual:design-api')
   const { previewDesignBom } = await server.ssrLoadModule('/src/services/api/design/bom.ts')
   const signal = new AbortController().signal
@@ -61,7 +61,11 @@ test('draft BOM preview only scopes existing records to their saved design', asy
     const { path, options } = requests.at(-1)
     assert.equal(path, '/api/v1/client/design/bom/preview')
     assert.equal(options.body.designId, designId)
+    assert.equal(options.body.draftId, undefined)
   }
+  await previewDesignBom({ width: 3000 }, signal, { draftId: 'draft' })
+  assert.equal(requests.at(-1).options.headers['X-Design-Browser'], '1')
+  assert.deepEqual(requests.at(-1).options.body, { draftId: 'draft', layout: { width: 3000 } })
 })
 
 test('unsupported product systems show an actionable message and unrelated errors keep their own fallback', async () => {

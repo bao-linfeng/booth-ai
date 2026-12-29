@@ -15,6 +15,7 @@ import { getThemeJob } from '@/services/api/scheme-theme-jobs'
 import { bindProjectArtworks, getMyProject, type MyProjectDetail } from '@/services/api/projects'
 import { shouldRefreshGeneration, useAsyncJob } from '@/composables/useAsyncJob'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
+import { useCredits } from '@/composables/useCredits'
 import { randomUuid } from '@/lib/random-uuid'
 import { cn } from '@/lib/utils'
 
@@ -24,6 +25,7 @@ const { t } = useI18n()
 const directionLabels = computed(() => getDirectionLabels(t))
 const reasonLabels = computed(() => getReasonLabels(t))
 const auth = useAuthStore()
+const { available, fetchBalance } = useCredits()
 const job = ref<ArtworkJob>()
 const context = ref<ArtworkContext>()
 const reference = ref('')
@@ -88,7 +90,9 @@ const asyncJob = useAsyncJob<ArtworkJob>({
   openEvents: openArtworkJobEvents,
   isPending: data => ['pending', 'queued', 'running', 'settling'].includes(data.status),
   onData: data => {
+    const wasRunning = !job.value || isRunning.value
     job.value = data
+    if (wasRunning && !isRunning.value) void fetchBalance()
     reference.value = data.referencePreviewUrl ?? ''
     context.value = { schemeCode: data.schemeCode, ...data.themeSelection }
     imageLinks.markFresh()
@@ -113,6 +117,7 @@ async function load() {
   try {
     if (route.params.jobId) await fetchJob(true)
     else {
+      void fetchBalance()
       const themeJobId = String(route.query.themeJobId ?? '')
       const theme = await getThemeJob(themeJobId)
       if (!alive(version)) return
@@ -162,12 +167,14 @@ async function generate() {
       writeDraft(key, pending.value)
     }
     const receipt = await createArtworkJob(pending.value)
+    void fetchBalance()
     if (!alive(version)) return
     removeDraft(key); pending.value = undefined
     await router.push({ path: `/artworks/${receipt.jobId}`, query: projectId.value ? { projectId: projectId.value } : {} })
   } catch (failure: unknown) {
     if (!alive(version)) return
     const status = statusOf(failure)
+    if (status === 402) void fetchBalance()
     if (status && status < 500 && ![408, 429].includes(status)) {
       // 服务端已明确拒绝，未创建任务：丢弃原请求键，按原因给出恢复路径
       const reason = reasonOf(failure)
@@ -243,7 +250,8 @@ onUnmounted(() => { destroyed = true; epoch++; asyncJob.stop() })
         <section class="space-y-6">
           <Card v-if="!job" class="border-0"><CardContent class="space-y-6 p-6 md:p-8">
             <div><p class="studio-eyebrow">{{ t('artworkJob.generateTitle') }}</p><h2 class="mt-2 text-xl font-medium">{{ t('artworkJob.generateDesc') }}</h2><p class="mt-3 text-sm leading-7 text-muted-foreground">{{ t('artworkJob.generateNote') }}</p></div>
-            <dl v-if="offer" class="grid gap-5 border-y py-5 text-sm sm:grid-cols-3">
+            <dl v-if="offer" class="grid gap-5 border-y py-5 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <div><dt class="text-muted-foreground">{{ t('schemeTheme.balanceLabel') }}</dt><dd class="mt-2 font-mono text-lg">{{ available === null ? t('common.creditsUnknown') : `${available} ${t('common.credits')}` }}</dd></div>
               <div><dt class="text-muted-foreground">{{ t('artworkJob.costPerDir') }}</dt><dd class="mt-2 font-mono text-lg">{{ offer.unitCredits }} <span class="font-sans text-sm">{{ t('artworkJob.costCredits') }}</span></dd></div>
               <div><dt class="text-muted-foreground">{{ t('artworkJob.costPreoccupy') }}</dt><dd class="mt-2 font-mono text-lg">{{ offer.maxCredits }} <span class="font-sans text-sm">{{ t('artworkJob.costCredits') }}</span></dd></div>
               <div><dt class="text-muted-foreground">{{ t('artworkJob.costSettlement') }}</dt><dd class="mt-2">{{ t('artworkJob.costBySuccess') }}</dd></div>

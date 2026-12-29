@@ -9,7 +9,7 @@ import { successResponse } from '../../schemas.js';
 import { createQuoteRequest, loadQuoteContext } from '../../../modules/projects/service.js';
 import { quoteContextSchema, quoteReceiptSchema, quoteSchema } from './schema.js';
 import { resolveVisitor } from '../../../modules/customer-service/visitors.js';
-import { recordMatchEvent } from '../../../modules/match/analytics/events.js';
+import { publishInquiryEvents } from '../../../modules/match/analytics/events.js';
 import { getProvidedVisitorId } from '../match/identity.js';
 import { visitorToken } from '../customer-service/visitor-cookie.js';
 
@@ -40,12 +40,12 @@ export async function registerQuoteRequestRoutes(app: FastifyInstance, pool: pg.
       // 匿名提交绑定客服访客（令牌缺失或无效时照常受理），供访客以项目为上下文咨询
       const visitorId = userId ? null : await resolveVisitor(pool, visitorToken(request));
       const { matchId, ...input } = request.body;
-      const result = await createQuoteRequest(pool, userId, input, requestMessageLocale(request), visitorId);
-      if (!result.replayed && matchId) {
-        await recordMatchEvent(pool, matchId, input.schemeCode, 'inquiry', userId, getProvidedVisitorId(request)).catch(() =>
-          request.log.warn('Match inquiry tracking failed'),
-        );
-      }
+      const result = await createQuoteRequest(pool, userId, input, requestMessageLocale(request), visitorId, {
+        matchId,
+        visitorId: getProvidedVisitorId(request),
+      });
+      if (matchId || result.replayed)
+        await publishInquiryEvents(pool, result.receipt.projectId).catch(() => request.log.warn('Match inquiry tracking deferred'));
       return reply.code(result.replayed ? 200 : 201).send({ code: 0, data: result.receipt });
     },
   );

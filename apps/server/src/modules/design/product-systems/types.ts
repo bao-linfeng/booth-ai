@@ -41,6 +41,7 @@ export interface ParsedBomRules {
   serialize(): unknown;
 }
 export interface BomRuleProvider {
+  readonly engineVersion: string;
   readonly schemaVersion: number;
   readonly settingsSchema: object;
   getDefaultSettings(): unknown;

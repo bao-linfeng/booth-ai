@@ -121,8 +121,32 @@ async function generationsSection(pool: pg.Pool, bounds: Bounds) {
   return { overview, daily: alignDaily(bounds.dates, daily), users, statuses: orderedDistribution(generationStatuses, statuses) };
 }
 
+interface ProjectOrigin {
+  source: 'matched' | 'direct' | 'unknown' | 'design_quote' | 'custom_request';
+  created: number;
+  won: number;
+  unclaimed: number;
+}
+
+/** 按建项时的询价来源统计，未认领是其中的项目数，不并入已实名的询价客户数。 */
+async function projectOrigins(pool: pg.Pool, bounds: Bounds) {
+  return (
+    await pool.query<ProjectOrigin>(
+      `SELECT
+    CASE WHEN p.source_type <> 'quote_request' THEN p.source_type
+         WHEN a.match_id IS NOT NULL THEN 'matched'
+         WHEN a.has_reference=false THEN 'direct' ELSE 'unknown' END AS source,
+    count(*)::int AS created,count(*) FILTER (WHERE p.status='won')::int AS won,
+    count(*) FILTER (WHERE p.customer_user_id IS NULL)::int AS unclaimed
+    FROM projects p LEFT JOIN project_match_attribution a ON a.project_id=p.id
+    WHERE p.created_at >= $1 GROUP BY 1 ORDER BY 1`,
+      [bounds.startAt],
+    )
+  ).rows;
+}
+
 async function projectsSection(pool: pg.Pool, bounds: Bounds) {
-  const [overview, daily, customers, statuses, monthly] = await Promise.all([
+  const [overview, daily, customers, statuses, monthly, firstWins] = await Promise.all([
     totals(pool, 'projects', bounds.startAt),
     dailyCounts(pool, 'projects', bounds.startAt),
     pool
@@ -148,6 +172,16 @@ async function projectsSection(pool: pg.Pool, bounds: Bounds) {
         [bounds.monthStartAt],
       )
       .then(result => result.rows),
+    pool
+      .query<{ month: string; total: number }>(
+        `SELECT to_char(first_won_at AT TIME ZONE '${timeZone}','YYYY-MM') AS month,count(*)::int AS total
+       FROM (SELECT project_id,min(created_at) AS first_won_at FROM project_events
+         WHERE kind='follow-up' AND payload->>'status'='won' AND payload->>'fromStatus' IS DISTINCT FROM 'won'
+         GROUP BY project_id) wins
+       WHERE first_won_at >= $1 GROUP BY 1`,
+        [bounds.monthStartAt],
+      )
+      .then(result => new Map(result.rows.map(row => [row.month, row.total]))),
   ]);
   const byMonth = new Map(monthly.map(row => [row.month, row]));
   return {
@@ -157,6 +191,7 @@ async function projectsSection(pool: pg.Pool, bounds: Bounds) {
     statuses: orderedDistribution(projectStatuses, statuses),
     monthly: {
       created: bounds.months.map(month => byMonth.get(month)?.created ?? 0),
+      firstWon: bounds.months.map(month => firstWins.get(month) ?? 0),
       won: bounds.months.map(month => byMonth.get(month)?.won ?? 0),
     },
   };
@@ -169,11 +204,12 @@ async function projectsSection(pool: pg.Pool, bounds: Bounds) {
 export async function getDashboardAnalytics(pool: pg.Pool, permissions: string[], days: AnalyticsRangeDays) {
   const granted = new Set(permissions);
   const bounds = await loadBounds(pool, days);
-  const [users, searches, generations, projects] = await Promise.all([
+  const [users, searches, generations, projects, origins] = await Promise.all([
     granted.has('users.read') ? usersSection(pool, bounds) : null,
     granted.has('match-analytics.read') ? searchesSection(pool, bounds) : null,
     granted.has('scheme-generation-jobs.read') ? generationsSection(pool, bounds) : null,
     granted.has('projects.read') ? projectsSection(pool, bounds) : null,
+    granted.has('projects.read') && granted.has('match-analytics.read') ? projectOrigins(pool, bounds) : null,
   ]);
   const sections = { users, searches, generations, projects };
   const metrics = (Object.keys(sections) as AnalyticsMetricKey[]).flatMap(key => {
@@ -203,6 +239,7 @@ export async function getDashboardAnalytics(pool: pg.Pool, permissions: string[]
     months: bounds.months,
     overview: metrics.map(({ key, value, total }) => ({ key, value, total })),
     trend: metrics.map(({ key, daily }) => ({ key, data: daily })),
+    projectOrigins: origins,
     monthlyProjects: projects?.monthly ?? null,
     funnel,
     projectStatuses: projects?.statuses ?? null,

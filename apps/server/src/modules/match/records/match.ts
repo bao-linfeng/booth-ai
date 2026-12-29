@@ -290,12 +290,14 @@ function scorePreferences(candidate: Candidate, requirement: Requirement, text: 
   return { score, misses };
 }
 
-/** direct 优先 → 尺寸偏差小 → 待确认项少 → 偏好分高 → 方案编号。 */
+/** direct 优先 → 尺寸偏差小 → 开口符合 → 待确认项少 → 偏好分高 → 方案编号。 */
 function compareRanked(a: RankedItem, b: RankedItem): number {
   const aDirect = a.item.matchType === 'direct' ? 1 : 0;
   const bDirect = b.item.matchType === 'direct' ? 1 : 0;
   if (aDirect !== bDirect) return bDirect - aDirect;
   if (a.deviation !== b.deviation) return a.deviation - b.deviation;
+  const openingMiss = (entry: RankedItem) => entry.item.differences.some(difference => difference.field === 'openingCount');
+  if (openingMiss(a) !== openingMiss(b)) return openingMiss(a) ? 1 : -1;
   if (a.item.pendingConfirmations.length !== b.item.pendingConfirmations.length)
     return a.item.pendingConfirmations.length - b.item.pendingConfirmations.length;
   if (a.preference !== b.preference) return b.preference - a.preference;

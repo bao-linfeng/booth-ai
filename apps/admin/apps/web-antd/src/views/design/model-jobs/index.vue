@@ -224,6 +224,17 @@ async function show(id: string) {
           <DescriptionsItem label="模型类型">
             {{ detail.modelType === 'structure' ? '结构模型' : '完整模型' }}
           </DescriptionsItem>
+          <DescriptionsItem label="渲染资源版本">
+            <template v-if="detail.resourceVersion">
+              <code class="mr-2" :title="detail.resourceVersion">
+                {{ detail.resourceVersion.slice(0, 12) }}
+              </code>
+              <Tag :color="detail.resourcesChanged ? 'orange' : 'green'">
+                {{ detail.resourcesChanged ? '资源已更新' : '当前版本' }}
+              </Tag>
+            </template>
+            <span v-else>历史任务未记录</span>
+          </DescriptionsItem>
           <DescriptionsItem label="状态">
             <Tag :color="colors[detail.status]">
               {{ labels[detail.status] }}

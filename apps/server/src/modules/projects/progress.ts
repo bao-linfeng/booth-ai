@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import type { ProjectRecord } from './repository.js';
+import { loadQuotationDeliveries } from './quotation-delivery.js';
 
 /** 客户端进度时间线的节点，只表达发生了什么；内部跟进内容、报价明细与承接人身份都不外露 */
 export const progressSteps = [
@@ -7,6 +8,9 @@ export const progressSteps = [
   'advisor_assigned',
   'advisor_changed',
   'following',
+  'quote_pending',
+  'quote_failed',
+  'quote_unknown',
   'quote_sent',
   'won',
   'lost',
@@ -28,7 +32,6 @@ interface EventRow {
   fromStatus: string | null;
   assigneeAdminId: string | null;
   fromAdminId: string | null;
-  quoteEvidence: boolean;
   publicResult: boolean;
   legacyStatus: string | null;
   createdAt: Date;
@@ -48,8 +51,6 @@ function stepOf(event: EventRow): ProgressStep | 'advisor' | null {
       return legacySteps[event.legacyStatus ?? ''] ?? null;
     case 'follow-up': {
       const changed = !!event.status && event.status !== event.fromStatus;
-      // 已报价状态下再次发送报价（重新报价）也是客户可见的节点
-      if (event.status === 'quoted' && (changed || event.quoteEvidence)) return 'quote_sent';
       if (!changed) return null;
       if (terminal.includes(event.fromStatus ?? '')) return 'reopened';
       return statusSteps.includes(event.status!) ? (event.status as ProgressStep) : null;
@@ -71,7 +72,7 @@ export async function loadCustomerProgress(
         await db.query<EventRow>(
           `SELECT project_id AS "projectId",kind,payload->>'status' AS status,payload->>'fromStatus' AS "fromStatus",
       payload->>'assigneeAdminId' AS "assigneeAdminId",payload->>'fromAdminId' AS "fromAdminId",
-      payload ? 'quoteEvidence' AS "quoteEvidence",payload ? 'publicResult' AS "publicResult",
+      payload ? 'publicResult' AS "publicResult",
       payload->>'legacyStatus' AS "legacyStatus",created_at AS "createdAt"
     FROM project_events WHERE project_id=ANY($1::uuid[]) AND kind IN ('accepted','assignment','follow-up','public-result','legacy_import')
     ORDER BY created_at,id`,
@@ -79,6 +80,10 @@ export async function loadCustomerProgress(
         )
       ).rows
     : [];
+  const deliveries = await loadQuotationDeliveries(
+    db,
+    projects.map(project => project.projectId),
+  );
   const progress = new Map<string, CustomerProgress>();
   for (const project of projects) {
     const submittedAt = new Date(project.createdAt);
@@ -96,6 +101,16 @@ export async function loadCustomerProgress(
       else if (step) timeline.push({ step, at: event.createdAt });
       if ((step || changesNote(event)) && event.createdAt > updatedAt) updatedAt = event.createdAt;
     }
+    const quotes = deliveries.get(project.projectId) ?? [];
+    for (const [index, quote] of quotes.entries()) {
+      // 后续修订已发起时，旧修订的迟到结果只归档在对应修订，不能改变客户当前进度。
+      const next = quotes[index + 1];
+      if (next && (quote.status === 'pending' || quote.at >= next.requestedAt)) continue;
+      const step = quote.status === 'manual' || quote.status === 'accepted' ? 'quote_sent' : (`quote_${quote.status}` as const);
+      timeline.push({ step, at: quote.at });
+      if (quote.at > updatedAt) updatedAt = quote.at;
+    }
+    timeline.sort((a, b) => a.at.getTime() - b.at.getTime());
     progress.set(project.projectId, {
       updatedAt,
       // 迁入数据可能没有发布事件，此时以项目最近更新时间作为发布时间

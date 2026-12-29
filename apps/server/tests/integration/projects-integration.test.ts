@@ -11,6 +11,8 @@ import { linkProjectScheme, saveQuotation, type SchemeLinkInput } from '../../sr
 import { getProject } from '../../src/modules/projects/repository.js';
 import { claimQuotationEmails, releaseQuotationEmails, renderQuotationEmail } from '../../src/modules/projects/quotation-emails.js';
 import type { CustomRequestInput, QuoteInput } from '../../src/modules/projects/domain.js';
+import { getMatchRanking, publishInquiryEvents } from '../../src/modules/match/analytics/events.js';
+import { getDashboardAnalytics } from '../../src/modules/dashboard/analytics.js';
 import { emptyRequirement } from '../../src/modules/match/domain.js';
 import { listDeliverables, signDeliverable } from '../../src/modules/assets/deliverables.js';
 
@@ -148,9 +150,45 @@ test(
     const replay = await app.inject({ method: 'POST', url: '/quote-requests', headers, payload: input });
     assert.equal(replay.statusCode, 200);
     assert.equal(replay.json().data.projectId, receipt.projectId);
-    const created = await app.inject({ method: 'POST', url: '/quote-requests', headers, payload: { ...input, requestKey: randomUUID() } });
+    const matchId = randomUUID();
+    const payload = { ...input, matchId, requestKey: randomUUID() };
+    await pool.query("INSERT INTO match_attempts(id,visitor_id) VALUES($1,'test')", [matchId]);
+    await pool.query(
+      `INSERT INTO match_records(id,attempt_id,visitor_id,user_id,mode,status,final_requirement,result_snapshot,rules_version,dictionary_version,duration_ms)
+      VALUES($1,$1,'test',$2,'filtered','matched','{}',$3,'r','d',1)`,
+      [matchId, user, JSON.stringify([{ code }])],
+    );
+    await pool.query(`CREATE FUNCTION fail_inquiry() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'simulated failure'; END $$;
+      CREATE TRIGGER fail_tracking BEFORE INSERT ON match_events FOR EACH ROW EXECUTE FUNCTION fail_inquiry()`);
+    const created = await app.inject({ method: 'POST', url: '/quote-requests', headers, payload });
     assert.equal(created.statusCode, 201);
     const createdId = created.json<{ data: { projectId: string } }>().data.projectId;
+    assert.deepEqual(
+      (await pool.query('SELECT match_id,scheme_code,recorded_at FROM project_match_attribution WHERE project_id=$1', [createdId])).rows,
+      [{ match_id: matchId, scheme_code: code, recorded_at: null }],
+    );
+    assert.equal((await pool.query('SELECT 1 FROM match_events')).rowCount, 0);
+    assert.equal((await getMatchRanking(pool, {})).ranking[0]?.inquiries, 1);
+    await pool.query('DROP TRIGGER fail_tracking ON match_events');
+    const replayedInquiry = await app.inject({
+      method: 'POST',
+      url: '/quote-requests',
+      headers,
+      payload: { ...payload, matchId: randomUUID() },
+    });
+    assert.equal(replayedInquiry.statusCode, 200);
+    assert.equal(replayedInquiry.json().data.projectId, createdId);
+    assert.equal(
+      (await pool.query("SELECT 1 FROM match_events WHERE match_id=$1 AND scheme_code=$2 AND kind='inquiry'", [matchId, code])).rowCount,
+      1,
+    );
+    await publishInquiryEvents(pool);
+    assert.equal((await getMatchRanking(pool, {})).ranking[0]?.inquiries, 1);
+    assert.deepEqual((await getDashboardAnalytics(pool, ['projects.read', 'match-analytics.read'], 7)).projectOrigins, [
+      { source: 'direct', created: 2, won: 0, unclaimed: 0 },
+      { source: 'matched', created: 1, won: 0, unclaimed: 0 },
+    ]);
     projects.push(createdId);
     assert.notEqual(createdId, receipt.projectId);
     await assert.rejects(createQuoteRequest(pool, user, { ...input, notes: '异体' }), { reason: 'IDEMPOTENCY_CONFLICT' });
@@ -158,6 +196,33 @@ test(
     projects.push(second.receipt.projectId);
     assert.notEqual(second.receipt.projectId, receipt.projectId);
     const line = (await getProject(pool, second.receipt.projectId)).materials.bom!.items[0]!;
+    const freight = {
+      requestKey: randomUUID(),
+      expectedRevision: 1,
+      expectedQuotationRevision: 0,
+      currency: 'CNY',
+      priceBasis: 'included' as const,
+      validUntil: '2099-12-31',
+      validityTimeZone: 'Asia/Shanghai',
+      terms: '',
+      inclusions: '运费',
+      exclusions: '',
+      changeReason: '先核运费',
+      items: [{ kind: 'transport' as const, clientLineId: 'freight', name: '运输', quantity: '1', pricingUnit: '次', unitPrice: '30' }],
+    };
+    await assert.rejects(saveQuotation(pool, createdId, admin, { ...freight, sendEmail: true }), { reason: 'QUOTATION_INCOMPLETE' });
+    const incomplete = await saveQuotation(pool, createdId, admin, { ...freight, requestKey: randomUUID() });
+    assert.equal(incomplete.quotation.completeness, 'incomplete');
+    const partialQuote = await saveQuotation(pool, createdId, admin, {
+      ...freight,
+      requestKey: randomUUID(),
+      scopeMode: 'partial',
+      exclusions: '不含材料',
+      expectedRevision: incomplete.projectRevision,
+      expectedQuotationRevision: 1,
+    });
+    assert.equal(partialQuote.quotation.completeness, 'ready');
+    assert.equal(partialQuote.quotation.totalAmount, '30.00');
     const priced = await saveQuotation(pool, second.receipt.projectId, admin, {
       requestKey: randomUUID(),
       expectedRevision: 1,
@@ -375,17 +440,37 @@ test(
       ON CONFLICT (dictionary_id,item_value) DO UPDATE SET enabled=true RETURNING id`,
       )
     ).rows[0]!.id;
+    await pool.query(
+      `INSERT INTO dictionary_items(dictionary_id,item_value,item_label)
+       SELECT id,'2','两面开口' FROM dictionaries WHERE code='opening_count'
+       ON CONFLICT (dictionary_id,item_value) DO UPDATE SET enabled=true`,
+    );
+    const budgetTierId = (
+      await pool.query<{ id: string }>(
+        "SELECT i.id FROM dictionary_items i JOIN dictionaries d ON d.id=i.dictionary_id WHERE d.code='budget_tier' AND d.enabled AND i.enabled LIMIT 1",
+      )
+    ).rows[0]!.id;
     const matched = await createQuoteRequest(pool, user, {
       ...input,
       requestKey: randomUUID(),
       requirementContext: {
         originalDescription: '6x6 展台',
-        confirmedRequirements: { ...emptyRequirement(), boothSpaceId, lengthMm: 6000, widthMm: 6000, areaM2: 36 },
+        confirmedRequirements: {
+          ...emptyRequirement(),
+          boothSpaceId,
+          budgetTierId,
+          openingCount: 2,
+          maxHeightMm: 4000,
+          lengthMm: 6000,
+          widthMm: 6000,
+          areaM2: 36,
+        },
       },
     });
     projects.push(matched.receipt.projectId);
     const matchedRequest = (await getProject(pool, matched.receipt.projectId)).request;
-    assert.notEqual(matchedRequest.matchingSummary?.matchType, 'unmatched');
+    assert.equal(matchedRequest.matchingSummary?.matchType, 'direct');
+    assert.deepEqual(matchedRequest.matchingSummary.preferenceMisses, ['材料购买预算档位与偏好不同']);
     await assert.rejects(createQuoteRequest(pool, user, { ...input, requestKey: randomUUID(), bomRevision: 2 }), {
       reason: 'BOM_REVISION_CHANGED',
     });

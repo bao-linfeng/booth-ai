@@ -1,6 +1,6 @@
 import type { Renditions } from '../media/renditions.js';
 
-export const rulesVersion = 'selection-2026-10-06';
+export const rulesVersion = 'selection-2026-12-28';
 
 export interface MatchDiagnostics {
   reviewedPublished: number;

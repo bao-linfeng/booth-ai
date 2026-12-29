@@ -18,6 +18,8 @@ export interface DesignModelJob {
   id: string;
   modelUrl?: null | string;
   previews?: null | Record<string, string>;
+  resourcesChanged?: boolean | null;
+  resourceVersion?: null | string;
   sourceHash?: string;
   status: DesignModelJobStatus;
   modelType?: DesignModelType;

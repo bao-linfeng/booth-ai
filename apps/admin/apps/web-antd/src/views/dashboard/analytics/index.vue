@@ -25,7 +25,15 @@ import {
 } from '@vben/icons';
 import { formatDateTime } from '@vben/utils';
 
-import { Alert, Button, Empty, Segmented, Spin } from 'ant-design-vue';
+import {
+  Alert,
+  Button,
+  Card,
+  Empty,
+  Segmented,
+  Spin,
+  Table,
+} from 'ant-design-vue';
 
 import { getDashboardAnalyticsApi } from '#/api/core/dashboard';
 import { statusLabels } from '#/api/core/projects';
@@ -43,17 +51,17 @@ const metricMeta: Record<
   searches: { icon: SvgCakeIcon, label: '方案匹配', total: '累计匹配' },
   generations: {
     icon: SvgDownloadIcon,
-    label: 'AI 生成任务',
-    total: '累计生成任务',
+    label: '方案生成任务',
+    total: '累计方案生成任务',
   },
   projects: { icon: SvgBellIcon, label: '新增项目', total: '累计项目' },
 };
 const funnelLabels: Record<AnalyticsFunnelKey, string> = {
   visitors: '匹配访客',
   matchedVisitors: '匹配到方案',
-  generationUsers: '发起 AI 生成',
-  inquiryCustomers: '提交询价',
-  wonCustomers: '成交客户',
+  generationUsers: '方案生成用户',
+  inquiryCustomers: '询价客户',
+  wonCustomers: '其中已成交客户',
 };
 const generationStatusLabels: Record<AnalyticsGenerationStatus, string> = {
   succeeded: '成功',
@@ -61,6 +69,25 @@ const generationStatusLabels: Record<AnalyticsGenerationStatus, string> = {
   failed: '失败',
   processing: '进行中',
 };
+const sourceLabels = {
+  matched: '匹配推荐询价',
+  direct: '直接询价',
+  unknown: '历史或无法核验的询价',
+  design_quote: '自主设计询价',
+  custom_request: '定制需求',
+};
+const sourceColumns = [
+  { title: '来源', dataIndex: 'label' },
+  { title: '新增项目', dataIndex: 'created' },
+  { title: '其中未认领', dataIndex: 'unclaimed' },
+  { title: '目前已成交', dataIndex: 'won' },
+];
+const sourceRows = computed(() =>
+  analytics.value?.projectOrigins?.map((row) => ({
+    ...row,
+    label: sourceLabels[row.source],
+  })),
+);
 const rangeOptions = [
   { label: '近 7 天', value: 7 },
   { label: '近 30 天', value: 30 },
@@ -185,6 +212,7 @@ onMounted(load);
             <AnalyticsMonthlyProjects
               v-if="analytics.monthlyProjects"
               :created="analytics.monthlyProjects.created"
+              :first-won="analytics.monthlyProjects.firstWon"
               :months="analytics.months"
               :won="analytics.monthlyProjects.won"
             />
@@ -194,9 +222,12 @@ onMounted(load);
         <div class="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
           <AnalysisChartCard
             v-if="funnelStages.length > 0"
-            :title="`转化漏斗（${rangeLabel}）`"
+            :title="`各环节人数（${rangeLabel}）`"
           >
             <AnalyticsFunnel :stages="funnelStages" />
+            <p class="text-muted-foreground mb-0 text-sm">
+              各环节独立去重。匹配按访客，方案生成按换主题和画稿用户，询价按窗口内新增标准及自主设计询价的已认领客户，成交取其中当前已成交的客户。
+            </p>
           </AnalysisChartCard>
           <AnalysisChartCard
             v-if="projectStatusData"
@@ -206,7 +237,7 @@ onMounted(load);
           </AnalysisChartCard>
           <AnalysisChartCard
             v-if="generationStatusData"
-            :title="`AI 生成结果（${rangeLabel}）`"
+            :title="`方案生成结果（${rangeLabel}）`"
           >
             <AnalyticsDistribution
               :data="generationStatusData"
@@ -214,6 +245,24 @@ onMounted(load);
             />
           </AnalysisChartCard>
         </div>
+        <Card
+          v-if="sourceRows"
+          :title="`项目来源与成交（${rangeLabel}新增）`"
+          class="mt-5"
+        >
+          <Table
+            :columns="sourceColumns"
+            :data-source="sourceRows"
+            row-key="source"
+            size="small"
+            :pagination="false"
+            :scroll="{ x: 530 }"
+          />
+          <p class="text-muted-foreground mb-0 mt-3 text-sm">
+            匹配推荐仅计推荐后 168
+            小时内、身份与方案核验通过的标准询价。直接询价未携带匹配来源。按项目去重，未认领项目计入新增项目。
+          </p>
+        </Card>
       </template>
     </Spin>
   </div>

@@ -75,9 +75,9 @@ async function setup(t: TestContext, site: SessionSite = 'client') {
         account.sessionVersion++;
         return { rows: [] };
       }
-      if (sql.includes('user_credit_balances')) {
+      if (sql.includes('SUM(reserved_amount)')) {
         assert.deepEqual(params, [userId]);
-        return { rows: [{ balance: 50 }] };
+        return { rows: [{ balance: '100', reserved: '80' }] };
       }
       if (sql.includes('SELECT 1 FROM scheme_theme_jobs') || sql.includes('FROM scheme_artwork_jobs WHERE id=$1 AND user_id=$2'))
         return { rows: [{ id: jobId }] };
@@ -175,7 +175,7 @@ test('enabled requests read session and account once, and invalid credentials ca
   const { app, headers, reads, queries } = await setup(t);
   const result = await app.inject({ url: '/api/v1/client/credits/balance', headers });
   assert.equal(result.statusCode, 200, result.body);
-  assert.equal(result.json().data.balance, 50);
+  assert.deepEqual(result.json().data, { balance: 100, reserved: 80, available: 20 });
   assert.equal(reads.length, 1);
   assert.equal(queries.filter(sql => sql.includes('session_version')).length, 1);
   for (const authorization of ['Bearer nonexistent', 'Basic invalid']) {

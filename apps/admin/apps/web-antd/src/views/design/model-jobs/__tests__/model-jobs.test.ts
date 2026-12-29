@@ -255,6 +255,8 @@ describe('design-model-jobs', () => {
       errorCode: null,
       id: 'job-1',
       modelUrl: 'https://s3.local/model.glb',
+      resourcesChanged: true,
+      resourceVersion: 'abc123'.repeat(10),
       previews: {
         front: 'https://s3.local/front.png',
         left: 'https://s3.local/left.png',
@@ -278,6 +280,8 @@ describe('design-model-jobs', () => {
       );
       expect(viewer?.dataset.src).toBe('https://s3.local/model.glb');
       expect(host.textContent).toContain('渲染效果图');
+      expect(host.textContent).toContain('abc123abc123');
+      expect(host.textContent).toContain('资源已更新');
       expect(host.querySelectorAll('figure img')).toHaveLength(3);
       const downloadLink = [...host.querySelectorAll('a')].find((el) =>
         el.textContent?.includes('下载 GLB'),

@@ -106,7 +106,7 @@ export interface MatchRank {
   detailClicks: null | number;
   clickRate: null | number;
   brandAdjustments: null | number;
-  projectSaves: null | number;
+  wonRecommendations: null | number;
   inquiries: null | number;
   conversionRate: null | number;
 }
@@ -122,6 +122,9 @@ export interface MatchStatistics {
     schemeCount: number;
     matchedSearches: number;
     noMatchSearches: number;
+    filteredSearches: number;
+    filteredMatches: number;
+    randomSearches: number;
     directMatches: number;
     referenceMatches: number;
     randomMatches: number;
@@ -129,7 +132,7 @@ export interface MatchStatistics {
     avgDurationMs: number;
     p95DurationMs: number;
     degradedParseRate: number;
-    conversionRate: number;
+    conversionRate: null | number;
   };
   trend: {
     date: string;
@@ -137,6 +140,9 @@ export interface MatchStatistics {
     matched: number;
     noMatch: number;
     loggedIn: number;
+    filteredSearches: number;
+    filteredMatches: number;
+    randomSearches: number;
     direct: number;
     reference: number;
     random: number;
@@ -145,7 +151,7 @@ export interface MatchStatistics {
   conversion: {
     anonymousVisitors: number;
     convertedVisitors: number;
-    rate: number;
+    rate: null | number;
   };
 }
 

@@ -66,6 +66,12 @@ test(
       );
       if (status === 'matched') await recordMatchEvent(pool, id, 'A', 'inquiry', null, 'test');
     }
+    await pool.query("UPDATE match_records SET direct_count=3 WHERE status='matched'");
+    await pool.query(
+      `INSERT INTO match_records(attempt_id,visitor_id,mode,status,final_requirement,result_snapshot,rules_version,dictionary_version,duration_ms,created_at,random_count)
+       SELECT $1,'test','random','matched','{}','[{"code":"B"}]','r','d',1,now()-interval '10 days',3 FROM generate_series(1,90)`,
+      [attempt],
+    );
     const app = contractApp();
     t.after(() => app.close());
     const permissions = ['match-analytics.read'];
@@ -92,9 +98,18 @@ test(
     const range = '?from=' + day + '&to=' + day;
     const response = await app.inject('/match/analytics' + range);
     assert.equal(response.statusCode, 200, response.body);
-    const { overview, ranking, gaps } = response.json().data;
+    const { overview, ranking, gaps, trend } = response.json().data;
     assert.deepEqual([overview.searches, overview.matchedSearches, overview.noMatchSearches, overview.clarificationSearches], [3, 1, 1, 1]);
     assert.deepEqual([ranking[0].recommendations, ranking[0].conversionRate], [1, 100]);
+    assert.deepEqual([overview.filteredSearches, overview.filteredMatches, overview.directMatches, overview.randomSearches], [3, 1, 1, 0]);
+    assert.deepEqual([trend[0].filteredMatches, trend[0].direct], [1, 1]);
+    assert.equal(ranking[0].wonRecommendations, null);
+    const randomDay = (await pool.query('SELECT (current_date-10)::text AS day')).rows[0].day;
+    const random = (await app.inject('/match/analytics?from=' + randomDay + '&to=' + randomDay)).json().data.overview;
+    assert.deepEqual(
+      [random.filteredSearches, random.filteredMatches, random.directMatches, random.randomSearches, random.randomMatches],
+      [0, 0, 0, 90, 90],
+    );
     assert.equal(gaps.find((row: { dimension: string }) => row.dimension === 'reason').value, 'unknown');
     const url = '/match/records' + range + '&gapDimension=reason&gapValue=unknown';
     assert.equal((await app.inject(url)).statusCode, 403);

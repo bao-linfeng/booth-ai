@@ -7,6 +7,7 @@ import { useDesignCustomerService } from '@/features/customer-service/useCustome
 import { saveNotice } from '@/features/design/save-notice'
 import { productSystemError } from '@/features/design/product-system'
 import { useAuthStore } from '@/stores/auth'
+import { editorPath } from '@/router/editor'
 import { loadDesignQuote, submitDesignQuote, type DesignQuoteContext, type DesignQuoteRequest } from '@/services/api/design-quote-requests'
 import { toRequestPayload } from './form'
 import { useRequestDraft } from './useRequestDraft'
@@ -33,8 +34,10 @@ const loading = ref(false)
 const conflict = ref(false)
 const error = ref('')
 const confirmed = ref(false)
+const needsLayout = ref(false)
+const invalidLayout = computed(() => needsLayout.value || context.value?.issues.some(issue => issue.severity === 'error'))
 const ready = computed(() => !!context.value?.confirmationToken && !!context.value.bomVersionId &&
-  !!context.value.designSnapshot.layout && !context.value.issues.some(issue => issue.severity === 'error'))
+  !!context.value.designSnapshot.layout && !invalidLayout.value)
 const reasonMessages: Record<string, string> = {
   DESIGN_DRAFT_LAYOUT_REQUIRED: 'designQuote.unavailable',
   DESIGN_RECORD_CONFLICT: 'designQuote.changed',
@@ -49,6 +52,7 @@ async function refresh(recalculate = false, initial = false) {
   error.value = ''
   confirmed.value = false
   conflict.value = false
+  needsLayout.value = false
   if (!initial) notice.value = ''
   try {
     const result = await loadDesignQuote(designId, recalculate ? context.value?.designSnapshot.revision : undefined)
@@ -59,6 +63,7 @@ async function refresh(recalculate = false, initial = false) {
     }
   } catch (failure) {
     const reason = (failure as { data?: { error?: { reason?: string } } }).data?.error?.reason
+    needsLayout.value = reason === 'DESIGN_DRAFT_LAYOUT_REQUIRED'
     conflict.value = true
     error.value = productSystemError(failure) || t(reasonMessages[reason ?? ''] || 'projects.errorLoadFailed')
   } finally { loading.value = false }
@@ -91,6 +96,11 @@ if (!receipt.value && !pending.value) void refresh(false, true)
     <p v-if="notice" role="status" class="rounded-lg bg-muted p-3">{{ notice }}</p>
     <form class="grid items-start gap-6 lg:grid-cols-2" novalidate @submit.prevent="submit">
       <div class="min-w-0 space-y-4">
+        <Button v-if="!pending && !loading && invalidLayout" as-child>
+          <RouterLink :to="{ path: editorPath(designId), query: { edit: '1', view: 'layout', from: 'designs' } }">
+            {{ t('designQuote.reviewLayout') }}
+          </RouterLink>
+        </Button>
         <p v-if="loading" role="status">{{ t('projects.loading') }}</p>
         <template v-else-if="context && !pending">
           <DesignQuoteSummary :snapshot="context.designSnapshot" :items="context.designBomItems" />
@@ -102,7 +112,7 @@ if (!receipt.value && !pending.value) void refresh(false, true)
           </label>
           <p v-else-if="!ready" class="text-sm text-muted-foreground">{{ t('designQuote.unavailable') }}</p>
           <div class="flex flex-wrap gap-2">
-            <Button v-if="!ready && context.designSnapshot.layout && !conflict" type="button" @click="refresh(true)">{{ t('designQuote.recalculate') }}</Button>
+            <Button v-if="!ready && context.designSnapshot.layout && !conflict && !invalidLayout" type="button" @click="refresh(true)">{{ t('designQuote.recalculate') }}</Button>
             <Button variant="outline" type="button" @click="consult(context.designSnapshot)">{{ t('customerService.consult') }}</Button>
             <Button variant="link" type="button" as-child><RouterLink to="/history/designs">{{ t('aiWorkbench.myDesigns') }}</RouterLink></Button>
           </div>

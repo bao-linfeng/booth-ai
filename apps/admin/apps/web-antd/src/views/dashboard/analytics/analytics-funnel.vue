@@ -12,7 +12,7 @@ const props = defineProps<{
 const chartRef = ref<EchartsUIType>();
 const { renderEcharts } = useEcharts(chartRef);
 
-// 框架只注册了柱状图，漏斗用横向柱状图表达，标签附带相对上一环节的转化率。
+// 各环节人口口径不同，分别展示人数。
 function render() {
   const stages = props.stages;
   renderEcharts({
@@ -29,11 +29,7 @@ function render() {
         data: stages.map((stage) => stage.value),
         itemStyle: { borderRadius: [0, 6, 6, 0], color: '#5ab1ef' },
         label: {
-          formatter: ({ dataIndex, value }) => {
-            const previous = stages[dataIndex - 1]?.value;
-            if (!previous) return `${value}`;
-            return `${value}（${Math.round((Number(value) / previous) * 100)}%）`;
-          },
+          formatter: '{c}',
           position: 'right',
           show: true,
         },

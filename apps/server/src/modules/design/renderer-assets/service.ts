@@ -1,3 +1,4 @@
+import { removeUnusedResource } from '../models/resources.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
@@ -37,24 +38,6 @@ export async function listDesignRendererAssets(pool: pg.Pool): Promise<DesignRen
   return result.rows.map(toAsset);
 }
 
-export async function listDesignRendererAssetUrls(pool: pg.Pool, storage: Storage, keys: string[]): Promise<Record<string, string>> {
-  if (!keys.length) return {};
-  const result = await pool.query<{ key: string; objectKey: string }>(
-    'SELECT asset_key AS key, object_key AS "objectKey" FROM design_renderer_assets WHERE asset_key = ANY($1::text[])',
-    [keys],
-  );
-  return Object.fromEntries(
-    await Promise.all(result.rows.map(async row => [row.key, await storage.signDownload(row.objectKey, 900)] as const)),
-  );
-}
-
-export async function listDesignRendererAssetObjectKeys(pool: pg.Pool): Promise<Record<string, string>> {
-  const result = await pool.query<{ key: string; objectKey: string }>(
-    'SELECT asset_key AS key, object_key AS "objectKey" FROM design_renderer_assets',
-  );
-  return Object.fromEntries(result.rows.map(row => [row.key, row.objectKey]));
-}
-
 export async function replaceDesignRendererAsset(
   pool: pg.Pool,
   storage: Storage,
@@ -62,6 +45,7 @@ export async function replaceDesignRendererAsset(
 ): Promise<DesignRendererAsset> {
   const objectKey = `${assetObjectKey(input.key)}/${randomUUID()}`;
   let client: pg.PoolClient | undefined;
+  let committing = false;
   try {
     await storage.putBuffer(objectKey, input.buffer, input.category === 'stl' ? 'model/stl' : 'application/x-blender');
     client = await pool.connect();
@@ -80,13 +64,14 @@ export async function replaceDesignRendererAsset(
        RETURNING ${columns}`,
       [input.key, input.category, objectKey, input.filename, input.buffer.length, input.adminId],
     );
+    committing = true;
     await client.query('COMMIT');
     if (previous.rows[0] && previous.rows[0].objectKey !== objectKey)
-      await storage.deleteObject(previous.rows[0].objectKey).catch(() => {});
+      await removeUnusedResource(client, storage, 'assets', input.key, previous.rows[0].objectKey).catch(() => {});
     return toAsset(result.rows[0]!);
   } catch (error) {
     await client?.query('ROLLBACK').catch(() => {});
-    await storage.deleteObject(objectKey).catch(() => {});
+    if (!committing) await storage.deleteObject(objectKey).catch(() => {});
     throw error;
   } finally {
     client?.release();
@@ -100,5 +85,5 @@ export async function deleteDesignRendererAsset(pool: pg.Pool, storage: Storage,
   );
   if (!result.rowCount)
     throw Object.assign(new Error('Design renderer asset not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
-  await storage.deleteObject(result.rows[0]!.objectKey).catch(() => {});
+  await removeUnusedResource(pool, storage, 'assets', key, result.rows[0]!.objectKey).catch(() => {});
 }

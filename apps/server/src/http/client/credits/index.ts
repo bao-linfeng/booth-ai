@@ -8,14 +8,18 @@ import { getCreditBalance, signInForCredits } from '../../../modules/credits/acc
 const balanceSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['balance'],
-  properties: { balance: { type: 'integer' } },
+  required: ['balance', 'reserved', 'available'],
+  properties: {
+    balance: { type: 'integer', description: '账面积分' },
+    reserved: { type: 'integer', description: '任务预占积分' },
+    available: { type: 'integer', description: '扣除预占后的可用积分' },
+  },
 } as const;
 const signInSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['amount', 'balance'],
-  properties: { amount: { type: 'integer', description: '本次签到获得的积分' }, balance: { type: 'integer' } },
+  required: ['amount', ...balanceSchema.required],
+  properties: { amount: { type: 'integer', description: '本次签到获得的积分' }, ...balanceSchema.properties },
 } as const;
 
 export async function registerClientCreditRoutes(app: FastifyInstance, pool: pg.Pool): Promise<void> {
@@ -23,9 +27,10 @@ export async function registerClientCreditRoutes(app: FastifyInstance, pool: pg.
   routes.get(
     '/credits/balance',
     { schema: { tags: ['client-credits'], response: { 200: successResponse(balanceSchema) } } },
-    async request => {
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
       const userId = clientUserId(request);
-      return { code: 0, data: { balance: await getCreditBalance(pool, userId) } } as const;
+      return { code: 0, data: await getCreditBalance(pool, userId) } as const;
     },
   );
 

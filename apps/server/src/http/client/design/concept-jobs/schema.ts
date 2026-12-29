@@ -109,9 +109,10 @@ export const submitSchema = {
   body: {
     type: 'object',
     additionalProperties: false,
-    required: ['requestKey', 'input'],
+    required: ['requestKey', 'input', 'expectedUnitCredits'],
     properties: {
       requestKey: { type: 'string', minLength: 1, maxLength: 128 },
+      expectedUnitCredits: { type: 'integer', minimum: 1, maximum: 100000, description: '用户确认的每张概念图积分' },
       input,
     },
   },

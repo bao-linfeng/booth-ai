@@ -29,8 +29,10 @@ const server = await createServer({
       if (id === 'virtual:test-vue') return '\0test-vue'
       if (path.endsWith('/features/selection/SelectionShell.vue') || path.endsWith('/layouts/MainLayout.vue')) return '\0test-shell'
       if (path.endsWith('/lib/api-client')) return '\0test-api'
+      if (path.endsWith('/stores/auth')) return '\0test-auth'
     },
     load(id) {
+      if (id === '\0test-auth') return "export const useAuthStore = () => ({ currentUser: { id: 'theme-user' } })"
       if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory } from 'vue-router'"
       if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0test-api') return "export const API_BASE_URL = ''; export const apiFetch = (...args) => globalThis.__themeJob.apiFetch(...args)"
@@ -92,6 +94,7 @@ async function mount({ get = () => job(), save = body => ({ resultId: body.resul
       calls.push({ path, method: options?.method ?? 'GET', body: options?.body })
       let data
       if (path === endpoint) data = await get()
+      else if (path === '/api/v1/client/credits/balance') data = { balance: 100, reserved: 0, available: 100 }
       else if (path === `${endpoint}/selection`) data = await save(options.body)
       else if (path === `${endpoint}/events-ticket`) data = { ticket: 'test-ticket' }
       else assert.fail(`Unexpected API: ${path}`)

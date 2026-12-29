@@ -69,6 +69,7 @@ export interface MatchingSummary {
     reason: string;
     requested: string;
   }[];
+  preferenceMisses?: string[];
   pendingConfirmations: { field?: string; message: string; type: string }[];
 }
 export interface Asset {
@@ -115,6 +116,17 @@ export interface BomItem {
   pricingUnit: string;
   erpCode: null | string;
 }
+export type QuotationDeliveryStatus =
+  | 'accepted'
+  | 'failed'
+  | 'manual'
+  | 'pending'
+  | 'unknown';
+export interface QuotationDelivery {
+  revision: number;
+  status: QuotationDeliveryStatus;
+  errorCode: null | string;
+}
 export interface Project {
   projectId: string;
   projectNo: string;
@@ -130,7 +142,9 @@ export interface Project {
   schemeCode: null | string;
   request: ProjectRequest;
   publicResult: null | string;
-  /** 最新一条跟进记录约定的下次跟进时间 */
+  /** 最近发起发送的报价修订，与销售阶段、最新保存的草稿分开。 */
+  quotationDelivery: null | QuotationDelivery;
+  /** 当前有效的人工回访计划 */
   nextFollowUpAt: null | string;
   createdAt: string;
   updatedAt: string;
@@ -215,6 +229,7 @@ export interface QuotationItem {
   lineAmount?: null | string;
 }
 export interface Quotation {
+  scopeMode?: 'full' | 'partial';
   quotationNo: string;
   revision: number;
   currency: string;
@@ -257,6 +272,7 @@ export interface FollowUp extends Change {
   contactedAt: string;
   content: string;
   targetStatus?: ProjectStatus;
+  nextFollowUpAction?: 'cancel' | 'keep' | 'set';
   nextFollowUpAt?: string;
   outcome?: string;
   reopenReason?: string;
@@ -277,6 +293,8 @@ export interface FollowUp extends Change {
 /** 报价修订摘要（修订列表接口） */
 export interface QuotationRevisionSummary {
   revision: number;
+  deliveryStatus: null | QuotationDeliveryStatus;
+  deliveryErrorCode: null | string;
   completeness: 'incomplete' | 'ready';
   currency: string;
   totalAmount: null | string;
@@ -318,7 +336,7 @@ export interface ProjectQuery {
   /** 未结束项目中下次跟进已逾期 / 今天到期 */
   followUp?: 'overdue' | 'today';
   /** unassigned：待分配；needs_assignment：待分配或承接人失效且未结束 */
-  assignment?: 'needs_assignment' | 'unassigned';
+  assignment?: 'needs_assignment' | 'needs_reassignment' | 'unassigned';
 }
 export const listProjectsApi = (params: ProjectQuery) =>
   requestClient.get<PageResult<Project>>('/v1/admin/projects', { params });

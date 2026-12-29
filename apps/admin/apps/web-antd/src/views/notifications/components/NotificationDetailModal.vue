@@ -22,6 +22,7 @@ import {
 } from '#/api/core/project-notifications';
 import { projectSourceLabels } from '#/api/core/project-source';
 import { statusLabels } from '#/api/core/projects';
+import { deliveryFailureHint } from '#/views/projects/quotation-delivery';
 
 const emit = defineEmits<{ reload: [] }>();
 const { hasAccessByCodes } = useAccess();
@@ -32,6 +33,7 @@ const loading = ref(false);
 const payloadLabels: Record<string, string> = {
   artworkJobId: '画稿任务',
   mappingStatus: '映射状态',
+  quotationRevision: '报价修订',
   revision: '项目版本',
 };
 const payloadRows = computed(() =>
@@ -122,7 +124,13 @@ defineExpose({ open });
         >
           {{ row.value }}
         </DescriptionsItem>
-        <DescriptionsItem label="渠道投递">
+        <DescriptionsItem
+          v-if="detail.kind === 'quotation-email'"
+          label="处理建议"
+        >
+          {{ deliveryFailureHint(detail.payload.errorCode) }}
+        </DescriptionsItem>
+        <DescriptionsItem label="通知投递">
           <Tag
             :color="
               detail.delivery === 'delivered'

@@ -52,6 +52,8 @@ const email: QuotationEmail = {
   company: '展览公司',
   quotation,
 };
+const lastMinute = () => Date.parse('2026-11-20T23:59:00+08:00');
+const midnight = () => Date.parse('2026-11-21T00:00:00+08:00');
 
 test('quotation email summarises the revision, shows only filled customer sections and escapes input', () => {
   const zh = renderQuotationEmail(email);
@@ -76,7 +78,7 @@ test('the attached workbook uses the customer locale', async () => {
     query: async (sql: string) => ({ rows: sql.includes('SET attempts') ? [{ ...email, locale: 'en' }] : [] }),
   } as unknown as Pick<pg.Pool, 'query'>;
   const log = { info: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
-  await deliverQuotationEmails(database, async message => void sent.push(message), log);
+  await deliverQuotationEmails(database, async message => void sent.push(message), log, lastMinute);
   const workbook = new ExcelJS.Workbook();
   const content = sent[0]?.attachments?.[0]?.content;
   assert.ok(content);
@@ -118,7 +120,7 @@ test('delivery attaches the quotation workbook, dead-letters bad data and stops 
     warn: (entry: unknown) => logs.push(entry),
     error: (entry: unknown) => logs.push(entry),
   } as unknown as Logger;
-  assert.deepEqual(await deliverQuotationEmails(database, send, log), { delivered: 1, failed: 2, released: 1 });
+  assert.deepEqual(await deliverQuotationEmails(database, send, log, lastMinute), { delivered: 1, failed: 2, released: 1 });
   assert.equal(sent.length, 2, 'an unreachable SMTP server stops the batch');
   assert.equal(sent[0]!.to, 'Buyer@Example.com');
   const attachment = sent[0]!.attachments?.[0];
@@ -135,4 +137,35 @@ test('delivery attaches the quotation workbook, dead-letters bad data and stops 
   assert.match(updates[3]!.sql, /attempts = GREATEST\(attempts - 1, 0\)/);
   assert.deepEqual(updates[3]!.values, [['quotation-email-4']]);
   assert.ok(!JSON.stringify(logs).includes('Buyer@Example.com'), 'logs must not contain recipient addresses');
+});
+
+test('quotation delivery checks the revision timezone on every attempt, including retries and midnight during workbook generation', async () => {
+  const log = { info: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+  const failures: unknown[][] = [];
+  let calls = 0;
+  let attempts = 0;
+  const database = {
+    query: async (sql: string, values: unknown[]) => {
+      if (sql.includes('SET attempts')) return { rows: [{ ...email, attempts: ++attempts }] };
+      failures.push(values);
+      return { rows: [] };
+    },
+  } as unknown as Pick<pg.Pool, 'query'>;
+  const send = async () => {
+    calls++;
+    throw new MailDeliveryError('SMTP_ECONNECTION', false);
+  };
+  await deliverQuotationEmails(database, send, log, lastMinute);
+  assert.equal(calls, 1);
+  assert.equal(failures[0]![3], false);
+  await deliverQuotationEmails(database, send, log, midnight);
+  attempts = 0;
+  await deliverQuotationEmails(database, send, log, midnight);
+  let ticks = 0;
+  await deliverQuotationEmails(database, send, log, () => (++ticks <= 3 ? lastMinute() : midnight()));
+  assert.equal(calls, 1);
+  assert.deepEqual(
+    failures.slice(1).map(args => [args[1], args[3]]),
+    Array(3).fill(['QUOTATION_EXPIRED', true]),
+  );
 });

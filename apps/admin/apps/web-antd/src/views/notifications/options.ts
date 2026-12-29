@@ -51,7 +51,7 @@ export const createGridOptions = (): VxeGridProps<ProjectNotification> => ({
   height: 'auto',
   toolbarConfig: { custom: true, refresh: true, zoom: true },
   columns: [
-    { field: 'kind', title: '类型', width: 130, slots: { default: 'kind' } },
+    { field: 'kind', title: '类型', width: 160, slots: { default: 'kind' } },
     { field: 'projectNo', title: '项目编号', minWidth: 150 },
     {
       field: 'summary',
@@ -61,7 +61,7 @@ export const createGridOptions = (): VxeGridProps<ProjectNotification> => ({
     },
     {
       field: 'delivery',
-      title: '渠道投递',
+      title: '通知投递',
       width: 110,
       slots: { default: 'delivery' },
     },

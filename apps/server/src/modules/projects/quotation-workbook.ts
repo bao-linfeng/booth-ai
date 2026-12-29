@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../match/messages/index.js';
 import { projectError } from './domain.js';
 import type { SavedQuotation } from './quotation.js';
-import { quotationWorkbookMessages } from './quotation-workbook-messages.js';
+import { quotationScopeRows, quotationWorkbookMessages } from './quotation-workbook-messages.js';
 
 /** 后台导出用默认语言；报价邮件附件传客户语言 */
 export async function quotationWorkbook(
@@ -50,6 +50,7 @@ export async function quotationWorkbook(
   sheet.addRow([m.inclusions, quotation.inclusions]);
   sheet.addRow([m.exclusions, quotation.exclusions]);
   sheet.addRow([m.terms, quotation.terms]);
+  for (const row of quotationScopeRows(quotation, m)) sheet.addRow(row);
   sheet.eachRow(row =>
     row.eachCell(cell => {
       cell.numFmt = '@';

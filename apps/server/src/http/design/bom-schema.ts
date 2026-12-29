@@ -70,8 +70,23 @@ export const modelJobParams = object({ modelJobId: uuid }, ['modelJobId']);
 export const designFixtureModelParams = object({ id: { type: 'string', minLength: 1, maxLength: 64, pattern: '^[a-z][a-z0-9-]{0,63}$' } }, [
   'id',
 ]);
-export const designBomPreviewBody = object({ designId: uuid, layout }, ['layout']);
-export const designBomDraftExportBody = object({ designId: uuid, name: title, layout }, ['name', 'layout']);
+export const designBomPreviewSchema = object({ ...designBomSchema.properties, productSystemId: uuid, productSystemCode: text }, [
+  ...designBomSchema.required,
+  'productSystemId',
+  'productSystemCode',
+  'engineVersion',
+]);
+export const designBomPreviewBody = object({ designId: uuid, draftId: uuid, layout }, ['layout']);
+export const designBomDraftExportBody = object(
+  {
+    ...designBomPreviewBody.properties,
+    name: title,
+    expectedProductSystemId: uuid,
+    expectedRuleVersion: mm(1, 2147483647),
+    expectedEngineVersion: { ...text, minLength: 1, maxLength: 100 },
+  },
+  ['name', 'layout', 'expectedProductSystemId', 'expectedRuleVersion', 'expectedEngineVersion'],
+);
 export const designBomSaveBody = object({ designId: uuid, designRevision: mm(1, 2147483647), name: title, layout }, [
   'designId',
   'name',
@@ -109,6 +124,8 @@ export const designModelJobSchema = object(
     status: { type: 'string', enum: ['pending', 'queued', 'running', 'succeeded', 'failed'] },
     errorCode: nullableText,
     errorMessage: nullableText,
+    resourceVersion: nullableText,
+    resourcesChanged: { type: ['boolean', 'null'] },
     modelUrl: nullableText,
     previews: {
       anyOf: [object({ front: text, left: text, right: text }, ['front', 'left', 'right']), { type: 'null' }],
@@ -117,7 +134,21 @@ export const designModelJobSchema = object(
     createdAt: { type: 'string', format: 'date-time' },
     completedAt: { anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }] },
   },
-  ['id', 'designId', 'sourceHash', 'status', 'errorCode', 'errorMessage', 'modelUrl', 'previews', 'modelType', 'createdAt', 'completedAt'],
+  [
+    'id',
+    'designId',
+    'sourceHash',
+    'status',
+    'errorCode',
+    'errorMessage',
+    'resourceVersion',
+    'resourcesChanged',
+    'modelUrl',
+    'previews',
+    'modelType',
+    'createdAt',
+    'completedAt',
+  ],
 );
 export const designModelJobListQuery = object(
   {

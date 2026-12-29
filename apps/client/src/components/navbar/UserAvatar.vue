@@ -33,12 +33,9 @@ async function handleCheckIn(event: Event) {
   if (result.success && result.amount) rewardAmount.value = result.amount
 }
 
-watch(() => authStore.isLoggedIn, (isLoggedIn) => {
-  if (isLoggedIn) {
-    void fetchBalance()
-  } else {
-    balance.value = null
-  }
+watch(() => authStore.currentUser?.id, () => {
+  rewardAmount.value = null
+  void fetchBalance()
 }, { immediate: true })
 
 const LINGTONG_BASE = import.meta.env.VITE_LINGTONG_API_URL ?? 'https://api.lingtong.net.cn'

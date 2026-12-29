@@ -5,7 +5,8 @@ import { getProject, type ProjectRecord } from './repository.js';
 import { operationReceipt, saveOperation } from './service.js';
 import { captureScheme } from './snapshot.js';
 import { engineeringIssues } from './design.js';
-import { calculateQuotation, localCalendarDate, type QuotationInput, type SavedQuotation } from './quotation.js';
+import { assertQuotationValid, calculateQuotation, type QuotationInput, type SavedQuotation } from './quotation.js';
+import { loadQuotationDeliveries, validPlatformEvidence, type QuoteEvidence } from './quotation-delivery.js';
 import { resolveAdminPermissions } from '../identity/roles.js';
 import { eligibleAssignee, getAssignmentConfig } from './assignment.js';
 import { enqueueQuotationEmail } from './quotation-emails.js';
@@ -60,13 +61,12 @@ export interface FollowUpInput extends Change {
   contactMethod: ContactMethod;
   contactedAt: string;
   content: string;
+  nextFollowUpAction?: 'keep' | 'set' | 'cancel';
   nextFollowUpAt?: string;
   targetStatus?: ProjectStatus;
   outcome?: string;
   reopenReason?: string;
-  quoteEvidence?:
-    | { type: 'platform'; quotationRevision: number; sentAt: string; channel: ContactMethod }
-    | { type: 'external_manual'; reference: string; sentAt: string; channel: ContactMethod };
+  quoteEvidence?: QuoteEvidence;
 }
 export interface PublicResultInput extends Change {
   publicResult: string;
@@ -181,13 +181,7 @@ const transitions: Record<ProjectStatus, ProjectStatus[]> = {
 };
 /** 平台报价修订能否作为发送依据：完整、发送时间不早于修订创建且在有效期内 */
 export function assertPlatformEvidence(quotation: SavedQuotation | null, sentAt: string) {
-  if (
-    !quotation ||
-    quotation.completeness !== 'ready' ||
-    Date.parse(sentAt) < Date.parse(quotation.createdAt) ||
-    localCalendarDate(sentAt, quotation.validityTimeZone) > quotation.validUntil
-  )
-    throw projectError('QUOTE_EVIDENCE_INVALID', 422);
+  if (!validPlatformEvidence(quotation, sentAt)) throw projectError('QUOTE_EVIDENCE_INVALID', 422);
 }
 /** 客户可见结果独立于跟进，终态项目也可更新；空字符串表示撤下 */
 export async function updatePublicResult(pool: pg.Pool, id: string, adminId: string, input: PublicResultInput) {
@@ -212,32 +206,37 @@ export async function followUpProject(pool: pg.Pool, id: string, adminId: string
     async (client, project) => {
       const now = Date.now();
       const contacted = Date.parse(input.contactedAt);
+      const target = input.targetStatus ?? project.status;
+      const action = input.nextFollowUpAction ?? (input.nextFollowUpAt ? 'set' : 'keep');
+      const closing = terminalStatuses.includes(target);
       if (
         !input.content.trim() ||
         !Number.isFinite(contacted) ||
         contacted > now + CLOCK_SKEW_MS ||
+        (action === 'set') !== (input.nextFollowUpAt !== undefined) ||
+        (closing && action === 'set') ||
         (input.nextFollowUpAt && (!Number.isFinite(Date.parse(input.nextFollowUpAt)) || Date.parse(input.nextFollowUpAt) <= contacted))
       )
         throw projectError('INVALID_INPUT', 400);
-      const target = input.targetStatus ?? project.status;
       if (target !== project.status) {
         const reopening = terminalStatuses.includes(project.status) && target === 'following' && !!input.reopenReason?.trim();
         if (!reopening && !transitions[project.status].includes(target)) throw projectError('INVALID_STATUS_TRANSITION');
         if (['won', 'lost', 'closed'].includes(target) && !input.outcome?.trim()) throw projectError('OUTCOME_REQUIRED', 422);
-        if (target === 'quoted') {
-          const evidence = input.quoteEvidence;
-          if (project.sourceType === 'design_quote' && evidence?.type === 'external_manual')
-            throw projectError('DESIGN_QUOTE_REVIEW_REQUIRED', 422);
-          if (!evidence || !Number.isFinite(Date.parse(evidence.sentAt)) || Date.parse(evidence.sentAt) > now + CLOCK_SKEW_MS)
-            throw projectError('QUOTE_EVIDENCE_REQUIRED', 422);
-          if (evidence.type === 'platform')
-            assertPlatformEvidence(await quotationRevision(client, id, evidence.quotationRevision), evidence.sentAt);
-          else if (!evidence.reference.trim()) throw projectError('QUOTE_EVIDENCE_REQUIRED', 422);
-        }
+      }
+      if (target === 'quoted' && (target !== project.status || input.quoteEvidence)) {
+        const evidence = input.quoteEvidence;
+        if (project.sourceType === 'design_quote' && evidence?.type === 'external_manual')
+          throw projectError('DESIGN_QUOTE_REVIEW_REQUIRED', 422);
+        if (!evidence || !Number.isFinite(Date.parse(evidence.sentAt)) || Date.parse(evidence.sentAt) > now + CLOCK_SKEW_MS)
+          throw projectError('QUOTE_EVIDENCE_REQUIRED', 422);
+        if (evidence.type === 'platform')
+          assertPlatformEvidence(await quotationRevision(client, id, evidence.quotationRevision), evidence.sentAt);
+        else if (!evidence.reference.trim()) throw projectError('QUOTE_EVIDENCE_REQUIRED', 422);
       }
       const revision = project.revision + 1;
       const record = await event(client, id, adminId, 'follow-up', {
         ...input,
+        nextFollowUpAction: closing ? 'cancel' : action,
         requestKey: undefined,
         expectedRevision: undefined,
         fromStatus: project.status,
@@ -327,7 +326,7 @@ export async function saveQuotation(pool: pg.Pool, id: string, adminId: string, 
       if ((previous?.revision ?? 0) !== input.expectedQuotationRevision) throw projectError('QUOTATION_REVISION_CHANGED');
       const { sendEmail, ...quotationInput } = input;
       const designIssues = project.sourceType === 'design_quote' ? await engineeringIssues(client, id) : undefined;
-      const calculated = calculateQuotation(quotationInput, project.materials.bom?.items ?? [], designIssues);
+      const calculated = calculateQuotation(quotationInput, project.materials.bom?.items ?? [], designIssues, project.request.scopeCodes);
       const quotation: SavedQuotation = {
         ...calculated,
         quotationNo: `QT-${project.projectNo}`,
@@ -350,16 +349,17 @@ export async function saveQuotation(pool: pg.Pool, id: string, adminId: string, 
         const recipient = project.request.contact.email?.trim();
         if (!recipient) throw projectError('CUSTOMER_EMAIL_MISSING', 422);
         if (quotation.completeness !== 'ready') throw projectError('QUOTATION_INCOMPLETE', 422);
-        const sentAt = quotation.createdAt;
-        if (localCalendarDate(sentAt, quotation.validityTimeZone) > quotation.validUntil) throw projectError('QUOTATION_EXPIRED', 422);
+        assertQuotationValid(quotation, quotation.createdAt);
         await enqueueQuotationEmail(client, { projectId: id, quotationRevision: quotation.revision, recipient, requestedBy: adminId });
         status = 'quoted';
         await event(client, id, adminId, 'follow-up', {
           contactMethod: 'email',
-          contactedAt: sentAt,
-          content: `系统邮件发送报价 ${quotation.quotationNo} r${quotation.revision}`,
+          contactedAt: quotation.createdAt,
+          content: `系统报价邮件已入队 ${quotation.quotationNo} r${quotation.revision}`,
           targetStatus: status,
-          quoteEvidence: { type: 'platform', quotationRevision: quotation.revision, sentAt, channel: 'email' },
+          source: 'quotation_email',
+          quotationRevision: quotation.revision,
+          nextFollowUpAction: 'keep',
           fromStatus: project.status,
           status,
           revision,
@@ -373,7 +373,9 @@ export async function saveQuotation(pool: pg.Pool, id: string, adminId: string, 
 }
 /** 报价修订列表（倒序），供跟进弹窗与报价编辑器选择历史修订 */
 export async function listQuotationRevisions(db: pg.Pool | pg.PoolClient, id: string) {
-  return (
+  const deliveries = (await loadQuotationDeliveries(db, [id])).get(id) ?? [];
+  const byRevision = new Map(deliveries.map(delivery => [delivery.revision, delivery]));
+  const revisions = (
     await db.query<{
       revision: number;
       completeness: 'incomplete' | 'ready';
@@ -391,4 +393,8 @@ export async function listQuotationRevisions(db: pg.Pool | pg.PoolClient, id: st
       [id],
     )
   ).rows;
+  return revisions.map(row => {
+    const delivery = byRevision.get(row.revision);
+    return { ...row, deliveryStatus: delivery?.status ?? null, deliveryErrorCode: delivery?.errorCode ?? null };
+  });
 }

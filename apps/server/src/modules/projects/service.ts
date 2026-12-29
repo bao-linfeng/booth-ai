@@ -11,6 +11,7 @@ import {
   type Receipt,
 } from './domain.js';
 import { captureScheme } from './snapshot.js';
+import { captureMatchAttribution } from '../match/analytics/events.js';
 import { loadCatalog } from '../match/records/repository.js';
 import { validateRequirement } from '../match/domain.js';
 import { configuredAssignee } from './assignment.js';
@@ -150,6 +151,7 @@ export async function createQuoteRequest(
   raw: QuoteInput,
   locale: MessageLocale = DEFAULT_MESSAGE_LOCALE,
   visitorId: string | null = null,
+  source?: { matchId?: string; visitorId: string | null },
 ): Promise<{ replayed: boolean; receipt: Receipt }> {
   const input = normalizeQuote(raw);
   // 主题效果与画稿属于用户私有生成结果，只能由登录用户引用
@@ -181,6 +183,7 @@ export async function createQuoteRequest(
         ],
       )
     ).rows[0]!;
+    await captureMatchAttribution(client, id, source?.matchId, source?.visitorId ?? null);
     for (const version of new Set(versions))
       await client.query('INSERT INTO project_asset_versions(project_id,asset_version_id) VALUES($1,$2)', [id, version]);
     await recordAcceptance(client, id, assignment);

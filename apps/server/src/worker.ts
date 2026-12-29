@@ -33,6 +33,7 @@ import { dispatchGenerationOutbox } from './workers/generation-outbox.js';
 import { GenerationInterruptedError } from './modules/generation/execution.js';
 import { reconcileJobCredits } from './modules/generation/credit-reconciliation.js';
 import { recoverGenerationJobs } from './workers/generation-recovery.js';
+import { publishInquiryEvents } from './modules/match/analytics/events.js';
 import { deliverProjectNotifications } from './workers/project-notifications.js';
 import { deliverQuotationEmails } from './workers/quotation-emails.js';
 import { deliverReceiptEmails } from './workers/receipt-emails.js';
@@ -344,6 +345,13 @@ async function main() {
       },
     },
     { name: 'cs-translation-outbox', intervalMs: 1000, staleAfterMs: 30_000, run: () => dispatchCsTranslations(database, csQueue) },
+    {
+      name: 'match-inquiry-events',
+      intervalMs: 60_000,
+      staleAfterMs: 300_000,
+      lane: BACKGROUND_LANE,
+      run: () => publishInquiryEvents(database),
+    },
     {
       name: 'cs-retention',
       intervalMs: 3_600_000,

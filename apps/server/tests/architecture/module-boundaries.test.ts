@@ -107,7 +107,7 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
   media: { dependsOn: [], exposes: ['links.ts', 'renditions.ts'] },
   projects: {
     dependsOn: ['design-materials', 'dictionaries', 'generation', 'identity', 'media', 'schemes', 'match'],
-    exposes: ['design.ts', 'claims.ts', 'domain.ts', 'follow-up-schedule.ts', 'notification-inbox.ts'],
+    exposes: ['assignment.ts', 'design.ts', 'claims.ts', 'domain.ts', 'follow-up-schedule.ts', 'notification-inbox.ts'],
   },
   'prompt-preview': { dependsOn: ['design', 'generation', 'prompts', 'match'], exposes: [] },
   prompts: { dependsOn: [], exposes: ['service.ts', 'template.ts'] },
@@ -124,6 +124,7 @@ const moduleRules: Record<string, { dependsOn: string[]; exposes: string[] }> = 
       'records/repository.ts',
       'messages/index.ts',
       'analytics/recording.ts',
+      'analytics/events.ts',
     ],
   },
 };

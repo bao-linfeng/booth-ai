@@ -54,6 +54,7 @@ export const notificationKindLabels: Record<string, string> = {
   accepted: '新项目受理',
   artworks: '画稿已交付',
   assignment: '项目分配给你',
+  'quotation-email': '报价邮件发送失败',
 };
 
 /** 通知类型文案；待分配池的受理通知单独显示 */

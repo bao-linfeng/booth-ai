@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import type { ProjectStatus } from '../projects/domain.js';
+import { assigneeStatusSql } from '../projects/assignment.js';
 import { unreadNotificationCount } from '../projects/notification-inbox.js';
 import { activeStatusesSql, followUpTimeZone, nextFollowUpSql, todayStartSql } from '../projects/follow-up-schedule.js';
 
@@ -31,8 +32,9 @@ export interface WorkspaceActivity {
   createdAt: string;
 }
 
-/** 待分配池中的项目（按受理时间从早到晚） */
-export interface UnassignedProject {
+interface AssignmentProject {
+  assigneeName: string | null;
+  assigneeStatus: 'unassigned' | 'disabled' | 'permission_revoked';
   projectId: string;
   projectNo: string;
   sourceType: 'custom_request' | 'quote_request' | 'design_quote';
@@ -49,7 +51,7 @@ const timeZone = followUpTimeZone;
 const taskLimit = 10;
 const activityLimit = 10;
 
-// 当前管理员负责的未结束项目，附带最新一条跟进记录约定的下次跟进时间；口径与业务总览一致。
+// 当前管理员负责的未结束项目，排期与项目列表共用同一规则。
 const mine = `WITH mine AS (
     SELECT p.id,p.project_no,p.status,p.created_at,p.request_snapshot,${nextFollowUpSql('p')} AS next_follow_up_at
     FROM projects p WHERE p.assignee_admin_id=$1 AND p.status IN ${activeStatusesSql}
@@ -113,32 +115,44 @@ async function projectsSection(pool: pg.Pool, adminId: string) {
   };
 }
 
-async function assignmentPoolSection(pool: pg.Pool) {
-  const pending = "assignee_admin_id IS NULL AND status IN ('pending','following','quoted')";
-  const [count, rows] = await Promise.all([
-    pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM projects WHERE ${pending}`).then(result => result.rows[0]!.total),
-    pool
-      .query<Omit<UnassignedProject, 'createdAt'> & { createdAt: Date }>(
-        `SELECT id AS "projectId",project_no AS "projectNo",source_type AS "sourceType",nullif(request_snapshot->>'company','') AS company,
-        request_snapshot->'contact'->>'name' AS "contactName",request_snapshot->'exhibition'->>'name' AS "exhibitionName",created_at AS "createdAt"
-      FROM projects WHERE ${pending} ORDER BY created_at ASC,id ASC LIMIT ${taskLimit}`,
-      )
-      .then(result => result.rows),
-  ]);
-  return { total: count, items: rows.map(row => ({ ...row, createdAt: row.createdAt.toISOString() })) };
+async function assignmentPools(pool: pg.Pool) {
+  // 同一快照按承接人是否为空分池，各自按受理时间取最早的十条。
+  const { rows } = await pool.query<Omit<AssignmentProject, 'createdAt'> & { createdAt: Date; total: number }>(
+    `WITH candidates AS (
+       SELECT p.id,p.project_no,p.source_type,p.created_at,p.request_snapshot,coalesce(a.nickname,a.username) AS "assigneeName",
+         ${assigneeStatusSql('a')} AS "assigneeStatus"
+       FROM projects p LEFT JOIN admins a ON a.id=p.assignee_admin_id WHERE p.status IN ${activeStatusesSql}
+     ), ranked AS (
+       SELECT *,count(*) OVER (PARTITION BY "assigneeStatus"='unassigned')::int AS total,
+         row_number() OVER (PARTITION BY "assigneeStatus"='unassigned' ORDER BY created_at,id) AS position
+       FROM candidates WHERE "assigneeStatus"<>'active'
+     )
+     SELECT id AS "projectId",project_no AS "projectNo",source_type AS "sourceType",nullif(request_snapshot->>'company','') AS company,
+       request_snapshot->'contact'->>'name' AS "contactName",request_snapshot->'exhibition'->>'name' AS "exhibitionName",
+       created_at AS "createdAt","assigneeName","assigneeStatus",total
+     FROM ranked WHERE position <= ${taskLimit} ORDER BY position`,
+  );
+  function group(unassigned: boolean) {
+    const selected = rows.filter(row => (row.assigneeStatus === 'unassigned') === unassigned);
+    return {
+      total: selected[0]?.total ?? 0,
+      items: selected.map(({ total: _total, ...row }) => ({ ...row, createdAt: row.createdAt.toISOString() })),
+    };
+  }
+  return { assignmentPool: group(true), reassignmentPool: group(false) };
 }
 
 /**
  * 工作台只展示当前管理员本人的待办：负责的未结束项目、需处理的跟进、负责项目的最新动态与本人未读消息。
- * 有分配权限的人另外看到待分配池。每个分组在拥有对应模块权限时才查询，未授权分组返回 null。
+ * 有分配权限的人另外看到待分配与需改派项目。每个分组在拥有对应模块权限时才查询，未授权分组返回 null。
  */
 export async function getDashboardWorkspace(pool: pg.Pool, adminId: string, permissions: string[]) {
   const granted = new Set(permissions);
   const canAssign = granted.has('projects.assign');
-  const [projects, assignmentPool, notifications] = await Promise.all([
+  const [projects, pools, notifications] = await Promise.all([
     granted.has('projects.read') ? projectsSection(pool, adminId) : null,
-    granted.has('projects.read') && canAssign ? assignmentPoolSection(pool) : null,
+    granted.has('projects.read') && canAssign ? assignmentPools(pool) : { assignmentPool: null, reassignmentPool: null },
     granted.has('notifications.read') ? unreadNotificationCount(pool, adminId, canAssign).then(unread => ({ unread })) : null,
   ]);
-  return { projects, assignmentPool, notifications, generatedAt: new Date().toISOString(), timeZone };
+  return { projects, ...pools, notifications, generatedAt: new Date().toISOString(), timeZone };
 }

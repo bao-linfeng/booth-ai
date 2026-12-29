@@ -5,6 +5,21 @@ import { requestClient } from '#/api/request';
 
 export type WorkspaceTaskReason = 'overdue' | 'pending' | 'today';
 
+interface AssignmentPool {
+  items: {
+    assigneeName: null | string;
+    assigneeStatus: 'disabled' | 'permission_revoked' | 'unassigned';
+    company: null | string;
+    contactName: null | string;
+    createdAt: string;
+    exhibitionName: null | string;
+    projectId: string;
+    projectNo: string;
+    sourceType: ProjectSource;
+  }[];
+  total: number;
+}
+
 /** 工作台个人数据：项目与消息仅统计当前登录管理员本人，未授权分组为 null。 */
 export interface DashboardWorkspace {
   generatedAt: string;
@@ -43,18 +58,8 @@ export interface DashboardWorkspace {
     }[];
   } | null;
   /** 待分配池：仅有分配权限（projects.assign）的人返回，items 为最早受理的最多 10 条 */
-  assignmentPool: null | {
-    items: {
-      company: null | string;
-      contactName: null | string;
-      createdAt: string;
-      exhibitionName: null | string;
-      projectId: string;
-      projectNo: string;
-      sourceType: ProjectSource;
-    }[];
-    total: number;
-  };
+  assignmentPool: AssignmentPool | null;
+  reassignmentPool: AssignmentPool | null;
   notifications: null | { unread: number };
 }
 
@@ -96,7 +101,24 @@ export interface DashboardAnalytics {
   /** value 为窗口内新增，total 为累计 */
   overview: { key: AnalyticsMetricKey; total: number; value: number }[];
   trend: { data: number[]; key: AnalyticsMetricKey }[];
-  monthlyProjects: null | { created: number[]; won: number[] };
+  monthlyProjects: null | {
+    created: number[];
+    firstWon: number[];
+    won: number[];
+  };
+  projectOrigins:
+    | null
+    | {
+        source:
+          | 'custom_request'
+          | 'design_quote'
+          | 'direct'
+          | 'matched'
+          | 'unknown';
+        created: number;
+        won: number;
+        unclaimed: number;
+      }[];
   funnel: AnalyticsDistribution<AnalyticsFunnelKey>[];
   projectStatuses: AnalyticsDistribution<ProjectStatus>[] | null;
   generationStatuses: AnalyticsDistribution<AnalyticsGenerationStatus>[] | null;

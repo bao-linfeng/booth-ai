@@ -6,17 +6,38 @@ import { transaction } from '../../../infra/database.js';
 import type { BomReview, DesignBom } from './types.js';
 import type { LayoutSnapshot } from '../product-systems/types.js';
 import { systemByCode, defaultDesignSystem, getDesignSystem } from '../product-systems/index.js';
+import { getDraftSystem } from '../records/drafts.js';
+import type { Identity } from '../records/browser.js';
+
+export type ExpectedBom = {
+  expectedProductSystemId: string;
+  expectedRuleVersion: number;
+  expectedEngineVersion: string;
+};
 
 export async function previewDesignBom(
   pool: pg.Pool,
   layout: LayoutSnapshot,
-  design?: { id: string; userId: string },
-  options?: { strict?: boolean },
+  design?: { id: string; userId: string } | { draftId: string; identity: Identity },
+  expected?: ExpectedBom,
 ) {
-  const system = design ? await getDesignSystem(pool, design.id, design.userId) : await systemByCode(pool, defaultDesignSystem.code);
-  system.provider.validateLayout?.(layout);
+  const system = !design
+    ? await systemByCode(pool, defaultDesignSystem.code)
+    : 'draftId' in design
+      ? await getDraftSystem(pool, design.identity, design.draftId)
+      : await getDesignSystem(pool, design.id, design.userId);
   const calculator = await loadCalculator(pool, system);
-  return options?.strict ? calculator.calculate(layout) : calculator.preview(layout);
+  if (
+    expected &&
+    (expected.expectedProductSystemId !== system.id ||
+      expected.expectedRuleVersion !== calculator.version ||
+      expected.expectedEngineVersion !== system.provider.bomRules?.engineVersion)
+  ) {
+    throw Object.assign(new Error('BOM preview changed'), { statusCode: 409, reason: 'DESIGN_BOM_PREVIEW_CHANGED' });
+  }
+  system.provider.validateLayout?.(layout);
+  const bom = expected ? calculator.calculate(layout) : calculator.preview(layout);
+  return { ...bom, productSystemId: system.id, productSystemCode: system.code };
 }
 
 type Version = {

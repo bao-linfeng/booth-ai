@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { getCreditBalance } from './account-service.js';
 
 export type CreditJob = { kind: 'theme' | 'artwork' | 'booth_concept' | 'canvas_artwork'; id: string };
 export type LockedCreditJob = {
@@ -85,14 +86,7 @@ export async function findJobCharge(client: pg.PoolClient, job: CreditJob): Prom
 
 /** Ledger balance minus active holds; callers must hold the user lock for the result to stay valid. */
 export async function availableCredits(client: pg.PoolClient, userId: string): Promise<number> {
-  const result = (
-    await client.query<{ availableBalance: string }>(
-      `SELECT (COALESCE((SELECT SUM(amount) FROM credit_transactions WHERE user_id = $1), 0) -
-      COALESCE((SELECT SUM(reserved_amount) FROM credit_reservations WHERE user_id = $1 AND status = 'reserved'), 0))::text AS "availableBalance"`,
-      [userId],
-    )
-  ).rows[0];
-  return Number(result?.availableBalance ?? 0);
+  return (await getCreditBalance(client, userId)).available;
 }
 
 /** Sets the hold of a job directly. Only for reconciliation repairs whose preconditions the caller verified under the job lock. */

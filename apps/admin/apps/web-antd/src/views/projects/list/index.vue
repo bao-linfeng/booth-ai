@@ -2,8 +2,9 @@
 import type { AssignmentConfig, Project } from '#/api/core/projects';
 
 import { onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 
+import { useAccess } from '@vben/access';
 import { Page, useVbenModal } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
 
@@ -27,11 +28,17 @@ import {
   statusColors,
   terminalStatuses,
 } from '../presentation';
-import { createFormOptions, createGridOptions } from './options';
+import QuotationDeliveryTag from '../QuotationDeliveryTag.vue';
+import {
+  assignmentFilter,
+  createFormOptions,
+  createGridOptions,
+} from './options';
 
 const router = useRouter();
 
-const formOptions = createFormOptions();
+const canAssign = useAccess().hasAccessByCodes(['projects.assign']);
+const formOptions = createFormOptions(useRoute().query.assignment, canAssign);
 const gridOptions = createGridOptions();
 
 const [Grid, gridApi] = useVbenVxeGrid({
@@ -129,7 +136,17 @@ async function openAssignmentConfig() {
   }
 }
 
+onBeforeRouteUpdate(async (to, from) => {
+  if (to.query.assignment !== from.query.assignment) {
+    await gridApi.formApi.setValues({
+      assignment: assignmentFilter(to.query.assignment, canAssign),
+    });
+    await gridApi.formApi.validateAndSubmit();
+  }
+});
+
 onMounted(async () => {
+  if (!canAssign) return;
   const assignees = await getAssigneesApi();
   gridApi.formApi.updateSchema([
     {
@@ -207,6 +224,14 @@ async function handleClaim(row: Project) {
         <Tag :color="statusColors[(row as Project).status]">
           {{ statusLabels[(row as Project).status] }}
         </Tag>
+      </template>
+
+      <template #quotationDelivery="{ row }">
+        <QuotationDeliveryTag
+          v-if="(row as Project).quotationDelivery"
+          :delivery="(row as Project).quotationDelivery!"
+        />
+        <span v-else class="text-muted-foreground">—</span>
       </template>
 
       <template #nextFollowUp="{ row }">

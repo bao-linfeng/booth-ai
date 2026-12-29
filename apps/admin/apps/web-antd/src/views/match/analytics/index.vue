@@ -27,12 +27,13 @@ import { useVbenForm } from '#/adapter/form';
 import { localGridProxy, useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getMatchStatisticsApi } from '#/api/core/match/records';
 
-import { dimensionLabels, gapQuery, metric } from '../analysis';
+import { dimensionLabels, gapQuery, hitRates, metric } from '../analysis';
 
 const route = useRoute();
 const router = useRouter();
 const { hasAccessByCodes } = useAccess();
 const canRecords = hasAccessByCodes(['match-records.read']);
+const canProjects = hasAccessByCodes(['projects.read']);
 const canSchemes = hasAccessByCodes(['schemes.read']);
 const saved = window.history.state?.analysis;
 const schemeCode =
@@ -58,9 +59,9 @@ const rankColumns = [
   ['detailClicks', '详情点击'],
   ['clickRate', '点击率'],
   ['brandAdjustments', '品牌调整'],
-  ['projectSaves', '项目保存'],
   ['inquiries', '询价次数'],
   ['conversionRate', '询价转化率'],
+  ...(canProjects ? [['wonRecommendations', '已成交推荐']] : []),
 ].map(([key, title]) => ({
   field: key,
   title,
@@ -161,6 +162,7 @@ const { renderEcharts: renderTermPie } = useEcharts(termPieRef);
 const overviewItems = computed(() => {
   const overview = statistics.value?.overview;
   const searches = overview?.searches ?? 0;
+  const rates = overview && hitRates(overview);
   return [
     {
       title: '方案数',
@@ -176,10 +178,33 @@ const overviewItems = computed(() => {
       tone: 'green',
     },
     {
-      title: '命中率',
-      value: searches
-        ? ((overview?.matchedSearches ?? 0) / searches) * 100
-        : null,
+      title: '随机推荐请求',
+      value: overview?.randomSearches ?? 0,
+      icon: SvgCakeIcon,
+      tone: 'blue',
+    },
+    {
+      title: '有条件请求',
+      value: overview?.filteredSearches ?? 0,
+      icon: SvgCakeIcon,
+      tone: 'blue',
+    },
+    {
+      title: '有条件命中请求',
+      value: overview?.filteredMatches ?? 0,
+      icon: SvgDownloadIcon,
+      tone: 'green',
+    },
+    {
+      title: '有条件命中率',
+      value: rates?.filtered ?? null,
+      icon: SvgBellIcon,
+      tone: 'rose',
+      suffix: '%',
+    },
+    {
+      title: '直接命中率',
+      value: rates?.direct ?? null,
       icon: SvgBellIcon,
       tone: 'rose',
       suffix: '%',
@@ -204,9 +229,12 @@ async function load() {
     statistics.value = data;
 
     renderTrend({
-      color: ['#2563eb', '#16a34a', '#f97316'],
+      color: ['#2563eb', '#16a34a', '#f97316', '#7c3aed'],
       grid: { left: 12, right: 16, top: 28, bottom: 12, containLabel: true },
-      legend: { data: ['匹配请求数', '命中数', '用户匹配请求数'], top: 0 },
+      legend: {
+        data: ['随机推荐请求', '有条件请求', '有条件命中', '直接命中'],
+        top: 0,
+      },
       tooltip: { trigger: 'axis' },
       xAxis: {
         boundaryGap: false,
@@ -216,25 +244,32 @@ async function load() {
       yAxis: { type: 'value' },
       series: [
         {
-          name: '匹配请求数',
+          name: '随机推荐请求',
           type: 'line',
           smooth: true,
           symbol: 'none',
-          data: data.trend.map((item) => item.searches),
+          data: data.trend.map((item) => item.randomSearches),
         },
         {
-          name: '命中数',
+          name: '有条件请求',
           type: 'line',
           smooth: true,
           symbol: 'none',
-          data: data.trend.map((item) => item.matched),
+          data: data.trend.map((item) => item.filteredSearches),
         },
         {
-          name: '用户匹配请求数',
+          name: '有条件命中',
           type: 'line',
           smooth: true,
           symbol: 'none',
-          data: data.trend.map((item) => item.loggedIn),
+          data: data.trend.map((item) => item.filteredMatches),
+        },
+        {
+          name: '直接命中',
+          type: 'line',
+          smooth: true,
+          symbol: 'none',
+          data: data.trend.map((item) => item.direct),
         },
       ],
     });
@@ -352,7 +387,7 @@ onMounted(load);
       <div>
         <h1 class="text-lg font-semibold">匹配统计</h1>
         <p class="text-muted-foreground text-sm">
-          按请求日期（UTC）统计，默认全部日期。命中率为命中请求数占全部请求数的比例。
+          按请求日期（UTC）统计，默认全部日期。两项命中率均以有条件请求（含待澄清）为分母。返回方案即命中，含直接匹配方案即直接命中，每个请求只计一次。
           <Tag
             v-if="schemeCode"
             closable
@@ -380,7 +415,7 @@ onMounted(load);
             <div
               class="mt-3 flex items-baseline gap-1 text-3xl font-semibold tracking-tight"
             >
-              <span v-if="item.value === null">—</span>
+              <span v-if="item.value === null" class="text-base">暂无数据</span>
               <VbenCountToAnimator
                 v-else
                 :end-val="item.value"
@@ -410,7 +445,7 @@ onMounted(load);
           <Button
             v-for="item in [
               {
-                label: '已命中',
+                label: '有结果（含随机）',
                 value: 'matched',
                 count: statistics.overview.matchedSearches,
               },
@@ -443,8 +478,11 @@ onMounted(load);
             {{
               formatDateTime(statistics.trackingStartedAt)
             }}（本地时间）起追踪推荐后 7
-            天内的详情访问、品牌调整任务创建、保存与询价，每项按请求和方案去重。标准询价同时保存项目。点击率与询价转化率均以可追踪推荐为分母，—
-            表示无可追踪数据。
+            天内的详情访问、品牌调整任务和询价，每项按请求和方案去重。标准询价建项只计一次。
+            <template v-if="canProjects">
+              已成交推荐仅计有可核验项目关联且项目当前已成交的推荐，成交时间不限。
+            </template>
+            点击率与询价转化率均以可追踪推荐为分母，— 表示无可追踪数据。
           </p>
           <div
             v-else

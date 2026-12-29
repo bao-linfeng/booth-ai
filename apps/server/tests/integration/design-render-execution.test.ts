@@ -30,7 +30,11 @@ test(
     await pool.query("INSERT INTO users(id,external_user_id,username) VALUES($1,1,'render-test')", [user]);
     await pool.query('INSERT INTO design_records(id,user_id) VALUES ($1,$2)', [design, user]);
     const client = await pool.connect();
-    const { id } = await enqueueModel(client, user, design, 'structure', 'a'.repeat(64), {} as never).finally(() => client.release());
+    const { id } = await enqueueModel(client, user, design, 'structure', 'a'.repeat(64), {} as never, {
+      assets: {},
+      fixtures: {},
+      stockCodes: [],
+    }).finally(() => client.release());
     const config = rendererConfig({ FS62_BRIDGE_URL: 'http://localhost' });
     const publish = async () => {};
     const sent: string[] = [];
@@ -93,7 +97,11 @@ test(
     );
 
     const next = await pool.connect();
-    const task = await enqueueModel(next, user, design, 'structure', 'b'.repeat(64), {} as never).finally(() => next.release());
+    const task = await enqueueModel(next, user, design, 'structure', 'b'.repeat(64), {} as never, {
+      assets: {},
+      fixtures: {},
+      stockCodes: [],
+    }).finally(() => next.release());
     const executionIds: string[] = [];
     const statuses: string[] = [];
     const deleted: string[] = [];

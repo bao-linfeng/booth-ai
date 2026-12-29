@@ -15,6 +15,7 @@ vi.mock('#/api/core/dashboard', () => ({
   getDashboardWorkspaceApi: mocks.workspace,
 }));
 vi.mock('#/api/core/projects', () => ({
+  assigneeStatusLabels: { disabled: '已停用' },
   projectEventLabels: { legacy_import: '历史迁入' },
   statusLabels: {
     following: '跟进中',
@@ -62,7 +63,7 @@ vi.mock('ant-design-vue', () => {
   );
   return {
     Alert: defineComponent({
-      props: ['message', 'description'],
+      props: { message: String, description: String },
       setup:
         (props, { slots }) =>
         () =>
@@ -74,14 +75,14 @@ vi.mock('ant-design-vue', () => {
           h('button', attrs, slots.default?.()),
     ),
     Card: defineComponent({
-      props: ['title'],
+      props: { title: String },
       setup:
         (props, { slots }) =>
         () =>
           h('section', [props.title, slots.extra?.(), slots.default?.()]),
     }),
     Empty: defineComponent({
-      props: ['description'],
+      props: { description: { type: String, default: '' } },
       setup: (props) => () => h('div', props.description),
     }),
     Skeleton: defineComponent(() => () => h('div', '加载中')),
@@ -237,10 +238,24 @@ describe('workspace', () => {
     mocks.permissions = ['projects.read', 'projects.assign'];
     mocks.workspace.mockResolvedValue({
       ...workspaceData,
+      reassignmentPool: {
+        total: 1,
+        items: [
+          {
+            projectId: 'reassign-id',
+            projectNo: 'PJ-10',
+            assigneeName: '原同事',
+            assigneeStatus: 'disabled',
+            createdAt: '2026-10-02T00:00:00Z',
+            company: '展商',
+          },
+        ],
+      },
       assignmentPool: {
         total: 3,
         items: [
           {
+            assigneeStatus: 'unassigned',
             projectId: 'pool-id',
             projectNo: 'PJ-9',
             sourceType: 'custom_request',
@@ -259,7 +274,11 @@ describe('workspace', () => {
     expect(text).toContain('待分配PJ-9赵六广交会');
     expect(text).toContain('共 3 项，仅显示最早受理的 1 项');
     expect(hrefs()).toContain('/projects/pool-id');
-    expect(hrefs()).toContain('/projects/list');
+    expect(text).toContain('需改派1');
+    expect(text).toContain('原承接人 原同事（已停用）');
+    expect(hrefs()).toContain('/projects/list?assignment=unassigned');
+    expect(hrefs()).toContain('/projects/list?assignment=needs_reassignment');
+    expect(hrefs()).toContain('/projects/reassign-id');
   });
 
   it('only links authorized registered pages and hides unauthorized personal sections', async () => {

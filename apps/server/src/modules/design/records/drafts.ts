@@ -6,7 +6,7 @@ import type pg from 'pg';
 import { transaction } from '../../../infra/database.js';
 import type { createStorage } from '../../../infra/storage.js';
 import { enqueueLayoutJob } from '../layouts/jobs.js';
-import { defaultDesignSystem, systemByCode } from '../product-systems/index.js';
+import { defaultDesignSystem, resolveDesignSystem, systemByCode } from '../product-systems/index.js';
 
 type Dimensions = { width: number; depth: number; height: number; storageCorner: string };
 type Job = {
@@ -122,6 +122,20 @@ function inBrowser<T>(pool: pg.Pool, identity: Identity, run: (db: pg.PoolClient
     if (!browser || (!identity.userId && hash(identity.guest ?? '') !== browser.guestHash)) fail('DESIGN_BROWSER_REQUIRED');
     if (browser.userId !== identity.userId) fail('DESIGN_DRAFT_NOT_EDITABLE');
     return run(db, browser.id);
+  });
+}
+
+export function getDraftSystem(pool: pg.Pool, identity: Identity, id: string) {
+  return inBrowser(pool, identity, async (db, browser) => {
+    const { rows } = await db.query<{ id: string; value: string }>(
+      `SELECT i.id, i.item_value AS value FROM dictionary_items i
+       JOIN dictionaries dict ON dict.id=i.dictionary_id AND dict.code='product_system'
+       WHERE i.id=(SELECT product_system_id FROM design_records WHERE ${active} AND id=$3)`,
+      [browser, identity.userId, id],
+    );
+    const item = rows[0] ?? fail('DESIGN_DRAFT_NOT_FOUND', 404);
+    const provider = resolveDesignSystem(item.value);
+    return { id: item.id, code: provider.code, provider };
   });
 }
 

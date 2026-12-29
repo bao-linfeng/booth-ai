@@ -6,6 +6,7 @@ import { transaction } from '../../src/infra/database.js';
 import { digest } from '../../src/lib/digest.js';
 import { confirmDesignBom } from '../../src/modules/design/bom/bom-versions.js';
 import { readDesignQuote, recalculateDesignQuote } from '../../src/modules/design/records/quote.js';
+import { listDesigns } from '../../src/modules/design/records/designs.js';
 import { projectTestPool } from '../helpers/project-fixtures.js';
 
 test(
@@ -31,6 +32,8 @@ test(
       draft,
     ]);
     const read = (revision?: number, user = owner) => transaction(pool, db => readDesignQuote(db, user, designId, revision));
+    const state = async () => (await listDesigns(pool, {}, owner)).items[0]?.quoteState;
+    assert.equal(await state(), 'recalculate');
     assert.equal((await read()).bom, null);
     await assert.rejects(read(1, other), { reason: 'RESOURCE_NOT_FOUND' });
     await assert.rejects(recalculateDesignQuote(pool, owner, designId, 2), { reason: 'DESIGN_RECORD_CONFLICT' });
@@ -97,6 +100,7 @@ test(
     ]);
     await assert.rejects(read(1), { reason: 'DESIGN_RECORD_CONFLICT' });
     const updated = await read(2);
+    assert.equal(await state(), 'ready');
     assert.equal(updated.bomVersionId, first.bomVersionId);
     assert.deepEqual(
       updated.files.map(f => f.kind),
@@ -106,6 +110,7 @@ test(
 
     await pool.query("UPDATE design_records SET revision=3,layout=jsonb_set(layout,'{walls,0,x}','120') WHERE id=$1", [designId]);
     assert.equal((await read()).bomVersionId, null);
+    assert.equal(await state(), 'recalculate');
     await recalculateDesignQuote(pool, owner, designId, 3);
     const recalculated = await read(3);
     assert.ok(recalculated.bomVersionId && recalculated.bomVersionId !== first.bomVersionId);
@@ -114,6 +119,7 @@ test(
       recalculated.bomVersionId,
     ]);
     assert.equal((await read()).bom, null);
+    assert.equal(await state(), 'recalculate');
     await recalculateDesignQuote(pool, owner, designId, 3);
     assert.ok((await read()).bom);
     await pool.query("UPDATE design_records SET revision=4,layout=jsonb_set(layout,'{walls,0,length}','999') WHERE id=$1", [designId]);

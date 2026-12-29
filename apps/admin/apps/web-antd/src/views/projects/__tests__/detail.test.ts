@@ -36,7 +36,7 @@ vi.mock('#/api/core/projects', () => ({
   assigneeStatusLabels: { active: '有效' },
   poolReasonLabels: { unconfigured: '未配置默认承接人' },
   projectEventLabels: {},
-  statusLabels: { following: '跟进中', won: '已成交' },
+  statusLabels: { following: '跟进中', quoted: '已报价', won: '已成交' },
 }));
 vi.mock('@vben/access', () => ({
   useAccess: () => ({
@@ -182,6 +182,7 @@ function project(events: ProjectEvent[]): ProjectDetail {
     projectId: 'project-1',
     projectNo: 'PJ-001',
     publicResult: null,
+    quotationDelivery: null,
     quotation: null,
     request: { contact: { name: '客户' } },
     requestNo: 'REQ-001',
@@ -210,6 +211,54 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   container.remove();
+});
+
+it('warns about an expired quote and keeps the latest accepted status after a delayed failure', async () => {
+  const expired = {
+    ...project([]),
+    status: 'quoted',
+    quotationDelivery: {
+      revision: 1,
+      status: 'failed',
+      errorCode: 'QUOTATION_EXPIRED',
+    },
+  };
+  api.getProjectApi.mockResolvedValue(expired);
+  app = createApp({ render: () => h(ProjectWorkspace) });
+  app.directive('access', {});
+  app.mount(container);
+  await flush();
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+    '重新报价',
+  );
+  expect(
+    container.querySelector('[data-test="summary"]')?.textContent,
+  ).toContain('过期未发送');
+  api.getProjectApi.mockResolvedValue({
+    ...expired,
+    quotationDelivery: { revision: 2, status: 'accepted', errorCode: null },
+    events: [
+      {
+        id: 'late',
+        kind: 'quotation-email',
+        createdAt: '2026-10-03T00:00:00Z',
+        payload: {
+          status: 'failed',
+          quotationRevision: 1,
+          errorCode: 'SMTP_EENVELOPE',
+        },
+      },
+    ],
+  });
+  button(container, '刷新项目').click();
+  await flush();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(
+    container.querySelector('[data-test="summary"]')?.textContent,
+  ).toContain('r2 · 邮件服务已接受');
+  expect(container.querySelector('ol')?.textContent).toContain(
+    '报价邮件 r1 发送失败',
+  );
 });
 
 it('shows every timeline event in API order without pagination and refreshes the complete timeline', async () => {
@@ -346,6 +395,12 @@ it('labels request codes in Chinese and previews image assets while other files 
     entryPoint: 'theme_result',
     scopeCodes: ['graphics', 'installation'],
     scopeNotes: '全权负责',
+    matchingSummary: {
+      matchType: 'direct',
+      differences: [],
+      preferenceMisses: ['材料购买预算档位与偏好不同'],
+      pendingConfirmations: [],
+    },
   };
   detail.materials = {
     drawings: {
@@ -378,6 +433,8 @@ it('labels request codes in Chinese and previews image assets while other files 
   const text = (container.textContent ?? '').replaceAll(/\s+/g, ' ');
   expect(text).toContain('定制需求 / AI 换主题结果');
   expect(text).toContain('品牌画面、搭建');
+  expect(text).toContain('材料购买预算档位与偏好不同');
+  expect(text).not.toContain('与确认条件一致');
   expect(text).toContain('范围说明：全权负责');
   expect(text).toContain('清单缺失 / 图纸已就绪 / 素材待生成');
   expect(text).not.toMatch(/theme_result|graphics|available/);

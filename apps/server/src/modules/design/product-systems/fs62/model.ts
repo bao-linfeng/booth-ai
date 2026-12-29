@@ -2,8 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { renderDirect, renderViaBridge, fetchRenderAsset } from './render-transport.js';
 import type { DesignRenderer, RenderLayout, RenderStorage } from '../../models/types.js';
-import { assertFixtureModelsAvailable, getFixtureBlendUrls } from '../../fixtures/service.js';
-import { listDesignRendererAssetObjectKeys, listDesignRendererAssetUrls } from '../../renderer-assets/service.js';
+import { readRenderResources, signRenderResources } from '../../models/resources.js';
 import { migrateSettings, schemaVersion } from './migration.js';
 import type { Fs62BomRuleVersion } from './bom-rules.js';
 import { calculateFs62Bom } from './bom.js';
@@ -77,40 +76,57 @@ function blenderLayout(layout: RenderLayout, rules: RenderRules) {
   };
 }
 
+async function captureResources(db: Parameters<typeof readRenderResources>[0], layout: RenderLayout, rules: RenderRules, lock: boolean) {
+  const ids = [...new Set(layout.fixtures.map(fixture => fixture.modelId).filter((id): id is string => Boolean(id)))];
+  const snapshot = await readRenderResources(db, [...requiredStockCodes(layout, rules)].sort(), ids, lock);
+  const unavailable = ids.filter(id => !snapshot.kinds.has(id));
+  if (unavailable.length)
+    throw Object.assign(new Error('One or more fixture models are unavailable'), {
+      statusCode: 409,
+      reason: 'FIXTURE_MODEL_UNAVAILABLE',
+      details: { modelIds: unavailable },
+    });
+  if (!snapshot.resources.assets.scene || !snapshot.resources.assets['parts-library'])
+    throw Object.assign(new Error('FS62 renderer assets are not configured'), {
+      code: 'FS62_RENDERER_ASSETS_MISSING',
+      statusCode: 503,
+      reason: 'FS62_RENDERER_UNAVAILABLE',
+    });
+  return snapshot;
+}
+
 export const fs62Renderer: DesignRenderer = {
   matchesQuoteModel,
   async prepare(client, layout, artwork, loadRules) {
     if (!layout.walls.length && !layout.columns.length)
       throw Object.assign(new Error('Add a wall or column before generating a model'), { statusCode: 400, reason: 'REQUEST_ERROR' });
     // Pin the published version before deduplication so queued jobs survive subsequent releases.
-    const { version: ruleVersion } = await loadRules();
-    // 框架渲染只依赖结构。画面、展具和设计说明均不参与复用判断，也无需交给渲染器。
-    if (layout.structureOnly)
-      return {
-        ruleVersion,
-        structureOnly: true,
-        width: layout.width,
-        depth: layout.depth,
-        height: layout.height,
-        walls: layout.walls,
-        columns: layout.columns,
-        doors: layout.doors,
-        cornerParts: layout.cornerParts,
-        fixtures: [],
-      };
-    const fixtureModelIds = layout.fixtures.map(fixture => fixture.modelId).filter((id): id is string => Boolean(id));
-    const fixtureKinds = await assertFixtureModelsAvailable(client, fixtureModelIds);
-    return {
-      ...layout,
-      ruleVersion,
-      structureOnly: false,
-      fixtures: layout.fixtures.map(fixture => ({
-        ...fixture,
-        ...(fixture.modelId && fixtureKinds.has(fixture.modelId) ? { kind: fixtureKinds.get(fixture.modelId)! } : {}),
-      })),
-      previewFaces: artwork.previewFaces,
-      artworkFiles: artwork.artworkFiles,
-    };
+    const { version: ruleVersion, settings } = await loadRules();
+    // Only the geometry contributes to a structure-only render.
+    const prepared: RenderLayout = layout.structureOnly
+      ? {
+          ruleVersion,
+          structureOnly: true,
+          width: layout.width,
+          depth: layout.depth,
+          height: layout.height,
+          walls: layout.walls,
+          columns: layout.columns,
+          doors: layout.doors,
+          cornerParts: layout.cornerParts,
+          fixtures: [],
+        }
+      : {
+          ...layout,
+          ruleVersion,
+          structureOnly: false,
+          previewFaces: artwork.previewFaces,
+          artworkFiles: artwork.artworkFiles,
+        };
+    const rules = { version: ruleVersion, settings: migrateSettings(settings, schemaVersion) };
+    const { resources, kinds } = await captureResources(client, prepared, rules, true);
+    prepared.fixtures = prepared.fixtures.map(fixture => (fixture.modelId ? { ...fixture, kind: kinds.get(fixture.modelId)! } : fixture));
+    return { layout: prepared, resources };
   },
   async render(pool, storage, config, job, work, loadRules) {
     const signal = config.signal ?? AbortSignal.timeout(config.timeoutMs ?? 1_200_000);
@@ -118,30 +134,17 @@ export const fs62Renderer: DesignRenderer = {
     const supplements = !structureOnly && job.layout.promotionVersion === 2;
     async function prepareResources() {
       signal.throwIfAborted();
-      // 计算有 S3 blend 文件的 modelIds 对应的 presigned URL
-      const modelIds =
-        job.modelType === 'structure'
-          ? []
-          : job.layout.fixtures.map(f => f.modelId).filter((id): id is string => typeof id === 'string' && id.length > 0);
-      const blendUrls = modelIds.length ? await getFixtureBlendUrls(pool, storage, modelIds) : {};
-      const allRendererAssetKeys = await listDesignRendererAssetObjectKeys(pool);
       const { version, settings } = await loadRules(job.layout.ruleVersion);
       const rules = { version, settings: migrateSettings(settings, schemaVersion) };
-      const requiredCodes = requiredStockCodes(job.layout, rules);
-      const selectedRendererAssetKeys = Object.fromEntries(
-        Object.entries(allRendererAssetKeys).filter(
-          ([key]) => !key.startsWith('stl:') || requiredCodes.has(key.slice(4).replaceAll('×', 'x')),
-        ),
-      );
-      if (!selectedRendererAssetKeys['scene'] || !selectedRendererAssetKeys['parts-library']) {
-        throw Object.assign(new Error('FS62 renderer assets are not configured'), { code: 'FS62_RENDERER_ASSETS_MISSING' });
-      }
-      return { blendUrls, selectedRendererAssetKeys, rules };
+      // Only jobs already queued before migration 184 lack a snapshot.
+      const resources = job.resources ?? (await captureResources(pool, job.layout, rules, false)).resources;
+      const blendUrls = await signRenderResources(storage, resources.fixtures);
+      return { blendUrls, selectedRendererAssetKeys: resources.assets, rules };
     }
     if (config.bridgeUrl) {
       await renderViaBridge({ ...config, signal, supplements }, work, structureOnly, async () => {
         const { blendUrls, selectedRendererAssetKeys, rules } = await prepareResources();
-        const rendererAssets = await listDesignRendererAssetUrls(pool, storage, Object.keys(selectedRendererAssetKeys));
+        const rendererAssets = await signRenderResources(storage, selectedRendererAssetKeys);
         const { layout } = job;
         return {
           structureOnly,

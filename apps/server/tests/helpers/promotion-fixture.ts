@@ -3,10 +3,12 @@ import { readPromotionSource } from '../../src/modules/design/records/promotion.
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import sharp from 'sharp';
+import { seedRenderAssets } from './project-fixtures.js';
 import { digest } from '../../src/lib/digest.js';
 import { confirmDesignBom, saveDesignBom } from '../../src/modules/design/bom/bom-versions.js';
 
 export async function promotionFixture(pool: pg.Pool, review = true, logo = '') {
+  await seedRenderAssets(pool);
   const userId = randomUUID();
   const adminId = randomUUID();
   const designId = randomUUID();

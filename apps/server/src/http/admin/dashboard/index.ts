@@ -23,10 +23,49 @@ const distribution = <const K>(key: K) =>
 const nullable = <const T>(schema: T) => ({ anyOf: [schema, { type: 'null' }] }) as const;
 const metricKey = { type: 'string', enum: ['users', 'searches', 'generations', 'projects'] } as const;
 
+const poolSchema = nullable({
+  type: 'object',
+  additionalProperties: false,
+  description: '仅有分配权限的人可见，按受理时间返回最早的项目',
+  required: ['total', 'items'],
+  properties: {
+    total: integer,
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: [
+          'projectId',
+          'projectNo',
+          'assigneeName',
+          'assigneeStatus',
+          'sourceType',
+          'company',
+          'contactName',
+          'exhibitionName',
+          'createdAt',
+        ],
+        properties: {
+          projectId: string,
+          projectNo: string,
+          assigneeName: nullableString,
+          assigneeStatus: { type: 'string', enum: ['unassigned', 'disabled', 'permission_revoked'] },
+          sourceType: { type: 'string', enum: ['quote_request', 'custom_request', 'design_quote'] },
+          company: nullableString,
+          contactName: nullableString,
+          exhibitionName: nullableString,
+          createdAt: string,
+        },
+      },
+    },
+  },
+});
+
 const workspaceSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['projects', 'assignmentPool', 'notifications', 'generatedAt', 'timeZone'],
+  required: ['projects', 'assignmentPool', 'reassignmentPool', 'notifications', 'generatedAt', 'timeZone'],
   properties: {
     projects: nullable({
       type: 'object',
@@ -102,32 +141,8 @@ const workspaceSchema = {
         },
       },
     }),
-    assignmentPool: nullable({
-      type: 'object',
-      additionalProperties: false,
-      description: '待分配池（仅有分配权限的人可见）：总数与最早受理的若干条',
-      required: ['total', 'items'],
-      properties: {
-        total: integer,
-        items: {
-          type: 'array',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['projectId', 'projectNo', 'sourceType', 'company', 'contactName', 'exhibitionName', 'createdAt'],
-            properties: {
-              projectId: string,
-              projectNo: string,
-              sourceType: { type: 'string', enum: ['quote_request', 'custom_request', 'design_quote'] },
-              company: nullableString,
-              contactName: nullableString,
-              exhibitionName: nullableString,
-              createdAt: string,
-            },
-          },
-        },
-      },
-    }),
+    assignmentPool: poolSchema,
+    reassignmentPool: poolSchema,
     notifications: nullable({ type: 'object', additionalProperties: false, required: ['unread'], properties: { unread: integer } }),
     generatedAt: string,
     timeZone: string,
@@ -146,6 +161,7 @@ const analyticsSchema = {
     'overview',
     'trend',
     'monthlyProjects',
+    'projectOrigins',
     'funnel',
     'projectStatuses',
     'generationStatuses',
@@ -169,11 +185,25 @@ const analyticsSchema = {
       type: 'array',
       items: { type: 'object', additionalProperties: false, required: ['key', 'data'], properties: { key: metricKey, data: integers } },
     },
+    projectOrigins: nullable({
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['source', 'created', 'won', 'unclaimed'],
+        properties: {
+          source: { type: 'string', enum: ['matched', 'direct', 'unknown', 'design_quote', 'custom_request'] },
+          created: integer,
+          won: integer,
+          unclaimed: integer,
+        },
+      },
+    }),
     monthlyProjects: nullable({
       type: 'object',
       additionalProperties: false,
-      required: ['created', 'won'],
-      properties: { created: integers, won: integers },
+      required: ['created', 'won', 'firstWon'],
+      properties: { created: integers, won: integers, firstWon: integers },
     }),
     funnel: distribution({ type: 'string', enum: ['visitors', 'matchedVisitors', 'generationUsers', 'inquiryCustomers', 'wonCustomers'] }),
     projectStatuses: nullable(distribution(projectStatus)),

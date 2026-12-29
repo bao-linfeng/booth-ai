@@ -25,7 +25,13 @@ export function buildFollowUp(
     contactedAt: iso(values.contactedAt),
     content: String(values.content),
   };
-  if (values.nextFollowUpAt) input.nextFollowUpAt = iso(values.nextFollowUpAt);
+  if (!terminalStatuses.includes(target ?? record.status)) {
+    const action = values.nextFollowUpAction;
+    input.nextFollowUpAction =
+      action === 'set' || action === 'cancel' ? action : 'keep';
+    if (input.nextFollowUpAction === 'set')
+      input.nextFollowUpAt = iso(values.nextFollowUpAt);
+  }
   if (target) input.targetStatus = target;
   if (target && outcomeLabels[target]) input.outcome = String(values.outcome);
   if (target === 'following' && terminalStatuses.includes(record.status))

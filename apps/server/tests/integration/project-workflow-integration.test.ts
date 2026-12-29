@@ -3,10 +3,12 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { Redis } from 'ioredis';
 import { projectTestPool } from '../helpers/project-fixtures.js';
+import { getDashboardWorkspace } from '../../src/modules/dashboard/workspace.js';
 import { contractApp } from '../helpers/http-app.js';
 import { createCustomProject } from '../../src/modules/projects/service.js';
 import { followUpProject, listQuotationRevisions, saveQuotation } from '../../src/modules/projects/admin-service.js';
 import { getProject, listProjects } from '../../src/modules/projects/repository.js';
+import { loadCustomerProgress } from '../../src/modules/projects/progress.js';
 import { claimQuotationEmails, completeQuotationEmail, failQuotationEmail } from '../../src/modules/projects/quotation-emails.js';
 import { emptyRequirement } from '../../src/modules/match/domain.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
@@ -46,6 +48,11 @@ test(
     };
     const create = async () => String((await createCustomProject(pool, user, { ...input, requestKey: randomUUID() })).receipt.projectId);
     const id = await create();
+    const quoteSteps = async (projectId: string) =>
+      (await loadCustomerProgress(pool, [await getProject(pool, projectId)]))
+        .get(projectId)!
+        .timeline.map(row => row.step)
+        .filter(step => step.startsWith('quote_'));
     const projectNo = (await getProject(pool, id)).projectNo;
     const quote: QuotationInput = {
       requestKey: randomUUID(),
@@ -55,9 +62,19 @@ test(
       priceBasis: 'excluded',
       validUntil: '2099-12-31',
       validityTimeZone: 'Asia/Shanghai',
-      items: [{ clientLineId: 'service', kind: 'other', name: '测试服务', quantity: '3', pricingUnit: '项', unitPrice: '0.335' }],
+      items: [
+        {
+          clientLineId: 'manual',
+          kind: 'material',
+          name: '定制物料',
+          differenceReason: '无清单，人工核价',
+          quantity: '3',
+          pricingUnit: '项',
+          unitPrice: '0.335',
+        },
+      ],
       terms: '税费另行确认',
-      inclusions: '测试服务',
+      inclusions: '定制物料',
       exclusions: '运输与搭建',
       changeReason: '首次报价',
     };
@@ -112,14 +129,19 @@ test(
       ['follow-up', 'quotation', 'accepted'],
     );
     const followUp = events[0]!.payload;
-    assert.equal(followUp.content, `系统邮件发送报价 QT-${projectNo} r1`);
+    assert.equal(followUp.content, `系统报价邮件已入队 QT-${projectNo} r1`);
     assert.deepEqual([followUp.contactMethod, followUp.fromStatus, followUp.status, followUp.revision], ['email', 'pending', 'quoted', 2]);
-    assert.deepEqual(followUp.quoteEvidence, {
-      type: 'platform',
-      quotationRevision: 1,
-      sentAt: sent.quotation.createdAt,
-      channel: 'email',
-    });
+    assert.equal(followUp.quoteEvidence, undefined);
+    assert.deepEqual([followUp.source, followUp.quotationRevision], ['quotation_email', 1]);
+    assert.deepEqual(await quoteSteps(id), ['quote_pending']);
+    assert.equal((await listQuotationRevisions(pool, id))[0]?.deliveryStatus, 'pending');
+    // 旧版系统跟进带有与报价事件同一项目版本号的“凭据”，不能被当作人工发送。
+    await pool.query(
+      `UPDATE project_events SET payload=(payload-'source'-'quotationRevision'-'nextFollowUpAction') ||
+      jsonb_build_object('quoteEvidence',$2::jsonb) WHERE project_id=$1 AND kind='follow-up'`,
+      [id, { type: 'platform', quotationRevision: 1, sentAt: sent.quotation.createdAt, channel: 'email' }],
+    );
+    assert.deepEqual(await quoteSteps(id), ['quote_pending']);
     // 已报价的项目再次发送只记录一次发送
     const resent = await saveQuotation(pool, id, admin, {
       ...quote,
@@ -147,7 +169,19 @@ test(
     assert.deepEqual(await claimQuotationEmails(pool), [], 'leased emails are not claimed twice');
     await completeQuotationEmail(pool, claimed[0]!.id);
     assert.equal(await failQuotationEmail(pool, claimed[1]!, 'SMTP_ECONNECTION', false), false);
+    assert.deepEqual(await quoteSteps(id), ['quote_pending']);
     assert.equal(await failQuotationEmail(pool, claimed[1]!, 'SMTP_EENVELOPE', true), true);
+    assert.deepEqual(await quoteSteps(id), ['quote_failed']);
+    assert.deepEqual(
+      (
+        await pool.query(
+          `SELECT o.recipient_admin_id,o.audience FROM project_notification_outbox o
+      JOIN project_events e ON e.id=o.event_id WHERE o.project_id=$1 AND e.kind='quotation-email'`,
+          [id],
+        )
+      ).rows,
+      [{ recipient_admin_id: admin, audience: 'recipient' }],
+    );
     assert.deepEqual(
       (
         await pool.query(
@@ -188,8 +222,9 @@ test(
       quoteEvidence: { type: 'external_manual', reference: 'EXT-1', sentAt: new Date(now - 3 * 86400000).toISOString(), channel: 'email' },
     });
     assert.equal(overdue.status, 'quoted');
+    assert.deepEqual(await quoteSteps(external), ['quote_sent']);
 
-    // 跟进提醒筛选与工作台同一口径：只看最新一条跟进记录，且只看未结束项目
+    // 跟进提醒筛选与工作台同一口径：只看未结束项目的有效排期
     const todayLater = (
       await pool.query<{ at: Date }>(
         `SELECT ((date_trunc('day',now() AT TIME ZONE 'Asia/Shanghai') + interval '1 day' - interval '1 minute') AT TIME ZONE 'Asia/Shanghai') AS at`,
@@ -241,6 +276,13 @@ test(
     assert.equal(overdueList.json().data.items[0].nextFollowUpAt, new Date(now - 2 * 86400000).toISOString());
     const revisionList = await app.inject({ url: `/projects/${id}/quotation/revisions`, headers });
     assert.equal(revisionList.statusCode, 200);
+    assert.deepEqual(
+      revisionList.json().data.map((r: Record<string, unknown>) => [r.deliveryStatus, r.deliveryErrorCode]),
+      [
+        ['failed', 'SMTP_EENVELOPE'],
+        ['accepted', null],
+      ],
+    );
     assert.deepEqual(
       revisionList.json().data.map((row: { revision: number }) => row.revision),
       [2, 1],
@@ -295,5 +337,121 @@ test(
     const detail = (await app.inject({ url: `/projects/${id}`, headers })).json().data;
     assert.deepEqual(detail.events[0].payload, { publicResult: null, revision: 5 });
     assert.deepEqual(detail.statusTransitions, ['following', 'won', 'lost', 'closed']);
+    assert.deepEqual(detail.quotationDelivery, { revision: 2, status: 'failed', errorCode: 'SMTP_EENVELOPE' });
+    assert.equal(
+      detail.events.find(
+        (event: { kind: string; payload: { revision: number } }) => event.kind === 'follow-up' && event.payload.revision === 2,
+      ).payload.source,
+      'quotation_email',
+    );
+
+    // 邮件失败后可在原销售阶段补记人工发送，仍须校验原修订及发送时间。
+    const manual = (sentAt: string) =>
+      followUpProject(pool, id, admin, {
+        requestKey: randomUUID(),
+        expectedRevision: 5,
+        contactMethod: 'email',
+        contactedAt: new Date().toISOString(),
+        content: '已人工发送修订 2',
+        targetStatus: 'quoted',
+        quoteEvidence: { type: 'platform', quotationRevision: 2, sentAt, channel: 'email' },
+      });
+    await assert.rejects(manual('2000-01-01T00:00:00Z'), { reason: 'QUOTE_EVIDENCE_INVALID' });
+    assert.deepEqual(await quoteSteps(id), ['quote_failed']);
+    await manual(new Date().toISOString());
+    assert.equal((await quoteSteps(id)).at(-1), 'quote_sent');
+    assert.equal((await listQuotationRevisions(pool, id))[0]?.deliveryStatus, 'manual');
+
+    const delayed = await create();
+    await saveQuotation(pool, delayed, admin, { ...sendKey, requestKey: randomUUID() });
+    await saveQuotation(pool, delayed, admin, { ...sendKey, requestKey: randomUUID(), expectedRevision: 2, expectedQuotationRevision: 1 });
+    const batch = await claimQuotationEmails(pool);
+    await completeQuotationEmail(pool, batch.find(e => e.projectId === delayed && e.quotation.revision === 2)!.id);
+    assert.deepEqual(await quoteSteps(delayed), ['quote_sent']);
+    await failQuotationEmail(
+      pool,
+      batch.find(e => e.projectId === delayed && e.quotation.revision === 1)!,
+      'QUOTATION_EXPIRED',
+      true,
+    );
+    assert.deepEqual(await quoteSteps(delayed), ['quote_sent']);
+    assert.deepEqual(
+      (await listQuotationRevisions(pool, delayed)).map(r => [r.deliveryStatus, r.deliveryErrorCode]),
+      [
+        ['accepted', null],
+        ['failed', 'QUOTATION_EXPIRED'],
+      ],
+    );
+    assert.deepEqual((await app.inject({ url: `/projects/${delayed}`, headers })).json().data.quotationDelivery, {
+      revision: 2,
+      status: 'accepted',
+      errorCode: null,
+    });
+
+    // 只有历史销售阶段，无人工凭据或邮件结果，保持未确认。
+    const legacy = await create();
+    await pool.query(
+      `INSERT INTO project_events(project_id,kind,payload)
+      VALUES($1,'follow-up','{"status":"quoted","fromStatus":"following"}')`,
+      [legacy],
+    );
+    assert.deepEqual(await quoteSteps(legacy), ['quote_unknown']);
+
+    await t.test(
+      'list and workspace preserve appointments across quote attempts and respect cancellation, closure and reopening',
+      async () => {
+        const scheduled = await create();
+        const appointment = new Date(now - 86400000).toISOString();
+        const follow = async (changes: Partial<Parameters<typeof followUpProject>[3]>) =>
+          followUpProject(pool, scheduled, admin, {
+            requestKey: randomUUID(),
+            expectedRevision: (await getProject(pool, scheduled)).revision,
+            contactMethod: 'phone',
+            contactedAt: new Date(now - 3 * 86400000).toISOString(),
+            content: '回访',
+            ...changes,
+          });
+        const send = async (expectedQuotationRevision: number) =>
+          saveQuotation(pool, scheduled, admin, {
+            ...quote,
+            requestKey: randomUUID(),
+            expectedRevision: (await getProject(pool, scheduled)).revision,
+            expectedQuotationRevision,
+            sendEmail: true,
+          });
+        const checkSchedule = async (expected: string | null) => {
+          const row = (await listProjects(pool, {})).items.find(item => item.projectId === scheduled)!;
+          assert.equal(row.nextFollowUpAt?.toISOString() ?? null, expected);
+          assert.equal((await filtered('overdue')).includes(scheduled), !!expected);
+          const { projects } = await getDashboardWorkspace(pool, admin, ['projects.read']);
+          const task = projects!.tasks.find(item => item.projectId === scheduled);
+          assert.equal(task?.reason, expected ? 'overdue' : undefined);
+          assert.equal(task?.nextFollowUpAt ?? null, expected);
+        };
+        await assert.rejects(follow({ nextFollowUpAction: 'set' }), { reason: 'INVALID_INPUT' });
+        await assert.rejects(follow({ nextFollowUpAction: 'cancel', nextFollowUpAt: appointment }), { reason: 'INVALID_INPUT' });
+        await follow({ targetStatus: 'following', nextFollowUpAction: 'set', nextFollowUpAt: appointment });
+        await send(0);
+        await checkSchedule(appointment);
+        await send(1);
+        await checkSchedule(appointment);
+        const attempts = (await claimQuotationEmails(pool)).filter(email => email.projectId === scheduled);
+        assert.equal(attempts.length, 2);
+        await failQuotationEmail(pool, attempts[0]!, 'SMTP_EENVELOPE', true);
+        await completeQuotationEmail(pool, attempts[1]!.id);
+        await follow({ nextFollowUpAction: 'keep' });
+        await checkSchedule(appointment);
+        await follow({ nextFollowUpAction: 'cancel' });
+        await send(2);
+        await checkSchedule(null);
+        await follow({ nextFollowUpAction: 'set', nextFollowUpAt: appointment });
+        await follow({ targetStatus: 'closed', outcome: '结案' });
+        await checkSchedule(null);
+        await follow({ targetStatus: 'following', reopenReason: '继续沟通' });
+        await checkSchedule(null);
+        await follow({ nextFollowUpAction: 'set', nextFollowUpAt: appointment });
+        await checkSchedule(appointment);
+      },
+    );
   },
 );

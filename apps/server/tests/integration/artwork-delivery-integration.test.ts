@@ -257,7 +257,7 @@ test(
       globalThis.fetch = originalFetch;
     });
     let calls = 0;
-    let mode: 'complete' | 'partial' | 'storage' = 'complete';
+    let mode: 'complete' | 'partial' | 'low' | 'failed' | 'storage' = 'complete';
     const prompts: string[] = [];
     const sentImages: Buffer[][] = [];
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -279,7 +279,12 @@ test(
       assert.deepEqual([sent.width, sent.height], [2048, 1152]);
       sentImages.push(images);
       // partial：背面比例不合格判失败；左侧低于高清仍入库结算，但任务不能完整交付
-      const data = mode !== 'partial' ? jpeg : prompt.includes('背面正交') ? square : prompt.includes('左侧正交') ? small : jpeg;
+      const data =
+        mode === 'failed' || (mode === 'partial' && prompt.includes('背面正交'))
+          ? square
+          : (mode === 'partial' || mode === 'low') && prompt.includes('左侧正交')
+            ? small
+            : jpeg;
       return Response.json({ data: [{ b64_json: data.toString('base64') }] });
     }) as typeof fetch;
     const config = {
@@ -500,6 +505,29 @@ test(
     await assert.rejects(createQuoteRequest(pool, user, { ...quote, requestKey: randomUUID(), artworkJobId: partialId }), {
       reason: 'ARTWORK_INCOMPLETE',
     });
+    for (const scenario of ['partial', 'low', 'failed'] as const) {
+      mode = scenario;
+      const id = scenario === 'partial' ? partialId : await accept(await submission());
+      if (scenario !== 'partial') await processArtworkJob(pool, id, config, storage);
+      const result = await getArtworkJob(pool, storage, user, id);
+      const count = scenario === 'failed' ? 0 : scenario === 'low' ? 4 : 3;
+      assert.equal(result.credits.chargedCredits, count * 10);
+      assert.equal(result.credits.releasedCredits, 40 - count * 10);
+      assert.notEqual(result.deliveryStatus, 'ready');
+      const singles = await artworkFiles(pool, id);
+      assert.equal(singles.length, count);
+      for (const singleFile of singles)
+        assert.equal(
+          (await app.inject({ url: '/scheme-artwork-jobs/' + id + '/assets/' + singleFile.assetId + '/download', headers })).statusCode,
+          200,
+        );
+      await assert.rejects(artworkArchive(pool, storage, user, id), { reason: 'ARTWORK_INCOMPLETE' });
+      const pending = await createQuoteRequest(pool, user, { ...quote, requestKey: randomUUID() });
+      await assert.rejects(
+        bindProjectArtworks(pool, user, pending.receipt.projectId, { artworkJobId: id, requestKey: randomUUID(), expectedRevision: 1 }),
+        { reason: 'ARTWORK_INCOMPLETE' },
+      );
+    }
     mode = 'storage';
     const retryId = await accept(await submission());
     const beforeRetry = calls;

@@ -109,8 +109,13 @@ export const clientDesignList = {
       type: 'array',
       items: {
         ...summary,
-        required: [...summary.required, 'revision'],
-        properties: { ...summary.properties, revision: count, preview: { anyOf: [preview, { type: 'null' }] } },
+        required: [...summary.required, 'revision', 'quoteState'],
+        properties: {
+          ...summary.properties,
+          revision: count,
+          quoteState: { type: 'string', enum: ['review_layout', 'recalculate', 'ready'] },
+          preview: { anyOf: [preview, { type: 'null' }] },
+        },
       },
     },
   },

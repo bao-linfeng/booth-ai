@@ -93,9 +93,19 @@ test(
       priceBasis: 'excluded',
       validUntil: '2099-12-31',
       validityTimeZone: 'Asia/Shanghai',
-      items: [{ clientLineId: 'service', kind: 'other', name: '测试服务', quantity: '3', pricingUnit: '项', unitPrice: '0.335' }],
+      items: [
+        {
+          clientLineId: 'manual',
+          kind: 'material',
+          name: '定制物料',
+          differenceReason: '无清单，人工核价',
+          quantity: '3',
+          pricingUnit: '项',
+          unitPrice: '0.335',
+        },
+      ],
       terms: '税费另行确认',
-      inclusions: '测试服务',
+      inclusions: '定制物料',
       exclusions: '运输与搭建',
       changeReason: '首次录价',
     };

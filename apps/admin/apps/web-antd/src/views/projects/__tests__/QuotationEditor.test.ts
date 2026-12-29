@@ -542,6 +542,21 @@ describe('quotation editor', () => {
     expect(() => button(container, '放弃草稿')).toThrow('Button not found');
   });
 
+  it('shows each revision’s delivery outcome independently from completeness', async () => {
+    api.quotationRevisionsApi.mockResolvedValue([
+      { ...summary(3), deliveryStatus: 'pending' },
+      { ...summary(2), deliveryStatus: 'manual' },
+      { ...summary(1), deliveryStatus: 'unknown' },
+    ]);
+    await mount(project({ quotation: savedQuotation }));
+    const options = container.querySelector(
+      '[data-test="history"]',
+    )?.textContent;
+    expect(options).toContain('r3 · 待发送');
+    expect(options).toContain('r2 · 人工已发送');
+    expect(options).toContain('r1 · 发送结果未确认');
+  });
+
   it('blocks switching to history while dirty, and history is read-only', async () => {
     await mount(project({ quotation: savedQuotation }));
     expect(api.quotationRevisionsApi).toHaveBeenCalledWith('project-1');
@@ -549,7 +564,7 @@ describe('quotation editor', () => {
       ...container.querySelectorAll('[data-test="history"] option'),
     ].map((option) => option.textContent);
     expect(options).toContain(
-      'r1 · 完整 · CNY 1200.00 · 销售 2026-10-01T00:00:00Z',
+      'r1 · 未发送 · 已核齐 · CNY 1200.00 · 销售 2026-10-01T00:00:00Z',
     );
     form.edit({ changeReason: '未保存' });
     chooseHistory(1);
@@ -568,6 +583,8 @@ describe('quotation editor', () => {
     await flush();
     expect(api.quotationApi).toHaveBeenCalledWith('project-1', 1);
     expect(container.textContent).toContain('历史报价');
+    expect(container.textContent).toContain('原修订未记录报价范围');
+    expect(container.textContent).not.toContain('导出已存修订');
     expect(form.state.commonConfig.disabled).toBe(true);
     expect(button(container, '保存新报价修订').disabled).toBe(true);
     await form.api.validateAndSubmitForm();
@@ -598,7 +615,8 @@ describe('quotation editor', () => {
     });
     await flush();
     expect(form.state.values.changeReason).toBe('我的修改');
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).not.toContain('报价已有更新的修订');
+    expect(container.textContent).toContain('待核，处理后方可发送');
     api.saveQuotationApi.mockResolvedValue({
       projectRevision: 10,
       quotation: { ...savedQuotation, revision: 4 },
@@ -693,8 +711,45 @@ describe('quotation editor', () => {
     expect(api.saveQuotationApi).not.toHaveBeenCalled();
   });
 
+  it('allows an incomplete draft but requires an explicit exclusion for a partial offer', async () => {
+    access.codes.add('projects.follow-up');
+    await mount(
+      project({
+        request: {
+          scopeCodes: ['materials', 'installation'],
+          contact: { email: 'buyer@example.com', name: '客户' },
+        },
+        quotation: { ...savedQuotation, items: [savedLine(0)] },
+      }),
+    );
+    const send = () => button(container, '保存并发送报价').click();
+    send();
+    expect(message.error).toHaveBeenCalledWith(
+      expect.stringContaining('铝框立柱'),
+    );
+    form.edit({ scopeMode: 'partial' });
+    send();
+    expect(message.error).toHaveBeenCalledWith('分项报价须填写不包含范围');
+    form.edit({ exclusions: '不含材料' });
+    send();
+    await flush();
+    const dialog = container.querySelector('[role="dialog"]');
+    if (!dialog) throw new Error('Missing partial quotation dialog');
+    expect(dialog.textContent).toContain('不含材料');
+    button(dialog, '保存并发送').click();
+    await flush();
+    expect(saved()[0]).toMatchObject({
+      scopeMode: 'partial',
+      exclusions: '不含材料',
+      sendEmail: true,
+    });
+  });
+
   it('saves and queues the quotation email in one request when allowed to follow up', async () => {
-    const contact = { contact: { email: 'buyer@example.com', name: '客户' } };
+    const contact = {
+      scopeCodes: ['installation'],
+      contact: { email: 'buyer@example.com', name: '客户' },
+    };
     const priced = { ...savedQuotation, items: [savedLine(0)] };
     const withEmail = (quotation: Quotation) =>
       project({
@@ -731,6 +786,10 @@ describe('quotation editor', () => {
     app?.unmount();
     container.remove();
 
+    api.quotationRevisionsApi.mockResolvedValue([
+      { ...summary(2), deliveryStatus: 'accepted' },
+      { ...summary(1), deliveryStatus: 'pending' },
+    ]);
     await mount(withEmail(priced));
     form.edit({ changeReason: '发送前调价' });
     button(container, '保存并发送报价').click();
@@ -741,6 +800,7 @@ describe('quotation editor', () => {
       dialog.querySelector('[data-test="send-recipient"]')?.textContent,
     ).toBe('buyer@example.com');
     expect(dialog.textContent).toContain('项目转为「已报价」');
+    expect(dialog.textContent).toContain('发送新修订不会取消此前的邮件');
     api.saveQuotationApi.mockResolvedValue({
       projectRevision: 6,
       quotation: { ...priced, revision: 3 },

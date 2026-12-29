@@ -29,7 +29,9 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const authStore = useAuthStore()
-const { balance, loading: loadingCredits, fetchBalance } = useCredits()
+const { available, loading: loadingCredits, fetchBalance } = useCredits()
+const availableText = computed(() => loadingCredits.value ? t('common.creditsLoading')
+  : available.value === null ? t('common.creditsUnknown') : `${available.value} ${t('common.credits')}`)
 const isLoggedIn = computed(() => authStore.isLoggedIn)
 const schemeCode = route.params.code as string
 const matchId = typeof route.query.matchId === 'string' ? route.query.matchId : undefined
@@ -249,6 +251,7 @@ function handleLogin() {
 
 async function prepareConfirmation() {
   if (!canFetchOffer.value || preparingConfirmation.value || creatingJob.value) return
+  void fetchBalance()
   if (confirmation.value?.attempted && !needsNewOffer.value) { confirmDialogOpen.value = true; return }
   preparingConfirmation.value = true
   const res = await fetchOffer()
@@ -275,6 +278,7 @@ async function handleConfirm() {
   if (storageKey) writePendingThemeRequest(storageKey, { payload: current.payload, quote: current.quote })
   try {
     const res = await createThemeJob(current.payload)
+    void fetchBalance()
     if (storageKey) clearPendingThemeRequest(storageKey)
     confirmDialogOpen.value = false
     await router.push(`/themes/${res.jobId}`)
@@ -404,8 +408,8 @@ function setDialogOpen(open: boolean) {
             </fieldset>
 
             <div class="space-y-4 border-t bg-muted/30 p-5 sm:p-6">
-              <div class="flex items-center justify-between text-sm text-muted-foreground"><span>{{ t('schemeTheme.balanceLabel') }}</span><span>{{ loadingCredits ? t('common.creditsLoading') : balance === null ? t('common.creditsUnknown') : `${balance} ${t('common.credits')}` }}</span></div>
-              <Button v-if="!loadingCredits && balance === null" variant="outline" size="sm" @click="fetchBalance">{{ t('schemeTheme.retryBalance') }}</Button>
+              <div class="flex items-center justify-between text-sm text-muted-foreground"><span>{{ t('schemeTheme.balanceLabel') }}</span><span>{{ availableText }}</span></div>
+              <Button v-if="!loadingCredits && available === null" variant="outline" size="sm" @click="fetchBalance">{{ t('schemeTheme.retryBalance') }}</Button>
               <div aria-live="polite" aria-atomic="true" :aria-busy="loadingOffer" class="space-y-3">
                 <p v-if="loadingOffer" role="status" class="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 class="size-4 animate-spin" />{{ t('schemeTheme.updatingCost') }}</p>
                 <div v-else-if="offerError || blockedReasonText" role="alert" class="space-y-3 text-sm text-destructive">
@@ -447,6 +451,7 @@ function setDialogOpen(open: boolean) {
         <DialogHeader><DialogTitle>{{ t('schemeTheme.confirmDialogTitle') }}</DialogTitle><DialogDescription>{{ t('schemeTheme.confirmDialogDesc') }}</DialogDescription></DialogHeader>
         <div v-if="confirmation" class="space-y-4 py-2">
           <dl class="space-y-3 rounded-xl bg-muted/50 p-4 text-sm">
+            <div class="flex justify-between gap-4"><dt class="text-muted-foreground">{{ t('schemeTheme.balanceLabel') }}</dt><dd>{{ availableText }}</dd></div>
             <div class="flex justify-between gap-4"><dt class="text-muted-foreground">{{ t('schemeTheme.confirmCount') }}</dt><dd>{{ confirmation.payload.requestedCount }} {{ t('schemeTheme.confirmUnit') }}</dd></div>
             <div class="flex justify-between gap-4"><dt class="text-muted-foreground">{{ t('schemeTheme.confirmCostPer') }}</dt><dd>{{ confirmation.quote.unitCredits }} {{ t('schemeTheme.confirmCredits') }}</dd></div>
             <div class="flex justify-between gap-4 border-t pt-3 font-medium"><dt>{{ t('schemeTheme.confirmMaxLock') }}</dt><dd class="text-primary">{{ confirmation.quote.maxCredits }} {{ t('schemeTheme.confirmCredits') }}</dd></div>

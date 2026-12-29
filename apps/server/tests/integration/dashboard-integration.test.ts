@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { getDashboardAnalytics } from '../../src/modules/dashboard/analytics.js';
 import { getDashboardWorkspace } from '../../src/modules/dashboard/workspace.js';
+import { listProjects } from '../../src/modules/projects/repository.js';
 import { projectTestPool } from '../helpers/project-fixtures.js';
 
 test(
@@ -25,7 +26,7 @@ test(
       empty.funnel.map(stage => stage.value),
       [0, 0, 0, 0, 0],
     );
-    assert.deepEqual(empty.monthlyProjects, { created: Array(12).fill(0), won: Array(12).fill(0) });
+    assert.deepEqual(empty.monthlyProjects, { created: Array(12).fill(0), won: Array(12).fill(0), firstWon: Array(12).fill(0) });
 
     const adminId = randomUUID();
     const [buyer, browser, old] = [randomUUID(), randomUUID(), randomUUID()];
@@ -84,6 +85,13 @@ test(
       );
     }
 
+    // 上月创建，本月首次登记成交。重开再成交仍只计一次。
+    await pool.query(
+      `INSERT INTO project_events(project_id,kind,payload)
+      SELECT id,'follow-up','{"fromStatus":"quoted","status":"won"}' FROM projects CROSS JOIN generate_series(1,2)
+      WHERE customer_user_id=$1`,
+      [old],
+    );
     const result = await getDashboardAnalytics(pool, permissions, 7);
     assert.deepEqual(result.overview, [
       { key: 'users', value: 2, total: 3 },
@@ -123,6 +131,24 @@ test(
     assert.equal(result.monthlyProjects?.created.at(-1), 3);
     assert.equal(result.monthlyProjects?.won.at(-1), 1);
 
+    assert.equal(result.monthlyProjects?.firstWon.at(-1), 1);
+    assert.deepEqual(result.projectOrigins, [
+      { source: 'custom_request', created: 1, won: 0, unclaimed: 1 },
+      { source: 'unknown', created: 2, won: 1, unclaimed: 0 },
+    ]);
+    for (let n = 0; n < 4; n++) {
+      const uid = randomUUID();
+      await pool.query('INSERT INTO users(id,external_user_id,username) VALUES($1,$2,$1::uuid::text)', [uid, 300 + n]);
+      await pool.query(
+        `INSERT INTO projects(request_no,source_type,customer_user_id,request_snapshot,scheme_snapshot,materials_snapshot)
+         VALUES($1,'quote_request',$2,'{}','{}','{"bom":{"items":[]}}')`,
+        [randomUUID(), uid],
+      );
+    }
+    assert.deepEqual((await getDashboardAnalytics(pool, permissions, 7)).funnel.slice(2, 4), [
+      { key: 'generationUsers', value: 2 },
+      { key: 'inquiryCustomers', value: 5 },
+    ]);
     const limited = await getDashboardAnalytics(pool, ['projects.read'], 30);
     assert.deepEqual(
       limited.overview.map(item => item.key),
@@ -133,6 +159,7 @@ test(
       ['inquiryCustomers', 'wonCustomers'],
     );
     assert.equal(limited.generationStatuses, null);
+    assert.equal(limited.projectOrigins, null);
   },
 );
 
@@ -149,6 +176,7 @@ test(
     ($1,301,'workspace-me','我'),($2,302,'workspace-colleague','同事')`,
       [me, colleague],
     );
+    await pool.query("UPDATE admins SET roles=ARRAY['ROLE_ADMIN'] WHERE id IN ($1,$2)", [me, colleague]);
     const permissions = ['projects.read', 'notifications.read'];
     const empty = await getDashboardWorkspace(pool, me, permissions);
     assert.deepEqual(empty.projects, {
@@ -161,6 +189,7 @@ test(
       activities: [],
     });
     assert.deepEqual(empty.notifications, { unread: 0 });
+    assert.equal(empty.reassignmentPool, null);
     assert.equal(empty.assignmentPool, null, '没有分配权限时不返回待分配池');
 
     const bounds = (
@@ -303,6 +332,28 @@ test(
         [poolNew, '上海展', '2026-01-12T00:00:00.000Z'],
       ],
     );
+    assert.deepEqual(assigner.reassignmentPool, { total: 0, items: [] });
+    const pools = () => getDashboardWorkspace(pool, me, ['projects.read', 'projects.assign']);
+    await project('lost', colleague);
+    await project('won', colleague);
+    await project('closed', colleague);
+    await pool.query('UPDATE admins SET enabled=false WHERE id=$1', [colleague]);
+    const disabled = await pools();
+    assert.equal(disabled.assignmentPool?.total, 2);
+    assert.equal(disabled.reassignmentPool?.total, 1);
+    assert.deepEqual(
+      disabled.reassignmentPool?.items.map(i => [i.projectId, i.assigneeStatus, i.assigneeName]),
+      [[others, 'disabled', '同事']],
+    );
+    assert.deepEqual(
+      (await listProjects(pool, { assignment: 'needs_reassignment' })).items.map(i => i.projectId),
+      [others],
+    );
+    assert.equal((await getDashboardWorkspace(pool, me, ['projects.assign'])).reassignmentPool, null);
+    await pool.query("UPDATE admins SET enabled=true,roles='{}' WHERE id=$1", [colleague]);
+    assert.equal((await pools()).reassignmentPool?.items[0]?.assigneeStatus, 'permission_revoked');
+    await pool.query("UPDATE admins SET roles=ARRAY['ROLE_ADMIN'] WHERE id=$1", [colleague]);
+    assert.deepEqual((await pools()).reassignmentPool, { total: 0, items: [] });
     assert.deepEqual(assigner.projects?.tasks.length, projects.tasks.length, '待分配项目不计入本人待办');
     assert.deepEqual(
       await getDashboardWorkspace(pool, colleague, ['projects.read']).then(data => data.projects?.tasks.map(task => task.projectId)),

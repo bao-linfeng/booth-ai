@@ -3,12 +3,13 @@ import { computed } from 'vue'
 import { Download, LoaderCircle } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import DesignPreviewPanel from './DesignPreviewPanel.vue'
-import type { DesignBom, DesignBomRow } from '@/services/api/design/bom'
+import type { DesignBomPreview, DesignBomRow } from '@/services/api/design/bom'
 
 const props = defineProps<{
   width: number
   depth: number
-  result: DesignBom | null
+  result: DesignBomPreview | null
+  previousPreview: DesignBomPreview | null
   error: string
   exportError: string
   downloading: boolean
@@ -19,6 +20,27 @@ const emit = defineEmits<{ download: []; retry: [] }>()
 const errorIssues = computed(() =>
   (props.result?.issues ?? []).filter(issue => issue.severity === 'error'),
 )
+
+const changes = computed(() => {
+  const before = props.previousPreview
+  const after = props.result
+  if (!before || !after) return []
+  const totals = new Map<string, { label: string; unit: string; before: number; after: number }>()
+  function add(rows: DesignBomRow[], side: 'before' | 'after') {
+    for (const { name, sku, spec, qty, unit } of rows) {
+      const key = JSON.stringify([sku, name, spec, unit])
+      const entry = totals.get(key) ?? { label: [name, sku, spec].filter(Boolean).join(' · '), unit, before: 0, after: 0 }
+      entry[side] += qty
+      totals.set(key, entry)
+    }
+  }
+  add(before.rows, 'before')
+  add(after.rows, 'after')
+  if (before.heightMm !== after.heightMm) {
+    totals.set('height', { label: '总高', unit: 'mm', before: before.heightMm, after: after.heightMm })
+  }
+  return [...totals.values()].filter(item => item.before !== item.after)
+})
 
 const groups = computed(() => {
   const grouped = new Map<string, DesignBomRow[]>()
@@ -35,7 +57,7 @@ const groups = computed(() => {
   <DesignPreviewPanel>
     <template #tools>
       <Button type="button" variant="outline" size="sm" :disabled="!result || downloading" @click="emit('download')">
-        <Download class="size-4" aria-hidden="true" /> {{ downloading ? '正在导出…' : '下载 Excel' }}
+        <Download class="size-4" aria-hidden="true" /> {{ downloading ? '正在导出…' : previousPreview && result ? '确认并下载 Excel' : '下载 Excel' }}
       </Button>
     </template>
 
@@ -48,6 +70,15 @@ const groups = computed(() => {
         <Button size="sm" variant="outline" @click="emit('retry')">重新计算</Button>
       </div>
       <p v-if="exportError" class="mb-2 text-sm text-destructive" role="alert">{{ exportError }}</p>
+      <div v-if="previousPreview && result" role="alert" class="mb-3 rounded-md border bg-muted p-3 text-sm">
+        <p class="font-medium">算量规则已更新，尚未导出。请核对新清单后确认下载。</p>
+        <p>{{ previousPreview.productSystemCode }} · 规则 v{{ previousPreview.ruleVersion }} · {{ previousPreview.engineVersion }}
+          → {{ result.productSystemCode }} · 规则 v{{ result.ruleVersion }} · {{ result.engineVersion }}</p>
+        <ul v-if="changes.length" class="mt-1 list-disc space-y-1 pl-5">
+          <li v-for="(item, index) in changes" :key="index">{{ item.label }} · {{ item.before }} → {{ item.after }} {{ item.unit }}</li>
+        </ul>
+        <p v-else>物料数量和总高未变化。</p>
+      </div>
       <div
         v-if="errorIssues.length"
         class="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
@@ -80,6 +111,7 @@ const groups = computed(() => {
       <div class="bom-summary" aria-live="polite">
         <span>{{ Math.round(width * 1000) }} × {{ Math.round(depth * 1000) }} mm</span>
         <template v-if="result">
+          <span>{{ result.productSystemCode }} · 规则 v{{ result.ruleVersion }}</span>
           <span>总高 {{ result.heightMm }} mm</span>
           <span>{{ result.walls }} 道墙</span>
           <span>{{ result.frames }} 片实体框</span>

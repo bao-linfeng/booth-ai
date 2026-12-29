@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FRAME_WIDTH_MM } from '@/features/design/product-system'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ImageOff, ImagePlus, Loader2, PencilRuler, Ruler, Sparkles, Wand2, X, ZoomIn } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -15,6 +15,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAuthStore } from '@/stores/auth'
+import { useCredits } from '@/composables/useCredits'
+import GenerationCost from '@/features/design/GenerationCost.vue'
+import { useBackgroundGeneration, useConceptGeneration } from '@/features/design/useGenerationRequest'
 import { editorPath } from '@/router/editor'
 import ArtworkTargetDialog from '@/features/design/ArtworkTargetDialog.vue'
 import CurrentDraftCard from '@/features/design/CurrentDraftCard.vue'
@@ -25,7 +28,6 @@ import {
   getConceptJob,
   listConceptJobs,
   selectConceptResult,
-  submitConceptJob,
   uploadConceptReference,
   watchConceptJob,
   type ConceptJob,
@@ -34,8 +36,6 @@ import {
 import { shouldRefreshGeneration, useAsyncJob } from '@/composables/useAsyncJob'
 import { backgroundJobEvents } from '@/services/api/design/job-events'
 import {
-  createDesignBackgroundOffer,
-  submitDesignBackgroundJob,
   getDesignBackgroundJob,
   listDesignBackgroundJobs,
   type DesignBackgroundJob,
@@ -46,6 +46,7 @@ const props = defineProps<{ historyTab?: 'concept' | 'art' }>()
 const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
+const { fetchBalance } = useCredits()
 const conceptOpen = ref(false)
 const referenceOpen = ref(false)
 const actions = ref<InstanceType<typeof DraftActions>>()
@@ -75,7 +76,15 @@ const conceptSlots = computed(() => conceptIndexes.map(index => ({
   result: activeJob.value?.results.find(result => result.index === index),
   direction: activeJob.value?.directions.find(direction => direction.index === index),
 })))
-const submitting = ref(false)
+const {
+  pending: pendingConcept, busy: submitting, notice: conceptNotice, error: submissionError,
+  run: submitConcept, retryLabel: conceptRetryLabel, reset: resetConcept,
+} = useConceptGeneration()
+const conceptCost = computed(() => pendingConcept.value?.payload.expectedUnitCredits ?? unitCredits.value)
+const conceptLocked = computed(() => submitting.value || !!pendingConcept.value)
+watch(() => activeJob.value?.status, () => {
+  if (activeJob.value && !isConceptInProgress(activeJob.value)) void fetchBalance()
+})
 const selectedImage = ref<string | null>(null)
 const handingOffIndex = ref<number | null>(null)
 const refFiles = ref<(File | null)[]>([])
@@ -112,9 +121,23 @@ let disposed = false
 const canvasOpen = ref(false)
 const canvasPhase = ref<'form' | 'generating' | 'results'>('form')
 const canvasPrompt = ref('')
-const canvasSubmitting = ref(false)
+const {
+  busy: canvasSubmitting, pending: pendingCanvas, confirmation: canvasConfirmation, label: canvasLabel,
+  notice: canvasNotice, generate: submitCanvas, cancel: cancelQuote, reset: resetCanvas,
+} = useBackgroundGeneration()
 const canvasError = ref('')
-const canvasUnitCredits = ref<null | number>(null)
+watch(canvasOpen, open => { if (!open) cancelQuote() })
+watch(() => authStore.currentUser?.id, () => {
+  conceptOpen.value = false
+  canvasOpen.value = false
+  stopConceptWatcher()
+  canvasWatcher.stop()
+  activeJob.value = canvasActiveJob.value = null
+  recentJobs.value = []
+  canvasJobHistory.value = []
+  canvasJobDetails.value = {}
+  void loadHistory()
+})
 const artMode = computed(() => props.historyTab === 'art' || (!props.historyTab && router.currentRoute.value.name === 'Background'))
 const targetJob = ref('')
 const historyError = ref('')
@@ -139,17 +162,24 @@ async function loadCurrentDraft() {
   }
 }
 
+async function loadCapabilities() {
+  const capabilities = await getBoothDesignCapabilities()
+  liveGenerationAvailable.value = capabilities.liveGenerationAvailable
+  planGenerationAvailable.value = capabilities.planGenerationAvailable
+  unitCredits.value = capabilities.unitCredits
+}
+
 async function loadHistory() {
+  const owner = authStore.currentUser?.id
   historyError.value = ''
   capabilitiesLoaded.value = false
   try {
     if (!artMode.value) {
-      const capabilities = await getBoothDesignCapabilities()
-      liveGenerationAvailable.value = capabilities.liveGenerationAvailable
-      planGenerationAvailable.value = capabilities.planGenerationAvailable
-      unitCredits.value = capabilities.unitCredits
+      await loadCapabilities()
       if (!authStore.isLoggedIn) return
-      recentJobs.value = await listConceptJobs()
+      const jobs = await listConceptJobs()
+      if (disposed || owner !== authStore.currentUser?.id) return
+      recentJobs.value = jobs
       const runningConcept = recentJobs.value.find(isConceptInProgress)
       if (runningConcept && !disposed) {
         expandedConceptJobId.value = runningConcept.jobId
@@ -159,12 +189,12 @@ async function loadHistory() {
     }
     if (!authStore.isLoggedIn) return
     const { items } = await listDesignBackgroundJobs()
-    if (disposed) return
+    if (disposed || owner !== authStore.currentUser?.id) return
     canvasJobHistory.value = items
     const running = items.find(j => ['pending', 'queued', 'running', 'settling'].includes(j.status))
     if (running) {
       const job = await getDesignBackgroundJob(running.jobId)
-      if (disposed) return
+      if (disposed || owner !== authStore.currentUser?.id) return
       canvasActiveJob.value = job
       canvasJobDetails.value[job.jobId] = job
       rememberCanvasJob(job, running.createdAt)
@@ -235,31 +265,36 @@ function clearReference() {
 async function generateConcepts() {
   if (submitting.value || uploadBusy.value) return
   error.value = ''
-  submitting.value = true
+  if (conceptCost.value == null) {
+    await refreshPrice()
+    return
+  }
+  const input = {
+    area: Number(area.value),
+    height: height.value ? Number(height.value) : 2.5,
+    description: description.value.trim(),
+    ...(width.value ? { width: Number(width.value) } : {}),
+    ...(depth.value ? { depth: Number(depth.value) } : {}),
+    ...(referenceAssetId.value ? { referenceAssetId: referenceAssetId.value } : {}),
+  }
+  const job = await submitConcept({ input, expectedUnitCredits: conceptCost.value }, refreshPrice)
+  if (!job || disposed) return
+  showConceptJob(job, true)
+  expandedConceptJobId.value = job.jobId
+  focusResultsOnClose = conceptOpen.value
+  conceptOpen.value = false
+}
+
+async function refreshPrice() {
+  unitCredits.value = null
+  capabilitiesLoaded.value = false
   try {
-    const input = {
-      area: Number(area.value),
-      height: height.value ? Number(height.value) : 2.5,
-      description: description.value.trim(),
-      ...(width.value ? { width: Number(width.value) } : {}),
-      ...(depth.value ? { depth: Number(depth.value) } : {}),
-      ...(referenceAssetId.value ? { referenceAssetId: referenceAssetId.value } : {}),
-    }
-    const { jobId } = await submitConceptJob(crypto.randomUUID(), input)
-    if (disposed) return
-    showConceptJob({
-      jobId, input, status: 'pending', mode: 'generated', directions: conceptIndexes.map(index => ({
-        index, status: 'pending', reason: null, imageUrl: null, theme: null,
-      })), results: [],
-      selected: null, selectedAssetId: null, createdAt: new Date().toISOString(), completedAt: null,
-    })
-    expandedConceptJobId.value = jobId
-    focusResultsOnClose = conceptOpen.value
-    conceptOpen.value = false
+    await loadCapabilities()
+    submissionError.value = t('designStudio.priceChanged')
   } catch {
-    error.value = t('designStudio.conceptSubmitError')
+    submissionError.value = t('schemeTheme.errorCostFetch')
   } finally {
-    submitting.value = false
+    capabilitiesLoaded.value = true
   }
 }
 
@@ -273,7 +308,7 @@ function rememberConceptJob(job: ConceptJob) {
   else recentJobs.value[index] = job
 }
 
-function showConceptJob(job: ConceptJob) {
+function showConceptJob(job: ConceptJob, fresh = false) {
   conceptRefreshVersion++
   stopConceptWatcher()
   activeJob.value = { ...job }
@@ -281,8 +316,8 @@ function showConceptJob(job: ConceptJob) {
   loadedConceptImages.value = {}
   rememberConceptJob(job)
   if (isConceptInProgress(job)) {
-    startConceptWatcher(job.jobId)
-  } else {
+    startConceptWatcher(job.jobId, fresh)
+  } else if (!fresh) {
     void refreshActiveJob()
   }
 }
@@ -329,12 +364,12 @@ function stopConceptWatcher() {
   conceptStopWatcher = undefined
 }
 
-function startConceptWatcher(jobId: string) {
+function startConceptWatcher(jobId: string, fresh = false) {
   conceptStopWatcher = watchConceptJob(jobId, {
     onUpdate: event => void handleConceptEvent(event, jobId),
     onError: () => {
       if (pollTimer || disposed || activeJob.value?.jobId !== jobId || !isConceptInProgress(activeJob.value)) return
-      void refreshActiveJob()
+      if (!fresh) void refreshActiveJob()
       let attempts = 0
       pollTimer = setInterval(() => {
         if (++attempts < 5) void refreshActiveJob()
@@ -624,23 +659,24 @@ function ensureSignedIn() {
 
 function openConceptDialog() {
   if (!ensureSignedIn()) return
-  area.value = '18'
-  height.value = '2.5'
-  description.value = ''
-  width.value = ''
-  depth.value = ''
-  clearReference()
-  conceptOpen.value = true
+  fillConcept()
 }
 
 function refillConceptJob(job: ConceptJob) {
   if (!ensureSignedIn()) return
-  area.value = String(job.input.area)
-  height.value = String(job.input.height)
-  description.value = job.input.description
-  width.value = job.input.width ? String(job.input.width) : ''
-  depth.value = job.input.depth ? String(job.input.depth) : ''
+  fillConcept(job)
+}
+
+function fillConcept(job?: ConceptJob) {
+  const input = pendingConcept.value?.payload.input ?? job?.input
+  area.value = String(input?.area ?? 18)
+  height.value = String(input?.height ?? 2.5)
+  description.value = input?.description ?? ''
+  width.value = input?.width ? String(input.width) : ''
+  depth.value = input?.depth ? String(input.depth) : ''
   clearReference()
+  referenceAssetId.value = pendingConcept.value?.payload.input.referenceAssetId
+  submissionError.value = ''
   conceptOpen.value = true
 }
 
@@ -649,7 +685,7 @@ function refillCanvasJob(jobId: string) {
   if (!ensureSignedIn()) return
   const item = canvasJobHistory.value.find(j => j.jobId === jobId)
   canvasPhase.value = 'form'
-  canvasPrompt.value = item?.prompt ?? ''
+  canvasPrompt.value = pendingCanvas.value?.payload.prompt ?? item?.prompt ?? ''
   canvasError.value = ''
   canvasOpen.value = true
 }
@@ -657,7 +693,7 @@ function refillCanvasJob(jobId: string) {
 function openCanvasDialog() {
   if (!ensureSignedIn()) return
   canvasPhase.value = 'form'
-  canvasPrompt.value = ''
+  canvasPrompt.value = pendingCanvas.value?.payload.prompt ?? ''
   canvasError.value = ''
   canvasOpen.value = true
 }
@@ -671,6 +707,7 @@ const canvasWatcher = useAsyncJob({
     canvasJobDetails.value[job.jobId] = job
     rememberCanvasJob(job)
     if (backgroundJobEvents.isPending(job)) return
+    void fetchBalance()
     if (canvasOpen.value && canvasPhase.value === 'generating') {
       canvasPhase.value = job.status === 'failed' ? 'form' : 'results'
       if (job.status === 'failed') canvasError.value = t('designStudio.canvasFailed')
@@ -685,30 +722,17 @@ const canvasWatcher = useAsyncJob({
 async function generateDesignBackground() {
   const prompt = canvasPrompt.value.trim()
   if (!prompt || canvasSubmitting.value || !capabilitiesLoaded.value) return
-  canvasSubmitting.value = true
   canvasError.value = ''
-  try {
-    const offerResult = await createDesignBackgroundOffer(prompt)
-    if (!offerResult.available) throw Object.assign(new Error(), { reason: 'MODEL_UNAVAILABLE' })
-    canvasUnitCredits.value = offerResult.offer.unitCredits
-    const requestKey = crypto.randomUUID()
-    const { jobId } = await submitDesignBackgroundJob(prompt, requestKey, offerResult.offer.id)
-    canvasActiveJob.value = await getDesignBackgroundJob(jobId)
-    canvasJobDetails.value[jobId] = canvasActiveJob.value
-    expandedCanvasJobId.value = jobId
-    rememberCanvasJob(canvasActiveJob.value, new Date().toISOString())
-    canvasPhase.value = backgroundJobEvents.isPending(canvasActiveJob.value) ? 'generating' : 'results'
-    canvasOpen.value = false
-    canvasWatcher.startWithData(jobId, canvasActiveJob.value)
-  } catch (err) {
-    const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
-    const reason = e?.reason ?? e?.data?.error?.reason
-    canvasError.value = reason === 'MODEL_UNAVAILABLE'
-      ? t('designStudio.canvasUnavailable')
-      : t('designStudio.canvasSubmitError')
-  } finally {
-    canvasSubmitting.value = false
-  }
+  const job = await submitCanvas(prompt)
+  if (!job || disposed) return
+  canvasActiveJob.value = job
+  canvasJobDetails.value[job.jobId] = job
+  expandedCanvasJobId.value = job.jobId
+  rememberCanvasJob(job)
+  canvasPhase.value = backgroundJobEvents.isPending(job) ? 'generating' : 'results'
+  if (canvasPhase.value === 'results') void fetchBalance()
+  canvasOpen.value = false
+  canvasWatcher.startWithData(job.jobId, job)
 }
 
 function useCanvas(jobId: string) {
@@ -837,34 +861,38 @@ async function toggleCanvasJob(jobId: string) {
           </DialogHeader>
           <form class="design-form" @submit.prevent="generateConcepts">
             <div class="design-fields design-fields--two">
-              <label>{{ t('designStudio.areaLabel') }}<Input v-model="area" type="number" min="1" max="576" step="0.001" required /></label>
-              <label>{{ t('designStudio.heightLabel') }}<Input v-model="height" type="number" min="0.511" max="6" step="0.001" required /></label>
+              <label>{{ t('designStudio.areaLabel') }}<Input v-model="area" :disabled="conceptLocked" type="number" min="1" max="576" step="0.001" required /></label>
+              <label>{{ t('designStudio.heightLabel') }}<Input v-model="height" :disabled="conceptLocked" type="number" min="0.511" max="6" step="0.001" required /></label>
             </div>
             <label class="design-field">{{ t('designStudio.descriptionLabel') }}
-              <Textarea v-model="description" maxlength="300" rows="3" :placeholder="t('designStudio.descriptionPlaceholder')" />
+              <Textarea v-model="description" :disabled="conceptLocked" maxlength="300" rows="3" :placeholder="t('designStudio.descriptionPlaceholder')" />
               <small>{{ description.length }}/300</small>
             </label>
             <label class="design-field">{{ t('designStudio.conceptReferenceLabel') }}
-              <FileUpload :key="reference ? 'selected' : 'empty'" accept="image/jpeg,image/png,image/webp" :max-files="1" :disabled="uploadBusy" :label="t('designStudio.uploadReference')" :hint="t('designStudio.referenceHint')" @select="(files) => chooseFile(files[0]!)" />
+              <FileUpload :key="reference ? 'selected' : 'empty'" accept="image/jpeg,image/png,image/webp" :max-files="1" :disabled="uploadBusy || conceptLocked" :label="t('designStudio.uploadReference')" :hint="t('designStudio.referenceHint')" @select="(files) => chooseFile(files[0]!)" />
             </label>
-            <div v-if="referenceUrl" class="design-reference-preview">
-              <img :src="referenceUrl" :alt="t('designStudio.referencePreviewAlt')" />
-              <span>{{ reference?.name }}</span>
-              <Button type="button" variant="ghost" size="icon" :disabled="uploadBusy" :aria-label="t('designStudio.removeReference')" @click="clearReference"><X class="size-4" /></Button>
+            <div v-if="referenceUrl || referenceAssetId" class="design-reference-preview">
+              <img v-if="referenceUrl" :src="referenceUrl" :alt="t('designStudio.referencePreviewAlt')" />
+              <span>{{ reference?.name ?? t('designStudio.restoredReference') }}</span>
+              <Button type="button" variant="ghost" size="icon" :disabled="uploadBusy || conceptLocked" :aria-label="t('designStudio.removeReference')" @click="clearReference"><X class="size-4" /></Button>
             </div>
             <details class="design-dimensions">
               <summary><ChevronDown class="design-dimensions__icon" aria-hidden="true" />{{ t('designStudio.dimensionsOptional') }}</summary>
               <div class="design-fields design-fields--two">
-                <label>{{ t('designStudio.widthLabel') }}<Input v-model="width" type="number" :min="minSize" max="24" step="0.001" /></label>
-                <label>{{ t('designStudio.depthLabel') }}<Input v-model="depth" type="number" :min="minSize" max="24" step="0.001" /></label>
+                <label>{{ t('designStudio.widthLabel') }}<Input v-model="width" :disabled="conceptLocked" type="number" :min="minSize" max="24" step="0.001" /></label>
+                <label>{{ t('designStudio.depthLabel') }}<Input v-model="depth" :disabled="conceptLocked" type="number" :min="minSize" max="24" step="0.001" /></label>
               </div>
             </details>
-            <p v-if="unitCredits !== null" class="design-unavailable">{{ t('designStudio.creditPrice', { unit: unitCredits, total: unitCredits * 3 }) }}</p>
-            <p v-if="capabilitiesLoaded && !liveGenerationAvailable" class="design-unavailable" role="status">{{ t('designStudio.conceptLiveUnavailable') }}</p>
-            <p v-if="error" class="design-error" role="alert">{{ error }}</p>
+            <GenerationCost v-if="conceptCost != null" :unit="conceptCost" :total="conceptCost * 3" />
+            <p v-if="!pendingConcept && capabilitiesLoaded && !liveGenerationAvailable" class="design-unavailable" role="status">{{ t('designStudio.conceptLiveUnavailable') }}</p>
+            <p v-if="error || conceptNotice" class="design-error" role="alert">{{ error || conceptNotice }}</p>
             <div class="design-dialog-footer">
               <Button type="button" variant="outline" @click="conceptOpen = false">{{ t('common.close') }}</Button>
-              <Button type="submit" :disabled="!capabilitiesLoaded || !liveGenerationAvailable || uploadBusy || submitting">{{ submitting ? t('designStudio.generating') : t('designStudio.generate') }}<Sparkles class="size-4" aria-hidden="true" /></Button>
+              <Button v-if="pendingConcept" type="button" variant="outline" :disabled="submitting" @click="resetConcept">{{ t('designStudio.newGeneration') }}</Button>
+              <Button type="submit" :disabled="(!pendingConcept && (!capabilitiesLoaded || !liveGenerationAvailable)) || uploadBusy || submitting">
+                {{ submitting ? t('designStudio.generating') : pendingConcept ? conceptRetryLabel : conceptCost == null ? t('schemeTheme.retryCost') : t('schemeTheme.submitConfirm') }}
+                <Sparkles class="size-4" aria-hidden="true" />
+              </Button>
             </div>
           </form>
         </DialogContent>
@@ -1005,15 +1033,17 @@ async function toggleCanvasJob(jobId: string) {
           </DialogHeader>
           <form v-if="canvasPhase === 'form'" class="design-form" @submit.prevent="generateDesignBackground">
             <label class="design-field">{{ t('designStudio.canvasPromptLabel') }}
-              <Textarea v-model="canvasPrompt" maxlength="500" rows="4" :placeholder="t('designStudio.canvasPromptPlaceholder')" required />
+              <Textarea v-model="canvasPrompt" :disabled="canvasSubmitting || !!canvasConfirmation" maxlength="500" rows="4" :placeholder="t('designStudio.canvasPromptPlaceholder')" required />
               <small>{{ canvasPrompt.length }}/500</small>
             </label>
-            <p v-if="canvasUnitCredits !== null" class="design-unavailable">{{ t('designStudio.canvasCreditPrice', { unit: canvasUnitCredits, total: (canvasUnitCredits ?? 0) * 4 }) }}</p>
-            <p v-if="canvasError" class="design-error" role="alert">{{ canvasError }}</p>
+            <GenerationCost v-if="canvasConfirmation" background :unit="canvasConfirmation.offer.unitCredits" :total="canvasConfirmation.offer.maxCredits" />
+            <p v-if="canvasError || canvasNotice" class="design-error" role="alert">{{ canvasError || canvasNotice }}</p>
             <div class="design-dialog-footer">
               <Button type="button" variant="outline" @click="canvasOpen = false">{{ t('common.close') }}</Button>
+              <Button v-if="pendingCanvas" type="button" variant="outline" :disabled="canvasSubmitting" @click="resetCanvas">{{ t('designStudio.newGeneration') }}</Button>
+              <Button v-else-if="canvasConfirmation" type="button" variant="outline" :disabled="canvasSubmitting" @click="cancelQuote">{{ t('schemeTheme.dialogBack') }}</Button>
               <Button type="submit" :disabled="!canvasPrompt.trim() || canvasSubmitting || !capabilitiesLoaded">
-                {{ canvasSubmitting ? t('designStudio.canvasGenerating') : t('designStudio.canvasGenerate') }}
+                {{ canvasLabel }}
                 <Wand2 class="size-4" aria-hidden="true" />
               </Button>
             </div>

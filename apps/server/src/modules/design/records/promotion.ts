@@ -107,7 +107,7 @@ export async function readPromotionSource(db: pg.PoolClient, input: Input, confi
   }
   const { layout } = template;
   let style = 'coast';
-  let prepared: RenderLayout;
+  let prepared: Awaited<ReturnType<typeof renderer.prepare>> | undefined;
   let full: Model | undefined;
   if (input.mode === 'structure') {
     const art = await officialArtwork(db, layout);
@@ -119,14 +119,24 @@ export async function readPromotionSource(db: pg.PoolClient, input: Input, confi
     const omissions: string[] = [];
     await quoteAttachments(db, saved, userId, attachments, omissions);
     if (omissions.length) fail('DESIGN_PROMOTION_MODEL_INVALID');
-    prepared = original.layout;
     if (!input.supplements) full = original;
+    else
+      prepared = await renderer.prepare(
+        db,
+        original.layout,
+        {
+          artworkFiles: original.layout.artworkFiles ?? {},
+          previewFaces: original.layout.previewFaces ?? {},
+        },
+        v => loadPublished(db, system, v),
+      );
   }
   if (!full) {
     await assertRendererAvailable(config);
-    const replacement = { ...prepared, promotionVersion: input.supplements ? 2 : 1 };
+    if (!prepared) fail('DESIGN_PROMOTION_MODEL_INVALID');
+    const replacement = { ...prepared.layout, promotionVersion: input.supplements ? 2 : 1 };
     const hash = digest({ promotion: input.requestKey, designId, expectedRevision });
-    const job = await enqueueModel(db, userId, designId, 'full', hash, replacement, expectedRevision, true);
+    const job = await enqueueModel(db, userId, designId, 'full', hash, replacement, prepared.resources, expectedRevision, true);
     if (job.status === 'failed') fail('DESIGN_PROMOTION_RENDER_FAILED');
     if (job.status !== 'succeeded') return { status: 'rendering' as const, fullModelJobId: job.id };
     full = await model(db, saved, userId, job.id, 'full');

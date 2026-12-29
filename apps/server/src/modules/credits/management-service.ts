@@ -67,6 +67,14 @@ export async function listCreditTransactions(
   return { data: records.rows, total: Number(count.rows[0]?.total ?? 0), page: options.page, pageSize: options.pageSize };
 }
 
+export async function findRecharge(database: Pick<pg.Pool, 'query'> | pg.PoolClient, operatorId: string, requestKey: string) {
+  const result = await database.query<CreditTransaction>(
+    'SELECT ' + columns + ' FROM ' + from + " WHERE ct.kind='recharge' AND ct.operator_id=$1 AND ct.request_key=$2",
+    [operatorId, requestKey],
+  );
+  return result.rows[0] ?? null;
+}
+
 export async function rechargeCredits(
   pool: pg.Pool,
   input: { userId: string; amount: number; note?: string; operatorId: string; requestKey: string },
@@ -86,13 +94,7 @@ export async function rechargeCredits(
       ON CONFLICT (operator_id, request_key) WHERE request_key IS NOT NULL DO NOTHING`,
       [input.userId, input.amount, input.note ?? null, input.operatorId, input.requestKey],
     );
-    const result = (
-      await client.query<CreditTransaction>(
-        `SELECT ${columns} FROM ${from}
-       WHERE ct.operator_id = $1 AND ct.request_key = $2`,
-        [input.operatorId, input.requestKey],
-      )
-    ).rows[0];
+    const result = await findRecharge(client, input.operatorId, input.requestKey);
     if (!result) throw new Error('Recharge transaction missing');
     if (result.userId !== input.userId || result.amount !== input.amount || result.note !== (input.note ?? null)) {
       throw Object.assign(new Error('Request key already used with different parameters'), { statusCode: 409, reason: 'REQUEST_CONFLICT' });

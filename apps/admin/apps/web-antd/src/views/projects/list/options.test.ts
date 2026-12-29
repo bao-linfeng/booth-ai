@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { listQuery } from './options';
+import { createFormOptions, listQuery } from './options';
 
 vi.mock('#/api/core/projects', () => ({
   listProjectsApi: vi.fn(),
@@ -8,6 +8,17 @@ vi.mock('#/api/core/projects', () => ({
 }));
 
 describe('project list query', () => {
+  it('工作台改派链接仅为有分配权限者预填分配筛选', () => {
+    const assignment = (allowed: boolean) =>
+      createFormOptions('needs_reassignment', allowed).schema.find(
+        (item) => item.fieldName === 'assignment',
+      )?.defaultValue;
+    expect(assignment(true)).toBe('needs_reassignment');
+    expect(assignment(false)).toBeUndefined();
+    expect(listQuery({ mine: true, assignment: 'needs_reassignment' })).toEqual(
+      { assignment: 'needs_reassignment' },
+    );
+  });
   it('applies "only mine" unless an assignment filter is chosen', () => {
     expect(listQuery({ mine: true, status: 'pending' })).toEqual({
       mine: true,

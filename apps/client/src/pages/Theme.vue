@@ -14,6 +14,7 @@ import MainLayout from '@/layouts/MainLayout.vue'
 import { cn } from '@/lib/utils'
 import { shouldRefreshGeneration, useAsyncJob } from '@/composables/useAsyncJob'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
+import { useCredits } from '@/composables/useCredits'
 import { createThemeJobEventsTicket, getThemeJob, openThemeJobEvents, saveThemeSelection, type ThemeJob } from '@/services/api/scheme-theme-jobs'
 import { failureReasonText, phaseText as getPhaseText, getThemeJobStatusLabels } from '@/features/theme-jobs/labels'
 import { useSchemeCustomerService } from '@/features/customer-service/useCustomerServiceContext'
@@ -22,6 +23,7 @@ const route = useRoute()
 const back = useReturnLink('/match')
 const router = useRouter()
 const { t } = useI18n()
+const { fetchBalance } = useCredits()
 const themeJobStatusLabels = computed(() => getThemeJobStatusLabels(t))
 const jobId = route.params.jobId as string
 
@@ -51,10 +53,12 @@ const asyncJob = useAsyncJob<ThemeJob>({
   isPending: data => ['pending', 'queued', 'running', 'settling'].includes(data.status),
   onData: data => {
     error.value = false
+    const wasPending = !jobData.value || isPending.value
     if (jobData.value && data.selection.revision < jobData.value.selection.revision) {
       data.selection = jobData.value.selection
     }
     jobData.value = data
+    if (wasPending && !isPending.value) void fetchBalance()
     imageLinks.markFresh()
   },
   onError: (_error, initial) => {

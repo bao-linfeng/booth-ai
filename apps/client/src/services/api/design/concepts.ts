@@ -56,10 +56,10 @@ export function uploadConceptReference(file: File) {
   ))
 }
 
-export function submitConceptJob(requestKey: string, input: ConceptInput) {
+export function submitConceptJob(requestKey: string, input: ConceptInput, expectedUnitCredits: number) {
   return unwrap(apiFetch<{ code: number; data: { jobId: string; reusedRequest: boolean } }>(
     '/api/v1/client/design/concept-jobs',
-    { method: 'POST', body: { requestKey, input } },
+    { method: 'POST', body: { requestKey, input, expectedUnitCredits } },
   ))
 }
 

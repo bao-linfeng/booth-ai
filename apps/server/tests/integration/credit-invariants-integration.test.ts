@@ -4,12 +4,17 @@ import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import type { Queue } from 'bullmq';
 import { contractApp } from '../helpers/http-app.js';
+import { seedAiModel } from '../helpers/ai-fixtures.js';
+import { getCreditBalance } from '../../src/modules/credits/account-service.js';
+import { submitConcept } from '../../src/modules/design/concepts/service.js';
+import { createCanvasArtworkOffer } from '../../src/modules/design/backgrounds/offers.js';
+import { submitCanvasArtworkJob } from '../../src/modules/design/backgrounds/submission.js';
 import type { Redis } from 'ioredis';
 import pg from 'pg';
 import sharp from 'sharp';
 import { transaction } from '../../src/infra/database.js';
 import type { createStorage } from '../../src/infra/storage.js';
-import { getJobCreditLedger, listCreditTransactions, rechargeCredits } from '../../src/modules/credits/management-service.js';
+import { findRecharge, getJobCreditLedger, listCreditTransactions, rechargeCredits } from '../../src/modules/credits/management-service.js';
 import { registerAdminCreditRoutes } from '../../src/http/admin/credits/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
 import { reconcileJobCredits } from '../../src/modules/generation/credit-reconciliation.js';
@@ -121,6 +126,23 @@ test(
       await recoverGenerationJobs(pool, { theme: queue, artwork: queue, canvas_artwork: queue });
       return reconcileJobCredits(pool);
     }
+
+    await t.test('available balance excludes active reservations and follows release and settlement', async () => {
+      for (const success of [false, true]) {
+        const owner = await user();
+        const first = await job(owner, 'theme', 1, 30);
+        const second = await job(owner, 'theme', 1, 50);
+        assert.deepEqual(await getCreditBalance(pool, owner), { balance: 100, reserved: 80, available: 20 });
+        await assert.rejects(job(owner, 'theme', 1, 30), { statusCode: 402 });
+        await settleThemeJob(pool, first.id);
+        if (success) {
+          await generated(second);
+          await run(second);
+        } else await settleThemeJob(pool, second.id);
+        const remaining = success ? 50 : 100;
+        assert.deepEqual(await getCreditBalance(pool, owner), { balance: remaining, reserved: 0, available: remaining });
+      }
+    });
 
     await t.test('failed COMMIT preserves the full hold, blocks competing spend, and retry charges exactly once', async () => {
       const owner = await user(20);
@@ -495,6 +517,46 @@ test(
       assert.deepEqual((await getGenerationJob(pool, pending.id)).credits, pendingLedger);
     });
 
+    await t.test('concept price changes require fresh consent and do not invalidate a committed request', async () => {
+      const owner = await user();
+      const requestKey = randomUUID();
+      const model = await seedAiModel(pool, { protocol: 'openai', purpose: 'design_concept', unitCredits: 10 });
+      const price = (amount: number) => pool.query('UPDATE ai_model_assignments SET unit_credits=$2 WHERE model_id=$1', [model, amount]);
+      const submit = (expected: number) => submitConcept(pool, owner, requestKey, expected, { description: '科技展', area: 9, height: 3 });
+      await price(20);
+      await assert.rejects(submit(10), { statusCode: 409, reason: 'OFFER_STALE' });
+      assert.deepEqual(await getCreditBalance(pool, owner), { balance: 100, reserved: 0, available: 100 });
+      const first = await submit(20);
+      assert.equal(first.reusedRequest, false);
+      await price(30);
+      assert.deepEqual(await submit(20), { jobId: first.jobId, reusedRequest: true });
+      assert.equal((await pool.query('SELECT id FROM design_concept_jobs WHERE user_id=$1', [owner])).rowCount, 1);
+      assert.equal((await pool.query('SELECT id FROM credit_reservations WHERE user_id=$1', [owner])).rowCount, 1);
+      assert.deepEqual(await getCreditBalance(pool, owner), { balance: 100, reserved: 60, available: 40 });
+    });
+
+    await t.test('background quote alone holds nothing, replay after offer expiry keeps one job and one hold', async () => {
+      const owner = await user();
+      await seedAiModel(pool, { protocol: 'openai', purpose: 'design_background', unitCredits: 10 });
+      const offers = new Map<string, string>();
+      const redis = {
+        set: async (key: string, value: string) => offers.set(key, value),
+        get: async (key: string) => offers.get(key) ?? null,
+      } as unknown as Redis;
+      const prompt = '科技展背景';
+      const { offer } = await createCanvasArtworkOffer(pool, redis, owner, { prompt });
+      assert.equal((await getCreditBalance(pool, owner)).reserved, 0);
+      const request = { prompt, offerId: offer.id, requestKey: randomUUID() };
+      const first = await submitCanvasArtworkJob(pool, redis, owner, request);
+      offers.clear();
+      const retry = await submitCanvasArtworkJob(pool, redis, owner, request);
+      assert.equal(retry.jobId, first.jobId);
+      assert.equal(retry.reusedRequest, true);
+      assert.equal((await pool.query('SELECT id FROM design_background_jobs WHERE user_id=$1', [owner])).rowCount, 1);
+      assert.equal((await pool.query('SELECT id FROM credit_reservations WHERE user_id=$1', [owner])).rowCount, 1);
+      assert.deepEqual(await getCreditBalance(pool, owner), { balance: 100, reserved: 40, available: 60 });
+    });
+
     await t.test('concurrent recharge and lost-response retries return one immutable transaction; changed payload conflicts', async () => {
       const owner = await user(0);
       const other = await user(0);
@@ -527,6 +589,10 @@ test(
         const response = await app.inject({ ...options, payload: body });
         assert.equal(response.statusCode, 200, response.body);
         assert.equal(response.json().data.id, results[0]!.id);
+        const read = (key: string) => app.inject({ url: '/credits/recharge/' + key, headers: options.headers });
+        assert.equal((await read(body.requestKey)).json().data.id, results[0]!.id);
+        assert.equal((await read(randomUUID())).json().data, null);
+        assert.equal(await findRecharge(pool, randomUUID(), body.requestKey), null);
         assert.equal((await app.inject({ ...options, payload: { userId: owner, amount: 25 } })).statusCode, 400);
         assert.equal((await app.inject({ ...options, payload: { ...body, amount: 99 } })).statusCode, 409);
       } finally {

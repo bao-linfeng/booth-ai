@@ -10,6 +10,7 @@ import {
   renderQuotationEmail,
 } from '../modules/projects/quotation-emails.js';
 import { quotationWorkbook } from '../modules/projects/quotation-workbook.js';
+import { assertQuotationValid } from '../modules/projects/quotation.js';
 import { deliverLeased, mailFailure } from './leased-batch.js';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -25,7 +26,10 @@ export function deliverQuotationEmails(database: Pick<pg.Pool, 'query'>, send: M
       release: ids => releaseQuotationEmails(database, ids),
       context: email => ({ quotationEmailId: email.id, projectId: email.projectId, attempt: email.attempts }),
       send: async email => {
+        assertQuotationValid(email.quotation, new Date(now()));
         const workbook = await quotationWorkbook(email, email.quotation, email.locale);
+        // 生成附件时也可能跨过修订所在时区的午夜。
+        assertQuotationValid(email.quotation, new Date(now()));
         await send({
           to: email.recipient,
           ...renderQuotationEmail(email),

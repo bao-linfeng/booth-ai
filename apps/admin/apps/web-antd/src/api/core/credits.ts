@@ -55,7 +55,17 @@ export async function getCreditTransactionsApi(
   return requestClient.get('/v1/admin/credits', { params });
 }
 
-export async function rechargeCreditApi(body: RechargeParams): Promise<void> {
+export async function findRechargeApi(
+  requestKey: string,
+): Promise<CreditTransaction | null> {
+  return requestClient.get(
+    `/v1/admin/credits/recharge/${encodeURIComponent(requestKey)}`,
+  );
+}
+
+export async function rechargeCreditApi(
+  body: RechargeParams,
+): Promise<CreditTransaction> {
   return requestClient.post('/v1/admin/credits/recharge', body);
 }
 

@@ -30,6 +30,7 @@ function materialReferences(settings: Fs62BomRuleSettings) {
 }
 
 export const fs62BomRules: BomRuleProvider = {
+  engineVersion: 'fs62-1',
   schemaVersion,
   settingsSchema: fs62SettingsSchema,
   getDefaultSettings: () => structuredClone(defaultFs62BomRules.settings),
@@ -59,7 +60,7 @@ export const fs62BomRules: BomRuleProvider = {
         if (errors.length) invalidSettings('Invalid FS62 rules', errors);
         const issues: RuleIssue[] = [];
         const result = calculateFs62Bom(input.layout, { version: input.version, settings }, issues);
-        return { ...result, issues, engineVersion: 'fs62-1', metrics: { heightMm: result.heightMm } };
+        return { ...result, issues, engineVersion: fs62BomRules.engineVersion, metrics: { heightMm: result.heightMm } };
       },
       serialize: () => structuredClone(settings),
       materialReferences: () => materialReferences(settings),

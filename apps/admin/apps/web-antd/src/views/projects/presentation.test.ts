@@ -72,6 +72,24 @@ describe('requirementSummary', () => {
 });
 
 describe('eventSummary', () => {
+  it('describes the scheduling decision without showing a cancelled appointment', () => {
+    const nextFollowUpAt = '2026-10-01T09:00:00Z';
+    for (const [nextFollowUpAction, value] of [
+      ['keep', '保持不变'],
+      ['set', nextFollowUpAt],
+      ['cancel', '已取消预约'],
+    ]) {
+      expect(
+        eventSummary(
+          event('follow-up', {
+            nextFollowUpAction,
+            nextFollowUpAt,
+          }),
+        ).lines,
+      ).toEqual([{ label: '下次跟进', value }]);
+    }
+  });
+
   it('describes status changes, outcome and quote evidence of follow-ups', () => {
     expect(
       eventSummary(
@@ -114,6 +132,23 @@ describe('eventSummary', () => {
     });
   });
 
+  it('treats even historical system evidence as a queue entry, not a manual delivery', () => {
+    expect(
+      eventSummary(
+        event('follow-up', {
+          source: 'quotation_email',
+          quotationRevision: 1,
+          quoteEvidence: {
+            type: 'platform',
+            channel: 'email',
+            quotationRevision: 1,
+            sentAt: '2026-10-01T09:00:00Z',
+          },
+        }),
+      ),
+    ).toEqual({ title: '报价邮件 r1 已入队', lines: [] });
+  });
+
   it('reports quotation email delivery and failures with the recipient', () => {
     expect(
       eventSummary(
@@ -125,7 +160,7 @@ describe('eventSummary', () => {
         }),
       ),
     ).toEqual({
-      title: '报价邮件 r3 已发出',
+      title: '报价邮件 r3 邮件服务已接受',
       lines: [{ label: '收件邮箱', value: 'buyer@example.com' }],
     });
     expect(
@@ -139,7 +174,7 @@ describe('eventSummary', () => {
       ).lines,
     ).toContainEqual({
       label: '失败原因',
-      value: 'SMTP_EENVELOPE，请核对客户邮箱后重新发送',
+      value: 'SMTP_EENVELOPE',
     });
   });
 
@@ -235,6 +270,7 @@ describe('buildFollowUp', () => {
       contactMethod: 'email',
       contactedAt: '2026-10-01T08:00:00.000Z',
       content: '已沟通',
+      nextFollowUpAction: 'keep',
       targetStatus: 'quoted',
       quoteEvidence: {
         type: 'external_manual',

@@ -31,14 +31,12 @@ const server = await createServer({
       if (path.endsWith('/features/selection/SelectionShell.vue') || path.endsWith('/components/navbar/MainNavigation.vue')) return '\0test-shell'
       if (path.endsWith('/lib/api-client')) return '\0test-api'
       if (path.endsWith('/stores/auth')) return '\0test-auth'
-      if (path.endsWith('/composables/useCredits')) return '\0test-credits'
     },
     load(id) {
       if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory } from 'vue-router'"
       if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0test-api') return "export const API_BASE_URL = ''; export const apiFetch = (...args) => globalThis.__schemeTheme.apiFetch(...args)"
       if (id === '\0test-auth') return 'export const useAuthStore = () => globalThis.__schemeTheme.auth'
-      if (id === '\0test-credits') return "import { ref } from 'vue'; export const useCredits = () => ({ balance: ref(900), loading: ref(false), fetchBalance: () => globalThis.__schemeTheme.fetchBalance() })"
     },
     async transform(source, id) {
       if (!id.endsWith('.vue')) return
@@ -86,6 +84,7 @@ async function mount({ path = '/schemes/SC-6030/theme?matchId=search-42', logged
   if (!keepStorage) sessionStorage.clear()
   const calls = []
   const defaults = {
+    '/api/v1/client/credits/balance': async () => ({ balance: 100, reserved: 80, available: 20 }),
     [endpoints.scheme]: async () => detail,
     [endpoints.catalog]: async () => catalog,
     [endpoints.models]: async () => [{ id: 'primary', model: 'platform-primary', unitCredits: 17, revision: 7 }, { id: 'backup', model: 'platform-backup', unitCredits: 40, revision: 8 }],
@@ -94,11 +93,10 @@ async function mount({ path = '/schemes/SC-6030/theme?matchId=search-42', logged
     ...handlers,
   }
   globalThis.__schemeTheme = {
-    auth: { isLoggedIn: loggedIn, currentUser: user },
-    fetchBalance: async () => { calls.push({ path: 'credits' }) },
+    auth: { isLoggedIn: loggedIn, currentUser: loggedIn ? user ?? { id: 'theme-user' } : null },
     apiFetch: async (path, options) => {
       const body = options?.body
-      calls.push({ path, ...(options ? { method: options.method, body: JSON.parse(JSON.stringify(body)) } : {}) })
+      calls.push({ path, ...(options ? { method: options.method, body: body === undefined ? undefined : JSON.parse(JSON.stringify(body)) } : {}) })
       assert.ok(defaults[path], `Unexpected API: ${path}`)
       return { code: 0, data: await defaults[path](body) }
     },
@@ -286,7 +284,7 @@ test('primary action waits for a new offer before opening confirmation and uses 
     await settle()
     const dialog = document.querySelector('[role="dialog"]')
     assert.ok(dialog)
-    assert.deepEqual(confirmedFacts(dialog), { '生成数量': '1 张', '单张积分': '29 积分', '最高锁定积分': '29 积分' })
+    assert.deepEqual(confirmedFacts(dialog), { '可用积分': '20 积分', '生成数量': '1 张', '单张积分': '29 积分', '最高锁定积分': '29 积分' })
     assert.equal(callsTo(mounted, endpoints.job).length, 0)
   } finally { fresh.resolve(offer()); await mounted.close() }
 })
@@ -411,7 +409,7 @@ test('confirmation count and credits match submission exactly, keeps matchId, pr
     await debounce()
     const dialog = await openConfirmation(mounted)
     const lastOffer = callsTo(mounted, endpoints.offer).at(-1)
-    assert.deepEqual(confirmedFacts(dialog), { '生成数量': '3 张', '单张积分': '17 积分', '最高锁定积分': '51 积分' })
+    assert.deepEqual(confirmedFacts(dialog), { '可用积分': '20 积分', '生成数量': '3 张', '单张积分': '17 积分', '最高锁定积分': '51 积分' })
     const confirm = button(dialog, '确认生成')
     confirm.click()
     confirm.click()
@@ -428,6 +426,7 @@ test('confirmation count and credits match submission exactly, keeps matchId, pr
     created.resolve({ jobId: 'job-created', status: 'queued', pollAfterMs: 1000 })
     await settle()
     assert.equal(mounted.router.currentRoute.value.path, '/themes/job-created')
+    assert.equal(mounted.calls.at(-1).path, '/api/v1/client/credits/balance')
     assertNoNode(document.querySelector('[role="dialog"]'), "document.querySelector('[role=\"dialog\"]')")
   } finally { created.resolve({ jobId: 'job-created' }); await mounted.close() }
 })
@@ -564,6 +563,7 @@ test('a submission the server rejected is not restored after a reload', async ()
     const dialog = await openConfirmation(mounted)
     button(dialog, '确认生成').click()
     await settle()
+    assert.equal(mounted.calls.at(-1).path, '/api/v1/client/credits/balance')
     assert.equal(sessionStorage.getItem('booth:theme-request:user-1:SC-6030:search-42'), null)
   } finally { await mounted.close() }
   mounted = await mount({ user, keepStorage: true })

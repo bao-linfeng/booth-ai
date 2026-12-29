@@ -1,10 +1,13 @@
 import type { MessageLocale } from '../match/messages/index.js';
-import type { QuotationItem } from './quotation.js';
+import type { QuotationItem, SavedQuotation } from './quotation.js';
 
 type PriceBasis = 'included' | 'excluded' | 'not_applicable';
 
 // 报价单（XLSX）标签：后台导出用中文，报价邮件附件按客户语言；单元格内容（名称、条款等）原样输出，不翻译
 export interface QuotationWorkbookMessages {
+  scope: string;
+  full: string;
+  partial: string;
   sheet: string;
   quotationNo: string;
   revision: string;
@@ -43,6 +46,9 @@ export interface QuotationWorkbookMessages {
 
 export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookMessages> = {
   zh: {
+    scope: '报价范围',
+    full: '完整报价',
+    partial: '分项报价',
     sheet: '报价单',
     quotationNo: '报价编号',
     revision: '修订',
@@ -78,6 +84,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: '客户条款',
   },
   en: {
+    scope: 'Scope',
+    full: 'Full quotation',
+    partial: 'Partial quotation',
     sheet: 'Quotation',
     quotationNo: 'Quotation no.',
     revision: 'Revision',
@@ -113,6 +122,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'Terms',
   },
   de: {
+    scope: 'Umfang',
+    full: 'Vollständiges Angebot',
+    partial: 'Teilangebot',
     sheet: 'Angebot',
     quotationNo: 'Angebotsnummer',
     revision: 'Revision',
@@ -148,6 +160,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'Bedingungen',
   },
   es: {
+    scope: 'Alcance',
+    full: 'Presupuesto completo',
+    partial: 'Presupuesto parcial',
     sheet: 'Presupuesto',
     quotationNo: 'N.º de presupuesto',
     revision: 'Revisión',
@@ -183,6 +198,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'Condiciones',
   },
   fr: {
+    scope: 'Périmètre',
+    full: 'Devis complet',
+    partial: 'Devis partiel',
     sheet: 'Devis',
     quotationNo: 'N° de devis',
     revision: 'Révision',
@@ -218,6 +236,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'Conditions',
   },
   hi: {
+    scope: 'दायरा',
+    full: 'पूरा कोटेशन',
+    partial: 'आंशिक कोटेशन',
     sheet: 'कोटेशन',
     quotationNo: 'कोटेशन संख्या',
     revision: 'संशोधन',
@@ -253,6 +274,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'शर्तें',
   },
   it: {
+    scope: 'Ambito',
+    full: 'Preventivo completo',
+    partial: 'Preventivo parziale',
     sheet: 'Preventivo',
     quotationNo: 'N. preventivo',
     revision: 'Revisione',
@@ -288,6 +312,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'Condizioni',
   },
   ja: {
+    scope: '見積範囲',
+    full: '全体見積',
+    partial: '部分見積',
     sheet: 'お見積書',
     quotationNo: '見積番号',
     revision: '改訂',
@@ -323,6 +350,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: '条件',
   },
   ms: {
+    scope: 'Skop',
+    full: 'Sebut harga penuh',
+    partial: 'Sebut harga separa',
     sheet: 'Sebut harga',
     quotationNo: 'No. sebut harga',
     revision: 'Semakan',
@@ -358,6 +388,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'Terma',
   },
   pt: {
+    scope: 'Escopo',
+    full: 'Orçamento completo',
+    partial: 'Orçamento parcial',
     sheet: 'Orçamento',
     quotationNo: 'N.º do orçamento',
     revision: 'Revisão',
@@ -393,6 +426,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'Condições',
   },
   ru: {
+    scope: 'Объём',
+    full: 'Полное предложение',
+    partial: 'Частичное предложение',
     sheet: 'Коммерческое предложение',
     quotationNo: 'Номер предложения',
     revision: 'Редакция',
@@ -428,6 +464,9 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'Условия',
   },
   ar: {
+    scope: 'النطاق',
+    full: 'عرض سعر كامل',
+    partial: 'عرض سعر جزئي',
     sheet: 'عرض السعر',
     quotationNo: 'رقم عرض السعر',
     revision: 'المراجعة',
@@ -463,3 +502,14 @@ export const quotationWorkbookMessages: Record<MessageLocale, QuotationWorkbookM
     terms: 'الشروط',
   },
 };
+
+/** 仅从冻结修订取值，避免重发或导出历史修订时改写当时的范围。 */
+export function quotationScopeRows(quotation: SavedQuotation, m: QuotationWorkbookMessages): [string, string][] {
+  if (!quotation.scopeMode) return [];
+  const labels = [...new Set(quotation.items.map(item => m.kinds[item.kind]))];
+  return [
+    [m.scope, [m[quotation.scopeMode], ...labels].join(' / ')],
+    ...(quotation.excludedKinds ?? []).map((kind): [string, string] => [m.exclusions, m.kinds[kind]]),
+    ...(quotation.excludedMaterials ?? []).map((name): [string, string] => [m.exclusions, name]),
+  ];
+}

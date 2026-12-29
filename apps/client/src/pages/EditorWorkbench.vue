@@ -3,6 +3,7 @@ import { overHeightFixtures } from '@/features/design/useLayoutEditing'
 import { FRAME_WIDTH_MM, FRAME_THICKNESS_MM, artworkDirection, outOfBoundsArchWalls, productSystemError, TOTAL_HEIGHT_MM, FRAME_HEIGHT_MM } from '@/features/design/product-system'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { Download } from 'lucide-vue-next'
 import { editorQuery } from '@/router/editor'
 import MainLayout from '@/layouts/MainLayout.vue'
@@ -27,7 +28,10 @@ import { backgroundJobEvents, modelJobEvents } from '@/services/api/design/job-e
 import { useDesignBom } from '@/features/design/useDesignBom'
 import { useAuthStore } from '@/stores/auth'
 import { fetchCanvasTemplates } from '@/services/api/design/canvas-templates'
-import { createDesignBackgroundOffer, getDesignBackgroundJob, submitDesignBackgroundJob, type DesignBackgroundJob } from '@/services/api/design/backgrounds'
+import { getDesignBackgroundJob, type DesignBackgroundJob } from '@/services/api/design/backgrounds'
+import { useCredits } from '@/composables/useCredits'
+import { useBackgroundGeneration } from '@/features/design/useGenerationRequest'
+import GenerationCost from '@/features/design/GenerationCost.vue'
 import { buildDesignRenderPayload, downloadDesignGlb, designSourceHash, getLatestDesignModelJob, submitDesignModelJob, type DesignModelJob, type DesignRenderView } from '@/services/api/design/model-jobs'
 import { listDesignFixtures, type DesignFixture } from '@/services/api/design/fixtures'
 
@@ -41,6 +45,8 @@ const artworkStyles = ref<Record<string, StyleValue>>(DEFAULT_STYLES)
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
+const { t } = useI18n()
+const { fetchBalance } = useCredits()
 
 const { session, revision, sync, layout } = useDesign()
 const { config: layoutConfig, brief } = session.draft
@@ -68,8 +74,14 @@ const artworkFaceId = computed({
 const activeFaceArtwork = computed(() => faceArtwork[artworkFaceId.value] ?? {})
 
 // AI 生成背景图状态
-const canvasPrompt = toRef(session.draft, 'prompt', '')
-const canvasSubmitting = ref(false)
+const {
+  busy: canvasSubmitting, pending: pendingCanvas, confirmation: canvasConfirmation, label: canvasLabel,
+  notice: canvasNotice, generate: submitCanvas, cancel: cancelQuote, reset: resetCanvas,
+} = useBackgroundGeneration(session.id)
+const canvasPrompt = computed({
+  get: () => canvasConfirmation.value?.prompt ?? session.draft.prompt ?? '',
+  set: value => { session.draft.prompt = value },
+})
 const canvasError = ref('')
 const artworkError = ref('')
 const artworkUploadBusy = reactive({ logo: false, product: false, face: false })
@@ -84,6 +96,12 @@ const renderJob = ref<DesignModelJob | null>(null)
 const renderImages = computed(() => renderJob.value?.previews ?? {})
 const modelJob = ref<DesignModelJob | null>(null)
 const structureJob = ref<DesignModelJob | null>(null)
+const displayedModel = computed(() => {
+  if (activeView.value === 'framework') return structureJob.value
+  if (activeView.value === 'visual') return renderJob.value
+  if (activeView.value === 'orbit') return modelJob.value
+  return null
+})
 const modelUrl = computed(() => modelJob.value?.modelUrl)
 const structureModelUrl = computed(() => structureJob.value?.modelUrl)
 const downloadingId = ref('')
@@ -248,6 +266,7 @@ async function loadCanvasTemplates() {
 }
 
 function applyBackgroundJob(job: DesignBackgroundJob) {
+  if (!backgroundJobEvents.isPending(job)) void fetchBalance()
   canvasActiveJob.value = job
   canvasError.value = ''
   if (job.status === 'failed') {
@@ -274,29 +293,21 @@ const canvasWatcher = useAsyncJob({
 
 async function generateDesignBackground() {
   const prompt = canvasPrompt.value.trim()
-  if (!prompt || canvasSubmitting.value) return
-  canvasSubmitting.value = true
+  if (!prompt || canvasSubmitting.value || canvasPhase.value === 'generating') return
   canvasError.value = ''
-  canvasPhase.value = 'idle'
-  try {
-    const offerResult = await createDesignBackgroundOffer(prompt)
-    if (!offerResult.available) throw Object.assign(new Error(), { reason: 'MODEL_UNAVAILABLE' })
-    const requestKey = crypto.randomUUID()
-    const { jobId } = await submitDesignBackgroundJob(prompt, requestKey, offerResult.offer.id)
-    session.backgroundJobId = jobId
-    void sync().catch(() => {})
-    canvasActiveJob.value = null
-    canvasPhase.value = 'generating'
-    canvasWatcher.subscribe(jobId)
-  } catch (err) {
-    const e = err as { reason?: string; data?: { error?: { reason?: string } } } | null
-    const reason = e?.reason ?? e?.data?.error?.reason
-    canvasError.value = reason === 'MODEL_UNAVAILABLE'
-      ? '当前 AI 画面生成暂不可用，请稍后再试。'
-      : '提交失败，请稍后重试。'
-  } finally {
-    canvasSubmitting.value = false
-  }
+  const job = await submitCanvas(prompt)
+  if (!job || disposed) return
+  canvasPrompt.value = prompt
+  session.backgroundJobId = job.jobId
+  applyBackgroundJob(job)
+  canvasWatcher.startWithData(job.jobId, job)
+  void sync().catch(() => {})
+}
+
+function restartBackground() {
+  const prompt = canvasPrompt.value
+  resetCanvas()
+  canvasPrompt.value = prompt
 }
 const activeView = computed<ViewTab>(() => {
   const requestedView = route.query.view
@@ -399,7 +410,7 @@ watch([activeView, draftReady, () => auth.currentUser?.id, structureLayoutKey, s
     timer = setTimeout(() => void generateStructureModel(), 250)
   },
 )
-const { result, previewError, productionIssue, exportError, downloading, retry, download } = useDesignBom(() => activeView.value === 'bom', () => fixtureModels.value)
+const { result, previousPreview, previewError, productionIssue, exportError, downloading, retry, download } = useDesignBom(() => activeView.value === 'bom', () => fixtureModels.value)
 const currentStyle = computed(() => artworkStyles.value[artConfig.style] ?? artworkStyles.value['coast'] ?? Object.values(artworkStyles.value)[0] ?? DEFAULT_STYLES['coast']!)
 const planCanvasRef = ref<HTMLCanvasElement | null>(null)
 const artCanvasRef = ref<HTMLCanvasElement | null>(null)
@@ -674,6 +685,22 @@ onUnmounted(() => {
         </Button>
       </DesignEditorHeader>
       <p v-if="downloadError" class="mb-3 text-right text-sm text-destructive" role="alert">{{ downloadError }}</p>
+      <div
+        v-if="displayedModel?.status === 'succeeded' && displayedModel.resourcesChanged !== false"
+        class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted px-3 py-2 text-sm"
+        role="status"
+      >
+        <span>
+          {{ displayedModel.resourceVersion ? '渲染资源已更新。当前预览沿用原资源。' : '此历史预览未记录渲染资源版本。' }}
+          重新生成可使用最新资源，已交付的文件保持不变。
+        </span>
+        <Button
+          type="button" variant="outline" size="sm" :disabled="renderBusy || structureModelBusy"
+          @click="activeView === 'framework' ? structureRetry++ : generateRender()"
+        >
+          使用最新资源重新生成
+        </Button>
+      </div>
 
       <!-- Main workspace -->
       <div class="wb-workspace editor-workspace" :class="{ 'is-single': activeView !== 'art' }">
@@ -681,7 +708,7 @@ onUnmounted(() => {
         <!-- ── Left: Preview panel ── -->
         <DesignBomPanel
           v-if="activeView === 'bom'" :width="layoutConfig.width" :depth="layoutConfig.depth"
-          :result="result" :error="previewError" :export-error="exportError"
+          :result="result" :previous-preview="previousPreview" :error="previewError" :export-error="exportError"
           :downloading="downloading" @retry="retry" @download="download"
         />
         <DesignPreviewPanel v-else>
@@ -775,10 +802,14 @@ onUnmounted(() => {
                   </Select>
                   <span v-if="!aiImage && !activeFaceArtwork.image">当前方向没有底图，使用模板预览。</span>
                 </label>
-                <label class="wb-art-prompt"><span>背景风格描述</span><Textarea v-model="canvasPrompt" rows="3" maxlength="360" :disabled="canvasSubmitting || canvasPhase === 'generating'" placeholder="例如：医药展，蓝白配色，细胞显微纹理，干净且有留白" /></label>
+                <label class="wb-art-prompt"><span>背景风格描述</span><Textarea v-model="canvasPrompt" rows="3" maxlength="360" :disabled="canvasSubmitting || !!canvasConfirmation || canvasPhase === 'generating'" placeholder="例如：医药展，蓝白配色，细胞显微纹理，干净且有留白" /></label>
                 <p class="wb-art-hint">描述颜色、图案和氛围，生成前、后、左、右四个方向的背景底图。可在“品牌与商品”中添加品牌文字与标识。</p>
-                <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateDesignBackground">{{ canvasSubmitting || canvasPhase === 'generating' ? '正在生成四向背景图…' : '生成四向背景图' }}</Button>
-                <p v-if="canvasError" class="wb-art-error" role="alert">{{ canvasError }}</p>
+                <GenerationCost v-if="canvasConfirmation" background :unit="canvasConfirmation.offer.unitCredits" :total="canvasConfirmation.offer.maxCredits" />
+                <Button v-if="pendingCanvas" variant="outline" :disabled="canvasSubmitting" @click="restartBackground">{{ t('designStudio.newGeneration') }}</Button>
+                <Button v-else-if="canvasConfirmation" variant="outline" :disabled="canvasSubmitting" @click="cancelQuote">{{ t('schemeTheme.dialogBack') }}</Button>
+                <Button :disabled="!canvasPrompt.trim() || canvasSubmitting || canvasPhase === 'generating'" @click="generateDesignBackground">{{ canvasPhase === 'generating' ? '正在生成四向背景图…' : canvasLabel }}</Button>
+                <p v-if="canvasNotice || canvasError" class="wb-art-error" role="alert">{{ canvasNotice || canvasError }}</p>
+                <p v-else-if="canvasConfirmation" class="wb-art-hint">{{ t('schemeTheme.confirmDialogDesc') }}</p>
                 <p v-else-if="canvasPhase === 'generating'" class="wb-art-hint" role="status">正在生成各方向的背景图，请稍候。</p>
                 <p v-else-if="canvasPhase === 'done'" class="wb-art-success" role="status">背景图生成完成，可逐面查看已生成的底图。</p>
               </template>

@@ -1,3 +1,4 @@
+import { renderResourceStatus } from './resources.js';
 import { readSupplements, supplementKinds } from './supplements.js';
 import { claimRender, heartbeat, classifyFailure, settleRender, deliveryId, type Publish } from './render-execution.js';
 import { artifactOwner, lockDraftRevision, type DraftAccess } from '../records/browser.js';
@@ -12,7 +13,15 @@ import { DESIGN_RENDER_TASK_NAME } from '../../../infra/queue.js';
 import { getDesignSystem } from '../product-systems/index.js';
 import type { LayoutSnapshot } from '../product-systems/types.js';
 import type { DesignLayout } from '../layouts/types.js';
-import type { DesignModelJobStatus, DesignModelType, ModelArtwork, RenderConfig, RenderLayout, RenderStorage } from './types.js';
+import type {
+  DesignModelJobStatus,
+  DesignModelType,
+  ModelArtwork,
+  RenderConfig,
+  RenderLayout,
+  RenderResources,
+  RenderStorage,
+} from './types.js';
 
 const notFound = () => Object.assign(new Error('Design model job not found'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
 const unavailable = () =>
@@ -59,8 +68,8 @@ export async function createDesignModelJob(
     const renderer = system.provider.renderer ?? unsupported();
     system.provider.validateLayout?.(rawLayout);
     const layout: RenderLayout = { ...(rawLayout as DesignLayout), structureOnly: modelType === 'structure' };
-    const storedLayout = await renderer.prepare(client, layout, artwork, v => loadPublished(client, system, v));
-    const job = await enqueueModel(client, userId, designId, modelType, sourceHash, storedLayout, access?.revision);
+    const prepared = await renderer.prepare(client, layout, artwork, v => loadPublished(client, system, v));
+    const job = await enqueueModel(client, userId, designId, modelType, sourceHash, prepared.layout, prepared.resources, access?.revision);
     await client.query('COMMIT');
     return job;
   } catch (error) {
@@ -79,16 +88,17 @@ export async function enqueueModel(
   modelType: DesignModelType,
   sourceHash: string,
   storedLayout: RenderLayout,
+  resources: RenderResources,
   revision?: number,
   promotion = false,
 ) {
-  const params = [userId, designId, modelType, sourceHash, JSON.stringify(storedLayout)];
+  const params = [userId, designId, modelType, sourceHash, JSON.stringify(storedLayout), JSON.stringify(resources)];
   // sourceHash 用于客户端查找，不能替代对实际渲染输入的校验。仅复用 latest 接口会返回的同一条记录。
   const existing = await client.query<{ id: string; status: DesignModelJobStatus; matches: boolean }>(
-    `SELECT id, status, layout = $5::jsonb AS matches FROM design_model_jobs
+    `SELECT id, status, layout = $5::jsonb AND ($7 OR render_resources = $6::jsonb) AS matches FROM design_model_jobs
        WHERE user_id = $1 AND design_id = $2 AND model_type = $3 AND source_hash = $4
        ORDER BY created_at DESC, id DESC LIMIT 1`,
-    params,
+    [...params, promotion],
   );
   const latest = existing.rows[0];
   if (promotion && latest && !latest.matches)
@@ -97,8 +107,8 @@ export async function enqueueModel(
     return { id: latest.id, status: latest.status };
   }
   const { rows } = await client.query<{ id: string }>(
-    `INSERT INTO design_model_jobs(user_id, design_id, model_type, source_hash, layout, content_hash,design_revision)
-       VALUES($1, $2, $3, $4, $5::jsonb, encode(sha256(convert_to($5::jsonb::text, 'UTF8')), 'hex'),$6) RETURNING id`,
+    `INSERT INTO design_model_jobs(user_id, design_id, model_type, source_hash, layout, render_resources, content_hash,design_revision)
+       VALUES($1, $2, $3, $4, $5::jsonb, $6::jsonb, encode(sha256(convert_to($5::jsonb::text, 'UTF8')), 'hex'),$7) RETURNING id`,
     [...params, revision],
   );
   await client.query('INSERT INTO design_model_job_outbox(job_id) VALUES($1)', [rows[0]!.id]);
@@ -125,11 +135,12 @@ export async function getDesignModelJob(pool: pg.Pool, storage: RenderStorage, i
     errorMessage: string | null;
     modelKey: string | null;
     previewKeys: Record<string, string> | null;
+    resources: RenderResources | null;
     createdAt: Date;
     completedAt: Date | null;
   }>(
     `SELECT id, design_id AS "designId", source_hash AS "sourceHash", status, error_code AS "errorCode", error_message AS "errorMessage",
-        model_object_key AS "modelKey", preview_object_keys AS "previewKeys", model_type AS "modelType", created_at AS "createdAt", completed_at AS "completedAt"
+        render_resources AS resources, model_object_key AS "modelKey", preview_object_keys AS "previewKeys", model_type AS "modelType", created_at AS "createdAt", completed_at AS "completedAt"
      FROM design_model_jobs WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2)`,
     [id, userId ?? null],
   );
@@ -139,6 +150,7 @@ export async function getDesignModelJob(pool: pg.Pool, storage: RenderStorage, i
     id: job.id,
     designId: job.designId,
     sourceHash: job.sourceHash,
+    ...(await renderResourceStatus(pool, job.resources)),
     status: job.status,
     errorCode: job.errorCode,
     errorMessage: job.errorMessage,

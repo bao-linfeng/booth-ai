@@ -10,6 +10,7 @@ import {
   type QuotationItem,
   type SavedQuotation,
 } from '../../src/modules/projects/quotation.js';
+import { renderQuotationEmail } from '../../src/modules/projects/quotation-emails.js';
 import { quotationWorkbook } from '../../src/modules/projects/quotation-workbook.js';
 import { quotationWorkbookMessages } from '../../src/modules/projects/quotation-workbook-messages.js';
 import type { BomSnapshotItem } from '../../src/modules/projects/snapshot.js';
@@ -92,7 +93,7 @@ test('frozen references never fill prices; manual adjustments require a reason a
 });
 
 test('quotation rounds each 3 × 0.335 CNY line HALF_UP before summing to 2.02', () => {
-  const value = input({ items: [item(), item({ clientLineId: 'line-2' })] });
+  const value = input({ items: [item(), item({ bomItemId: undefined, differenceReason: '新增', clientLineId: 'line-2' })] });
   const before = structuredClone(value);
   const result = calculateQuotation(value, bom);
   assert.deepEqual(
@@ -111,7 +112,11 @@ test('quotation rounds each 3 × 0.335 CNY line HALF_UP before summing to 2.02',
 });
 
 test('null price leaves the quotation incomplete without a misleading partial total; zero is a valid price', () => {
-  const missing = saved(input({ items: [item({ unitPrice: null }), item({ clientLineId: 'line-2', unitPrice: '0' })] }));
+  const missing = saved(
+    input({
+      items: [item({ unitPrice: null }), item({ bomItemId: undefined, differenceReason: '新增', clientLineId: 'line-2', unitPrice: '0' })],
+    }),
+  );
   assert.deepEqual(
     missing.items.map(row => row.lineAmount),
     [null, '0.00'],
@@ -128,7 +133,13 @@ test('null price leaves the quotation incomplete without a misleading partial to
 
 test('JPY uses integer HALF_UP amounts and KWD keeps three decimal places', () => {
   const jpy = calculateQuotation(
-    input({ currency: 'JPY', items: [item({ unitPrice: '0.5' }), item({ clientLineId: 'line-2', unitPrice: '0.5' })] }),
+    input({
+      currency: 'JPY',
+      items: [
+        item({ unitPrice: '0.5' }),
+        item({ bomItemId: undefined, differenceReason: '新增', clientLineId: 'line-2', unitPrice: '0.5' }),
+      ],
+    }),
     bom,
   );
   assert.equal(jpy.currencyScale, 0);
@@ -138,7 +149,13 @@ test('JPY uses integer HALF_UP amounts and KWD keeps three decimal places', () =
   );
   assert.equal(jpy.totalAmount, '4');
   const kwd = calculateQuotation(
-    input({ currency: 'KWD', items: [item({ unitPrice: '0.3335' }), item({ clientLineId: 'line-2', unitPrice: '0.3335' })] }),
+    input({
+      currency: 'KWD',
+      items: [
+        item({ unitPrice: '0.3335' }),
+        item({ bomItemId: undefined, differenceReason: '新增', clientLineId: 'line-2', unitPrice: '0.3335' }),
+      ],
+    }),
     bom,
   );
   assert.equal(kwd.currencyScale, 3);
@@ -183,7 +200,8 @@ test('each change from a BOM snapshot requires a nonblank difference reason', ()
     reason: 'DIFFERENCE_REASON_REQUIRED',
   });
   assert.equal(
-    calculateQuotation(input({ items: [item({ bomItemId: undefined, differenceReason: '新增物料' })] }), bom).completeness,
+    calculateQuotation(input({ items: [item(), item({ clientLineId: 'extra', bomItemId: undefined, differenceReason: '新增物料' })] }), bom)
+      .completeness,
     'ready',
   );
   assert.throws(() => calculateQuotation(input({ items: [item({ bomItemId: 'unknown', differenceReason: '不应绕过引用校验' })] }), bom), {
@@ -208,14 +226,70 @@ test('quotation validates identity, currency, dates, time zone and change reason
     assert.throws(() => calculateQuotation(input(overrides), bom), { reason: 'QUOTATION_RULE_INVALID', statusCode: 422 });
 });
 
-test('completeness only requires priced items; scope and customer terms are optional', () => {
+test('full coverage permits optional customer terms', () => {
   const empty = calculateQuotation(input({ items: [] }), bom);
   assert.equal(empty.completeness, 'incomplete');
-  assert.deepEqual(empty.validationIssues, ['EMPTY_ITEMS']);
+  assert.deepEqual(empty.validationIssues, ['BOM_MISSING:bom-line', 'EMPTY_ITEMS']);
   assert.equal(
     calculateQuotation(input({ inclusions: ' ', exclusions: '', priceBasis: 'excluded', terms: ' ' }), bom).completeness,
     'ready',
   );
+});
+
+test('full quotes check selected services and every requested material, without skipping engineering review', () => {
+  const two = [...bom, { ...bom[0]!, id: 'second', ordinal: 2 }];
+  assert.deepEqual(calculateQuotation(input(), two).validationIssues, ['BOM_MISSING:second']);
+  const transport = input({ items: [item({ kind: 'transport', bomItemId: undefined, name: '运费', quantity: '1', unitPrice: '30' })] });
+  assert.deepEqual(calculateQuotation(transport, two).validationIssues, ['BOM_MISSING:bom-line', 'BOM_MISSING:second']);
+  assert.equal(calculateQuotation(transport, two, [], ['transport']).completeness, 'ready');
+  assert.deepEqual(calculateQuotation(transport, two, ['DESIGN_BOM_REVIEW_REQUIRED'], ['transport']).validationIssues, [
+    'DESIGN_BOM_REVIEW_REQUIRED',
+  ]);
+  assert.equal(calculateQuotation(transport, [], undefined, ['transport']).completeness, 'ready');
+  assert.deepEqual(calculateQuotation(transport, [], undefined, ['materials']).validationIssues, ['SCOPE_MISSING:materials']);
+  assert.equal(
+    calculateQuotation(input({ items: [item({ bomItemId: undefined, differenceReason: '人工核价' })] }), [], undefined, ['materials'])
+      .completeness,
+    'ready',
+  );
+  assert.deepEqual(calculateQuotation(input(), bom, undefined, ['transport', 'graphics']).validationIssues, [
+    'SCOPE_MISSING:transport',
+    'SCOPE_MISSING:graphics',
+  ]);
+  for (const scopeMode of ['partial', 'full'] as const) {
+    assert.deepEqual(calculateQuotation(input({ scopeMode, items: [item(), item({ clientLineId: 'another' })] }), bom).validationIssues, [
+      'BOM_DUPLICATE:bom-line',
+    ]);
+  }
+  assert.equal(calculateQuotation({ ...transport, scopeMode: 'partial', exclusions: '  ' }, two).completeness, 'incomplete');
+});
+
+test('partial scope, exclusions and exact amount are consistent in the email and XLSX', async () => {
+  const quotation = saved(
+    input({
+      scopeMode: 'partial',
+      inclusions: '运输',
+      exclusions: '客户自备全部材料',
+      items: [item({ kind: 'transport', name: '运费', bomItemId: undefined, quantity: '1', unitPrice: '30' })],
+    }),
+  );
+  assert.equal(quotation.completeness, 'ready');
+  const project = { projectNo: 'PJ-TEST', schemeCode: null, contact: { name: '客户' } };
+  const email = renderQuotationEmail({
+    ...project,
+    quotation,
+    locale: 'zh',
+    recipient: 'buyer@example.test',
+    attempts: 1,
+    id: 'id',
+    projectId: 'project',
+  });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load((await quotationWorkbook(project, quotation)) as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+  const content = JSON.stringify(workbook.worksheets[0]!.getSheetValues());
+  for (const value of ['分项报价 / 运输', '客户自备全部材料', '30.00']) {
+    for (const output of [email.text, email.html, content]) assert.ok(output.includes(value));
+  }
 });
 
 test('quotation expiry follows the validity time zone calendar rather than UTC', () => {
@@ -230,7 +304,12 @@ test('real XLSX round trip preserves CNY, JPY and KWD amounts and quotation meta
     ['KWD', '0.3335', '1.001', '2.002'],
   ]) {
     assert.ok(currency && unitPrice && line && total);
-    const quotation = saved(input({ currency, items: [item({ unitPrice }), item({ clientLineId: 'line-2', unitPrice })] }));
+    const quotation = saved(
+      input({
+        currency,
+        items: [item({ unitPrice }), item({ bomItemId: undefined, differenceReason: '新增', clientLineId: 'line-2', unitPrice })],
+      }),
+    );
     const bytes = await quotationWorkbook(
       {
         projectNo: 'PJ-TEST',
@@ -267,7 +346,11 @@ test('real XLSX round trip preserves CNY, JPY and KWD amounts and quotation meta
 test('XLSX labels, categories and tax basis follow the requested locale while customer text stays as entered', async () => {
   const project = { projectNo: 'PJ-TEST', schemeCode: null, contact: { name: '联系人' } };
   const quotation = saved(
-    input({ priceBasis: 'excluded', items: [item({ kind: 'installation', name: '展台搭建', bomItemId: undefined })] }),
+    input({
+      scopeMode: 'partial',
+      priceBasis: 'excluded',
+      items: [item({ kind: 'installation', name: '展台搭建', bomItemId: undefined })],
+    }),
   );
   const load = async (bytes: Buffer) => {
     const workbook = new ExcelJS.Workbook();

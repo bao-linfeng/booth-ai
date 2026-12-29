@@ -8,7 +8,7 @@ export const manualDraftKey = 'booth:manual-draft'
 
 export interface SelectionQuoteHandoff {
   requirementContext: { originalDescription: string; confirmedRequirements: Requirement }
-  matchingSummary: Pick<MatchItem, 'matchType' | 'differences' | 'pendingConfirmations'>
+  matchingSummary: Pick<MatchItem, 'matchType' | 'differences' | 'pendingConfirmations' | 'preferenceMisses'>
 }
 
 export interface ManualHandoff {
@@ -40,7 +40,7 @@ export function readSelectionQuoteHandoff(schemeCode: string, matchId: string | 
   if (!item) return null
   return {
     requirementContext: { originalDescription: session.text, confirmedRequirements: session.requirement },
-    matchingSummary: { matchType: item.matchType, differences: item.differences, pendingConfirmations: item.pendingConfirmations },
+    matchingSummary: { matchType: item.matchType, differences: item.differences, pendingConfirmations: item.pendingConfirmations, preferenceMisses: item.preferenceMisses },
   }
 }
 

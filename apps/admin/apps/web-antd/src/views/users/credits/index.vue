@@ -220,7 +220,7 @@ function handleReload() {
             type="primary"
             @click="handleRecharge"
           >
-            充值积分
+            {{ rechargeModalRef?.hasPending ? '核对上次充值' : '充值积分' }}
           </Button>
           <Button
             v-access:code="['credits.sign_in_config']"

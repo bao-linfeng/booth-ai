@@ -17,6 +17,7 @@ export interface QuotationItem {
   differenceReason?: string;
 }
 export interface QuotationInput {
+  scopeMode?: 'full' | 'partial';
   requestKey: string;
   expectedRevision: number;
   expectedQuotationRevision: number;
@@ -37,6 +38,8 @@ export interface CalculatedQuotation extends Omit<QuotationInput, 'requestKey' |
   totalAmount: string | null;
   completeness: 'incomplete' | 'ready';
   validationIssues: string[];
+  excludedKinds?: QuotationItem['kind'][];
+  excludedMaterials?: string[];
 }
 export interface SavedQuotation extends CalculatedQuotation {
   quotationNo: string;
@@ -60,7 +63,20 @@ export function lineAmount(quantity: string, price: string, scale: number): stri
   const divisor = 10n ** BigInt(12 - scale);
   return amount((product + divisor / 2n) / divisor, scale);
 }
-export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[], designIssues?: string[]): CalculatedQuotation {
+const kindByScope: Record<string, QuotationItem['kind']> = {
+  materials: 'material',
+  graphics: 'graphic',
+  transport: 'transport',
+  installation: 'installation',
+  other: 'other',
+};
+
+export function calculateQuotation(
+  input: QuotationInput,
+  bom: BomSnapshotItem[],
+  designIssues?: string[],
+  scopeCodes: string[] = bom.length ? ['materials'] : [],
+): CalculatedQuotation {
   const scale = currencyScales[input.currency];
   if (
     scale === undefined ||
@@ -78,20 +94,32 @@ export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[]
   const originals = new Map(bom.map(item => [item.id, item]));
   let total = 0n;
   const issues: string[] = [...(designIssues ?? [])];
-  if (designIssues) {
-    const seen = new Set<string>();
-    for (const item of input.items) {
-      if (item.kind !== 'material') continue;
-      if (item.bomItemId) {
-        if (seen.has(item.bomItemId)) issues.push('BOM_DUPLICATE:' + item.bomItemId);
-        seen.add(item.bomItemId);
-      }
+  const scopeMode = input.scopeMode ?? 'full';
+  const covered = new Set(input.items.map(item => item.kind));
+  const seen = new Set<string>();
+  for (const item of input.items) {
+    if (item.bomItemId) {
+      if (seen.has(item.bomItemId)) issues.push('BOM_DUPLICATE:' + item.bomItemId);
+      seen.add(item.bomItemId);
+    }
+    if (designIssues && item.kind === 'material') {
       if (!item.measurementConfirmed || !item.pricingUnit.trim()) issues.push('MEASUREMENT_UNCONFIRMED:' + item.clientLineId);
       if (!item.erpCode?.trim()) issues.push('ERP_MISSING:' + item.clientLineId);
     }
-    for (const id of originals.keys()) if (!seen.has(id)) issues.push('BOM_MISSING:' + id);
-    if (!bom.length) issues.push('DESIGN_BOM_MISSING');
   }
+  if (designIssues && !bom.length) issues.push('DESIGN_BOM_MISSING');
+  const missing = scopeCodes.includes('materials') ? bom.filter(item => !seen.has(item.id)) : [];
+  const excludedKinds: QuotationItem['kind'][] = [];
+  for (const code of scopeCodes) {
+    const kind = kindByScope[code];
+    // 没有冻结清单的人工需求由顾问手工定价，不要求逐行匹配材料。
+    if (!kind || covered.has(kind)) continue;
+    excludedKinds.push(kind);
+    if (scopeMode === 'full' && (kind !== 'material' || !bom.length)) issues.push('SCOPE_MISSING:' + code);
+  }
+  if (scopeMode === 'full') {
+    for (const item of missing) issues.push('BOM_MISSING:' + item.id);
+  } else if (!input.exclusions.trim()) issues.push('EXCLUSIONS_REQUIRED');
   if (!input.items.length) issues.push('EMPTY_ITEMS');
   const items = input.items.map(item => {
     if (
@@ -135,6 +163,13 @@ export function calculateQuotation(input: QuotationInput, bom: BomSnapshotItem[]
   const { requestKey: _key, expectedRevision: _project, expectedQuotationRevision: _quote, ...body } = input;
   return {
     ...body,
+    scopeMode,
+    ...(scopeMode === 'partial'
+      ? {
+          excludedKinds,
+          excludedMaterials: covered.has('material') ? missing.map(item => '#' + item.ordinal + ' ' + item.productName) : [],
+        }
+      : {}),
     items,
     currencyScale: scale,
     roundingMode: 'HALF_UP',
@@ -149,4 +184,8 @@ export function localCalendarDate(timestamp: string | Date, timeZone: string): s
   );
   const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
   return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+export function assertQuotationValid(quotation: Pick<SavedQuotation, 'validityTimeZone' | 'validUntil'>, at: string | Date) {
+  if (localCalendarDate(at, quotation.validityTimeZone) > quotation.validUntil) throw projectError('QUOTATION_EXPIRED', 422);
 }

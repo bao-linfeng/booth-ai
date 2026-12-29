@@ -23,6 +23,7 @@ const packs: ProductSystemProvider = {
   code: 'pack_test',
   dictionaryValues: ['legacy_packs'],
   bomRules: {
+    engineVersion: 'test-engine',
     schemaVersion: 7,
     settingsSchema,
     getDefaultSettings: () => ({ packs: 2 }),

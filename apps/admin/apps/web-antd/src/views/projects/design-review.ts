@@ -120,7 +120,7 @@ export function designReviewIssues(
     const reasons: string[] = [];
     const source = line.bomItemId ? sources.get(line.bomItemId) : undefined;
     if (source) {
-      if (design && imported.has(source.id)) reasons.push('重复导入');
+      if (imported.has(source.id)) reasons.push('重复导入');
       if (
         source.measurementKind === 'count' &&
         canonicalQuantity(line.quantity).split('.')[1]
@@ -146,10 +146,5 @@ export function designReviewIssues(
         `报价第 ${index + 1} 行「${line.name}」${reasons.join('、')}`,
       );
   }
-  if (design)
-    for (const item of bom) {
-      if (!imported.has(item.id))
-        issues.push(`清单第 ${item.ordinal} 行「${item.productName}」未导入`);
-    }
   return issues;
 }

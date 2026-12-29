@@ -4,6 +4,7 @@ import type { Queue } from 'bullmq';
 import sharp from 'sharp';
 import type { createStorage } from '../../../infra/storage.js';
 import { transaction } from '../../../infra/database.js';
+import { domainError } from '../../../lib/errors.js';
 import { assignedAiModels } from '../../../infra/ai/config.js';
 import type { Config } from '../../../config.js';
 import { activeAiModels } from '../../../infra/ai/config.js';
@@ -130,7 +131,7 @@ function sameConceptInput(left: ConceptInput, right: ConceptInput) {
   );
 }
 
-export async function submitConcept(pool: pg.Pool, userId: string, requestKey: string, input: ConceptInput) {
+export async function submitConcept(pool: pg.Pool, userId: string, requestKey: string, expectedUnitCredits: number, input: ConceptInput) {
   validateConceptInput(input);
   const normalizedInput: ConceptInput = { ...input, round: 0 };
   const result = await transaction(pool, async client => {
@@ -150,6 +151,13 @@ export async function submitConcept(pool: pg.Pool, userId: string, requestKey: s
     if (!model || model.unitCredits === null)
       throw Object.assign(new Error('概念图模型尚未配置'), { statusCode: 503, reason: 'AI_MODEL_UNAVAILABLE' });
     const unitCredits = model.unitCredits;
+    if (unitCredits !== expectedUnitCredits) throw domainError('OFFER_STALE');
+    // 锁定用户确认的单价直到预占提交。已创建的任务在上述重放分支返回，不受后续调价影响。
+    const confirmed = await client.query(
+      `SELECT 1 FROM ai_model_assignments WHERE purpose='design_concept' AND model_id=$1 AND unit_credits=$2 FOR SHARE`,
+      [model.id, expectedUnitCredits],
+    );
+    if (!confirmed.rowCount) throw domainError('OFFER_STALE');
     const id = randomUUID();
     const asset = input.referenceAssetId
       ? await client.query('SELECT id FROM design_concept_assets WHERE id = $1 AND user_id = $2', [input.referenceAssetId, userId])

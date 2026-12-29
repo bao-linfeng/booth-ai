@@ -5,6 +5,7 @@ import { assigneeStatusSql, type AssigneeStatus } from './assignment.js';
 import { activeStatusesSql, nextFollowUpSql, todayStartSql } from './follow-up-schedule.js';
 import { dictionaryItemLabels } from '../dictionaries/service.js';
 import type { StoredImage } from '../media/links.js';
+import { isQuotationEmailFollowUpSql } from './quotation-delivery.js';
 
 export interface RequestSnapshot {
   exhibition?: { name: string; countryCode: string; city: string; startDate: string; endDate: string };
@@ -65,7 +66,7 @@ export interface ProjectQuery {
   exhibitionStartFrom?: string;
   exhibitionStartTo?: string;
   /** unassigned：待分配；needs_assignment：待分配，或承接人已失效且项目未结束 */
-  assignment?: 'needs_assignment' | 'unassigned';
+  assignment?: 'needs_assignment' | 'needs_reassignment' | 'unassigned';
   /** 未结束项目中下次跟进已逾期 / 今天到期的，口径与工作台一致 */
   followUp?: 'overdue' | 'today';
 }
@@ -129,6 +130,8 @@ export async function listProjects(db: pg.Pool, query: ProjectQuery, userId?: st
       `p.status IN ${activeStatusesSql} AND ${nextFollowUpSql('p')}>=${todayStartSql} AND ${nextFollowUpSql('p')}<${todayStartSql}+interval '1 day'`,
     );
   if (query.assignment === 'unassigned') conditions.push('p.assignee_admin_id IS NULL');
+  if (query.assignment === 'needs_reassignment')
+    conditions.push(`p.assignee_admin_id IS NOT NULL AND p.status IN ${activeStatusesSql} AND ${assigneeStatusSql('a')}<>'active'`);
   if (query.assignment === 'needs_assignment')
     conditions.push(
       `(p.assignee_admin_id IS NULL OR (p.status IN ('pending','following','quoted') AND ${assigneeStatusSql('a')}<>'active'))`,
@@ -147,7 +150,11 @@ export async function listProjects(db: pg.Pool, query: ProjectQuery, userId?: st
 export async function projectEvents(db: pg.Pool, id: string) {
   const rows = await db.query(
     `SELECT e.id,e.kind,e.actor_admin_id AS "actorAdminId",coalesce(a.nickname,a.username) AS "actorName",
-    coalesce(t.nickname,t.username) AS "assigneeName",coalesce(f.nickname,f.username) AS "fromAssigneeName",e.payload,e.created_at AS "createdAt"
+    coalesce(t.nickname,t.username) AS "assigneeName",coalesce(f.nickname,f.username) AS "fromAssigneeName",
+    CASE WHEN e.kind='follow-up' AND e.payload ? 'quoteEvidence' AND ${isQuotationEmailFollowUpSql('e')}
+      THEN (e.payload - 'quoteEvidence') || jsonb_build_object('source','quotation_email','quotationRevision',e.payload#>'{quoteEvidence,quotationRevision}',
+        'nextFollowUpAction','keep','content','系统报价邮件已入队 r'||(e.payload#>>'{quoteEvidence,quotationRevision}'))
+      ELSE e.payload END AS payload,e.created_at AS "createdAt"
     FROM project_events e LEFT JOIN admins a ON a.id=e.actor_admin_id
     LEFT JOIN admins t ON t.id::text=e.payload->>'assigneeAdminId' LEFT JOIN admins f ON f.id::text=e.payload->>'fromAdminId'
     WHERE project_id=$1 ORDER BY e.created_at DESC,e.id DESC`,

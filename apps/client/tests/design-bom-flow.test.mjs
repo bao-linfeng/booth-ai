@@ -33,7 +33,7 @@ const server = await createServer({
     load(id) {
       if (id === '\0app') return "export { createApp, h, nextTick, ref } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
       if (id === '\0layout') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
-      if (id === '\0api') return "export const apiFetch = (...args) => globalThis.__designApi(...args); export const lingtongPublicFetch = async path => ({ data: path.endsWith('queryCountries') ? [{ dictKey: 'CN', dictValue: '中国' }] : [{ dictKey: 'SH', dictValue: '上海' }] })"
+      if (id === '\0api') return "export const apiFetch = (...args) => globalThis.__designApi(...args); apiFetch.raw = apiFetch; export const lingtongPublicFetch = async path => ({ data: path.endsWith('queryCountries') ? [{ dictKey: 'CN', dictValue: '中国' }] : [{ dictKey: 'SH', dictValue: '上海' }] })"
       if (id === '\0auth') return "export const useAuthStore = () => ({ isLoggedIn: true, currentUser: { id: 'design-tester' } })"
       if (id === '\0button') return "import { h } from 'vue'; export const Button = { inheritAttrs: false, setup(props, { attrs, slots }) { return () => h('button', { ...attrs, ...props }, slots.default?.()) } }"
     },
@@ -570,7 +570,7 @@ test('generated drafts autosave in order, recover offline edits and reject stale
   assert.match(invalid.error.value, /尚未生成/)
 })
 
-async function mountHistoryEditor(t, { invalidWall = false } = {}) {
+async function mountHistoryEditor(t, { invalidWall = false, quickSave = false } = {}) {
   const { createApp, createRouter, createMemoryHistory, h, nextTick, RouterView } = await server.ssrLoadModule('virtual:app')
   const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
   const { default: History } = await server.ssrLoadModule('/src/pages/History.vue')
@@ -589,11 +589,22 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
   if (invalidWall) entities[0].height = 2000
   const original = {
     revision: 16,
+    quoteState: 'ready',
     designId: crypto.randomUUID(), name: '历史方案', updatedAt: new Date().toISOString(),
     layout: toBomLayout(config, entities, []),
     draft: { config, entities, checks: [], entrance: 'bottom', summary: '', brief: { theme: '', decor: '' } },
   }
   const state = { consultations: [], current: null, edits: [], submissions: [], replacements: [], discards: [], conflict: false, failVersion: false }
+  if (quickSave) {
+    const plan = {
+      summary: '平面初稿', entrance: 'left', checks: [],
+      walls: [{ name: '识别后墙', x: 0, y: 0, width: 992, depth: 62 / 3 }],
+      topStructures: [], fixtures: [], storageRooms: [],
+    }
+    Object.assign(original, { layout: null, draft: { plan }, generationInput: config, quoteState: 'review_layout' })
+    state.current = { ...structuredClone(original), sourceType: 'concept', revision: 15,
+      layoutJob: { jobId: 'layout-job', status: 'succeeded', result: plan } }
+  }
   function conflict(reason) {
     throw Object.assign(new Error(reason), { statusCode: 409, data: { error: { reason } } })
   }
@@ -612,7 +623,10 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
       return { code: 0, data: { conversation: { id: 'cs' }, contexts: [], agentsOnline: true } }
     }
     if (url.endsWith('/customer-service/messages')) return { code: 0, data: { items: [], hasMore: false } }
-    if (url.includes('/design/records?')) return { code: 0, data: { items: [structuredClone(original)], total: 1 } }
+    if (url.includes('/design/records?')) {
+      const items = quickSave && !state.submissions.length ? [] : [structuredClone(original)]
+      return { code: 0, data: { items, total: items.length } }
+    }
     if (url.endsWith('/drafts/browser')) return { code: 0, data: { ready: true } }
     if (url.endsWith('/records/' + original.designId + '/edit')) {
       assert.equal(options.method, 'POST')
@@ -640,8 +654,8 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
         state.submissions.push(body)
         if (body.target === 'update' && state.conflict) conflict('DESIGN_RECORD_CONFLICT')
         state.current = null
-        if (body.target === 'update') original.revision = 17
-        return { code: 0, data: { designId: body.target === 'update' ? original.designId : current.designId, revision: 17 } }
+        if (body.target === 'update') Object.assign(original, { revision: 17, layout: current.layout, quoteState: 'recalculate' })
+        return { code: 0, data: { designId: body.target === 'update' ? original.designId : current.designId, revision: quickSave ? original.revision : 17 } }
       }
       if (url.endsWith('/discard')) {
         assert.equal(options.method, 'POST')
@@ -655,6 +669,7 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
     if (url.endsWith('/bom/versions')) {
       saves.push(body)
       if (state.failVersion) throw new Error('offline')
+      original.quoteState = 'ready'
       return { code: 0, data: { id: 'saved', revision: 1, bom: { ruleVersion: 1 } } }
     }
     if (!url.endsWith('/bom/preview')) return { code: 0, data: [] }
@@ -688,8 +703,21 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
     click(text, dialog())
     await nextTick()
   }
-  await until(() => !!root.querySelector('a[href^="/editor/"]'))
-  root.querySelector('a[href^="/editor/"]').click()
+  if (quickSave) {
+    await until(() => !!root.querySelector('[data-layout-draft]'))
+    click('保存方案', root.querySelector('[data-layout-draft]'))
+    await confirm('确认保存')
+    await until(() => root.textContent.includes('复核布局后询价'))
+    assert.match(root.textContent, /未生成清单/)
+    assert.equal(state.submissions[0].target, 'new')
+    assert.equal(saves.length, 0)
+    assert.equal(root.textContent.includes('申请报价'), false)
+    const link = [...root.querySelectorAll('a')].find(item => item.textContent.includes('复核布局后询价'))
+    link.click()
+  } else {
+    await until(() => !!root.querySelector('a[href^="/editor/"]'))
+    root.querySelector('a[href^="/editor/"]').click()
+  }
   await until(() => Boolean(root.querySelector('.design-booth-settings')))
   assert.equal(state.edits.length, 1)
   assert.ok(state.edits[0].requestId)
@@ -699,8 +727,17 @@ async function mountHistoryEditor(t, { invalidWall = false } = {}) {
   return { root, router, state, original, saves, requests, nextTick, until, click, dialog, confirm }
 }
 
-test('design quote saves the editor, rechecks BOM, retries one payload and displays frozen project data', async t => {
-  const { root, router, state, original, saves, until, click, confirm, nextTick } = await mountHistoryEditor(t)
+test('quick-saved AI layout reopens for review, updates one design and confirms a recalculated quote', async t => {
+  const { root, router, state, original, saves, until, click, confirm, nextTick } = await mountHistoryEditor(t, { quickSave: true })
+  const layers = [...root.querySelectorAll('.layout-tabs [role=tab]')].find(item => item.textContent.trim() === '图层')
+  layers.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await nextTick()
+  root.querySelector('.layer .design-component-row').dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }))
+  await nextTick()
+  root.querySelector('.design-review-acknowledgement input').click()
+  await nextTick()
+  click('确认构件信息')
+  await nextTick()
   const previousApi = globalThis.__designApi
   const { designId } = original
   const draftKey = 'booth:design-quote:design-tester:' + designId + ':17'
@@ -752,6 +789,9 @@ test('design quote saves the editor, rechecks BOM, retries one payload and displ
   click('申请报价')
   await confirm('保存并申请报价')
   await until(() => root.textContent.includes('重新算量'))
+  assert.deepEqual(state.submissions.map(item => item.target), ['new', 'update'])
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].layout.walls[0].name, '识别后墙')
   assert.equal(router.currentRoute.value.params.designId, designId)
   assert.equal(router.currentRoute.value.query.revision, '17')
   assert.match(root.textContent, /清单生成失败/)
@@ -795,6 +835,9 @@ test('design quote saves the editor, rechecks BOM, retries one payload and displ
   assert.doesNotMatch(root.textContent, /新设计名称/)
   await router.push('/history/designs')
   await until(() => root.textContent.includes('关联项目'))
+  assert.match(root.textContent, /重算清单后询价/)
+  const recalculateLink = [...root.querySelectorAll('a')].find(anchor => anchor.textContent.includes('重算清单后询价'))
+  assert.equal(recalculateLink?.getAttribute('href'), `/design/${designId}/quote?revision=18&from=designs`)
   click('关联项目')
   await until(() => router.currentRoute.value.path === '/projects/project-id')
   await until(() => root.textContent.includes('历史方案 · v17'))
@@ -835,6 +878,49 @@ test('after a failed save the editor can start a general chat without sharing th
   await until(() => state.consultations.length === 1)
   assert.deepEqual(state.consultations, [{ entryPoint: 'design_editor' }])
   assert.ok(state.current)
+})
+
+test('draft Excel refreshes changed rules and requires another click after showing quantity differences', async t => {
+  const { root, state, click, until } = await mountHistoryEditor(t)
+  const previousApi = globalThis.__designApi
+  const system = crypto.randomUUID()
+  const exports = []
+  let downloads = 0
+  const originalClick = HTMLAnchorElement.prototype.click
+  HTMLAnchorElement.prototype.click = () => { downloads++ }
+  t.after(() => { HTMLAnchorElement.prototype.click = originalClick })
+  globalThis.__designApi = async (url, options) => {
+    if (url.endsWith('/bom/preview')) {
+      const result = await previousApi(url, options)
+      const ruleVersion = exports.length ? 2 : 1
+      return { data: { ...result.data, productSystemId: system, productSystemCode: 'fs62_fabric', engineVersion: 'fs62-1',
+        ruleVersion, rows: [{ sku: 'T1', group: '框架', name: '横梁', spec: '标准', qty: ruleVersion * 2, unit: '根' }] } }
+    }
+    if (url.endsWith('/bom/export')) {
+      exports.push(options.body)
+      if (exports.length === 1) {
+        const data = new Blob([JSON.stringify({ error: { reason: 'DESIGN_BOM_PREVIEW_CHANGED' } })], { type: 'application/json; charset=utf-8' })
+        throw Object.assign(new Error('conflict'), { statusCode: 409, data })
+      }
+      return { _data: new Blob(['PK']), headers: new Headers({ 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) }
+    }
+    return previousApi(url, options)
+  }
+  click('查看物料清单')
+  await until(() => root.textContent.includes('规则 v1'))
+  click('下载 Excel')
+  await until(() => root.textContent.includes('规则 v2'))
+  assert.match(root.textContent, /2 → 4 根/)
+  assert.equal(exports.length, 1)
+  assert.equal(downloads, 0)
+  click('确认并下载 Excel')
+  await until(() => downloads === 1)
+  await until(() => !root.textContent.includes('尚未导出'))
+  assert.deepEqual(exports.map(body => body.expectedRuleVersion), [1, 2])
+  assert.equal(exports[0].draftId, state.current.designId)
+  assert.equal(exports[0].expectedProductSystemId, system)
+  assert.equal(exports[0].expectedEngineVersion, 'fs62-1')
+  assert.deepEqual(exports[0].layout, exports[1].layout)
 })
 
 test('history edits preserve workbench dimensions, refresh the BOM and save the confirmed revision', async t => {

@@ -6,9 +6,9 @@ import { MAIL_RETRY_BACKOFF } from '../../infra/mailer.js';
 import { DEFAULT_MESSAGE_LOCALE, type MessageLocale } from '../match/messages/index.js';
 import { quotationEmailMessages } from './quotation-email-messages.js';
 import type { SavedQuotation } from './quotation.js';
-import { quotationWorkbookMessages } from './quotation-workbook-messages.js';
+import { quotationScopeRows, quotationWorkbookMessages } from './quotation-workbook-messages.js';
 
-// 报价邮件是保存报价时的发送动作：入队即视为已报价，投递结果写入项目时间线；Worker 崩溃于发送后、完成前时可能重复发送。
+// 入队只推进销售阶段。delivered_at 代表邮件服务接受，不代表客户收到或已读。
 export const QUOTATION_EMAIL_MAX_ATTEMPTS = 6;
 export const QUOTATION_EMAIL_LEASE_SECONDS = 120;
 
@@ -57,7 +57,7 @@ export async function claimQuotationEmails(database: Pick<pg.Pool, 'query'>, lim
   ).rows.map(row => (row.company === null ? { ...row, company: undefined } : row));
 }
 
-// 送达与终态失败都在同一条语句里写入时间线事件（系统事件，无操作人）
+// 邮件服务接受与终态失败都在同一条语句里写入时间线事件（系统事件，无操作人）
 const recordEvent = (status: 'delivered' | 'failed') => `INSERT INTO project_events(project_id,kind,payload,created_at)
     SELECT project_id,'quotation-email',
       jsonb_build_object('status','${status}','quotationRevision',quotation_revision,'recipient',recipient,'errorCode',last_error_code),
@@ -84,16 +84,18 @@ export const failQuotationEmail = (
     email,
     code,
     permanent,
-    update => `WITH done AS (${update} RETURNING project_id, quotation_revision, recipient, last_error_code, failed_at)
-    ${recordEvent('failed')} WHERE failed_at IS NOT NULL`,
+    update => `WITH done AS (${update} AND failed_at IS NULL RETURNING project_id, quotation_revision, recipient, last_error_code, failed_at, requested_by),
+    failure AS (${recordEvent('failed')} WHERE failed_at IS NOT NULL RETURNING id, project_id)
+    INSERT INTO project_notification_outbox(project_id,event_id,audience,recipient_admin_id)
+    SELECT f.project_id,f.id,'recipient',COALESCE(p.assignee_admin_id,d.requested_by)
+    FROM failure f JOIN projects p ON p.id=f.project_id JOIN done d ON d.project_id=f.project_id`,
   );
 
 export function renderQuotationEmail(email: QuotationEmail) {
   const m = quotationEmailMessages[email.locale] ?? quotationEmailMessages[DEFAULT_MESSAGE_LOCALE];
   const quotation = email.quotation;
-  const basis = (quotationWorkbookMessages[email.locale] ?? quotationWorkbookMessages[DEFAULT_MESSAGE_LOCALE]).priceBases[
-    quotation.priceBasis
-  ];
+  const workbook = quotationWorkbookMessages[email.locale] ?? quotationWorkbookMessages[DEFAULT_MESSAGE_LOCALE];
+  const basis = workbook.priceBases[quotation.priceBasis];
   const source = receiptEmailMessages[email.locale] ?? receiptEmailMessages.zh;
   const rows: [string, string][] = [
     [
@@ -108,6 +110,7 @@ export function renderQuotationEmail(email: QuotationEmail) {
     [m.projectNo, email.projectNo],
     [m.total, `${quotation.currency} ${quotation.totalAmount ?? ''}`],
     [m.priceBasis, basis],
+    ...quotationScopeRows(quotation, workbook),
     [m.validUntil, `${quotation.validUntil} (${quotation.validityTimeZone})`],
   ];
   // 客户可见的范围与条款为选填，空的不展示

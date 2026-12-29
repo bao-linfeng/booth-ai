@@ -258,6 +258,7 @@ async function summarizeMatch(client: pg.PoolClient, schemeCode: string, confirm
   return {
     matchType: match?.matchType ?? 'unmatched',
     differences: match?.differences ?? [],
+    preferenceMisses: match?.preferenceMisses ?? [],
     pendingConfirmations: match?.pendingConfirmations ?? [
       { type: 'missing_field' as const, message: '该方案未满足当前确认条件，需人工重新核对适用性' },
     ],

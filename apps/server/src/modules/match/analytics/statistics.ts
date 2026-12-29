@@ -5,7 +5,19 @@ import { listMatchGaps } from '../records/gaps.js';
 import { matchFilter } from './filters.js';
 import type { MatchQuery } from './types.js';
 
-export async function getStatistics(pool: pg.Pool, query: Pick<MatchQuery, 'from' | 'to' | 'granularity' | 'schemeCode'>) {
+// 统计请求而非返回结果条数。同一请求可以同时包含直接与参考方案。
+const requestCounts = `count(*) FILTER (WHERE mode='filtered')::int AS "filteredSearches",
+    count(*) FILTER (WHERE mode='filtered' AND status='matched')::int AS "filteredMatches",
+    count(*) FILTER (WHERE mode='random')::int AS "randomSearches"`;
+const direct = "count(*) FILTER (WHERE mode='filtered' AND status='matched' AND direct_count>0)::int";
+const reference = "count(*) FILTER (WHERE mode='filtered' AND status='matched' AND reference_count>0)::int";
+const random = "count(*) FILTER (WHERE mode='random' AND status='matched')::int";
+
+export async function getStatistics(
+  pool: pg.Pool,
+  query: Pick<MatchQuery, 'from' | 'to' | 'granularity' | 'schemeCode'>,
+  canViewProjects = false,
+) {
   const values: unknown[] = [];
   const where = matchFilter(query, values);
   const granularity = query.granularity === 'hour' ? 'hour' : 'day';
@@ -16,7 +28,7 @@ export async function getStatistics(pool: pg.Pool, query: Pick<MatchQuery, 'from
     SELECT count(*)::int AS searches,count(DISTINCT visitor_id)::int AS "uniqueVisitors",
     count(*) FILTER (WHERE status='matched')::int AS "matchedSearches",count(*) FILTER (WHERE status='no_match')::int AS "noMatchSearches",
     count(*) FILTER (WHERE status='needs_clarification')::int AS "clarificationSearches",
-    coalesce(sum(direct_count),0)::int AS "directMatches",coalesce(sum(reference_count),0)::int AS "referenceMatches",coalesce(sum(random_count),0)::int AS "randomMatches",
+    ${requestCounts},${direct} AS "directMatches",${reference} AS "referenceMatches",${random} AS "randomMatches",
     count(*) FILTER (WHERE user_id IS NOT NULL)::int AS "loggedInSearches",
     coalesce(round(avg(duration_ms)),0)::int AS "avgDurationMs",coalesce(round(percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)::numeric),0)::int AS "p95DurationMs",
     coalesce(round(avg(CASE WHEN degraded_parse THEN 1.0 ELSE 0.0 END) * 100, 2),0)::float8 AS "degradedParseRate",
@@ -31,7 +43,7 @@ export async function getStatistics(pool: pg.Pool, query: Pick<MatchQuery, 'from
       `SELECT to_char(date_trunc('${granularity}',s.created_at),'${trendFormat}') AS date,count(*)::int AS searches,
     count(*) FILTER (WHERE status='matched')::int AS matched,count(*) FILTER (WHERE status='no_match')::int AS "noMatch",
     count(*) FILTER (WHERE user_id IS NOT NULL)::int AS "loggedIn",
-    sum(direct_count)::int AS direct,sum(reference_count)::int AS reference,sum(random_count)::int AS random
+    ${requestCounts},${direct} AS direct,${reference} AS reference,${random} AS random
     FROM match_records s ${where} GROUP BY 1 ORDER BY 1`,
       values,
     )
@@ -61,22 +73,23 @@ export async function getStatistics(pool: pg.Pool, query: Pick<MatchQuery, 'from
   ).rows[0];
   const anonymousVisitors = Number(conversion?.anonymousVisitors ?? 0);
   const convertedVisitors = Number(conversion?.convertedVisitors ?? 0);
+  const conversionRate = anonymousVisitors ? Number(((convertedVisitors / anonymousVisitors) * 100).toFixed(2)) : null;
   const [coverage, gaps, ranking] = await Promise.all([
     getCoverage(pool),
     listMatchGaps(pool, { from: query.from, to: query.to }),
-    getMatchRanking(pool, query),
+    getMatchRanking(pool, query, canViewProjects),
   ]);
   return {
     coverage,
     gaps,
     ...ranking,
-    overview: { ...overview, conversionRate: anonymousVisitors ? Number(((convertedVisitors / anonymousVisitors) * 100).toFixed(2)) : 0 },
+    overview: { ...overview, conversionRate },
     trend,
     popularTerms,
     conversion: {
       anonymousVisitors,
       convertedVisitors,
-      rate: anonymousVisitors ? Number(((convertedVisitors / anonymousVisitors) * 100).toFixed(2)) : 0,
+      rate: conversionRate,
     },
   };
 }

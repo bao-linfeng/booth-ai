@@ -3,6 +3,11 @@ import { readFile, readdir } from 'node:fs/promises';
 import type { TestContext } from 'node:test';
 import pg from 'pg';
 
+export async function seedRenderAssets(pool: pg.Pool) {
+  await pool.query(`INSERT INTO design_renderer_assets(asset_key,category,object_key,filename,byte_size)
+    VALUES ('scene','scene','v1/scene','scene.blend',20),('parts-library','parts-library','v1/library','library.blend',20)`);
+}
+
 export async function projectTestPool(t: TestContext): Promise<pg.Pool> {
   const schema = `projects_${randomUUID().replaceAll('-', '')}`;
   const adminPool = new pg.Pool({ connectionString: process.env.PROJECT_TEST_DATABASE_URL });

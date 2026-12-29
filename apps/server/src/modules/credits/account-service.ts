@@ -8,9 +8,16 @@ export interface SignInConfig {
   timezone: string;
 }
 
-export async function getCreditBalance(pool: pg.Pool, userId: string): Promise<number> {
-  const result = await pool.query<{ balance: number }>('SELECT balance FROM user_credit_balances WHERE user_id=$1', [userId]);
-  return result.rows[0]?.balance ?? 0;
+/** 同一语句读取流水与生效的预占，避免结算时跨快照重复扣减。 */
+export async function getCreditBalance(db: Pick<pg.Pool, 'query'>, userId: string) {
+  const { rows } = await db.query<{ balance: string; reserved: string }>(
+    `SELECT COALESCE((SELECT SUM(amount) FROM credit_transactions WHERE user_id=$1), 0) AS balance,
+            COALESCE((SELECT SUM(reserved_amount) FROM credit_reservations WHERE user_id=$1 AND status='reserved'), 0) AS reserved`,
+    [userId],
+  );
+  const balance = Number(rows[0]?.balance ?? 0);
+  const reserved = Number(rows[0]?.reserved ?? 0);
+  return { balance, reserved, available: balance - reserved };
 }
 
 export async function getSignInConfig(pool: pg.Pool): Promise<SignInConfig> {
@@ -49,7 +56,7 @@ export async function updateSignInConfig(pool: pg.Pool, input: SignInConfig, adm
   });
 }
 
-export async function signInForCredits(pool: pg.Pool, userId: string): Promise<{ balance: number; amount: number }> {
+export async function signInForCredits(pool: pg.Pool, userId: string) {
   const config = await getSignInConfig(pool);
   if (!config.enabled) {
     throw Object.assign(new Error('Sign-in rewards are currently disabled'), { statusCode: 403, reason: 'SIGN_IN_DISABLED' });
@@ -69,5 +76,5 @@ export async function signInForCredits(pool: pg.Pool, userId: string): Promise<{
     [userId, config.timezone, config.dailyAmount],
   );
   if (!result.rows[0]) throw Object.assign(new Error('Already signed in today'), { statusCode: 409, reason: 'ALREADY_SIGNED_IN' });
-  return { amount: result.rows[0].amount, balance: await getCreditBalance(pool, userId) };
+  return { amount: result.rows[0].amount, ...(await getCreditBalance(pool, userId)) };
 }

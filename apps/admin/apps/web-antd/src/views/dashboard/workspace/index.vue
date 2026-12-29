@@ -17,7 +17,11 @@ import { formatDateTime } from '@vben/utils';
 import { Alert, Button, Card, Empty, Skeleton, Tag } from 'ant-design-vue';
 
 import { getDashboardWorkspaceApi } from '#/api/core/dashboard';
-import { projectEventLabels, statusLabels } from '#/api/core/projects';
+import {
+  assigneeStatusLabels,
+  projectEventLabels,
+  statusLabels,
+} from '#/api/core/projects';
 
 type Workspace = NonNullable<DashboardWorkspace['projects']>;
 type Activity = Workspace['activities'][number];
@@ -131,6 +135,23 @@ const summaryText = computed(() => {
   ].filter(Boolean);
   return `您负责的项目中有 ${parts.join('、')}，请及时处理。`;
 });
+const assignmentGroups = computed(() => {
+  const data = workspace.value;
+  if (!data?.assignmentPool || !hasAccessByCodes(['projects.assign']))
+    return [];
+  return [
+    { label: '待分配', filter: 'unassigned', ...data.assignmentPool },
+    ...(data.reassignmentPool
+      ? [
+          {
+            label: '需改派',
+            filter: 'needs_reassignment',
+            ...data.reassignmentPool,
+          },
+        ]
+      : []),
+  ];
+});
 const headerStats = computed(() => {
   const data = workspace.value;
   if (!data) return [];
@@ -141,9 +162,10 @@ const headerStats = computed(() => {
           { label: '我负责的进行中项目', value: data.projects.active },
         ]
       : []),
-    ...(data.assignmentPool
-      ? [{ label: '待分配', value: data.assignmentPool.total }]
-      : []),
+    ...assignmentGroups.value.map((group) => ({
+      label: group.label,
+      value: group.total,
+    })),
     ...(data.notifications
       ? [{ label: '未读消息', value: data.notifications.unread }]
       : []),
@@ -230,7 +252,7 @@ onMounted(load);
         {{ today }} · {{ loading ? '正在加载今日待办…' : summaryText }}
       </template>
       <template #actions>
-        <dl class="mb-0 flex gap-10 md:mr-6">
+        <dl class="mb-0 flex flex-wrap gap-x-6 gap-y-2 md:mr-6">
           <div
             v-for="item in headerStats"
             :key="item.label"
@@ -326,31 +348,35 @@ onMounted(load);
                 共 {{ workspace.projects.taskTotal }} 项，仅显示最紧急的
                 {{ workspace.projects.tasks.length }} 项。
               </template>
-              按逾期、今日跟进、待受理排序；跟进时间取项目最新跟进记录的约定时间。
+              按逾期、今日跟进、待受理排序。发送报价会保留已预约的回访时间。
             </p>
           </template>
         </Card>
 
-        <Card v-if="workspace?.assignmentPool" title="待分配项目">
+        <Card
+          v-for="group in assignmentGroups"
+          :key="group.filter"
+          :title="`${group.label}项目`"
+        >
           <template #extra>
             <RouterLink
               v-if="router.hasRoute('ProjectList')"
-              :to="{ name: 'ProjectList' }"
+              :to="{ name: 'ProjectList', query: { assignment: group.filter } }"
               class="text-primary text-sm underline underline-offset-4"
             >
-              前往项目列表分配
+              查看全部{{ group.label }}项目
             </RouterLink>
           </template>
           <ul
-            v-if="workspace.assignmentPool.items.length"
+            v-if="group.items.length"
             class="mb-0 divide-y divide-border pl-0"
           >
             <li
-              v-for="item in workspace.assignmentPool.items"
+              v-for="item in group.items"
               :key="item.projectId"
               class="flex flex-wrap items-center gap-x-3 gap-y-1 py-3"
             >
-              <Tag color="orange" class="mr-0">待分配</Tag>
+              <Tag color="orange" class="mr-0">{{ group.label }}</Tag>
               <RouterLink
                 v-if="canViewProjectDetail"
                 :to="{
@@ -364,6 +390,16 @@ onMounted(load);
               <span v-else class="font-medium">{{ item.projectNo }}</span>
               <span>{{ taskCustomer(item) }}</span>
               <span
+                v-if="
+                  item.assigneeStatus && item.assigneeStatus !== 'unassigned'
+                "
+                class="text-muted-foreground text-sm"
+              >
+                原承接人 {{ item.assigneeName }}（{{
+                  assigneeStatusLabels[item.assigneeStatus]
+                }}）
+              </span>
+              <span
                 v-if="item.exhibitionName"
                 class="text-muted-foreground text-sm"
               >
@@ -374,16 +410,13 @@ onMounted(load);
               </span>
             </li>
           </ul>
-          <Empty v-else description="暂无待分配项目" class="my-6" />
+          <Empty v-else :description="`暂无${group.label}项目`" class="my-6" />
           <p
-            v-if="
-              workspace.assignmentPool.total >
-              workspace.assignmentPool.items.length
-            "
+            v-if="group.total > group.items.length"
             class="text-muted-foreground mb-0 mt-3 text-sm"
           >
-            共 {{ workspace.assignmentPool.total }} 项，仅显示最早受理的
-            {{ workspace.assignmentPool.items.length }} 项。
+            共 {{ group.total }} 项，仅显示最早受理的
+            {{ group.items.length }} 项。
           </p>
         </Card>
 

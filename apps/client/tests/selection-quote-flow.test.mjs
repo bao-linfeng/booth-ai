@@ -32,14 +32,12 @@ const server = await createServer({
       if (path.endsWith('/layouts/MainLayout.vue') || path.endsWith('/features/selection/SelectionShell.vue')) return '\0test-shell'
       if (path.endsWith('/lib/api-client')) return '\0test-api'
       if (path.endsWith('/stores/auth')) return '\0test-auth'
-      if (path.endsWith('/composables/useCredits')) return '\0test-credits'
     },
     load(id) {
       if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
       if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0test-api') return "export const API_BASE_URL = ''; export const getVisitorId = () => 'visitor-1'; export const rotateVisitorId = () => 'visitor-2'; export const apiFetch = (...args) => globalThis.__selectionQuote.apiFetch(...args); export const lingtongPublicFetch = (...args) => globalThis.__selectionQuote.dictionary(...args)"
       if (id === '\0test-auth') return 'export const useAuthStore = () => globalThis.__selectionQuote.auth'
-      if (id === '\0test-credits') return "import { ref } from 'vue'; export const useCredits = () => ({ balance: ref(900), loading: ref(false), signedInToday: ref(false), fetchBalance: async () => {}, signIn: async () => ({ success: true, amount: 1 }) })"
     },
     async transform(source, id) {
       if (!id.endsWith('.vue')) return
@@ -81,7 +79,7 @@ const validForm = { exhibitionName: '上海测试展', countryCode: 'CN', city: 
 
 function matchResponse(body) {
   const item = { code: 'SC-6030', matchType: 'reference', images, specifications,
-    reasons: ['尺寸满足需求'], differences: [difference], pendingConfirmations: [{ type: 'missing_field', message: '开口方向待确认' }], preferenceMisses: [] }
+    reasons: ['尺寸满足需求'], differences: [difference], pendingConfirmations: [{ type: 'missing_field', message: '开口方向待确认' }], preferenceMisses: ['材料购买预算档位与偏好不同'] }
   return {
     status: 'matched', mode: body.mode, requirement: body.requirement, items: [item],
     counts: { direct: 0, reference: 1, random: 0, total: 1 },
@@ -112,6 +110,7 @@ async function mount() {
       if (path === '/api/v1/client/schemes/SC-6030') return { code: 0, data: structuredClone(detail) }
       if (path.endsWith('/quote-context')) return { code: 0, data: { schemeCode: 'SC-6030', schemeRevision: 1, bomRevision: 7, drawingRevision: 1, artworkRevision: 1, materialsStatus: { bom: 'available', drawings: 'available', artworks: 'available' } } }
       if (path === '/api/v1/client/scheme-theme-models') return { code: 0, data: [] }
+      if (path === '/api/v1/client/credits/balance') return { code: 0, data: { balance: 100, reserved: 80, available: 20 } }
       if (path === '/api/v1/client/quote-requests') return { code: 0, data: { projectId: 'project-1', projectNo: 'PJ-001', requestNo: 'REQ-001', status: 'pending', revision: 1 } }
       assert.fail(`Unexpected API: ${call.method} ${path}`)
     },
@@ -157,6 +156,7 @@ async function selectAndOpenQuote(mounted) {
   const detailRoute = await navigate(mounted, link(mounted.container, '/schemes/SC-6030'))
   assert.equal(detailRoute.path, '/schemes/SC-6030')
   assert.equal(detailRoute.query.matchId, 'search-1')
+  assert.match(mounted.container.textContent, /材料购买预算档位与偏好不同/)
   return link(mounted.container, '/schemes/SC-6030/quote')
 }
 async function submitQuote(mounted) {
@@ -176,6 +176,7 @@ test('selection → detail → quote: the quote carries the original description
     assert.equal(quoteRoute.query.matchId, 'search-1')
     assert.match(mounted.container.textContent, /4 m → 4\.5 m：高度略高于需求/)
     assert.match(mounted.container.textContent, /开口方向待确认/)
+    assert.match(mounted.container.textContent, /偏好提示：材料购买预算档位与偏好不同/)
     const body = await submitQuote(mounted)
     assert.deepEqual(body.requirementContext, { originalDescription: description, confirmedRequirements: parsedRequirement(mounted) })
     assert.equal(mounted.calls.find(call => call.path === '/api/v1/client/schemes/SC-6030').query.matchId, 'search-1')
@@ -209,7 +210,7 @@ test('selection → detail → quote: a quote link carrying another match id doe
     const staleHref = new URL(quoteLink.href)
     staleHref.searchParams.set('matchId', 'search-old')
     await mounted.router.push(staleHref.pathname + staleHref.search); await settle()
-    assert.doesNotMatch(mounted.container.textContent, /高度略高于需求/)
+    assert.doesNotMatch(mounted.container.textContent, /高度略高于需求|材料购买预算档位/)
     const body = await submitQuote(mounted)
     assert.equal('requirementContext' in body, false)
   } finally { await mounted.close() }
@@ -223,7 +224,7 @@ test('selection → quote: editing requirements after matching drops the context
     button(mounted.container, '修改需求').click(); await settle()
     await input(mounted.container, '#requirement-text', '改成医疗展台')
     await mounted.router.push({ path: '/schemes/SC-6030/quote', query: { entryPoint: 'scheme_detail', matchId: 'search-1' } }); await settle()
-    assert.doesNotMatch(mounted.container.textContent, /高度略高于需求/)
+    assert.doesNotMatch(mounted.container.textContent, /高度略高于需求|材料购买预算档位/)
     const body = await submitQuote(mounted)
     assert.equal('requirementContext' in body, false)
   } finally { await mounted.close() }
@@ -242,5 +243,6 @@ test('selection → detail → theme: the view chosen on the result card stays s
     const themeRoute = await navigate(mounted, link(mounted.container, '/schemes/SC-6030/theme'))
     assert.deepEqual(themeRoute.query, { matchId: 'search-1', image: 'side' })
     assert.deepEqual(pressedView(), ['查看第 2 张'])
+    assert.match(mounted.container.textContent, /可用积分\s*20 积分/)
   } finally { await mounted.close() }
 })

@@ -27,6 +27,10 @@ const actions = ref<InstanceType<typeof DraftActions>>()
 const state = useLayoutDraft()
 onMounted(() => { void state.load() })
 
+function editLink(design: DesignListItem) {
+  return { path: editorPath(design.designId), query: { edit: '1', view: 'layout', from: props.from } }
+}
+
 function resume() {
   const item = state.current.value
   if (!item) return
@@ -130,8 +134,7 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
       <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div v-for="design in designs.items" :key="design.designId"
           class="min-w-0 rounded-xl border bg-card p-4 transition-colors hover:border-primary/60">
-          <RouterLink class="group block"
-            :to="{ path: editorPath(design.designId), query: { edit: '1', view: 'layout', from } }">
+          <RouterLink class="group block" :to="editLink(design)">
             <div class="mb-4 flex h-32 justify-center rounded-lg bg-muted/50 p-4 text-primary" aria-hidden="true">
               <DesignThumbnail v-if="design.preview" class="size-full" :preview="design.preview" />
               <Box v-else class="size-10 self-center opacity-50" />
@@ -145,7 +148,12 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
           </RouterLink>
           <div v-if="!recent" class="mt-3 flex flex-wrap gap-2">
             <Button v-if="designQuoteEnabled" size="sm" as-child>
-              <RouterLink :to="designQuoteLink(design)">{{ t('titles.quoteRequest') }}</RouterLink>
+              <RouterLink v-if="design.quoteState === 'review_layout'" :to="editLink(design)">
+                {{ t('designQuote.reviewLayout') }}
+              </RouterLink>
+              <RouterLink v-else :to="designQuoteLink(design)">
+                {{ t(design.quoteState === 'recalculate' ? 'designQuote.recalculateFirst' : 'titles.quoteRequest') }}
+              </RouterLink>
             </Button>
             <Button size="sm" variant="outline" :disabled="!!locatingProject" @click="relatedProjects(design.designId)">
               {{ locatingProject === design.designId ? t('projects.loading') : t('designQuote.projects') }}

@@ -32,7 +32,12 @@ export function listQuery(values: ListFormValues): ProjectQuery {
   };
 }
 
-export const createFormOptions = () => ({
+export function assignmentFilter(value: unknown, canAssign: boolean) {
+  if (value === 'unassigned' || value === 'needs_assignment') return value;
+  return canAssign && value === 'needs_reassignment' ? value : undefined;
+}
+
+export const createFormOptions = (assignment?: unknown, canAssign = false) => ({
   schema: [
     {
       component: 'Switch' as const,
@@ -117,12 +122,16 @@ export const createFormOptions = () => ({
     {
       component: 'Select' as const,
       fieldName: 'assignment',
+      defaultValue: assignmentFilter(assignment, canAssign),
       label: '分配情况',
       componentProps: {
         allowClear: true,
         placeholder: '全部',
         options: [
           { value: 'unassigned', label: '待分配' },
+          ...(canAssign
+            ? [{ value: 'needs_reassignment', label: '需改派' }]
+            : []),
           { value: 'needs_assignment', label: '需处理分配' },
         ],
       },
@@ -181,6 +190,12 @@ export const createGridOptions = () => ({
       title: '状态',
       width: 110,
       slots: { default: 'status' },
+    },
+    {
+      field: 'quotationDelivery',
+      title: '最近报价发送',
+      minWidth: 180,
+      slots: { default: 'quotationDelivery' },
     },
     {
       field: 'nextFollowUpAt',

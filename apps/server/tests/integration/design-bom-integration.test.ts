@@ -17,7 +17,7 @@ import { processDesignModelJob } from '../../src/modules/design/models/model-job
 import { defaultFs62BomRules } from '../../src/modules/design/product-systems/fs62/bom-rules.js';
 import type { Principal } from '../../src/modules/identity/principal.js';
 import { contractApp } from '../helpers/http-app.js';
-import { projectTestPool } from '../helpers/project-fixtures.js';
+import { projectTestPool, seedRenderAssets } from '../helpers/project-fixtures.js';
 
 function designRenderingMultipart(designId: string, draftRevision?: number) {
   const boundary = 'fs62-rendering-boundary';
@@ -47,6 +47,7 @@ test(
   { skip: !process.env.PROJECT_TEST_DATABASE_URL },
   async t => {
     const pool = await projectTestPool(t);
+    await seedRenderAssets(pool);
     const owner = randomUUID(),
       other = randomUUID(),
       operator = randomUUID(),
@@ -304,6 +305,27 @@ test(
     const edit = await app.inject({ method: 'POST', url: path + '/edit', headers: scoped, payload: { requestId: randomUUID() } });
     assert.equal(edit.statusCode, 200, edit.body);
     const copyId = edit.json().data.designId;
+    const draftPreview = await app.inject({
+      method: 'POST',
+      url: `${client}/preview`,
+      headers: scoped,
+      payload: { draftId: copyId, layout },
+    });
+    assert.equal(draftPreview.statusCode, 200, draftPreview.body);
+    const { productSystemId, productSystemCode, ...previewBom } = draftPreview.json().data;
+    assert.equal(productSystemId, edit.json().data.productSystemId);
+    assert.equal(productSystemCode, 'fs62_fabric');
+    const expected = {
+      expectedProductSystemId: productSystemId,
+      expectedRuleVersion: previewBom.ruleVersion,
+      expectedEngineVersion: previewBom.engineVersion,
+    };
+    const exportDraft = (params: object, draftId?: string) =>
+      app.inject({ method: 'POST', url: `${client}/export`, headers: scoped, payload: { draftId, layout, name: '当前草稿', ...params } });
+    assert.equal((await exportDraft({}, copyId)).statusCode, 400);
+    assert.equal((await exportDraft(expected, copyId)).statusCode, 200);
+    assert.equal((await exportDraft({ ...expected, expectedProductSystemId: randomUUID() }, copyId)).statusCode, 409);
+    assert.equal((await exportDraft({ ...expected, expectedEngineVersion: 'old' }, copyId)).statusCode, 409);
     const copyPath = '/client/design/drafts/' + copyId;
     const patchCopy = () => app.inject({ method: 'PATCH', url: copyPath, headers: scoped, payload: { revision: 1, draft } });
     assert.equal((await patchCopy()).statusCode, 400);
@@ -346,6 +368,7 @@ test(
       payload: { revision: 2, target: 'update', name: payload.name },
     });
     assert.equal(saveResult.statusCode, 200, saveResult.body);
+    assert.equal((await exportDraft(expected, copyId)).statusCode, 404);
     assert.equal((await model(2)).json().error.reason, 'DESIGN_DRAFT_NOT_EDITABLE');
     assert.equal(
       (await pool.query('SELECT design_id FROM design_model_jobs WHERE id=$1', [job.json().data.id])).rows[0].design_id,
@@ -576,6 +599,7 @@ test(
     const savedPreview = await app.inject({ method: 'POST', url: `${client}/preview`, headers, payload: { designId, layout } });
     assert.equal(savedPreview.statusCode, 200, savedPreview.body);
     assert.deepEqual(savedPreview.json().data, preview.json().data);
+    assert.deepEqual(draftPreview.json().data, preview.json().data);
     const nonStandardLayout = { ...layout, walls: [{ ...layout.walls[0], length: 1000 }] };
     const nonStandardPreview = await app.inject({
       method: 'POST',
@@ -590,7 +614,7 @@ test(
     );
     for (const [url, payload] of [
       [`${client}/versions`, { designId, name: '非标方案', layout: nonStandardLayout }],
-      [`${client}/export`, { designId, name: '非标方案', layout: nonStandardLayout }],
+      [`${client}/export`, { designId, name: '非标方案', layout: nonStandardLayout, ...expected }],
     ] as const) {
       const blocked = await app.inject({ method: 'POST', url, headers, payload });
       assert.equal(blocked.statusCode, 400, blocked.body);
@@ -611,7 +635,7 @@ test(
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(repeat.statusCode, 200, repeat.body);
     const version = first.json().data;
-    assert.deepEqual(version.bom, preview.json().data);
+    assert.deepEqual(version.bom, previewBom);
     assert.equal(version.id, repeat.json().data.id);
     assert.equal(version.revision, 1);
     const second = await save('owner', 4000);
@@ -771,6 +795,9 @@ test(
     const beforeRelease = (await submitModel('structure')).json().data.id;
     const published = await release(2, rev);
     assert.equal(published.statusCode, 200, published.body);
+    const oldExport = await exportDraft(expected);
+    assert.equal(oldExport.statusCode, 409, oldExport.body);
+    assert.equal(oldExport.json().error.reason, 'DESIGN_BOM_PREVIEW_CHANGED');
     assert.equal((await app.inject({ url: urlFor('/draft'), headers: adminHeaders })).json().data, null);
     const stale = await app.inject({
       url: `/client/design/model-jobs/latest?designId=${designId}&sourceHash=${sourceHash}&modelType=structure`,
@@ -807,7 +834,9 @@ test(
     ] as const) {
       const file = await app.inject({
         url,
-        ...(expectedRule === 3 ? { method: 'POST' as const, payload: { layout, name: '当前草稿' } } : {}),
+        ...(expectedRule === 3
+          ? { method: 'POST' as const, payload: { layout, name: '当前草稿', ...expected, expectedRuleVersion: changed.ruleVersion } }
+          : {}),
         headers: { 'x-test-actor': 'owner' },
       });
       assert.equal(file.statusCode, 200, file.body);
@@ -828,6 +857,19 @@ test(
     const editedPreview = await app.inject({ method: 'POST', url: `${client}/preview`, payload: { layout } });
     assert.equal(editedPreview.statusCode, 200, editedPreview.body);
     assert.equal(editedPreview.json().data.rows.find((row: { sku: string }) => row.sku === material.sku)?.qty, 5);
+    assert.equal((await exportDraft({ ...expected, expectedRuleVersion: changed.ruleVersion })).statusCode, 409);
+    const updatedDraft = await exportDraft({ ...expected, expectedRuleVersion: editedPreview.json().data.ruleVersion });
+    const archived = await app.inject({ url: `${client}/versions/${savedAfterRuleChange.json().data.id}/export`, headers });
+    for (const [response, quantity] of [
+      [updatedDraft, 5],
+      [archived, 3],
+    ] as const) {
+      assert.equal(response.statusCode, 200, response.body);
+      const book = await new ExcelJS.Workbook().xlsx.read(Readable.from([response.rawPayload]));
+      const sheet = book.getWorksheet('方案清单')!;
+      const entry = sheet.getRows(5, sheet.rowCount - 4)?.find(row => row.getCell(1).text === material.sku);
+      assert.equal(entry?.getCell(4).value, quantity);
+    }
     const removed = await writeRules(4, { ...configured, rules: [] });
     assert.equal(removed.statusCode, 200, removed.body);
     assert.equal((await release(4, removed.json().data.revision)).statusCode, 200);
@@ -884,7 +926,7 @@ test(
     await pool.query('UPDATE design_records SET product_system_id=$1 WHERE id=$2', [otherSystem, designId]);
     for (const [url, body] of [
       [`${client}/preview`, { designId, layout }],
-      [`${client}/export`, { designId, layout, name: 'test' }],
+      [`${client}/export`, { designId, layout, name: 'test', ...expected }],
       [`${client}/versions`, { designId, layout, name: 'test' }],
       ['/client/design/model-jobs', { designId, layout, sourceHash: 'b'.repeat(64) }],
     ] as const) {

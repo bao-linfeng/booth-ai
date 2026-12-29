@@ -80,7 +80,7 @@ export async function registerBoothDesignRoutes(
     { preHandler: rateLimit(redis, 'generation'), schema: { tags: ['design'], ...submitSchema } },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
-      const data = await submitConcept(pool, clientUserId(request), request.body.requestKey, {
+      const data = await submitConcept(pool, clientUserId(request), request.body.requestKey, request.body.expectedUnitCredits, {
         ...request.body.input,
         height: request.body.input.height ?? 2.5,
         round: request.body.input.round ?? 0,

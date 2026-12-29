@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { getMatchRanking, recordMatchEvent } from '../../src/modules/match/analytics/events.js';
+import {
+  captureMatchAttribution,
+  getMatchRanking,
+  publishInquiryEvents,
+  recordMatchEvent,
+} from '../../src/modules/match/analytics/events.js';
 import { projectTestPool } from '../helpers/project-fixtures.js';
 
 test(
@@ -40,7 +45,7 @@ test(
       trackedRecommendations: 2,
       detailClicks: 1,
       brandAdjustments: 0,
-      projectSaves: 1,
+      wonRecommendations: null,
       inquiries: 1,
       clickRate: 50,
       conversionRate: 50,
@@ -51,5 +56,35 @@ test(
     const filtered = await getMatchRanking(pool, { schemeCode: 'A', from: new Date(Date.now() - 86400000).toISOString().slice(0, 10) });
     assert.equal(filtered.ranking.length, 1);
     assert.equal(filtered.ranking[0]?.conversionRate, 100);
+    const client = await pool.connect();
+    try {
+      for (const [matchId, code, uid, visitor, expected] of [
+        [current, 'B', null, 'visitor', null],
+        [current, 'Z', user, null, null],
+        [expired, 'A', null, 'visitor', null],
+        [current, 'B', user, null, current],
+        [current, 'B', user, null, current],
+      ] as const) {
+        const projectId = randomUUID();
+        await client.query(
+          `INSERT INTO projects(id,request_no,source_type,customer_user_id,scheme_code,request_snapshot,scheme_snapshot,materials_snapshot,status)
+          VALUES($1,$2,'quote_request',$3,$4,'{}','{}','{"bom":{"items":[]}}','won')`,
+          [projectId, randomUUID(), uid, code],
+        );
+        await captureMatchAttribution(client, projectId, matchId, visitor);
+        assert.equal(
+          (await client.query('SELECT match_id FROM project_match_attribution WHERE project_id=$1', [projectId])).rows[0].match_id,
+          expected,
+        );
+      }
+    } finally {
+      client.release();
+    }
+    await publishInquiryEvents(pool);
+    await publishInquiryEvents(pool);
+    assert.equal((await pool.query("SELECT 1 FROM match_events WHERE kind='inquiry' AND scheme_code='B'")).rowCount, 1);
+    const won = (await getMatchRanking(pool, { schemeCode: 'B' }, true)).ranking[0]!;
+    assert.deepEqual([won.inquiries, won.wonRecommendations], [1, 1]);
+    assert.equal((await getMatchRanking(pool, { schemeCode: 'B' })).ranking[0]?.wonRecommendations, null);
   },
 );

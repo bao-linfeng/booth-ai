@@ -2,9 +2,11 @@ import type {
   Asset,
   ContactMethod,
   MatchingSummary,
+  Project,
   ProjectDetail,
   ProjectEvent,
   ProjectStatus,
+  QuotationItem,
 } from '#/api/core/projects';
 
 import { formatDateTime } from '@vben/utils';
@@ -117,6 +119,35 @@ export const scopeLabels: Record<string, string> = {
   other: '其他',
 };
 
+const kindByScope: Record<string, QuotationItem['kind']> = {
+  materials: 'material',
+  graphics: 'graphic',
+  transport: 'transport',
+  installation: 'installation',
+  other: 'other',
+};
+
+export function quotationGaps(project: Project, lines: QuotationItem[]) {
+  const bom = project.materials.bom?.items ?? [];
+  const codes =
+    project.request.scopeCodes ?? (bom.length > 0 ? ['materials'] : []);
+  const missing = codes
+    .filter(
+      (code) =>
+        (code !== 'materials' || bom.length === 0) &&
+        !lines.some((line) => line.kind === kindByScope[code]),
+    )
+    .map((code) => `未报价：${scopeLabels[code] ?? code}`);
+  if (codes.includes('materials')) {
+    const imported = new Set(lines.map((line) => line.bomItemId));
+    for (const item of bom) {
+      if (!imported.has(item.id))
+        missing.push(`清单第 ${item.ordinal} 行「${item.productName}」未导入`);
+    }
+  }
+  return missing;
+}
+
 export const materialStatusLabels: Record<string, string> = {
   available: '已就绪',
   confirmed: '已确认',
@@ -213,6 +244,13 @@ function quoteEvidence(value: unknown): string | undefined {
     : `外部报价「${text(evidence.reference) ?? '未填写'}」，${sent}`;
 }
 
+function followUpSchedule(payload: ProjectEvent['payload']) {
+  if (payload.nextFollowUpAction === 'cancel') return '已取消预约';
+  if (payload.nextFollowUpAction === 'keep') return '保持不变';
+  const next = text(payload.nextFollowUpAt);
+  return next && formatDateTime(next);
+}
+
 function compact(items: [string, string | undefined][]): SummaryItem[] {
   return items
     .filter((item): item is [string, string] => !!item[1])
@@ -264,6 +302,11 @@ export function eventSummary(event: ProjectEvent): {
         from && to && from !== to
           ? `，状态 ${statusLabels[from]} → ${statusLabels[to]}`
           : '';
+      if (payload.source === 'quotation_email')
+        return {
+          title: `报价邮件 r${String(payload.quotationRevision)} 已入队${changed}`,
+          lines: [],
+        };
       return {
         title: `${contactMethodLabels[method as ContactMethod] ?? method}跟进${changed}`,
         lines: compact([
@@ -277,11 +320,7 @@ export function eventSummary(event: ProjectEvent): {
           ['重开原因', text(payload.reopenReason)],
           ['报价依据', quoteEvidence(payload.quoteEvidence)],
           ['客户可见结果', text(payload.publicResult)],
-          [
-            '下次跟进',
-            text(payload.nextFollowUpAt) &&
-              formatDateTime(String(payload.nextFollowUpAt)),
-          ],
+          ['下次跟进', followUpSchedule(payload)],
         ]),
       };
     }
@@ -313,16 +352,15 @@ export function eventSummary(event: ProjectEvent): {
     }
     case 'quotation-email': {
       const delivered = payload.status === 'delivered';
+      const reason =
+        payload.errorCode === 'QUOTATION_EXPIRED'
+          ? '发送前报价已过期'
+          : String(payload.errorCode ?? '未知');
       return {
-        title: `报价邮件 r${String(payload.quotationRevision)} ${delivered ? '已发出' : '发送失败'}`,
+        title: `报价邮件 r${String(payload.quotationRevision)} ${delivered ? '邮件服务已接受' : '发送失败'}`,
         lines: compact([
           ['收件邮箱', text(payload.recipient)],
-          [
-            '失败原因',
-            delivered
-              ? undefined
-              : `${String(payload.errorCode ?? '未知')}，请核对客户邮箱后重新发送`,
-          ],
+          ['失败原因', delivered ? undefined : reason],
         ]),
       };
     }
@@ -348,8 +386,7 @@ type FailureResponse = null | {
 };
 
 /**
- * 报价待补项（服务端 validationIssues）的中文说明。范围与税费说明已改为选填，
- * 后三项只出现在此前保存、不可变的历史修订里。
+ * 报价待补项的中文说明，含历史修订的校验项。
  */
 export const validationIssueLabels: Record<string, string> = {
   DESIGN_BOM_MISSING: '没有可用的冻结清单',
@@ -385,6 +422,8 @@ export function validationIssueText(
     const item = bom.find((row) => row.id === lineId);
     return `清单第 ${item?.ordinal ?? '—'} 行「${item?.productName ?? lineId}」${code === 'BOM_MISSING' ? '未导入' : '重复导入'}`;
   }
+  if (code === 'SCOPE_MISSING' && lineId)
+    return `未报价：${scopeLabels[lineId] ?? lineId}`;
   if (code === 'PRICE_MISSING') {
     const index = items.findIndex((item) => item.clientLineId === lineId);
     return index === -1

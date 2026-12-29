@@ -7,6 +7,7 @@ import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
 
 const props = defineProps<{
   created: number[];
+  firstWon: number[];
   months: string[];
   won: number[];
 }>();
@@ -16,7 +17,7 @@ const { renderEcharts } = useEcharts(chartRef);
 
 function render() {
   renderEcharts({
-    color: ['#5ab1ef', '#019680'],
+    color: ['#5ab1ef', '#019680', '#e89425'],
     grid: {
       bottom: 0,
       containLabel: true,
@@ -26,11 +27,22 @@ function render() {
     },
     legend: { top: 0 },
     series: [
-      { barMaxWidth: 40, data: props.created, name: '新增项目', type: 'bar' },
+      {
+        barMaxWidth: 40,
+        data: props.created,
+        name: '按创建月 · 新增项目',
+        type: 'bar',
+      },
       {
         barMaxWidth: 40,
         data: props.won,
-        name: '其中已成交',
+        name: '按创建月 · 目前已成交',
+        type: 'bar',
+      },
+      {
+        barMaxWidth: 40,
+        data: props.firstWon,
+        name: '按首次成交登记日 · 成交项目',
         type: 'bar',
       },
     ],
@@ -41,7 +53,7 @@ function render() {
 }
 
 onMounted(render);
-watch(() => [props.months, props.created, props.won], render);
+watch(() => [props.months, props.created, props.won, props.firstWon], render);
 </script>
 
 <template>

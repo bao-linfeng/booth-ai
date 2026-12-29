@@ -103,6 +103,7 @@ async function mount({ path = createPath, keepStorage = false, offers = [offer()
       const method = options.method ?? 'GET'
       calls.push({ url, method, body: options.body ? JSON.parse(JSON.stringify(options.body)) : undefined })
       if (url === '/api/v1/client/scheme-theme-jobs/theme-1') return { code: 0, data: structuredClone(themeJob) }
+      if (url === '/api/v1/client/credits/balance') return { code: 0, data: { balance: 100, reserved: 80, available: 20 } }
       if (url === '/api/v1/client/scheme-artwork-jobs' && method === 'GET') return { code: 0, data: { items: [] } }
       if (url === '/api/v1/client/scheme-artwork-offers') return { code: 0, data: { offer: offers[Math.min(offerIndex++, offers.length - 1)] } }
       if (url === '/api/v1/client/scheme-artwork-jobs' && method === 'POST') return { code: 0, data: await create(options.body) }
@@ -162,6 +163,7 @@ test('artwork progress skips intermediate reads and refreshes images and final s
     send({ status: 'succeeded' })
     await settle()
     assert.equal(reads, 3)
+    assert.equal(mounted.calls.filter(call => call.url.endsWith('/credits/balance')).length, 1)
     assert.equal(stream.closed, true)
   } finally { await mounted.close() }
 })
@@ -170,7 +172,8 @@ test('create view fixes the selected theme, shows the offer and submits it once 
   const mounted = await mount()
   try {
     assert.equal(mounted.container.querySelector('aside img').getAttribute('src'), '/theme-result.png')
-    assert.match(mounted.container.textContent, /20 积分/)
+    assert.match(mounted.container.textContent, /可用积分\s*20 积分/)
+    assert.match(mounted.container.textContent, /低于高清标准也计费.*四个方向均达标才能打包下载或绑定项目.*重新生成四面会再次计费/)
     await click(mounted.container, submitLabel)
     assert.equal(creations(mounted).length, 1)
     const body = creations(mounted)[0].body

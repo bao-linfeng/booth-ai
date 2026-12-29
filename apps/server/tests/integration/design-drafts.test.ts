@@ -384,9 +384,22 @@ test('browser drafts serialize creation, edits, claims and account switches', { 
     async () => {},
   );
   assert.equal((await call(a, concept, '/' + selected.designId + '/save', { ...save, revision: 2 })).statusCode, 200);
+  const history = () => listDesigns(pool, { designId: selected.designId }, a);
+  assert.equal((await history()).items[0]?.quoteState, 'review_layout');
   const generated = (await call(a, concept, '/records/' + selected.designId + '/edit', edit())).json().data;
   assert.deepEqual(generated.generationInput, generationInput);
   assert.deepEqual(generated.draft.plan, { width: 6 });
+  const reviewed = { ...next.layout, walls: [{ ...next.layout.walls[0], length: 992 }] };
+  const synced = await call(a, concept, '/' + generated.designId, { revision: 1, draft: next.draft, layout: reviewed });
+  assert.equal(synced.statusCode, 200, synced.body);
+  const count = (await listDesigns(pool, {}, a)).total;
+  const revised = await call(a, concept, '/' + generated.designId + '/save', { ...update, name: 'First' });
+  assert.equal(revised.statusCode, 200, revised.body);
+  assert.equal(revised.json().data.designId, selected.designId);
+  assert.equal((await listDesigns(pool, {}, a)).total, count);
+  assert.equal((await history()).items[0]?.quoteState, 'recalculate');
+  await saveDesignBom(pool, a, selected.designId, 'First', reviewed, revised.json().data.revision);
+  assert.equal((await history()).items[0]?.quoteState, 'ready');
 });
 test(
   'design image references follow browser claims, revisions and saved copies',

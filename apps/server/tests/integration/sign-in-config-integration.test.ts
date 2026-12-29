@@ -56,7 +56,7 @@ test(
 
     const userId = randomUUID();
     await pool.query('INSERT INTO users(id,external_user_id,username) VALUES($1,1,$2)', [userId, 'sign-in-user']);
-    assert.deepEqual(await signInForCredits(pool, userId), { amount: 30, balance: 30 });
+    assert.deepEqual(await signInForCredits(pool, userId), { amount: 30, balance: 30, reserved: 0, available: 30 });
     const signDate = (
       await pool.query<{ matches: boolean }>(
         "SELECT sign_date = (CURRENT_TIMESTAMP AT TIME ZONE 'America/New_York')::date AS matches FROM sign_in_records WHERE user_id = $1",

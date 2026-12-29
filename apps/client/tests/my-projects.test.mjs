@@ -171,6 +171,17 @@ test('detail shows latest progress first, readable scope and requirement tags, a
   await mounted.close()
 })
 
+test('a quoted project only shows sent when the timeline confirms it', async () => {
+  for (const [step, label] of [['quote_pending', '报价待发送'], ['quote_failed', '报价发送失败，顾问将跟进'], ['quote_unknown', '报价发送结果未确认']]) {
+    const timeline = [...progress().timeline, { step, at: '2026-10-04T08:00:00.000Z' }]
+    const mounted = await mount({ path: detailPath, get: () => detail({ status: 'quoted', progress: progress({ note: null, timeline }) }) })
+    try {
+      assert.equal(timelineSteps(mounted.container)[0], label)
+      assert.doesNotMatch(mounted.container.textContent, /报价已发送/)
+    } finally { await mounted.close() }
+  }
+})
+
 test('won project without an advisor note shows the deal in the timeline instead of a pending placeholder', async () => {
   const timeline = [...progress().timeline, { step: 'quote_sent', at: '2026-10-04T08:00:00.000Z' }, { step: 'won', at: '2026-10-05T08:00:00.000Z' }]
   const mounted = await mount({ path: detailPath, get: () => detail({ status: 'won', progress: progress({ note: null, updatedAt: '2026-10-05T08:00:00.000Z', timeline }) }) })

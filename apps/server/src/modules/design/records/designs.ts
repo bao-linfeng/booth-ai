@@ -4,6 +4,7 @@ import { hydrateAssets } from './assets.js';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
 import { getLatestDesignRendering } from '../renderings/renderings.js';
+import { registry } from '../product-systems/registry.js';
 
 type Summary = {
   designId: string;
@@ -42,7 +43,7 @@ const fields = `d.id AS "designId",${nameSql} AS name,${usernameSql} AS username
  (SELECT count(*)::int FROM design_model_jobs WHERE design_id=d.id) AS "modelJobCount"`;
 const source = `FROM design_records d LEFT JOIN users u ON u.id=d.user_id
  JOIN dictionary_items ps ON ps.id=d.product_system_id
- LEFT JOIN LATERAL (SELECT name,layout FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1) v ON true`;
+ LEFT JOIN LATERAL (SELECT name,layout,bom FROM design_bom_versions WHERE design_id=d.id ORDER BY revision DESC LIMIT 1) v ON true`;
 
 // Drafts may contain embedded images and arbitrary legacy data. Project only bounded geometry.
 type Preview = {
@@ -60,7 +61,14 @@ type Preview = {
     arches?: Array<{ span: number; reach: number; offset: number; side?: -1 | 1 }>;
   }>;
 };
-const previewSql = `, d.revision, CASE WHEN d.layout IS NOT NULL THEN jsonb_build_object(
+type ClientSummary = Summary & { revision: number; preview: Preview | null; quoteState: 'review_layout' | 'recalculate' | 'ready' };
+// Only project version metadata for history. The quote context verifies the complete archive against a fresh calculation.
+const previewSql = `, d.revision, ps.item_value AS "systemValue",
+ CASE WHEN d.layout - 'brief' = v.layout - 'brief'
+   AND v.bom->'ruleVersion' = (SELECT to_jsonb(r.version) FROM design_bom_rule_versions r
+     WHERE r.product_system_id=d.product_system_id ORDER BY r.version DESC LIMIT 1)
+ THEN v.bom->>'engineVersion' END AS "currentEngine",
+ CASE WHEN d.layout IS NOT NULL THEN jsonb_build_object(
  'width',d.layout->'width','depth',d.layout->'depth',
  'blocks',ARRAY(
    SELECT jsonb_strip_nulls(jsonb_build_object(
@@ -87,11 +95,7 @@ const previewSql = `, d.revision, CASE WHEN d.layout IS NOT NULL THEN jsonb_buil
  )) END AS preview`;
 
 export function listDesigns(pool: pg.Pool, q: Filter): Promise<{ items: AdminSummary[]; total: number }>;
-export function listDesigns(
-  pool: pg.Pool,
-  q: Filter,
-  userId: string,
-): Promise<{ items: (Summary & { revision: number; preview: Preview | null })[]; total: number }>;
+export function listDesigns(pool: pg.Pool, q: Filter, userId: string): Promise<{ items: ClientSummary[]; total: number }>;
 export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
   const { page = 1, pageSize = 20 } = q;
   const where = `${source} WHERE ($1::uuid IS NULL OR (d.user_id=$1 AND d.draft IS NOT NULL))
@@ -112,13 +116,19 @@ export async function listDesigns(pool: pg.Pool, q: Filter, userId?: string) {
     userId ? 'saved' : q.status,
   ];
   const [list, count] = await Promise.all([
-    pool.query<AdminSummary | (Summary & { revision: number; preview: Preview | null })>(
+    pool.query<AdminSummary | (Omit<ClientSummary, 'quoteState'> & { systemValue: string; currentEngine: string | null })>(
       `SELECT ${fields}${userId ? previewSql : ',' + statusSql + ' AS status'} ${where} ORDER BY d.updated_at DESC,d.id DESC LIMIT $9 OFFSET $10`,
       [...params, pageSize, (page - 1) * pageSize],
     ),
     pool.query<{ total: number }>(`SELECT count(*)::int AS total ${where}`, params),
   ]);
-  return { items: list.rows, total: count.rows[0]!.total };
+  const items = list.rows.map((item): AdminSummary | ClientSummary => {
+    if ('status' in item) return item;
+    const { systemValue, currentEngine, ...summary } = item;
+    const current = currentEngine && currentEngine === registry.lookup(systemValue)?.bomRules?.engineVersion;
+    return { ...summary, quoteState: !summary.preview ? 'review_layout' : current ? 'ready' : 'recalculate' };
+  });
+  return { items, total: count.rows[0]!.total };
 }
 
 export async function loadDesign(pool: pg.Pool, userId: string, id: string, storage?: Pick<ReturnType<typeof createStorage>, 'getBuffer'>) {

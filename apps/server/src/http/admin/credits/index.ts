@@ -2,7 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import type { TypeProvider } from '../../type-provider.js';
 import type pg from 'pg';
 import { adminUserId } from '../../authentication.js';
-import { getUserCreditBalance, listCreditTransactions, rechargeCredits } from '../../../modules/credits/management-service.js';
+import {
+  findRecharge,
+  getUserCreditBalance,
+  listCreditTransactions,
+  rechargeCredits,
+} from '../../../modules/credits/management-service.js';
 import { pageSchema, successResponse } from '../../schemas.js';
 import { getSignInConfig, updateSignInConfig } from '../../../modules/credits/account-service.js';
 
@@ -86,6 +91,19 @@ export async function registerAdminCreditRoutes(app: FastifyInstance, pool: pg.P
           ...(request.query.jobId ? { jobId: request.query.jobId } : {}),
         }),
       }) as const,
+  );
+
+  routes.get(
+    '/credits/recharge/:requestKey',
+    {
+      config: { permissions: ['credits.recharge'] },
+      schema: {
+        tags: ['admin-credits'],
+        params: { type: 'object', required: ['requestKey'], properties: { requestKey: { type: 'string', minLength: 1, maxLength: 200 } } },
+        response: { 200: successResponse({ anyOf: [transactionSchema, { type: 'null' }] }) },
+      },
+    },
+    async request => ({ code: 0, data: await findRecharge(pool, adminUserId(request), request.params.requestKey) }) as const,
   );
 
   routes.post(

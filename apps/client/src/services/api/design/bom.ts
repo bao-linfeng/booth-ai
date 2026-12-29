@@ -48,12 +48,21 @@ export interface DesignBom {
   heightMm: number
 }
 
+export interface DesignBomPreview extends DesignBom {
+  productSystemId: string
+  productSystemCode: string
+  engineVersion: string
+}
+
 interface SavedBom { id: string; designId: string; revision: number; bom: DesignBom }
 
 const base = '/api/v1/client/design/bom'
 
-export async function previewDesignBom(layout: DesignBomLayout, signal: AbortSignal, designId?: string) {
-  const response = await apiFetch<{ code: 0; data: DesignBom }>(`${base}/preview`, { method: 'POST', body: { layout, designId }, signal })
+const headers = { 'X-Design-Browser': '1' }
+
+export async function previewDesignBom(layout: DesignBomLayout, signal: AbortSignal, source?: string | { draftId: string }) {
+  const scope = typeof source === 'string' ? { designId: source } : source
+  const response = await apiFetch<{ code: 0; data: DesignBomPreview }>(`${base}/preview`, { method: 'POST', headers, body: { layout, ...scope }, signal })
   return response.data
 }
 
@@ -62,9 +71,25 @@ export async function saveDesignBomVersion(designId: string, designRevision: num
   return response.data
 }
 
-export async function downloadDesignBom(name: string, layout: DesignBomLayout, saved?: Pick<SavedBom, 'id' | 'revision'>, designId?: string) {
+type ExportSource = Pick<SavedBom, 'id' | 'revision'> | { draftId: string; preview: DesignBomPreview }
+
+export async function downloadDesignBom(name: string, layout: DesignBomLayout, source: ExportSource) {
+  const saved = 'id' in source ? source : undefined
+  const body = 'preview' in source ? {
+    name, layout, draftId: source.draftId,
+    expectedProductSystemId: source.preview.productSystemId,
+    expectedRuleVersion: source.preview.ruleVersion,
+    expectedEngineVersion: source.preview.engineVersion,
+  } : undefined
   const response = await apiFetch.raw<Blob, 'blob'>(saved ? `${base}/versions/${encodeURIComponent(saved.id)}/export` : `${base}/export`, {
-    ...(saved ? {} : { method: 'POST', body: { name, layout, designId } }), responseType: 'blob', retry: 0, timeout: 120000,
+    ...(saved ? {} : { method: 'POST', headers, body }), responseType: 'blob', retry: 0, timeout: 120000,
+  }).catch(async (error: unknown) => {
+    // ofetch also reads JSON error responses as blobs for file requests.
+    const data = (error as { data?: unknown }).data
+    if (data instanceof Blob && data.type.includes('json')) {
+      throw Object.assign(new Error('BOM export failed'), { data: JSON.parse(await data.text()) })
+    }
+    throw error
   })
   if (!response._data?.size || !response.headers.get('content-type')?.includes('spreadsheetml')) throw new Error('Invalid design BOM download')
   const url = URL.createObjectURL(response._data)

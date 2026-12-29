@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { projectDesign } from '../../../modules/projects/design.js';
 import type { createStorage } from '../../../infra/storage.js';
 import type { TypeProvider } from '../../type-provider.js';
+import { requireAdminPermission } from '../authorization.js';
 import { adminUserId, requirePrincipal } from '../../authentication.js';
 import { fileResponse, successResponse } from '../../schemas.js';
 import {
@@ -27,6 +28,7 @@ import {
   requirementOptionLabels,
 } from '../../../modules/projects/repository.js';
 import { quotationWorkbook } from '../../../modules/projects/quotation-workbook.js';
+import { deliveryStatuses, withQuotationDelivery } from '../../../modules/projects/quotation-delivery.js';
 import { projectError } from '../../../modules/projects/domain.js';
 import {
   assignmentSchema,
@@ -61,8 +63,8 @@ const listQuerySchema = {
     exhibitionStartTo: { type: 'string', format: 'date' },
     assignment: {
       type: 'string',
-      enum: ['unassigned', 'needs_assignment'],
-      description: 'unassigned：待分配；needs_assignment：待分配或承接人失效且未结束',
+      enum: ['unassigned', 'needs_assignment', 'needs_reassignment'],
+      description: 'unassigned：待分配；needs_assignment：待分配或承接人失效且未结束；needs_reassignment：仅需改派的未结束项目',
     },
     mine: { type: 'boolean', description: '只看当前登录管理员负责的项目（优先于 assigneeAdminId）' },
     followUp: { type: 'string', enum: ['overdue', 'today'], description: '未结束项目中下次跟进已逾期 / 今天到期（上海时区）' },
@@ -90,6 +92,7 @@ const materialsStatus = {
   properties: { bom: string, drawings: string, artworks: string },
 } as const;
 
+const deliveryStatus = { type: 'string', enum: deliveryStatuses } as const;
 const projectProperties = {
   projectId: string,
   projectNo: string,
@@ -100,13 +103,24 @@ const projectProperties = {
   assigneeName: nullableString,
   assigneeStatus,
   status: projectStatus,
+  quotationDelivery: {
+    anyOf: [
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['revision', 'status', 'errorCode'],
+        properties: { revision: integer, status: deliveryStatus, errorCode: nullableString },
+      },
+      { type: 'null' },
+    ],
+  },
   revision: integer,
   schemeCode: nullableString,
   request: frozen('提交时冻结的需求与联系人'),
   schemeSnapshot: frozen('关联方案的冻结快照'),
   materials: frozen('物料（清单、报馆图、平面素材）冻结快照'),
   publicResult: nullableString,
-  nextFollowUpAt: { type: ['string', 'null'], format: 'date-time', description: '最新一条跟进记录约定的下次跟进时间' },
+  nextFollowUpAt: { type: ['string', 'null'], format: 'date-time', description: '当前有效的下次跟进时间' },
   createdAt: dateTime,
   updatedAt: dateTime,
 } as const;
@@ -179,7 +193,18 @@ const publicResultReceipt = {
 const quotationRevisionSummary = {
   type: 'object',
   additionalProperties: false,
-  required: ['revision', 'completeness', 'currency', 'totalAmount', 'validUntil', 'validityTimeZone', 'createdAt', 'createdByName'],
+  required: [
+    'revision',
+    'completeness',
+    'currency',
+    'totalAmount',
+    'validUntil',
+    'validityTimeZone',
+    'createdAt',
+    'createdByName',
+    'deliveryStatus',
+    'deliveryErrorCode',
+  ],
   properties: {
     revision: integer,
     completeness: { type: 'string', enum: ['incomplete', 'ready'] },
@@ -189,6 +214,8 @@ const quotationRevisionSummary = {
     validityTimeZone: string,
     createdAt: dateTime,
     createdByName: nullableString,
+    deliveryStatus: { anyOf: [deliveryStatus, { type: 'null' }] },
+    deliveryErrorCode: nullableString,
   },
 } as const;
 
@@ -255,9 +282,11 @@ export async function registerAdminProjectRoutes(app: FastifyInstance, pool: pg.
       },
       async request => {
         const { mine, ...query } = request.query;
+        if (query.assignment === 'needs_reassignment') requireAdminPermission(request, 'projects.assign');
+        const page = await listProjects(pool, mine ? { ...query, assigneeAdminId: adminUserId(request) } : query);
         return {
           code: 0,
-          data: await listProjects(pool, mine ? { ...query, assigneeAdminId: adminUserId(request) } : query),
+          data: { ...page, items: await withQuotationDelivery(pool, page.items) },
         } as const;
       },
     );
@@ -290,7 +319,7 @@ export async function registerAdminProjectRoutes(app: FastifyInstance, pool: pg.
         return {
           code: 0,
           data: {
-            ...project,
+            ...(await withQuotationDelivery(pool, [project]))[0]!,
             ...(project.sourceType === 'design_quote'
               ? {
                   designSnapshot: await projectDesign(

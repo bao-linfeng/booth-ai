@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { removeUnusedResource } from '../models/resources.js';
 import type pg from 'pg';
 import type { createStorage } from '../../../infra/storage.js';
 
@@ -208,14 +210,13 @@ export async function updateFixtureModel(
 
 export async function deleteFixtureModel(pool: pg.Pool, storage: Storage, id: string): Promise<void> {
   const row = await pool.query<{ thumbnailKey: string | null; blendKey: string | null }>(
-    'SELECT thumbnail_key AS "thumbnailKey", blend_key AS "blendKey" FROM design_fixtures WHERE id = $1',
+    'DELETE FROM design_fixtures WHERE id = $1 RETURNING thumbnail_key AS "thumbnailKey", blend_key AS "blendKey"',
     [id],
   );
   if (!row.rowCount) throw Object.assign(new Error('展具型号未找到'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
   const { thumbnailKey, blendKey } = row.rows[0]!;
-  await pool.query('DELETE FROM design_fixtures WHERE id = $1', [id]);
   if (thumbnailKey) await storage.deleteObject(thumbnailKey).catch(() => {});
-  if (blendKey) await storage.deleteObject(blendKey).catch(() => {});
+  if (blendKey) await removeUnusedResource(pool, storage, 'fixtures', id, blendKey).catch(() => {});
 }
 
 export async function setThumbnail(pool: pg.Pool, storage: Storage, id: string, buffer: Buffer, mimeType: string): Promise<FixtureModel> {
@@ -236,62 +237,22 @@ export async function setThumbnail(pool: pg.Pool, storage: Storage, id: string, 
 }
 
 export async function setBlend(pool: pg.Pool, storage: Storage, id: string, buffer: Buffer): Promise<FixtureModel> {
-  const row = await pool.query<{ blendKey: string | null }>('SELECT blend_key AS "blendKey" FROM design_fixtures WHERE id = $1', [id]);
-  if (!row.rowCount) throw Object.assign(new Error('展具型号未找到'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
-  const oldKey = row.rows[0]!.blendKey;
-  const newKey = `fs62-fixtures/${id}/model.blend`;
+  const newKey = `fs62-fixtures/${id}/${randomUUID()}.blend`;
   await storage.putBuffer(newKey, buffer, 'application/x-blender');
-  if (oldKey && oldKey !== newKey) await storage.deleteObject(oldKey).catch(() => {});
-  const result = await pool.query<Row>(
-    `UPDATE design_fixtures SET blend_key = $1, revision = revision + 1, updated_at = now() WHERE id = $2 RETURNING ${cols}`,
+  // Capture the exact key being replaced even during concurrent uploads.
+  const result = await pool.query<Row & { oldKey: string | null }>(
+    `WITH previous AS (SELECT id AS old_id, blend_key AS old_key FROM design_fixtures WHERE id=$2 FOR UPDATE)
+     UPDATE design_fixtures SET blend_key = $1, revision = revision + 1, updated_at = now()
+     FROM previous WHERE id = old_id RETURNING ${cols}, old_key AS "oldKey"`,
     [newKey, id],
   );
-  return toModel(result.rows[0]!);
-}
-
-export async function getFixtureBlendUrls(pool: pg.Pool, storage: Storage, modelIds: string[]): Promise<Record<string, string>> {
-  const uniqueModelIds = [...new Set(modelIds)];
-  if (!uniqueModelIds.length) return {};
-  const rows = await pool.query<{ id: string; blendKey: string }>(
-    'SELECT id, blend_key AS "blendKey" FROM design_fixtures WHERE id = ANY($1::text[]) AND blend_key IS NOT NULL AND enabled = true',
-    [uniqueModelIds],
-  );
-  const available = new Set(rows.rows.map(row => row.id));
-  const unavailable = uniqueModelIds.filter(id => !available.has(id));
-  if (unavailable.length) {
-    throw Object.assign(new Error('One or more fixture models are unavailable'), {
-      statusCode: 409,
-      reason: 'FIXTURE_MODEL_UNAVAILABLE',
-      details: { modelIds: unavailable },
-    });
+  if (!result.rowCount) {
+    await storage.deleteObject(newKey).catch(() => {});
+    throw Object.assign(new Error('展具型号未找到'), { statusCode: 404, reason: 'RESOURCE_NOT_FOUND' });
   }
-  const result: Record<string, string> = {};
-  for (const row of rows.rows) {
-    result[row.id] = await storage.signDownload(row.blendKey, 900);
-  }
-  return result;
-}
-
-export async function assertFixtureModelsAvailable(
-  pool: Pick<pg.Pool, 'query'>,
-  modelIds: string[],
-): Promise<Map<string, FixtureModel['kind']>> {
-  const uniqueModelIds = [...new Set(modelIds)];
-  if (!uniqueModelIds.length) return new Map();
-  const rows = await pool.query<{ id: string; kind: FixtureModel['kind'] }>(
-    'SELECT id, kind FROM design_fixtures WHERE id = ANY($1::text[]) AND blend_key IS NOT NULL AND enabled = true',
-    [uniqueModelIds],
-  );
-  const available = new Map(rows.rows.map(row => [row.id, row.kind]));
-  const unavailable = uniqueModelIds.filter(id => !available.has(id));
-  if (unavailable.length) {
-    throw Object.assign(new Error('One or more fixture models are unavailable'), {
-      statusCode: 409,
-      reason: 'FIXTURE_MODEL_UNAVAILABLE',
-      details: { modelIds: unavailable },
-    });
-  }
-  return available;
+  const { oldKey, ...row } = result.rows[0]!;
+  if (oldKey) await removeUnusedResource(pool, storage, 'fixtures', id, oldKey).catch(() => {});
+  return toModel(row);
 }
 
 export async function listEnabledFixtureModels(pool: pg.Pool, storage: Storage): Promise<PublicFixtureModel[]> {

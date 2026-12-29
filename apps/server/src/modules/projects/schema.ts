@@ -74,6 +74,7 @@ export const followUpSchema = {
     contactMethod,
     contactedAt: { type: 'string', format: 'date-time' },
     content: text(5000, 1),
+    nextFollowUpAction: { type: 'string', enum: ['keep', 'set', 'cancel'], description: '保持、改期或取消回访。结案自动取消。' },
     nextFollowUpAt: { type: 'string', format: 'date-time' },
     targetStatus: { type: 'string', enum: statuses },
     outcome: text(5000),
@@ -124,6 +125,7 @@ export const quotationSchema = {
     terms: text(5000),
     inclusions: text(5000),
     exclusions: text(5000),
+    scopeMode: { type: 'string', enum: ['full', 'partial'] },
     changeReason: text(2000, 1),
     sendEmail: {
       type: 'boolean',

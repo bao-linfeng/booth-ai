@@ -1,6 +1,6 @@
 import type { LocationQuery } from 'vue-router';
 
-import type { MatchGroup } from '#/api/core/match/records';
+import type { MatchGroup, MatchStatistics } from '#/api/core/match/records';
 
 export function recommendedCodes(snapshot: Record<string, unknown>[]) {
   return snapshot
@@ -77,4 +77,17 @@ export function gapQuery(group: MatchGroup) {
 export function metric(value: null | number, rate = false) {
   if (value === null) return '—';
   return rate ? `${value.toFixed(2)}%` : String(value);
+}
+
+export function hitRates({
+  filteredSearches,
+  filteredMatches,
+  directMatches,
+}: Pick<
+  MatchStatistics['overview'],
+  'directMatches' | 'filteredMatches' | 'filteredSearches'
+>) {
+  const rate = (count: number) =>
+    filteredSearches ? (count / filteredSearches) * 100 : null;
+  return { filtered: rate(filteredMatches), direct: rate(directMatches) };
 }

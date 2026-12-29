@@ -117,7 +117,7 @@ const [Modal, modalApi] = useVbenModal({
 
 function statusOptions(record: ProjectDetail, endOnly: boolean) {
   const reopening = terminalStatuses.includes(record.status);
-  return record.statusTransitions
+  const options = record.statusTransitions
     .filter((status) => !endOnly || terminalStatuses.includes(status))
     .map((status) => ({
       value: status,
@@ -125,6 +125,13 @@ function statusOptions(record: ProjectDetail, endOnly: boolean) {
         ? `重开为「${statusLabels[status]}」`
         : statusLabels[status],
     }));
+  if (!endOnly && record.status === 'quoted') {
+    options.unshift({
+      value: 'quoted',
+      label: '登记人工发送凭据（保持已报价）',
+    });
+  }
+  return options;
 }
 
 function quotationHelp(record: ProjectDetail) {
@@ -155,6 +162,8 @@ function followUpSchema(record: ProjectDetail): VbenFormSchema[] {
     target(values) === 'quoted';
   const reopening = terminalStatuses.includes(record.status);
   const endOnly = ending.value && !reopening;
+  const canSchedule = (values: Record<string, unknown>) =>
+    !endOnly && !terminalStatuses.includes(target(values) ?? record.status);
   return [
     {
       component: 'Select',
@@ -176,12 +185,6 @@ function followUpSchema(record: ProjectDetail): VbenFormSchema[] {
       label: '内部跟进内容',
       rules: 'required',
       componentProps: { rows: 4, maxlength: 5000 },
-    },
-    {
-      component: 'DatePicker',
-      fieldName: 'nextFollowUpAt',
-      label: '下次跟进',
-      componentProps: { showTime: true, valueFormat: 'YYYY-MM-DDTHH:mm:ssZ' },
     },
     endOnly
       ? {
@@ -207,6 +210,40 @@ function followUpSchema(record: ProjectDetail): VbenFormSchema[] {
             options: statusOptions(record, false),
           },
         },
+    {
+      component: 'RadioGroup',
+      fieldName: 'nextFollowUpAction',
+      label: '回访计划',
+      componentProps: {
+        optionType: 'button',
+        options: [
+          { label: '保持不变', value: 'keep' },
+          { label: record.nextFollowUpAt ? '改期' : '预约', value: 'set' },
+          {
+            label: '取消预约',
+            value: 'cancel',
+            disabled: !record.nextFollowUpAt,
+          },
+        ],
+      },
+      dependencies: {
+        triggerFields: ['targetStatus'],
+        resolve: ({ values }) => ({ show: canSchedule(values) }),
+      },
+    },
+    {
+      component: 'DatePicker',
+      fieldName: 'nextFollowUpAt',
+      label: '下次跟进',
+      componentProps: { showTime: true, valueFormat: 'YYYY-MM-DDTHH:mm:ssZ' },
+      dependencies: {
+        triggerFields: ['targetStatus', 'nextFollowUpAction'],
+        resolve: ({ values }) => ({
+          show: canSchedule(values) && values.nextFollowUpAction === 'set',
+          rules: 'required',
+        }),
+      },
+    },
     {
       component: 'Textarea',
       fieldName: 'outcome',
@@ -481,6 +518,7 @@ async function open(
     await formApi.setValues({
       contactMethod: 'phone',
       contactedAt: new Date().toISOString(),
+      nextFollowUpAction: 'keep',
       ...(target ? { targetStatus: target } : {}),
       evidenceType:
         record.sourceType === 'design_quote' || readyRevisions.value.length > 0
@@ -516,7 +554,9 @@ async function loadLatest() {
       formApi.setState({ schema: followUpSchema(latest) });
       if (
         values.targetStatus &&
-        !latest.statusTransitions.includes(values.targetStatus as ProjectStatus)
+        !statusOptions(latest, ending.value).some(
+          (option) => option.value === values.targetStatus,
+        )
       )
         await formApi.setFieldValue('targetStatus', undefined);
     }
@@ -536,6 +576,10 @@ defineExpose({ open });
       · 更新于 {{ formatDateTime(project.updatedAt) }}
       <template v-if="mode === 'follow-up' && terminal">
         · 项目已结束，可追加说明或重开
+      </template>
+      <template v-else-if="mode === 'follow-up' && project.nextFollowUpAt">
+        · 已预约
+        {{ formatDateTime(project.nextFollowUpAt) }}，结束项目会自动取消预约
       </template>
     </p>
     <Alert

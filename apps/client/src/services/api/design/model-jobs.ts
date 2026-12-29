@@ -113,6 +113,8 @@ export function buildDesignRenderPayload(input: {
 export interface DesignModelJob {
   id: string
   sourceHash: string
+  resourceVersion: string | null
+  resourcesChanged: boolean | null
   status: 'pending' | 'queued' | 'running' | 'succeeded' | 'failed'
   errorMessage: string | null
   modelUrl: string | null

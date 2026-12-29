@@ -83,6 +83,32 @@ test('different opening counts remain a reference with a count difference', () =
   assert.ok(result.items[0]?.differences.some(difference => difference.field === 'openingCount'));
 });
 
+test('opening match ranks ahead of soft preferences at equal deviation even without a height limit', () => {
+  const candidates = ['A', 'B', 'C', 'D'].map(code => ({
+    ...candidate,
+    code,
+    styleId: code === 'D' ? null : 'style',
+    specifications: { ...candidate.specifications, openingCount: code === 'D' ? 2 : 1 },
+  }));
+  const base = { ...emptyRequirement(), lengthMm: 6000, widthMm: 3000, areaM2: 18 };
+  const top = (filter: Partial<typeof base>) => matchSchemes(candidates, { ...base, ...filter }, 'filtered', false).items;
+  assert.deepEqual(
+    top({ openingCount: 2 }).map(i => i.code),
+    ['D', 'A', 'B'],
+  );
+  assert.equal(top({ openingCount: 2, styleIds: ['style'] })[0]?.code, 'D');
+  const first = top({ openingCount: 2, maxHeightMm: 4000 })[0];
+  assert.deepEqual([first?.code, first?.matchType], ['D', 'direct']);
+  for (const openingCount of [null, 3]) {
+    const items = top({ openingCount });
+    assert.deepEqual(
+      items.map(i => i.code),
+      ['A', 'B', 'C'],
+    );
+    assert.ok(items.every(i => i.matchType === 'reference'));
+  }
+});
+
 test('required tags exclude schemes without the tag and keep schemes that have it', () => {
   const requirement = { ...emptyRequirement(), requiredZoneIds: ['storage'] };
   const tagged = { ...candidate, code: 'TAGGED', zoneIds: ['storage'] };

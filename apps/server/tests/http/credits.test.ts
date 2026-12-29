@@ -24,8 +24,8 @@ test('sign-in awards ten credits once, relying on the unique sign-in record', as
       return { rows: balance ? [{ balance }] : [] };
     },
   } as unknown as pg.Pool;
-  assert.equal(await getCreditBalance(pool, 'user-id'), 0);
-  assert.deepEqual(await signInForCredits(pool, 'user-id'), { amount: 10, balance: 10 });
+  assert.deepEqual(await getCreditBalance(pool, 'user-id'), { balance: 0, reserved: 0, available: 0 });
+  assert.deepEqual(await signInForCredits(pool, 'user-id'), { amount: 10, balance: 10, reserved: 0, available: 10 });
   await assert.rejects(signInForCredits(pool, 'user-id'), { statusCode: 409, reason: 'ALREADY_SIGNED_IN' });
 });
 
@@ -67,7 +67,7 @@ test('sign-in uses the configured timezone and daily credit amount', async () =>
       return { rows: [{ balance: 100 }] };
     },
   } as unknown as pg.Pool;
-  assert.deepEqual(await signInForCredits(pool, 'user-id'), { amount: 25, balance: 100 });
+  assert.deepEqual(await signInForCredits(pool, 'user-id'), { amount: 25, balance: 100, reserved: 0, available: 100 });
 });
 
 test('sign-in configuration rejects unknown timezones before writing and audits accepted changes in one transaction', async () => {

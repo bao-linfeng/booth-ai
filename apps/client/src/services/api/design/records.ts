@@ -30,6 +30,7 @@ interface DesignSummary {
 
 export interface DesignListItem extends DesignSummary {
   revision: number
+  quoteState: 'review_layout' | 'recalculate' | 'ready'
   preview: {
     width: number
     depth: number

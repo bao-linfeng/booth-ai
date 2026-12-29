@@ -23,6 +23,11 @@ export type RenderConfig = {
 };
 export type DesignModelJobStatus = 'pending' | 'queued' | 'running' | 'succeeded' | 'failed';
 export type DesignModelType = 'structure' | 'full';
+export type RenderResources = {
+  assets: Record<string, string>;
+  fixtures: Record<string, string>;
+  stockCodes: string[];
+};
 // Preserve the Blender payload and stored layout for exact reuse of earlier renders.
 export type RenderLayout = DesignLayout & {
   promotionVersion?: number;
@@ -39,6 +44,7 @@ export type ModelJob = {
   userId: string;
   designId: string;
   layout: RenderLayout;
+  resources: RenderResources | null;
   status: string;
   modelType: DesignModelType;
 };
@@ -52,6 +58,11 @@ export interface DesignRenderer {
     draft: Record<string, unknown> | null,
     version: number,
   ): boolean;
-  prepare(client: pg.PoolClient, layout: RenderLayout, artwork: ModelArtwork, loadRules: LoadRules): Promise<RenderLayout>;
+  prepare(
+    client: pg.PoolClient,
+    layout: RenderLayout,
+    artwork: ModelArtwork,
+    loadRules: LoadRules,
+  ): Promise<{ layout: RenderLayout; resources: RenderResources }>;
   render(pool: pg.Pool, storage: RenderStorage, config: RenderConfig, job: ModelJob, work: string, loadRules: LoadRules): Promise<void>;
 }

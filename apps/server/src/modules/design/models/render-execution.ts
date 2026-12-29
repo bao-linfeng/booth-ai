@@ -33,7 +33,7 @@ export async function claimRender(pool: pg.Pool, id: string, version: number, co
       INSERT INTO design_model_job_attempts(job_id,dispatch_version,execution_id,renderer,queued_at)
       SELECT id,dispatch_version,execution_id,$5,queued_at FROM claimed
     )
-    SELECT id,design_revision AS revision,user_id AS "userId",design_id AS "designId",layout,model_type AS "modelType",status,
+    SELECT id,design_revision AS revision,user_id AS "userId",design_id AS "designId",layout,render_resources AS resources,model_type AS "modelType",status,
       dispatch_version AS version,replace(execution_id::text,'-','') AS execution,resume,
       attempt_count AS attempt,max_attempts AS "limit", extract(epoch FROM now()-started_at)*1000 AS elapsed
     FROM claimed`,

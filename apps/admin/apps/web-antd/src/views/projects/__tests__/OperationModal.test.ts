@@ -157,6 +157,68 @@ afterEach(() => {
 });
 
 describe('operation modal follow-up', () => {
+  it('keeps the existing appointment by default and sends a date only for scheduling', async () => {
+    const modalApi = await mount();
+    const record = project({ nextFollowUpAt: '2026-10-03T02:00:00Z' });
+    await modalApi.open(record, 'follow-up');
+    expect(container.textContent).toContain('已预约 2026-10-03T02:00:00Z');
+    expect(form.state.values.nextFollowUpAction).toBe('keep');
+    expect(form.resolved('nextFollowUpAt').show).toBe(false);
+    await confirm();
+    expect(api.followUpApi.mock.calls[0]?.[1]).toMatchObject({
+      nextFollowUpAction: 'keep',
+    });
+    await modalApi.open(record, 'follow-up');
+    form.edit({
+      nextFollowUpAction: 'set',
+      nextFollowUpAt: '2026-10-05T10:00:00+08:00',
+    });
+    expect(form.resolved('nextFollowUpAt')).toMatchObject({
+      show: true,
+      rules: 'required',
+    });
+    await confirm();
+    expect(api.followUpApi.mock.calls[1]?.[1]).toMatchObject({
+      nextFollowUpAction: 'set',
+      nextFollowUpAt: '2026-10-05T02:00:00.000Z',
+    });
+    await modalApi.open(record, 'follow-up');
+    form.edit({
+      nextFollowUpAction: 'cancel',
+      nextFollowUpAt: '2026-10-05T10:00:00+08:00',
+    });
+    expect(form.resolved('nextFollowUpAt').show).toBe(false);
+    await confirm();
+    const cancelled = api.followUpApi.mock.calls[2]?.[1];
+    expect(cancelled.nextFollowUpAction).toBe('cancel');
+    expect(cancelled).not.toHaveProperty('nextFollowUpAt');
+  });
+
+  it('ignores hidden dates on closure and allows a new schedule only after reopening', async () => {
+    const modalApi = await mount();
+    await modalApi.open(project(), 'follow-up');
+    form.edit({
+      nextFollowUpAction: 'set',
+      nextFollowUpAt: '2026-10-05T10:00:00+08:00',
+      targetStatus: 'closed',
+    });
+    expect(form.resolved('nextFollowUpAction').show).toBe(false);
+    expect(form.resolved('nextFollowUpAt').show).toBe(false);
+    await confirm();
+    const closed = api.followUpApi.mock.calls[0]?.[1];
+    expect(closed).not.toHaveProperty('nextFollowUpAction');
+    expect(closed).not.toHaveProperty('nextFollowUpAt');
+    await modalApi.open(
+      project({ status: 'closed', statusTransitions: ['following'] }),
+      'follow-up',
+    );
+    expect(form.resolved('nextFollowUpAction').show).toBe(false);
+    form.edit({ targetStatus: 'following' });
+    expect(form.resolved('nextFollowUpAction').show).toBe(true);
+    expect(form.state.values.nextFollowUpAction).toBe('keep');
+    expect(form.state.values.nextFollowUpAt).toBeUndefined();
+  });
+
   it('submits only the fields of the chosen status with the platform quotation as evidence', async () => {
     const modalApi = await mount();
     await modalApi.open(project(), 'follow-up');
@@ -208,6 +270,36 @@ describe('operation modal follow-up', () => {
     expect(modal.api.close).toHaveBeenCalled();
     expect(reloads).toHaveBeenCalledTimes(1);
     expect(reloads).toHaveBeenCalledWith('quoted');
+  });
+
+  it('records a manual send after email failure without changing the quoted sales stage', async () => {
+    const modalApi = await mount();
+    await modalApi.open(
+      project({
+        status: 'quoted',
+        statusTransitions: ['following', 'won', 'lost', 'closed'],
+        quotationDelivery: {
+          revision: 2,
+          status: 'failed',
+          errorCode: 'SMTP_EENVELOPE',
+        },
+      }),
+      'follow-up',
+    );
+    expect(form.options('targetStatus')).toContainEqual({
+      value: 'quoted',
+      label: '登记人工发送凭据（保持已报价）',
+    });
+    expect(form.resolved('quotationRevision').show).toBe(false);
+    form.edit({ targetStatus: 'quoted', content: '已线下发送' });
+    expect(form.resolved('quotationRevision').show).toBe(true);
+    api.followUpApi.mockResolvedValue({});
+    await confirm();
+    expect(api.followUpApi.mock.calls[0]?.[1]).toMatchObject({
+      quoteEvidence: { type: 'platform', quotationRevision: 2 },
+      targetStatus: 'quoted',
+      nextFollowUpAction: 'keep',
+    });
   });
 
   it('requires platform evidence for design quotes even before review', async () => {

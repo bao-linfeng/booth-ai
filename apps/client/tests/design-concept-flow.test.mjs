@@ -38,7 +38,7 @@ const server = await createServer({
       if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
       if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0test-api') return 'export const apiFetch = (...args) => globalThis.__fs62ConceptFetch(...args); export const API_BASE_URL = ""; export const getVisitorId = () => "visitor-test"; export const handleUnauthorized = async () => {}'
-      if (id === '\0test-auth') return 'export const useAuthStore = () => ({ isLoggedIn: true, currentUser: { id: "test-owner" }, token: "test-token" })'
+      if (id === '\0test-auth') return 'export const useAuthStore = () => ({ isLoggedIn: true, currentUser: { id: globalThis.__designOwner ?? "test-owner" }, token: "test-token" })'
       if (id === '\0test-locale') return 'export const appLocale = { value: "zh" }'
     },
     async transform(source, id) {
@@ -189,6 +189,227 @@ async function submitForm(dialog) {
   await settle()
 }
 
+async function openGeneration(page) {
+  const editor = page === 'editor'
+  const component = editor ? (await server.ssrLoadModule('/src/pages/Editor.vue')).default : Design
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/editor/:designId', name: 'Editor', component },
+    { path: '/background', name: 'Background', component },
+    { path: '/design', component },
+    { path: '/:pathMatch(.*)*', component: { render: () => null } },
+  ] })
+  await router.push(editor ? '/editor/draft1?view=art' : page === 'background' ? '/background' : '/design')
+  const container = document.body.appendChild(document.createElement('div'))
+  const { RouterView } = await server.ssrLoadModule('virtual:test-vue')
+  const app = createApp({ render: () => h(RouterView) }).use(router)
+  app.mount(container)
+  const close = () => { app.unmount(); container.remove() }
+  try {
+    await settle()
+    if (page === 'concept') {
+      find(container, '.design-option--concept button').click()
+      await settle()
+    }
+    if (editor) {
+      for (let i = 0; i < 200 && !container.querySelector('.wb-art-settings textarea'); i++) await settle()
+    }
+    const root = find(document, editor ? '.wb-art-settings' : dialogSelector)
+    async function click(text) {
+      const button = [...root.querySelectorAll('button')].find(el => el.textContent.trim() === text)
+      assert.equal(button?.disabled, false, `Expected enabled button: ${text}. ${root.textContent}`)
+      if (button.type === 'submit' && !editor) return submitForm(root)
+      button.click()
+      await settle()
+    }
+    return { root, close, click, router }
+  } catch (failure) {
+    close()
+    throw failure
+  }
+}
+
+test('restoring an outdated model prompts for a new render without replacing the old preview automatically', async () => {
+  let submitted = 0
+  const prior = {
+    id: 'prior', status: 'succeeded', modelType: 'full', modelUrl: '/prior.glb',
+    previews: { right: '/prior.png' }, resourcesChanged: true, resourceVersion: 'v1',
+  }
+  globalThis.__fs62ConceptFetch = async (url, options = {}) => {
+    const ok = data => ({ code: 0, data })
+    if (url.endsWith('/drafts/draft1')) return ok({
+      designId: 'draft1', sourceType: 'blank', revision: 1, updatedAt: new Date().toISOString(),
+      draft: {
+        config: { width: 5, depth: 4, height: 2.5, wings: 'none', stations: 0, carpet: 'gray' },
+        entities: [{ id: 'post', kind: 'column', name: '立柱', width: 62, depth: 62, x: 0, y: 0 }],
+        artwork: { source: 'ai' }, brief: { theme: '', decor: '' }, checks: [], entrance: 'bottom', summary: '',
+      },
+    })
+    if (url.endsWith('/canvas-templates')) return ok({ items: [] })
+    if (url.endsWith('/fixtures')) return ok({ models: [] })
+    if (url.includes('/model-jobs/latest?')) return ok(prior)
+    if (url.endsWith('/events-ticket')) return ok({ ticket: 'test' })
+    if (url.endsWith('/model-jobs') && options.method === 'POST') {
+      submitted++
+      return ok({ id: 'new', status: 'succeeded' })
+    }
+    if (url.endsWith('/model-jobs/new')) return ok({
+      ...prior, id: 'new', resourcesChanged: false, resourceVersion: 'v2', previews: { right: '/new.png' },
+    })
+    return ok(null)
+  }
+  const view = await openGeneration('editor')
+  const original = globalThis.EventSource
+  globalThis.EventSource = class extends window.EventTarget {
+    constructor() {
+      super()
+      queueMicrotask(() => this.dispatchEvent(new Event('update')))
+    }
+    close() {}
+  }
+  try {
+    await view.router.push('/editor/draft1?view=visual')
+    const button = () => [...document.querySelectorAll('button')].find(el => el.textContent.trim() === '使用最新资源重新生成')
+    for (let n = 0; n < 100 && !button(); n++) await settle()
+    assert.match(document.body.textContent, /渲染资源已更新/)
+    assert.equal(submitted, 0)
+    button().click()
+    for (let n = 0; n < 100 && button(); n++) await settle()
+    assert.equal(submitted, 1)
+    assert.doesNotMatch(document.body.textContent, /渲染资源已更新/)
+    assert.match(document.body.textContent, /三维模型和三个视角效果图已生成/)
+  } finally {
+    globalThis.EventSource = original
+    view.close()
+  }
+})
+
+for (const page of ['concept', 'background', 'editor']) {
+  test(`${page} confirms cost and recovers a lost receipt then a failed detail read across reloads`, async () => {
+    const concept = page === 'concept'
+    const jobs = '/api/v1/client/design/' + (concept ? 'concept' : 'background') + '-jobs'
+    const input = { area: 18, height: 2.5, description: '绿色展台' }
+    const requests = []
+    const reservations = new Map()
+    let offers = 0
+    let reads = 0
+    let balanceReads = 0
+    globalThis.__fs62ConceptFetch = async (url, options = {}) => {
+      const ok = data => ({ code: 0, data })
+      if (url.endsWith('/capabilities')) return ok({ liveGenerationAvailable: true, unitCredits: 10 })
+      if (url.endsWith('/credits/balance')) {
+        balanceReads++
+        return ok({ balance: 100, reserved: 80, available: 20 })
+      }
+      if (url.endsWith('/background-offers')) return ok({ available: true, offer: {
+        id: 'offer' + ++offers, unitCredits: 10, maxCredits: 40, expiresAt: new Date(Date.now() + 60000).toISOString(),
+      } })
+      if (url.endsWith('/drafts/draft1')) return ok({
+        designId: 'draft1', sourceType: 'blank', revision: 1, updatedAt: new Date().toISOString(),
+        draft: {
+          config: { width: 5, depth: 4, height: 2.5, wings: 'none', stations: 0, carpet: 'gray' },
+          entities: [], artwork: { source: 'ai' }, brief: { theme: '', decor: '' }, checks: [], entrance: 'bottom', summary: '',
+        },
+      })
+      if (url.endsWith('/canvas-templates')) return ok({ items: [] })
+      if (url.endsWith('/fixtures')) return ok({ models: [] })
+      if (url === jobs) {
+        if (options.method !== 'POST') return ok(concept ? [] : { items: [] })
+        const body = structuredClone(options.body)
+        requests.push(body)
+        if (!reservations.has(body.requestKey)) reservations.set(body.requestKey, 'job' + (1 + reservations.size))
+        if (requests.length === 1) throw new Error('Lost receipt')
+        return ok({ jobId: reservations.get(body.requestKey) })
+      }
+      if (url.startsWith(jobs + '/')) {
+        if (++reads === 1) throw new Error('Offline after receipt')
+        return ok({ jobId: url.split('/').at(-1), input, status: 'failed', directions: [], results: [], createdAt: new Date().toISOString() })
+      }
+      return ok(null)
+    }
+    let view
+    try {
+      view = await openGeneration(page)
+      fill(view.root, 'textarea', input.description)
+      await settle()
+      if (!concept) {
+        await view.click('查看生成费用')
+        assert.match(view.root.textContent, /共 4 个方向，每个方向 10 积分，最多预占 40 积分。仅按成功生成的方向数结算/)
+        await view.click('返回调整')
+        assert.equal(requests.length, 0)
+        await view.click('查看生成费用')
+      }
+      assert.match(view.root.textContent, /可用积分\s*20/)
+      await view.click('确认积分并生成')
+      assert.equal(requests.length, 1)
+      assert.match(view.root.textContent, /暂未确认任务/)
+      view.close()
+      globalThis.__designOwner = 'another-owner'
+      view = await openGeneration(page)
+      assert.equal(find(view.root, 'textarea').value, '')
+      assert.doesNotMatch(view.root.textContent, /重试确认生成|查询原任务/)
+      view.close()
+      delete globalThis.__designOwner
+      view = await openGeneration(page)
+      assert.equal(find(view.root, 'textarea').value, input.description)
+      await view.click('重试确认生成')
+      assert.deepEqual(requests[0], requests[1])
+      assert.match(view.root.textContent, /已收到任务编号/)
+      view.close()
+      view = await openGeneration(page)
+      const beforeRead = balanceReads
+      await view.click('查询原任务')
+      assert.equal(reads, 2)
+      assert.equal(requests.length, 2)
+      assert.equal(reservations.size, 1)
+      assert.equal(offers, concept ? 0 : 2)
+      assert.ok(balanceReads > beforeRead, 'failed job refreshes available credits after release')
+      view.close()
+      view = await openGeneration(page)
+      fill(view.root, 'textarea', input.description)
+      await settle()
+      if (!concept) await view.click('查看生成费用')
+      await view.click('确认积分并生成')
+      assert.equal(reservations.size, 2)
+    } finally {
+      view?.close()
+      delete globalThis.__designOwner
+    }
+  })
+}
+
+test('concept price changes require another confirmation and a 402 refreshes available credits', async () => {
+  let price = 10
+  let available = 100
+  const requests = []
+  globalThis.__fs62ConceptFetch = async (url, options) => {
+    const ok = data => ({ code: 0, data })
+    if (url.endsWith('/capabilities')) return ok({ liveGenerationAvailable: true, unitCredits: price })
+    if (url.endsWith('/credits/balance')) return ok({ balance: 100, reserved: 100 - available, available })
+    if (url.endsWith('/concept-jobs')) {
+      if (options?.method !== 'POST') return ok([])
+      requests.push(options.body)
+      if (price !== options.body.expectedUnitCredits) throw { statusCode: 409, data: { error: { reason: 'OFFER_STALE' } } }
+      available = 20
+      throw { statusCode: 402 }
+    }
+    return ok(null)
+  }
+  const view = await openGeneration('concept')
+  try {
+    assert.match(view.root.textContent, /最多预占 30 积分/)
+    price = 20
+    await view.click('确认积分并生成')
+    assert.deepEqual(requests.map(item => item.expectedUnitCredits), [10])
+    assert.match(view.root.textContent, /最多预占 60 积分/)
+    assert.match(view.root.textContent, /单价已变更/)
+    await view.click('确认积分并生成')
+    assert.deepEqual(requests.map(item => item.expectedUnitCredits), [10, 20])
+    assert.notEqual(requests[0].requestKey, requests[1].requestKey)
+    assert.match(view.root.textContent, /可用积分不足/)
+    assert.match(view.root.textContent, /可用积分\s*20/)
+  } finally { view.close() }
+})
+
 test('FS62 displays out-of-order concepts in fixed slots and hands a usable result to the reference form', async ({ mock }) => {
   mock.timers.enable({ apis: ['setInterval'] })
   const api = '/api/v1/client/design'
@@ -230,6 +451,8 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
   globalThis.__fs62ConceptFetch = async (url, { method = 'GET', body } = {}) => {
     const ok = data => ({ code: 0, data })
     switch (`${method} ${url}`) {
+      case 'GET /api/v1/client/credits/balance':
+        return ok({ balance: 100, reserved: 80, available: 20 })
       case `GET ${api}/capabilities`:
         return ok({ mode: 'generated', liveGenerationAvailable: true, planGenerationAvailable: true, unitCredits: 5, limits: {} })
       case `GET ${jobs}`:
@@ -288,6 +511,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
     await nextTick()
     await submitForm(conceptDialog)
     assert.deepEqual(submission?.input, input)
+    assert.equal(submission.expectedUnitCredits, 5)
     assert.match(submission.requestKey, /^[0-9a-f-]{36}$/i)
     assertNoNode(document.body.querySelector(dialogSelector), 'concept request dialog after submit')
 
@@ -695,6 +919,8 @@ test('FS62 SSE ignores {} ping/empty payloads and keeps succeeded direction load
   globalThis.__fs62ConceptFetch = async (url, { method = 'GET' } = {}) => {
     const ok = data => ({ code: 0, data })
     switch (`${method} ${url}`) {
+      case 'GET /api/v1/client/credits/balance':
+        return ok({ balance: 100, reserved: 80, available: 20 })
       case `GET ${api}/capabilities`:
         return ok({ mode: 'generated', liveGenerationAvailable: true, planGenerationAvailable: true, unitCredits: 5, limits: {} })
       case `GET ${api}/drafts/current`:
@@ -793,8 +1019,13 @@ test('background history and model previews subscribe with tickets, ignore pings
   }
   const base = '/api/v1/client/design/'
   const reads = []
+  let balanceReads = 0
   let status = 'running'
   globalThis.__fs62ConceptFetch = async (url, options) => {
+    if (url.endsWith('/credits/balance')) {
+      balanceReads++
+      return { code: 0, data: { balance: 50, reserved: 0, available: 50 } }
+    }
     if (url.endsWith('/events-ticket')) {
       assert.equal(options.method, 'POST')
       return { code: 0, data: { ticket: 'a/b' } }
@@ -837,6 +1068,7 @@ test('background history and model previews subscribe with tickets, ignore pings
     for (const stream of streams.values()) stream.dispatchEvent(new Event('update'))
     await settle()
     assert.equal(reads.length, 6)
+    assert.equal(balanceReads, 1)
     for (const stream of streams.values()) assert.equal(stream.closed, true)
   } finally {
     app.unmount()

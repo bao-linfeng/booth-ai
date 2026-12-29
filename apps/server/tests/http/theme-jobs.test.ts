@@ -144,7 +144,7 @@ test('theme job details include ordered results with nullable fields normalized'
 test('creating a theme job writes the outbox entry in the same transaction', async t => {
   const { app, statements } = await setup(sql => {
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
-    if (sql.includes('availableBalance')) return { rows: [{ availableBalance: 100 }] };
+    if (sql.includes('SUM(reserved_amount)')) return { rows: [{ balance: '100', reserved: '0' }] };
     if (sql.includes('credit_reservations')) return { rows: [] };
     if (sql.includes('FROM scheme_theme_jobs')) return { rows: [] };
     if (sql.includes('INSERT INTO scheme_theme_jobs'))
@@ -183,7 +183,7 @@ test('theme offer pins the complete normalized brief and submission persists the
   let savedSnapshot: GenerationSnapshot | undefined;
   const { app, offers } = await setup((sql, params) => {
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
-    if (sql.includes('availableBalance')) return { rows: [{ availableBalance: 100 }] };
+    if (sql.includes('SUM(reserved_amount)')) return { rows: [{ balance: '100', reserved: '0' }] };
     if (sql.includes('FROM scheme_theme_jobs')) return { rows: [] };
     if (sql.includes('INSERT INTO scheme_theme_jobs')) {
       savedSnapshot = JSON.parse(params?.[11] as string) as GenerationSnapshot;
@@ -225,7 +225,7 @@ test('theme offers and submissions persist the owning search and reject unrelate
       return { rows: params?.[0] === matchId ? [{ exists: 1 }] : [] };
     }
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
-    if (sql.includes('availableBalance')) return { rows: [{ availableBalance: 100 }] };
+    if (sql.includes('SUM(reserved_amount)')) return { rows: [{ balance: '100', reserved: '0' }] };
     if (sql.includes('FROM scheme_theme_jobs')) return { rows: [] };
     if (sql.includes('INSERT INTO scheme_theme_jobs')) {
       assert.ok(sql.includes('match_id'));
@@ -301,7 +301,7 @@ test('refresh bypasses the result cache and reserves the quoted credits', async 
     if (sql.includes('FROM scheme_theme_jobs j')) throw new Error('refresh must not look up result cache');
     if (sql.includes('FROM scheme_theme_jobs WHERE')) return { rows: [] };
     if (sql.includes('FROM users')) return { rows: [{ id: userId }] };
-    if (sql.includes('availableBalance')) return { rows: [{ availableBalance: 100 }] };
+    if (sql.includes('SUM(reserved_amount)')) return { rows: [{ balance: '100', reserved: '0' }] };
     if (sql.includes('INSERT INTO scheme_theme_jobs'))
       return { rows: [{ id: jobId, status: 'pending', cacheHit: false, requestedCount: 1, usableCount: 0, unitCredits: 10 }] };
     if (sql.includes('INSERT INTO')) return { rows: [] };
