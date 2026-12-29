@@ -14,6 +14,9 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('#/api/core/scheme-generation-jobs', () => api);
+vi.mock('@vben/access', () => ({
+  useAccess: () => ({ hasAccessByCodes: () => true }),
+}));
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {} }),
   useRouter: () => ({ push: vi.fn() }),

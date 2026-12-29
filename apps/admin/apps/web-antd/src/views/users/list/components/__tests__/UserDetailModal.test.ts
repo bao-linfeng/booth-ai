@@ -7,14 +7,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import UserDetailModal from '../UserDetailModal.vue';
 
 interface GridOptions {
+  formOptions: {
+    schema: Array<{
+      fieldName: string;
+      componentProps: { options: Array<{ label: string; value: string }> };
+    }>;
+  };
   gridOptions: {
     pagerConfig: { currentPage: number; pageSize: number };
     proxyConfig: {
       autoLoad: boolean;
       ajax: {
-        query: (params: {
-          page: { currentPage: number; pageSize: number };
-        }) => Promise<{
+        query: (
+          params: {
+            page: { currentPage: number; pageSize: number };
+          },
+          values?: { kind: string },
+        ) => Promise<{
           items: Array<{ id: string; note: string }>;
           total: number;
         }>;
@@ -24,6 +33,8 @@ interface GridOptions {
 }
 
 const apiMocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  close: vi.fn(),
   getCreditTransactionsApi: vi.fn(),
   getUserCreditBalanceApi: vi.fn(),
   getUserDetailApi: vi.fn(),
@@ -40,6 +51,7 @@ const tabsContextKey = Symbol('tabs-context');
 
 vi.mock('#/api/core/credits', () => apiMocks);
 vi.mock('#/api/core/user-manage', () => apiMocks);
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: apiMocks.push }) }));
 // 积分流水需要 credits.read；本用例覆盖有权限时的懒加载与分页
 vi.mock('@vben/access', () => ({
   useAccess: () => ({ hasAccessByCodes: () => true }),
@@ -51,6 +63,7 @@ vi.mock('@vben/common-ui', async () => {
   return {
     useVbenModal: () => {
       const modalApi = {
+        close: apiMocks.close,
         open: vi.fn(),
         setState: vi.fn(),
       };
@@ -143,6 +156,12 @@ vi.mock('ant-design-vue', async () => {
   });
 
   return {
+    Button: defineComponent(
+      (_, { slots }) =>
+        () =>
+          h('button', slots.default?.()),
+    ),
+    Tooltip: Passthrough,
     Descriptions: Passthrough,
     DescriptionsItem: Passthrough,
     TabPane,
@@ -186,13 +205,16 @@ vi.mock('#/adapter/vxe-table', async () => {
             options.gridOptions.pagerConfig.currentPage ?? 1,
           );
 
-          const query = async (page = currentPage.value) => {
+          const query = async (page = currentPage.value, kind?: string) => {
             currentPage.value = page;
             const pageSize = options.gridOptions.pagerConfig.pageSize;
             instance.queryCalls.push({ currentPage: page, pageSize });
-            const result = await options.gridOptions.proxyConfig.ajax.query({
-              page: { currentPage: page, pageSize },
-            });
+            const result = await options.gridOptions.proxyConfig.ajax.query(
+              {
+                page: { currentPage: page, pageSize },
+              },
+              kind ? { kind } : undefined,
+            );
             rows.value = result.items;
             total.value = result.total;
           };
@@ -210,6 +232,15 @@ vi.mock('#/adapter/vxe-table', async () => {
 
           return () =>
             h('div', { 'data-grid': '' }, [
+              ...(
+                options.formOptions.schema[0]?.componentProps.options ?? []
+              ).map(({ label, value }) =>
+                h(
+                  'button',
+                  { 'data-kind': value, onClick: () => query(1, value) },
+                  label,
+                ),
+              ),
               h(
                 'button',
                 {
@@ -222,7 +253,12 @@ vi.mock('#/adapter/vxe-table', async () => {
               h(
                 'ul',
                 rows.value.map((row) =>
-                  h('li', { 'data-row': row.id, key: row.id }, row.note),
+                  h('li', { 'data-row': row.id, key: row.id }, [
+                    row.note,
+                    slots.kind?.({ row }),
+                    slots.amount?.({ row }),
+                    slots.job?.({ row }),
+                  ]),
                 ),
               ),
               slots.default?.(),
@@ -335,6 +371,40 @@ afterEach(() => {
 });
 
 describe('user detail modal credit transactions', () => {
+  it('filters by user and type and opens the matching background task', async () => {
+    const { host, modal } = await mountModal();
+    await modal.open('user-1');
+    host.querySelector<HTMLButtonElement>('[data-tab="credits"]')?.click();
+    await flush();
+    const jobId = 'b89e35aa-5db3-4da9-90f2-d139a7c56d87';
+    const kind = 'canvas_artwork_consume';
+    apiMocks.getCreditTransactionsApi.mockResolvedValueOnce({
+      data: [{ id: 'tx', amount: -30, kind, jobId, jobType: 'canvas_artwork' }],
+      total: 1,
+    });
+    expect(host.querySelectorAll('[data-kind]')).toHaveLength(6);
+    host
+      .querySelector<HTMLButtonElement>('[data-kind="canvas_artwork_consume"]')
+      ?.click();
+    await flush();
+    expect(apiMocks.getCreditTransactionsApi).toHaveBeenLastCalledWith({
+      page: 1,
+      pageSize: 10,
+      userId: 'user-1',
+      kind,
+    });
+    const row = host.querySelector('[data-row="tx"]');
+    expect(row?.textContent).toContain('设计背景图');
+    expect(row?.textContent).toContain('-30');
+    row?.querySelector('button')?.click();
+    await flush();
+    expect(apiMocks.push).toHaveBeenCalledWith({
+      name: 'DesignBackgrounds',
+      query: { jobId },
+    });
+    expect(apiMocks.close).toHaveBeenCalled();
+  });
+
   it('loads lazily, keeps the grid mounted across tabs, paginates, and resets for another user', async () => {
     const consoleError = vi
       .spyOn(console, 'error')

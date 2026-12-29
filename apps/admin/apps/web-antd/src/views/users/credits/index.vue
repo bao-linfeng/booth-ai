@@ -7,42 +7,25 @@ import type {
 import type { UserRecord } from '#/api/core/user-manage';
 
 import { ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 
-import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { debounce, formatDateTime } from '@vben/utils';
 
-import { Button, message, Tag, Tooltip } from 'ant-design-vue';
+import { Button, message, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { getCreditTransactionsApi } from '#/api/core/credits';
 import { getUserListApi } from '#/api/core/user-manage';
 
+import CreditJobLink from './components/CreditJobLink.vue';
 import RechargeModal from './components/RechargeModal.vue';
 import SignInConfigModal from './components/SignInConfigModal.vue';
+import { creditKindFilter, creditKinds } from './credit-kinds';
 
 const route = useRoute();
-const router = useRouter();
-const { hasAccessByCodes } = useAccess();
 const rechargeModalRef = ref<InstanceType<typeof RechargeModal>>();
 const signInConfigModalRef = ref<InstanceType<typeof SignInConfigModal>>();
-
-const kindLabels: Record<CreditKind, string> = {
-  sign_in: '签到',
-  recharge: '充值',
-  theme_consume: 'AI换主题',
-  artwork_consume: '四面平面素材',
-  booth_concept_consume: '概念图生成',
-};
-
-const kindColors: Record<CreditKind, string> = {
-  sign_in: 'blue',
-  recharge: 'green',
-  theme_consume: 'orange',
-  artwork_consume: 'blue',
-  booth_concept_consume: 'purple',
-};
 
 const UUID_PATTERN =
   /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -50,15 +33,6 @@ const UUID_PATTERN =
 // 从生成任务详情跳转过来时带 ?jobId=，直接筛出该任务的扣费流水。
 const linkedJobId =
   typeof route.query.jobId === 'string' ? route.query.jobId : undefined;
-
-function openJob(jobId: string) {
-  router.push({ name: 'GenerationJobs', query: { jobId } });
-}
-
-const kindOptions = Object.entries(kindLabels).map(([value, label]) => ({
-  value,
-  label,
-}));
 
 // 用户下拉搜索
 const userOptions = ref<{ value: string; label: string }[]>([]);
@@ -106,16 +80,7 @@ const [Grid, gridApi] = useVbenVxeGrid({
           },
         },
       },
-      {
-        component: 'Select',
-        fieldName: 'kind',
-        label: '类型',
-        componentProps: {
-          options: kindOptions,
-          allowClear: true,
-          placeholder: '全部',
-        },
-      },
+      creditKindFilter,
       {
         component: 'Input',
         fieldName: 'jobId',
@@ -242,36 +207,15 @@ function handleReload() {
         {{ formatDateTime((row as CreditTransaction).createdAt) }}
       </template>
       <template #kind="{ row }">
-        <Tag :color="kindColors[(row as CreditTransaction).kind]">
+        <Tag :color="creditKinds[(row as CreditTransaction).kind]?.color">
           {{
-            kindLabels[(row as CreditTransaction).kind] ||
+            creditKinds[(row as CreditTransaction).kind]?.label ||
             (row as CreditTransaction).kind
           }}
         </Tag>
       </template>
       <template #job="{ row }">
-        <template v-if="(row as CreditTransaction).jobId">
-          <Tooltip :title="(row as CreditTransaction).jobId">
-            <Button
-              v-if="
-                hasAccessByCodes(['scheme-generation-jobs.detail']) &&
-                ['theme', 'artwork'].includes(
-                  (row as CreditTransaction).jobType ?? '',
-                )
-              "
-              type="link"
-              size="small"
-              class="px-0"
-              @click="openJob((row as CreditTransaction).jobId!)"
-            >
-              {{ (row as CreditTransaction).jobId!.substring(0, 8) }}
-            </Button>
-            <span v-else>
-              {{ (row as CreditTransaction).jobId!.substring(0, 8) }}
-            </span>
-          </Tooltip>
-        </template>
-        <span v-else class="text-gray-400">—</span>
+        <CreditJobLink :row="row as CreditTransaction" />
       </template>
       <template #operator="{ row }">
         {{

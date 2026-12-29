@@ -5,7 +5,13 @@ import { logger } from '../../src/infra/logger.js';
 import { MailDeliveryError, type MailMessage } from '../../src/infra/mailer.js';
 import { claimConversation, openConversation } from '../../src/modules/customer-service/conversations.js';
 import type { Subject } from '../../src/modules/customer-service/domain.js';
-import { csEmailBackoffSeconds, renderCsEmail, type CsEmail, type EmailContent } from '../../src/modules/customer-service/emails.js';
+import {
+  csEmailBackoffSeconds,
+  enqueueOfflineNotice,
+  renderCsEmail,
+  type CsEmail,
+  type EmailContent,
+} from '../../src/modules/customer-service/emails.js';
 import { markCustomerRead, postAgentMessage, postCustomerMessage } from '../../src/modules/customer-service/messages.js';
 import { touchCustomer } from '../../src/modules/customer-service/presence.js';
 import { getSettings, offlineNotifyDelivery, settingsView, updateSettings } from '../../src/modules/customer-service/settings.js';
@@ -128,6 +134,85 @@ test(
     assert.equal(sent.length, 1);
     assert.match(sent[0]!.text, /并发到达的未读回复/);
     assert.doesNotMatch(sent[0]!.text, /已经读到的回复/);
+  },
+);
+
+test(
+  'disabling reply notices cancels pending, retrying and claimed reminders without recalling SMTP or replaying them on re-enable',
+  { skip: !process.env.CS_TEST_DATABASE_URL || !process.env.CS_TEST_REDIS_URL },
+  async t => {
+    const pool = await csTestPool(t);
+    const redis = csTestRedis(t);
+    const adminId = await seedAdmin(pool, ['customer-service.read', 'customer-service.reply', 'customer-service.settings']);
+    const viewer = { adminId, supervise: false };
+    const toggle = async (replyEmailEnabled: boolean) => {
+      const settings = await getSettings(pool);
+      return updateSettings(pool, { ...settings, expectedRevision: settings.revision, replyEmailEnabled }, adminId);
+    };
+    const reply = (id: string, body: string) =>
+      postAgentMessage(pool, redis, viewer, id, { clientMessageId: randomUUID(), body, kind: 'text' });
+    const chat = async (name: string) => {
+      const customer: Subject = { kind: 'user', userId: await seedUser(pool, `${name}@example.com`) };
+      const {
+        conversation: { id },
+      } = await openConversation(pool, redis, customer, { entryPoint: 'floating' }, 'zh');
+      await postCustomerMessage(pool, redis, customer, id, { clientMessageId: randomUUID(), body: '你好', kind: 'text' }, 'zh');
+      await claimConversation(pool, redis, viewer, id);
+      await reply(id, name);
+      return id;
+    };
+    const sending = await chat('sending');
+    const claimed = await chat('claimed');
+    const retrying = await chat('retrying');
+    await chat('waiting');
+    await pool.query("UPDATE cs_email_outbox SET attempts=1,last_error_code='SMTP_ETIMEDOUT' WHERE conversation_id=$1", [retrying]);
+    await pool.query("UPDATE cs_email_outbox SET due_at=now() - interval '1 minute' WHERE conversation_id=$1", [sending]);
+    await pool.query('UPDATE cs_email_outbox SET due_at=now() WHERE conversation_id=$1', [claimed]);
+    const sent: MailMessage[] = [];
+    const result = await deliverCsEmails(
+      pool,
+      redis,
+      async message => {
+        sent.push(message);
+        await enqueueOfflineNotice(pool, sending, ['ops@example.com'], 'zh');
+        await reply(sending, '投递期间的回复');
+        await toggle(false);
+        await reply(claimed, '关闭期间的回复');
+        await toggle(true);
+      },
+      'https://booth.example.com',
+      logger,
+    );
+    assert.deepEqual(result, { delivered: 1, failed: 0, released: 0 });
+    assert.deepEqual(
+      sent.map(message => message.to),
+      ['sending@example.com'],
+    );
+    const rows = (
+      await pool.query(`SELECT recipient, sent_at IS NOT NULL AS sent, cancelled_at IS NOT NULL AS cancelled
+      FROM cs_email_outbox ORDER BY recipient`)
+    ).rows;
+    assert.deepEqual(rows, [
+      { recipient: 'claimed@example.com', sent: false, cancelled: true },
+      { recipient: 'ops@example.com', sent: false, cancelled: false },
+      { recipient: 'retrying@example.com', sent: false, cancelled: true },
+      { recipient: 'sending@example.com', sent: true, cancelled: false },
+      { recipient: 'waiting@example.com', sent: false, cancelled: true },
+    ]);
+    await reply(claimed, '重新开启后的回复');
+    await pool.query("UPDATE cs_email_outbox SET due_at=now() WHERE kind='reply_notice'");
+    const resumed = await deliverCsEmails(
+      pool,
+      redis,
+      async message => {
+        sent.push(message);
+      },
+      'https://booth.example.com',
+      logger,
+    );
+    assert.equal(resumed.delivered, 1);
+    assert.match(sent[1]!.text, /重新开启后的回复/);
+    assert.doesNotMatch(sent[1]!.text, /关闭期间的回复|claimed/);
   },
 );
 
@@ -302,6 +387,9 @@ test(
       postAgentMessage(pool, redis, viewer, chat.conversation.id, { clientMessageId: randomUUID(), body, kind: 'text' });
     await reply('您好');
     await reply('还在吗');
+    const timing = await pool.query(`SELECT due_at - created_at = interval '5 minutes' AS delayed,
+      due_at > now() AS pending FROM cs_email_outbox WHERE kind='reply_notice'`);
+    assert.deepEqual(timing.rows, [{ delayed: true, pending: true }]);
     const replies = async () =>
       (
         await pool.query(`SELECT recipient, locale, sent_at IS NOT NULL AS sent, cancelled_at IS NOT NULL AS cancelled

@@ -4,6 +4,13 @@ export interface CreditBalance {
   balance: number
   reserved: number
   available: number
+  signIn: {
+    businessDate: string
+    enabled: boolean
+    signedInToday: boolean
+    nextRefreshAt: string
+    serverTime: string
+  }
 }
 
 export async function getCreditBalance(): Promise<CreditBalance> {

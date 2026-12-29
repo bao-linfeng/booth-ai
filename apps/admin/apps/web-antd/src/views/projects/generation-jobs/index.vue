@@ -7,8 +7,8 @@ import type {
   JobType,
 } from '#/api/core/scheme-generation-jobs';
 
-import { onMounted, ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { Page, useVbenDrawer } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
@@ -28,6 +28,7 @@ import {
   getGenerationJobApi,
   listGenerationJobsApi,
 } from '#/api/core/scheme-generation-jobs';
+import { useLinkedCreditJob } from '#/views/users/credits/credit-jobs';
 
 const statusLabels: Record<GenerationJobStatus, string> = {
   pending: '排队中',
@@ -86,7 +87,6 @@ const reservationColors: Record<CreditReservationStatus, string> = {
   released: 'default',
 };
 
-const route = useRoute();
 const router = useRouter();
 
 function openCreditTransactions(jobId: string) {
@@ -274,10 +274,7 @@ async function openDetail(id: string) {
   }
 }
 
-// 从积分流水跳转过来时带 ?jobId=，直接打开该任务详情。
-onMounted(() => {
-  if (typeof route.query.jobId === 'string') openDetail(route.query.jobId);
-});
+useLinkedCreditJob('GenerationJobs', openDetail);
 </script>
 
 <template>

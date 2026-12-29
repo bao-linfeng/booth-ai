@@ -8,6 +8,7 @@ import { seedAiModel } from '../helpers/ai-fixtures.js';
 import { getCreditBalance } from '../../src/modules/credits/account-service.js';
 import { submitConcept } from '../../src/modules/design/concepts/service.js';
 import { createCanvasArtworkOffer } from '../../src/modules/design/backgrounds/offers.js';
+import { settleCanvasArtworkJob } from '../../src/modules/design/backgrounds/execution.js';
 import { submitCanvasArtworkJob } from '../../src/modules/design/backgrounds/submission.js';
 import type { Redis } from 'ioredis';
 import pg from 'pg';
@@ -535,7 +536,16 @@ test(
       assert.deepEqual(await getCreditBalance(pool, owner), { balance: 100, reserved: 60, available: 40 });
     });
 
-    await t.test('background quote alone holds nothing, replay after offer expiry keeps one job and one hold', async () => {
+    const app = contractApp();
+    t.after(() => app.close());
+    const session = {
+      get: async () =>
+        JSON.stringify({ site: 'admin', localId: operatorId, sessionVersion: 1, expiresAt: Math.floor(Date.now() / 1000) + 3600 }),
+    } as unknown as Redis;
+    registerAuthentication(app, pool, session, 'admin');
+    await registerAdminCreditRoutes(app, pool);
+
+    await t.test('background replay keeps one hold and settlement links the filtered charge to its task', async () => {
       const owner = await user();
       await seedAiModel(pool, { protocol: 'openai', purpose: 'design_background', unitCredits: 10 });
       const offers = new Map<string, string>();
@@ -555,6 +565,31 @@ test(
       assert.equal((await pool.query('SELECT id FROM design_background_jobs WHERE user_id=$1', [owner])).rowCount, 1);
       assert.equal((await pool.query('SELECT id FROM credit_reservations WHERE user_id=$1', [owner])).rowCount, 1);
       assert.deepEqual(await getCreditBalance(pool, owner), { balance: 100, reserved: 40, available: 60 });
+      await pool.query(
+        `INSERT INTO design_background_job_results(job_id, direction, ordinal, object_key, original_filename,
+          mime_type, byte_size, checksum, width_px, height_px)
+         VALUES($1, 'front', 1, 'background/front.png', 'front.png', 'image/png', 100, 'test', 1024, 1024)`,
+        [first.jobId],
+      );
+      await pool.query("UPDATE design_background_job_directions SET status='succeeded' WHERE job_id=$1 AND direction='front'", [
+        first.jobId,
+      ]);
+      await settleCanvasArtworkJob(pool, first.jobId);
+      assert.deepEqual(await getCreditBalance(pool, owner), { balance: 90, reserved: 0, available: 90 });
+      const filtered = await listCreditTransactions(pool, { page: 1, pageSize: 10, userId: owner, kind: 'canvas_artwork_consume' });
+      assert.equal(filtered.total, 1);
+      assert.deepEqual(
+        filtered.data.map(row => [row.kind, row.amount, row.jobType, row.jobId]),
+        [['canvas_artwork_consume', -10, 'canvas_artwork', first.jobId]],
+      );
+      assert.deepEqual(await listCreditTransactions(pool, { page: 1, pageSize: 10, jobId: first.jobId }), filtered);
+      for (const kind of ['sign_in', 'recharge', 'theme_consume', 'artwork_consume', 'booth_concept_consume', 'canvas_artwork_consume']) {
+        const page = await app.inject({ url: '/credits', query: { kind }, headers: { authorization: 'Bearer test' } });
+        assert.equal(page.statusCode, 200, page.body);
+        const rows = page.json().data.data;
+        assert.ok(rows.every((row: { kind: string }) => row.kind === kind));
+        if (kind === 'canvas_artwork_consume') assert.equal(rows[0].jobId, first.jobId);
+      }
     });
 
     await t.test('concurrent recharge and lost-response retries return one immutable transaction; changed payload conflicts', async () => {
@@ -576,28 +611,17 @@ test(
         (await pool.query('SELECT SUM(amount)::int AS balance FROM credit_transactions WHERE user_id=$1', [owner])).rows[0].balance,
         50,
       );
-      const app = contractApp();
-      const redis = {
-        get: async () =>
-          JSON.stringify({ site: 'admin', localId: operatorId, sessionVersion: 1, expiresAt: Math.floor(Date.now() / 1000) + 3600 }),
-      } as unknown as Redis;
-      registerAuthentication(app, pool, redis, 'admin');
-      await registerAdminCreditRoutes(app, pool);
-      try {
-        const { operatorId: _operator, ...body } = input;
-        const options = { method: 'POST' as const, url: '/credits/recharge', headers: { authorization: 'Bearer test' } };
-        const response = await app.inject({ ...options, payload: body });
-        assert.equal(response.statusCode, 200, response.body);
-        assert.equal(response.json().data.id, results[0]!.id);
-        const read = (key: string) => app.inject({ url: '/credits/recharge/' + key, headers: options.headers });
-        assert.equal((await read(body.requestKey)).json().data.id, results[0]!.id);
-        assert.equal((await read(randomUUID())).json().data, null);
-        assert.equal(await findRecharge(pool, randomUUID(), body.requestKey), null);
-        assert.equal((await app.inject({ ...options, payload: { userId: owner, amount: 25 } })).statusCode, 400);
-        assert.equal((await app.inject({ ...options, payload: { ...body, amount: 99 } })).statusCode, 409);
-      } finally {
-        await app.close();
-      }
+      const { operatorId: _operator, ...body } = input;
+      const options = { method: 'POST' as const, url: '/credits/recharge', headers: { authorization: 'Bearer test' } };
+      const response = await app.inject({ ...options, payload: body });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.json().data.id, results[0]!.id);
+      const read = (key: string) => app.inject({ url: '/credits/recharge/' + key, headers: options.headers });
+      assert.equal((await read(body.requestKey)).json().data.id, results[0]!.id);
+      assert.equal((await read(randomUUID())).json().data, null);
+      assert.equal(await findRecharge(pool, randomUUID(), body.requestKey), null);
+      assert.equal((await app.inject({ ...options, payload: { userId: owner, amount: 25 } })).statusCode, 400);
+      assert.equal((await app.inject({ ...options, payload: { ...body, amount: 99 } })).statusCode, 409);
     });
   },
 );

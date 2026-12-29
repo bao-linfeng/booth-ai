@@ -43,26 +43,45 @@ const REPLY_MAX_DEFER_MINUTES = 30;
 /**
  * 坐席发出 text 后：已开启回复邮件且有可用邮箱时，一律排一封延迟提醒；已有待发行时合并。
  * 是否真正发送在到期时以已读游标为准（见 loadEmailContent），在线状态只用于顺延，不在入队时判断。
- * 收件人优先使用会话联系邮箱，登录用户没有时使用账户邮箱。
+ * 收件人优先使用会话联系邮箱，登录用户没有时使用账户邮箱。与发消息共用事务，对配置加共享锁直到入队提交。
+ * 每封新提醒从触发入队的回复算起，重新启用时不补发已取消或停用期间的旧回复。
  */
 export async function scheduleReplyNotice(db: Db, conversationId: string): Promise<boolean> {
   const row = (
-    await db.query<{ enabled: boolean; recipient: string | null; locale: CsLocale; readSeq: string }>(
-      `SELECT s.reply_email_enabled AS enabled, lower(COALESCE(c.contact_email, u.email)) AS recipient, c.customer_locale AS locale, c.customer_read_seq AS "readSeq"
-     FROM cs_conversations c CROSS JOIN cs_settings s LEFT JOIN users u ON u.id=c.customer_user_id WHERE c.id=$1`,
+    await db.query<{ enabled: boolean; recipient: string | null; locale: CsLocale; afterSeq: string }>(
+      `SELECT s.reply_email_enabled AS enabled, lower(COALESCE(c.contact_email, u.email)) AS recipient, c.customer_locale AS locale, c.last_public_seq - 1 AS "afterSeq"
+     FROM cs_conversations c CROSS JOIN cs_settings s LEFT JOIN users u ON u.id=c.customer_user_id WHERE c.id=$1 FOR SHARE OF s`,
       [conversationId],
     )
   ).rows[0];
   if (!row?.enabled || !row.recipient) return false;
   const result = await db.query(
     `INSERT INTO cs_email_outbox(conversation_id,kind,recipient,locale,after_seq,due_at)
-    SELECT $1,'reply_notice',$2,$3,GREATEST($4::bigint,COALESCE((SELECT covered_seq FROM cs_email_outbox o WHERE o.conversation_id=$1
-      AND o.kind='reply_notice' AND o.sent_at IS NOT NULL ORDER BY o.sent_at DESC LIMIT 1),0)), now() + make_interval(mins => $5)
+    SELECT $1,'reply_notice',$2,$3,$4,now() + make_interval(mins => $5)
     WHERE NOT EXISTS (SELECT 1 FROM cs_email_outbox WHERE conversation_id=$1 AND kind='reply_notice' AND ${pending})
     ON CONFLICT DO NOTHING`,
-    [conversationId, row.recipient, row.locale, row.readSeq, REPLY_DELAY_MINUTES],
+    [conversationId, row.recipient, row.locale, row.afterSeq, REPLY_DELAY_MINUTES],
   );
   return result.rowCount === 1;
+}
+
+/** 关闭设置时，连同已被批量领取、尚在等候投递的提醒一起取消。 */
+export async function cancelPendingReplyNotices(db: Db): Promise<void> {
+  await db.query(`UPDATE cs_email_outbox SET cancelled_at=now(), locked_until=NULL WHERE kind='reply_notice' AND ${pending}`);
+}
+
+/** SMTP 调用前的最后一道检查。行锁让该检查等到并发取消提交，发送时不持锁。 */
+export async function beginReplyDelivery(db: Db, id: string): Promise<boolean> {
+  const row = (
+    await db.query<{ enabled: boolean }>(
+      `SELECT s.reply_email_enabled AS enabled FROM cs_email_outbox o CROSS JOIN cs_settings s
+       WHERE o.id=$1 AND ${pending} AND locked_until > now() FOR UPDATE OF o`,
+      [id],
+    )
+  ).rows[0];
+  if (!row) return false;
+  if (!row.enabled) await cancelCsEmail(db, id);
+  return row.enabled;
 }
 
 /** 客户读完全部消息时取消尚未投递的回复提醒；正在投递（租约内）的不受影响，投递时会按已读游标重新筛选 */
@@ -235,15 +254,19 @@ export function renderCsEmail(email: CsEmail, content: EmailContent, clientPubli
  * 离线通知距本封 10 分钟后发送，回复通知 5 分钟后发送（到期时同样按已读游标筛选、在线时顺延）。
  */
 export async function completeCsEmail(db: Db, email: CsEmail, coveredSeq: string): Promise<void> {
-  await db.query(
-    `UPDATE cs_email_outbox SET sent_at=now(), covered_seq=$2, locked_until=NULL, last_error_code=NULL WHERE id=$1 AND sent_at IS NULL`,
+  // 已经交给 SMTP 的邮件无法撤回。如投递期间关闭，按实际送达记账，但不再补排提醒。
+  const completed = await db.query<{ cancelled: boolean }>(
+    `UPDATE cs_email_outbox SET sent_at=now(), covered_seq=$2, locked_until=NULL, last_error_code=NULL, cancelled_at=NULL
+     WHERE id=$1 AND sent_at IS NULL RETURNING OLD.cancelled_at IS NOT NULL AS cancelled`,
     [email.id, coveredSeq],
   );
+  if (!completed.rows[0] || completed.rows[0].cancelled) return;
   const offline = email.kind === 'offline_notice';
   await db.query(
     `INSERT INTO cs_email_outbox(conversation_id,kind,recipient,locale,after_seq,due_at)
     SELECT $1,$2,$3,$4,$5,now() + make_interval(mins => $6)
-    WHERE EXISTS (SELECT 1 FROM cs_messages m JOIN cs_conversations c ON c.id=m.conversation_id WHERE m.conversation_id=$1 AND m.seq > $5
+    WHERE ${offline ? '' : 'EXISTS (SELECT 1 FROM cs_settings WHERE id AND reply_email_enabled FOR SHARE) AND'}
+      EXISTS (SELECT 1 FROM cs_messages m JOIN cs_conversations c ON c.id=m.conversation_id WHERE m.conversation_id=$1 AND m.seq > $5
       AND m.deleted_at IS NULL AND c.deleted_at IS NULL AND ${offline ? "m.kind='offline'" : "m.sender_type='agent' AND m.kind='text' AND m.seq > c.customer_read_seq"})
     ON CONFLICT DO NOTHING`,
     [email.conversationId, email.kind, email.recipient, email.locale, coveredSeq, offline ? 10 : REPLY_DELAY_MINUTES],
@@ -254,7 +277,7 @@ export async function completeCsEmail(db: Db, email: CsEmail, coveredSeq: string
 export async function deferCsEmail(db: Db, id: string): Promise<void> {
   await db.query(
     `UPDATE cs_email_outbox SET locked_until=NULL, attempts=GREATEST(attempts-1,0), due_at=now() + make_interval(secs => $2)
-    WHERE id=$1 AND sent_at IS NULL`,
+    WHERE id=$1 AND ${pending}`,
     [id, REPLY_ONLINE_RECHECK_SECONDS],
   );
 }
@@ -262,10 +285,10 @@ export async function deferCsEmail(db: Db, id: string): Promise<void> {
 export const releaseCsEmails = (db: Db, ids: string[]) => outbox.release(db, ids);
 
 export async function cancelCsEmail(db: Db, id: string): Promise<void> {
-  await db.query('UPDATE cs_email_outbox SET cancelled_at=now(), locked_until=NULL WHERE id=$1 AND sent_at IS NULL', [id]);
+  await db.query(`UPDATE cs_email_outbox SET cancelled_at=now(), locked_until=NULL WHERE id=$1 AND ${pending}`, [id]);
 }
 
 export const csEmailBackoffSeconds = outbox.backoffSeconds;
 
 export const failCsEmail = (db: Db, email: Pick<CsEmail, 'id' | 'attempts'>, code: string, permanent: boolean) =>
-  outbox.fail(db, email, code, permanent);
+  outbox.fail(db, email, code, permanent, sql => `${sql} AND cancelled_at IS NULL`);

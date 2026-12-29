@@ -2,7 +2,6 @@
 import type {
   BackgroundJobDetail,
   BackgroundJobStatus,
-  BackgroundJobSummary,
   ListBackgroundJobsAdminQuery,
 } from '#/api/core/design/background-jobs';
 
@@ -26,6 +25,7 @@ import {
   getBackgroundJobAdminApi,
   listBackgroundJobsAdminApi,
 } from '#/api/core/design/background-jobs';
+import { useLinkedCreditJob } from '#/views/users/credits/credit-jobs';
 
 const statusLabels: Record<BackgroundJobStatus, string> = {
   pending: '排队中',
@@ -115,7 +115,7 @@ const [Grid] = useVbenVxeGrid({
         width: 90,
         slots: { default: 'deliveryStatus' },
       },
-      { field: 'unitCredits', title: '积分', width: 80 },
+      { field: 'unitCredits', title: '积分单价', width: 100 },
       {
         field: 'createdAt',
         title: '创建时间',
@@ -161,7 +161,6 @@ const [Grid] = useVbenVxeGrid({
 
 const drawerLoading = ref(false);
 const detail = ref<BackgroundJobDetail | null>(null);
-const selectedJobId = ref<string>('');
 
 let detailRequestId = 0;
 const [Drawer, drawerApi] = useVbenDrawer({
@@ -174,18 +173,20 @@ const [Drawer, drawerApi] = useVbenDrawer({
     }
   },
 });
-async function handleView(row: BackgroundJobSummary) {
-  selectedJobId.value = row.jobId;
+async function handleView(jobId: string) {
+  detail.value = null;
   const current = ++detailRequestId;
   drawerApi.open();
   drawerLoading.value = true;
   try {
-    const result = await getBackgroundJobAdminApi(row.jobId);
+    const result = await getBackgroundJobAdminApi(jobId);
     if (current === detailRequestId) detail.value = result;
   } finally {
     if (current === detailRequestId) drawerLoading.value = false;
   }
 }
+
+useLinkedCreditJob('DesignBackgrounds', handleView);
 
 function directionStatusColor(status: string) {
   if (status === 'succeeded') return 'success';
@@ -245,7 +246,7 @@ function directionStatusColor(status: string) {
             v-access:code="['design-backgrounds.detail']"
             type="link"
             size="small"
-            @click="handleView(row as BackgroundJobSummary)"
+            @click="handleView(row.jobId)"
           >
             <span class="icon-[lucide--eye]" aria-hidden="true"></span>
           </Button>
@@ -275,7 +276,7 @@ function directionStatusColor(status: string) {
                 }}
               </Tag>
             </DescriptionsItem>
-            <DescriptionsItem label="积分">
+            <DescriptionsItem label="积分单价">
               {{ detail.unitCredits ?? '-' }}
             </DescriptionsItem>
             <DescriptionsItem label="创建时间">

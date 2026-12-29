@@ -35,6 +35,13 @@ const config = loadConfig({
 const healthy = { database: async () => {}, redis: async () => {}, storage: async () => {} };
 const userId = '00000000-0000-4000-8000-000000000001';
 const jobId = '00000000-0000-4000-8000-000000000002';
+const signIn = {
+  businessDate: '2026-12-29',
+  enabled: true,
+  signedInToday: false,
+  serverTime: '2026-12-29T15:50:00.000Z',
+  nextRefreshAt: '2026-12-29T16:00:00.000Z',
+};
 const adminProfile = {
   id: userId,
   externalUserId: '1',
@@ -77,7 +84,7 @@ async function setup(t: TestContext, site: SessionSite = 'client') {
       }
       if (sql.includes('SUM(reserved_amount)')) {
         assert.deepEqual(params, [userId]);
-        return { rows: [{ balance: '100', reserved: '80' }] };
+        return { rows: [{ balance: '100', reserved: '80', ...signIn }] };
       }
       if (sql.includes('SELECT 1 FROM scheme_theme_jobs') || sql.includes('FROM scheme_artwork_jobs WHERE id=$1 AND user_id=$2'))
         return { rows: [{ id: jobId }] };
@@ -175,7 +182,7 @@ test('enabled requests read session and account once, and invalid credentials ca
   const { app, headers, reads, queries } = await setup(t);
   const result = await app.inject({ url: '/api/v1/client/credits/balance', headers });
   assert.equal(result.statusCode, 200, result.body);
-  assert.deepEqual(result.json().data, { balance: 100, reserved: 80, available: 20 });
+  assert.deepEqual(result.json().data, { balance: 100, reserved: 80, available: 20, signIn });
   assert.equal(reads.length, 1);
   assert.equal(queries.filter(sql => sql.includes('session_version')).length, 1);
   for (const authorization of ['Bearer nonexistent', 'Basic invalid']) {

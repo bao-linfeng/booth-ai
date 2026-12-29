@@ -6,27 +6,31 @@ import { loadConfig } from '../../src/config.js';
 import { getCreditBalance, getSignInConfig, signInForCredits, updateSignInConfig } from '../../src/modules/credits/account-service.js';
 import { getUserCreditBalance, listCreditTransactions, rechargeCredits } from '../../src/modules/credits/management-service.js';
 
-test('sign-in awards ten credits once, relying on the unique sign-in record', async () => {
-  let balance = 0;
+test('sign-in returns an updated account snapshot only after a successful grant', async () => {
+  const signIn = {
+    businessDate: '2026-12-29',
+    enabled: true,
+    signedInToday: true,
+    serverTime: new Date('2026-12-29T15:50:00Z'),
+    nextRefreshAt: new Date('2026-12-29T16:00:00Z'),
+  };
+  let amount: number | null = 10;
+  let enabled = true;
   const pool = {
     query: async (sql: string, args: unknown[]) => {
-      if (sql.includes('FROM sign_in_config')) return { rows: [] };
-      if (sql.includes('INSERT INTO sign_in_records')) {
-        assert.deepEqual(args, ['user-id', 'Asia/Shanghai', 10]);
-        assert.match(sql, /\(CURRENT_TIMESTAMP AT TIME ZONE \$2\)::date/);
-        assert.match(sql, /SELECT user_id, 'sign_in', \$3 FROM signed/);
-        assert.match(sql, /ON CONFLICT \(user_id, sign_date\) DO NOTHING/);
-        if (balance) return { rows: [] };
-        balance = 10;
-        return { rows: [{ amount: 10 }] };
-      }
       assert.deepEqual(args, ['user-id']);
-      return { rows: balance ? [{ balance }] : [] };
+      if (sql.includes('INSERT INTO sign_in_records')) return { rows: [{ enabled, amount }] };
+      if (!sql.includes('sign_in_records')) return { rows: [] };
+      assert.ok(enabled && amount);
+      return { rows: [{ balance: '25', reserved: '5', ...signIn }] };
     },
   } as unknown as pg.Pool;
   assert.deepEqual(await getCreditBalance(pool, 'user-id'), { balance: 0, reserved: 0, available: 0 });
-  assert.deepEqual(await signInForCredits(pool, 'user-id'), { amount: 10, balance: 10, reserved: 0, available: 10 });
+  assert.deepEqual(await signInForCredits(pool, 'user-id'), { amount: 10, balance: 25, reserved: 5, available: 20, signIn });
+  amount = null;
   await assert.rejects(signInForCredits(pool, 'user-id'), { statusCode: 409, reason: 'ALREADY_SIGNED_IN' });
+  enabled = false;
+  await assert.rejects(signInForCredits(pool, 'user-id'), { statusCode: 403, reason: 'SIGN_IN_DISABLED' });
 });
 
 test('sign-in configuration maps database fields and defaults when the singleton row is missing', async () => {
@@ -39,35 +43,6 @@ test('sign-in configuration maps database fields and defaults when the singleton
   assert.deepEqual(await getSignInConfig(pool), { enabled: false, dailyAmount: 25, timezone: 'UTC' });
   const emptyPool = { query: async () => ({ rows: [] }) } as unknown as pg.Pool;
   assert.deepEqual(await getSignInConfig(emptyPool), { enabled: true, dailyAmount: 10, timezone: 'Asia/Shanghai' });
-});
-
-test('disabled sign-in rewards do not write sign-in records or credits', async () => {
-  const pool = {
-    query: async (sql: string) => {
-      assert.match(sql, /FROM sign_in_config/);
-      return { rows: [{ enabled: false, daily_amount: 25, timezone: 'UTC' }] };
-    },
-  } as unknown as pg.Pool;
-  await assert.rejects(signInForCredits(pool, 'user-id'), { statusCode: 403, reason: 'SIGN_IN_DISABLED' });
-});
-
-test('sign-in uses the configured timezone and daily credit amount', async () => {
-  const pool = {
-    query: async (sql: string, args: unknown[]) => {
-      if (sql.includes('FROM sign_in_config')) {
-        return { rows: [{ enabled: true, daily_amount: 25, timezone: 'America/New_York' }] };
-      }
-      if (sql.includes('INSERT INTO sign_in_records')) {
-        assert.deepEqual(args, ['user-id', 'America/New_York', 25]);
-        assert.match(sql, /\(CURRENT_TIMESTAMP AT TIME ZONE \$2\)::date/);
-        assert.match(sql, /SELECT user_id, 'sign_in', \$3 FROM signed/);
-        return { rows: [{ amount: 25 }] };
-      }
-      assert.deepEqual(args, ['user-id']);
-      return { rows: [{ balance: 100 }] };
-    },
-  } as unknown as pg.Pool;
-  assert.deepEqual(await signInForCredits(pool, 'user-id'), { amount: 25, balance: 100, reserved: 0, available: 100 });
 });
 
 test('sign-in configuration rejects unknown timezones before writing and audits accepted changes in one transaction', async () => {

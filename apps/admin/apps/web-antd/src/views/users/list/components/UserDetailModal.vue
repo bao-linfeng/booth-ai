@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { CreditTransaction } from '#/api/core/credits';
+import type { CreditKind, CreditTransaction } from '#/api/core/credits';
 import type { UserRecord } from '#/api/core/user-manage';
 
 import { ref } from 'vue';
@@ -21,6 +21,11 @@ import {
   getUserCreditBalanceApi,
 } from '#/api/core/credits';
 import { getUserDetailApi } from '#/api/core/user-manage';
+import CreditJobLink from '#/views/users/credits/components/CreditJobLink.vue';
+import {
+  creditKindFilter,
+  creditKinds,
+} from '#/views/users/credits/credit-kinds';
 
 const currentUserId = ref('');
 const { hasAccessByCodes } = useAccess();
@@ -31,6 +36,11 @@ const activeTab = ref('info');
 const [Modal, modalApi] = useVbenModal({ footer: false });
 
 const [CreditGrid, creditGridApi] = useVbenVxeGrid<CreditTransaction>({
+  formOptions: {
+    schema: [creditKindFilter],
+    wrapperClass: 'grid-cols-2',
+    showCollapseButton: false,
+  },
   gridOptions: {
     showOverflow: 'tooltip' as const,
     height: 380,
@@ -39,11 +49,17 @@ const [CreditGrid, creditGridApi] = useVbenVxeGrid<CreditTransaction>({
       { field: 'kind', title: '类型', width: 140, slots: { default: 'kind' } },
       {
         field: 'amount',
-        title: '金额',
-        width: 120,
+        title: '变动数量',
+        width: 100,
         slots: { default: 'amount' },
       },
-      { field: 'note', title: '备注', minWidth: 160 },
+      {
+        field: 'jobId',
+        title: '关联任务',
+        width: 120,
+        slots: { default: 'job' },
+      },
+      { field: 'note', title: '备注', minWidth: 140 },
       { field: 'createdAt', title: '时间', width: 180 },
     ],
     pagerConfig: { total: 0, currentPage: 1, pageSize: 10, enabled: true },
@@ -51,17 +67,17 @@ const [CreditGrid, creditGridApi] = useVbenVxeGrid<CreditTransaction>({
       enabled: true,
       autoLoad: true,
       ajax: {
-        query: async ({
-          page,
-        }: {
-          page: { currentPage: number; pageSize: number };
-        }) => {
+        query: async (
+          { page }: { page: { currentPage: number; pageSize: number } },
+          { kind }: { kind?: CreditKind } = {},
+        ) => {
           if (!currentUserId.value || !hasAccessByCodes(['credits.read']))
             return { items: [], total: 0 };
           const result = await getCreditTransactionsApi({
             page: page.currentPage,
             pageSize: page.pageSize,
             userId: currentUserId.value,
+            ...(kind ? { kind } : {}),
           });
           return { items: result.data, total: result.total };
         },
@@ -95,14 +111,6 @@ const open = async (userId: string) => {
 };
 
 defineExpose({ open });
-
-const kindMap: Record<string, string> = {
-  artwork_consume: '消耗(方案)',
-  booth_concept_consume: '消耗(概念图)',
-  recharge: '充值',
-  sign_in: '签到',
-  theme_consume: '消耗(主题)',
-};
 </script>
 
 <template>
@@ -165,10 +173,23 @@ const kindMap: Record<string, string> = {
           key="credits"
           tab="积分流水"
         >
-          <div class="h-[380px] py-2">
+          <div class="py-2">
             <CreditGrid :key="currentUserId">
               <template #kind="{ row }">
-                {{ kindMap[row.kind] || row.kind }}
+                <Tag
+                  :color="creditKinds[(row as CreditTransaction).kind]?.color"
+                >
+                  {{
+                    creditKinds[(row as CreditTransaction).kind]?.label ||
+                    row.kind
+                  }}
+                </Tag>
+              </template>
+              <template #job="{ row }">
+                <CreditJobLink
+                  :row="row as CreditTransaction"
+                  @navigated="modalApi.close()"
+                />
               </template>
               <template #amount="{ row }">
                 <span

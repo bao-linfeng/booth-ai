@@ -17,7 +17,7 @@
             <Skeleton class="h-full w-full rounded-md" />
           </div>
           <div v-else class="text-3xl font-bold tracking-tight text-foreground flex items-baseline gap-1">
-            {{ balance ?? 0 }}
+            {{ balance ?? '--' }}
             <span class="text-sm font-medium text-muted-foreground">{{ t('controls.creditUnit') }}</span>
           </div>
         </div>
@@ -25,8 +25,8 @@
         <div class="relative">
           <Button 
             @click="handleSignIn" 
-            :disabled="loading || signedInToday"
-            :variant="signedInToday ? 'secondary' : 'default'"
+            :disabled="disabled"
+            :variant="disabled ? 'secondary' : 'default'"
             class="transition-all duration-300 relative z-10"
             :class="[
               signedInToday ? 'opacity-80' : 'hover:scale-105 active:scale-95 shadow-md shadow-primary/20'
@@ -34,7 +34,7 @@
           >
             <Check v-if="signedInToday" class="w-4 h-4 mr-2" />
             <Sparkles v-else class="w-4 h-4 mr-2" />
-            {{ signedInToday ? t('controls.checkedInToday') : t('controls.dailyCheckIn') }}
+            <span aria-live="polite">{{ t(label) }}</span>
           </Button>
 
           <!-- Reward Animation -->
@@ -54,34 +54,27 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, watch } from 'vue'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Check, Coins, Sparkles } from 'lucide-vue-next'
-import { useCredits } from '@/composables/useCredits'
+import { useCreditSignIn } from '@/composables/useCredits'
 import { useI18n } from 'vue-i18n'
 
-const { balance, loading, signedInToday, fetchBalance, signIn } = useCredits()
+const { balance, loading, signedInToday, disabled, label, signIn } = useCreditSignIn()
 const { t } = useI18n()
 
 const showRewardAnimation = ref(false)
 const rewardAmount = ref(0)
-const isSigningIn = ref(false)
-
-onMounted(() => {
-  fetchBalance()
+watch(signedInToday, (signed) => {
+  if (!signed) showRewardAnimation.value = false
 })
 
 async function handleSignIn() {
-  if (signedInToday.value || isSigningIn.value) return
-  
-  isSigningIn.value = true
-  const result = await signIn()
-  isSigningIn.value = false
-  
-  if (result.success && result.amount) {
-    rewardAmount.value = result.amount
+  const amount = await signIn()
+  if (amount) {
+    rewardAmount.value = amount
     showRewardAnimation.value = true
     
     // Hide animation after 2s

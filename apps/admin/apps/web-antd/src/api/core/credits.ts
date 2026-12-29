@@ -3,6 +3,7 @@ import { requestClient } from '#/api/request';
 export type CreditKind =
   | 'artwork_consume'
   | 'booth_concept_consume'
+  | 'canvas_artwork_consume'
   | 'recharge'
   | 'sign_in'
   | 'theme_consume';

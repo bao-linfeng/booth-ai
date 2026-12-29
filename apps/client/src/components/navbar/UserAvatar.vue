@@ -16,27 +16,25 @@ import {
 import { Button } from '@/components/ui/button'
 import { useAuthStore } from '@/stores/auth'
 import { useAuth } from '@/composables/useAuth'
-import { useCredits } from '@/composables/useCredits'
+import { useCreditSignIn } from '@/composables/useCredits'
 
 const { t } = useI18n()
 const route = useRoute()
 const authStore = useAuthStore()
 const { logout } = useAuth()
-const { balance, loading: creditsLoading, signedInToday, fetchBalance, signIn } = useCredits()
+const { balance, signedInToday, canSignIn, disabled, label, signIn } = useCreditSignIn()
 const rewardAmount = ref<number | null>(null)
 
 async function handleCheckIn(event: Event) {
   // 保持菜单打开，让用户看到奖励和余额变化
   event.preventDefault()
-  if (signedInToday.value || creditsLoading.value) return
-  const result = await signIn()
-  if (result.success && result.amount) rewardAmount.value = result.amount
+  const amount = await signIn()
+  if (amount) rewardAmount.value = amount
 }
 
-watch(() => authStore.currentUser?.id, () => {
+watch([() => authStore.currentUser?.id, signedInToday], () => {
   rewardAmount.value = null
-  void fetchBalance()
-}, { immediate: true })
+})
 
 const LINGTONG_BASE = import.meta.env.VITE_LINGTONG_API_URL ?? 'https://api.lingtong.net.cn'
 const avatarUrl = computed(() => {
@@ -67,14 +65,14 @@ const avatarFallback = computed(() => (authStore.displayName || '?').charAt(0))
             <AvatarImage :src="avatarUrl" :alt="authStore.displayName" />
             <AvatarFallback class="bg-primary text-primary-foreground">{{ avatarFallback }}</AvatarFallback>
           </Avatar>
-          <span v-if="!signedInToday" class="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-background bg-primary sm:hidden" aria-hidden="true" />
+          <span v-if="canSignIn" class="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-background bg-primary sm:hidden" aria-hidden="true" />
         </span>
         <div class="hidden min-w-0 flex-col items-start sm:flex">
           <span class="max-w-24 truncate text-sm font-medium leading-none">{{ authStore.displayName }}</span>
           <span class="text-sm text-muted-foreground mt-1 flex items-center gap-1">
             <Coins class="inline h-3 w-3 text-primary" aria-hidden="true" />
             {{ balance !== null ? `${balance} ${t('auth.credits')}` : '--' }}
-            <span v-if="!signedInToday" class="ms-1 rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-medium leading-4 text-primary">{{ t('auth.checkInShort') }}</span>
+            <span v-if="canSignIn" class="ms-1 rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-medium leading-4 text-primary">{{ t('auth.checkInShort') }}</span>
           </span>
         </div>
         <ChevronDown class="ml-auto hidden h-4 w-4 text-muted-foreground sm:block" aria-hidden="true" />
@@ -96,10 +94,10 @@ const avatarFallback = computed(() => (authStore.displayName || '?').charAt(0))
       </DropdownMenuLabel>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuItem class="cursor-pointer" :disabled="creditsLoading || (signedInToday && rewardAmount === null)" @select="handleCheckIn">
+        <DropdownMenuItem class="cursor-pointer" :disabled="disabled" @select="handleCheckIn">
           <Check v-if="signedInToday" class="mr-2 h-4 w-4" aria-hidden="true" />
           <Sparkles v-else class="mr-2 h-4 w-4 text-primary" aria-hidden="true" />
-          <span>{{ signedInToday ? t('auth.checkedIn') : t('auth.checkIn') }}</span>
+          <span aria-live="polite">{{ t(label) }}</span>
           <span v-if="rewardAmount !== null" class="ms-auto text-sm font-medium text-primary" role="status">{{ t('auth.creditsEarned', { amount: rewardAmount }) }}</span>
         </DropdownMenuItem>
         <DropdownMenuItem as-child class="cursor-pointer">

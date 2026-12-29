@@ -114,7 +114,7 @@ const [Form, formApi] = useVbenForm<FormValues>({
       component: 'Switch',
       fieldName: 'replyEmailEnabled',
       label: '回复邮件',
-      help: '坐席回复时客户不在线，5 分钟后把回复摘要发到客户邮箱；客户期间上线或已读则不发',
+      help: '客户有邮箱时，系统在坐席首次回复 5 分钟后检查未读回复。全部已读则取消，离线且有未读则发送摘要。在线未读时每分钟复查，满 30 分钟仍未读也会发送。关闭并保存后，取消所有尚未开始投递的回复提醒。',
     },
   ],
   handleSubmit: async (values) => {

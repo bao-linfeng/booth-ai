@@ -3,16 +3,28 @@ import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { clientUserId } from '../../authentication.js';
 import { successResponse } from '../../schemas.js';
-import { getCreditBalance, signInForCredits } from '../../../modules/credits/account-service.js';
+import { getClientCreditBalance, signInForCredits } from '../../../modules/credits/account-service.js';
 
 const balanceSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['balance', 'reserved', 'available'],
+  required: ['balance', 'reserved', 'available', 'signIn'],
   properties: {
     balance: { type: 'integer', description: '账面积分' },
     reserved: { type: 'integer', description: '任务预占积分' },
     available: { type: 'integer', description: '扣除预占后的可用积分' },
+    signIn: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['businessDate', 'enabled', 'signedInToday', 'serverTime', 'nextRefreshAt'],
+      properties: {
+        businessDate: { type: 'string', format: 'date', description: '签到运营日' },
+        enabled: { type: 'boolean', description: '是否启用签到奖励' },
+        signedInToday: { type: 'boolean', description: '本运营日是否已签到' },
+        serverTime: { type: 'string', format: 'date-time', description: '服务端当前时间' },
+        nextRefreshAt: { type: 'string', format: 'date-time', description: '下一运营日开始时间' },
+      },
+    },
   },
 } as const;
 const signInSchema = {
@@ -30,7 +42,7 @@ export async function registerClientCreditRoutes(app: FastifyInstance, pool: pg.
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store');
       const userId = clientUserId(request);
-      return { code: 0, data: await getCreditBalance(pool, userId) } as const;
+      return { code: 0, data: await getClientCreditBalance(pool, userId) } as const;
     },
   );
 

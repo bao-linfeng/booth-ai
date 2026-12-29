@@ -3,6 +3,7 @@ import { assignedAiModels } from '../../infra/ai/config.js';
 import { writeAuditLog } from '../../infra/audit.js';
 import { transaction } from '../../infra/database.js';
 import { csError, normalizeEmail, type CsLocale } from './domain.js';
+import { cancelPendingReplyNotices } from './emails.js';
 
 export interface CsSettings {
   translationEnabled: boolean;
@@ -114,6 +115,7 @@ export async function updateSettings(pool: pg.Pool, input: CsSettingsInput, admi
         [input.translationEnabled, input.agentLocale, emails, input.replyEmailEnabled, adminId],
       )
     ).rows[0]!;
+    if (!after.replyEmailEnabled) await cancelPendingReplyNotices(client);
     const plain = ({ revision: _revision, updatedAt: _updatedAt, ...rest }: Row) => rest;
     await writeAuditLog(client, {
       adminId,

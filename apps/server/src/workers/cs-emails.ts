@@ -3,6 +3,7 @@ import type { Redis } from 'ioredis';
 import type { Logger } from '../infra/logger.js';
 import { SMTP_MAX_SEND_MS, type MailSender } from '../infra/mailer.js';
 import {
+  beginReplyDelivery,
   cancelCsEmail,
   claimCsEmails,
   completeCsEmail,
@@ -47,6 +48,7 @@ export function deliverCsEmails(
           await deferCsEmail(database, email.id);
           return skip;
         }
+        if (email.kind === 'reply_notice' && !(await beginReplyDelivery(database, email.id))) return skip;
         return content;
       },
       send: (email, content) => send({ to: email.recipient, ...renderCsEmail(email, content, clientPublicUrl) }),

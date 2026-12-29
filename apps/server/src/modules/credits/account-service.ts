@@ -8,16 +8,46 @@ export interface SignInConfig {
   timezone: string;
 }
 
+type BalanceRow = { balance: string; reserved: string };
 /** 同一语句读取流水与生效的预占，避免结算时跨快照重复扣减。 */
+const balanceColumns = `
+  COALESCE((SELECT SUM(amount) FROM credit_transactions WHERE user_id=$1), 0) AS balance,
+  COALESCE((SELECT SUM(reserved_amount) FROM credit_reservations WHERE user_id=$1 AND status='reserved'), 0) AS reserved`;
+
+function balanceView(row: BalanceRow | undefined) {
+  const balance = Number(row?.balance ?? 0);
+  const reserved = Number(row?.reserved ?? 0);
+  return { balance, reserved, available: balance - reserved };
+}
+
 export async function getCreditBalance(db: Pick<pg.Pool, 'query'>, userId: string) {
-  const { rows } = await db.query<{ balance: string; reserved: string }>(
-    `SELECT COALESCE((SELECT SUM(amount) FROM credit_transactions WHERE user_id=$1), 0) AS balance,
-            COALESCE((SELECT SUM(reserved_amount) FROM credit_reservations WHERE user_id=$1 AND status='reserved'), 0) AS reserved`,
+  const { rows } = await db.query<BalanceRow>(`SELECT ${balanceColumns}`, [userId]);
+  return balanceView(rows[0]);
+}
+
+// 查询与发放共用数据库时钟和运营日。缺少配置行时沿用默认配置。
+const signInDay = `
+  config AS (
+    SELECT COALESCE(enabled, true) AS enabled, COALESCE(daily_amount, 10) AS daily_amount,
+           COALESCE(timezone, 'Asia/Shanghai') AS timezone
+    FROM (VALUES (true)) defaults(id) LEFT JOIN sign_in_config USING (id)
+  ), operation AS (
+    SELECT *, (CURRENT_TIMESTAMP AT TIME ZONE timezone)::date AS business_day FROM config
+  )`;
+
+export async function getClientCreditBalance(db: Pick<pg.Pool, 'query'>, userId: string) {
+  type Status = { enabled: boolean; businessDate: string; signedInToday: boolean; serverTime: Date; nextRefreshAt: Date };
+  // 下一运营日的当地零点，夏令时切换当天可能与本日零点相差 23 或 25 小时。
+  const { rows } = await db.query<BalanceRow & Status>(
+    `WITH ${signInDay}
+     SELECT ${balanceColumns}, enabled, to_char(business_day, 'YYYY-MM-DD') AS "businessDate",
+            EXISTS (SELECT 1 FROM sign_in_records WHERE user_id=$1 AND sign_date=business_day) AS "signedInToday",
+            CURRENT_TIMESTAMP AS "serverTime", (business_day + 1)::timestamp AT TIME ZONE timezone AS "nextRefreshAt"
+     FROM operation`,
     [userId],
   );
-  const balance = Number(rows[0]?.balance ?? 0);
-  const reserved = Number(rows[0]?.reserved ?? 0);
-  return { balance, reserved, available: balance - reserved };
+  const { balance, reserved, ...signIn } = rows[0]!;
+  return { ...balanceView({ balance, reserved }), signIn };
 }
 
 export async function getSignInConfig(pool: pg.Pool): Promise<SignInConfig> {
@@ -57,24 +87,22 @@ export async function updateSignInConfig(pool: pg.Pool, input: SignInConfig, adm
 }
 
 export async function signInForCredits(pool: pg.Pool, userId: string) {
-  const config = await getSignInConfig(pool);
-  if (!config.enabled) {
-    throw Object.assign(new Error('Sign-in rewards are currently disabled'), { statusCode: 403, reason: 'SIGN_IN_DISABLED' });
-  }
-  const result = await pool.query<{ amount: number }>(
-    `
-    WITH signed AS (
+  const result = await pool.query<{ enabled: boolean; amount: number | null }>(
+    `WITH ${signInDay}, signed AS (
       INSERT INTO sign_in_records (user_id, sign_date)
-      VALUES ($1, (CURRENT_TIMESTAMP AT TIME ZONE $2)::date)
+      SELECT $1, business_day FROM operation WHERE enabled
       ON CONFLICT (user_id, sign_date) DO NOTHING
       RETURNING user_id
+    ), award AS (
+      INSERT INTO credit_transactions (user_id, kind, amount)
+      SELECT user_id, 'sign_in', daily_amount FROM signed CROSS JOIN operation
+      RETURNING amount
     )
-    INSERT INTO credit_transactions (user_id, kind, amount)
-    SELECT user_id, 'sign_in', $3 FROM signed
-    RETURNING amount
-  `,
-    [userId, config.timezone, config.dailyAmount],
+    SELECT enabled, (SELECT amount FROM award) AS amount FROM operation`,
+    [userId],
   );
-  if (!result.rows[0]) throw Object.assign(new Error('Already signed in today'), { statusCode: 409, reason: 'ALREADY_SIGNED_IN' });
-  return { amount: result.rows[0].amount, ...(await getCreditBalance(pool, userId)) };
+  const { enabled, amount } = result.rows[0]!;
+  if (!enabled) throw Object.assign(new Error('Sign-in rewards are currently disabled'), { statusCode: 403, reason: 'SIGN_IN_DISABLED' });
+  if (amount === null) throw Object.assign(new Error('Already signed in today'), { statusCode: 409, reason: 'ALREADY_SIGNED_IN' });
+  return { amount, ...(await getClientCreditBalance(pool, userId)) };
 }

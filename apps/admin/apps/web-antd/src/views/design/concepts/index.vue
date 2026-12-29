@@ -5,7 +5,7 @@ import type {
   DesignConceptJobStatus,
 } from '#/api/core/design/concept-jobs';
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 import { Page, useVbenDrawer } from '@vben/common-ui';
 import { formatDateTime } from '@vben/utils';
@@ -25,6 +25,7 @@ import {
   getDesignConceptJobDetailApi,
   listDesignConceptJobsApi,
 } from '#/api/core/design/concept-jobs';
+import { useLinkedCreditJob } from '#/views/users/credits/credit-jobs';
 
 const statusLabels: Record<DesignConceptJobStatus, string> = {
   pending: '排队中',
@@ -213,8 +214,9 @@ const [Grid] = useVbenVxeGrid({
   },
 });
 
-const detail = ref<DesignConceptJob>();
+const summary = ref<DesignConceptJob>();
 const fullDetail = ref<DesignConceptJobDetail>();
+const detail = computed(() => summary.value ?? fullDetail.value);
 const detailLoading = ref(false);
 
 let detailRequestId = 0;
@@ -224,23 +226,27 @@ const [Drawer, drawerApi] = useVbenDrawer({
   onOpenChange(open) {
     if (!open) {
       detailRequestId++;
-      detail.value = undefined;
+      summary.value = undefined;
       fullDetail.value = undefined;
     }
   },
 });
-async function openDetail(job: DesignConceptJob) {
-  detail.value = job;
+async function openDetail(jobId: string, job?: DesignConceptJob) {
+  summary.value = job;
+  fullDetail.value = undefined;
   const current = ++detailRequestId;
   drawerApi.open();
   detailLoading.value = true;
   try {
-    const result = await getDesignConceptJobDetailApi(job.jobId);
+    const result = await getDesignConceptJobDetailApi(jobId);
     if (current === detailRequestId) fullDetail.value = result;
   } finally {
     if (current === detailRequestId) detailLoading.value = false;
   }
 }
+
+// 历史流水可能不在最近 100 条列表中，按 ID 直接查询，列表专属字段只在有摘要时展示。
+useLinkedCreditJob('DesignConcepts', openDetail);
 </script>
 
 <template>
@@ -320,7 +326,7 @@ async function openDetail(job: DesignConceptJob) {
             v-access:code="['design-concepts.detail']"
             type="link"
             size="small"
-            @click="openDetail(row as DesignConceptJob)"
+            @click="openDetail(row.jobId, row as DesignConceptJob)"
           >
             <span class="icon-[lucide--eye]" aria-hidden="true"></span>
           </Button>
@@ -329,7 +335,7 @@ async function openDetail(job: DesignConceptJob) {
     </Grid>
 
     <Drawer class="w-[680px] max-w-full" title="概念图任务详情">
-      <div v-if="detail">
+      <div v-if="detail || detailLoading">
         <!-- 生成图片 -->
         <div style="margin-bottom: 20px">
           <div
@@ -384,6 +390,7 @@ async function openDetail(job: DesignConceptJob) {
 
         <!-- 任务元数据 -->
         <Descriptions
+          v-if="detail"
           :column="2"
           size="small"
           :label-style="{
@@ -396,8 +403,8 @@ async function openDetail(job: DesignConceptJob) {
           <DescriptionsItem label="任务 ID" :span="2">
             {{ detail.jobId }}
           </DescriptionsItem>
-          <DescriptionsItem label="用户名" :span="2">
-            {{ detail.nickname ?? detail.username ?? detail.userId }}
+          <DescriptionsItem v-if="summary" label="用户名" :span="2">
+            {{ summary.nickname ?? summary.username ?? summary.userId }}
           </DescriptionsItem>
           <DescriptionsItem label="状态">
             <Tag
@@ -412,9 +419,9 @@ async function openDetail(job: DesignConceptJob) {
               }}
             </Tag>
           </DescriptionsItem>
-          <DescriptionsItem label="积分对账">
-            <Tag v-if="detail.creditIssue" color="red">
-              {{ detail.creditIssue }}
+          <DescriptionsItem v-if="summary" label="积分对账">
+            <Tag v-if="summary.creditIssue" color="red">
+              {{ summary.creditIssue }}
             </Tag>
             <Tag v-else color="success">正常</Tag>
           </DescriptionsItem>
@@ -442,22 +449,27 @@ async function openDetail(job: DesignConceptJob) {
             {{
               fullDetail
                 ? fullDetail.input.description || '—'
-                : detail.input.hasDescription
+                : summary?.input.hasDescription
                   ? '是'
                   : '否'
             }}
           </DescriptionsItem>
           <DescriptionsItem label="有参考图">
-            {{ detail.input.hasReference ? '是' : '否' }}
+            {{
+              (summary?.input.hasReference ??
+              fullDetail?.input.referenceAssetId)
+                ? '是'
+                : '否'
+            }}
           </DescriptionsItem>
-          <DescriptionsItem label="请求数量">
-            {{ detail.requestedCount }}
+          <DescriptionsItem v-if="summary" label="请求数量">
+            {{ summary.requestedCount }}
           </DescriptionsItem>
-          <DescriptionsItem label="成功数量">
-            {{ detail.usableCount }}
+          <DescriptionsItem v-if="summary" label="成功数量">
+            {{ summary.usableCount }}
           </DescriptionsItem>
-          <DescriptionsItem label="积分单价">
-            {{ detail.unitCredits ?? '—' }}
+          <DescriptionsItem v-if="summary" label="积分单价">
+            {{ summary.unitCredits ?? '—' }}
           </DescriptionsItem>
           <DescriptionsItem label="已选概念图">
             {{ detail.selectedAssetId ? '已选择' : '未选择' }}
