@@ -9,7 +9,7 @@ import ts from 'typescript'
 import { createServer, transformWithEsbuild } from 'vite'
 
 const window = new Window({ url: 'http://localhost/' })
-for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Storage', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'HTMLAnchorElement', 'HTMLSelectElement', 'SVGElement', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const name of ['window', 'document', 'navigator', 'history', 'localStorage', 'sessionStorage', 'Storage', 'StorageEvent', 'Document', 'DocumentFragment', 'ShadowRoot', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'HTMLAnchorElement', 'HTMLSelectElement', 'SVGElement', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'MouseEvent', 'PointerEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver', 'ResizeObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, { configurable: true, value: name === 'window' ? window : ['getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'].includes(name) ? window[name].bind(window) : window[name] })
 }
 registerTS(() => ts)
@@ -30,12 +30,14 @@ const server = await createServer({
       if (path.endsWith('/features/selection/SelectionShell.vue')) return '\0test-shell'
       if (path.endsWith('/lib/api-client')) return '\0test-api'
       if (path.endsWith('/stores/auth')) return '\0test-auth'
+      if (path.endsWith('/composables/useCredits')) return '\0test-credits'
     },
     load(id) {
       if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory } from 'vue-router'"
       if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0test-api') return "export const API_BASE_URL = ''; export const apiFetch = (...args) => globalThis.__quoteRequest.apiFetch(...args); export const lingtongPublicFetch = (...args) => globalThis.__quoteRequest.dictionary(...args)"
       if (id === '\0test-auth') return 'export const useAuthStore = () => globalThis.__quoteRequest.auth'
+      if (id === '\0test-credits') return "import { ref } from 'vue'; export function useCredits() { return { balance: ref(null), reserved: ref(null), available: ref(null), loading: ref(false), signInStatus: ref(null), fetchBalance: async () => {} } } export const useCreditSignIn = () => ({ balance: ref(null), signedInToday: ref(false), canSignIn: ref(false), disabled: ref(false), label: ref('auth.checkIn'), signIn: async () => {} })"
     },
     async transform(source, id) {
       if (!id.endsWith('.vue')) return
@@ -53,7 +55,7 @@ const { default: SchemeQuote } = await server.ssrLoadModule('/src/pages/SchemeQu
 const { default: SendContextButton } = await server.ssrLoadModule('/src/features/customer-service/SendContextButton.vue')
 const cs = await server.ssrLoadModule('/src/features/customer-service/useCustomerService.ts')
 const { emptyRequirement } = await server.ssrLoadModule('/src/features/selection/types.ts')
-const { selectionSnapshot, writeSelectionSession } = await server.ssrLoadModule('/src/features/selection/session.ts')
+const { writeSelectionSession } = await server.ssrLoadModule('/src/features/selection/session.ts')
 const { writeManualHandoff } = await server.ssrLoadModule('/src/features/selection/handoff.ts')
 const { getVisitorId } = await server.ssrLoadModule('/src/lib/visitor-id.ts')
 const user = { id: 'test-user', username: '测试用户', nickname: '测试用户', city: '上海', email: '', mobile: '', company: '' }
@@ -194,12 +196,11 @@ const selectionRequirement = { ...emptyRequirement(), lengthMm: 6000, widthMm: 3
 const selectionText = '6x3 现代简约展台，需要洽谈区'
 const selectionDifference = { field: 'maxHeightMm', requested: '4 m', actual: '4.5 m', reason: '高度略高于需求' }
 function selectionSession({ code = 'SC-6030', mode = 'filtered', matchId = 'search-1', stale = false } = {}) {
-  const item = { code, matchType: mode === 'random' ? 'random' : 'reference', images: [],
+  const item = { code, matchType: mode === 'random' ? 'random' : 'reference', images: [{ assetId: 'front', thumbnailUrl: '/t', previewUrl: '/p', originalUrl: '/o', width: 1600, height: 900, order: 0 }],
     specifications: { lengthMm: 6000, widthMm: 3000, heightMm: 4500, areaM2: 18, openingCount: 2, productSystemId: 'standard', productSystemLabel: '标准模块' },
     reasons: [], differences: mode === 'random' ? [] : [selectionDifference], pendingConfirmations: [], preferenceMisses: [] }
-  return { requirement: selectionRequirement, text: selectionText, state: 'results',
-    snapshot: selectionSnapshot(stale ? { ...selectionRequirement, lengthMm: 9000 } : selectionRequirement, selectionText),
-    parseResult: null, parsedText: null, parsedRequirement: null,
+  return { requirement: stale ? { ...selectionRequirement, lengthMm: 9000 } : selectionRequirement, text: selectionText, state: 'results',
+    submittedText: selectionText, parseResult: null, parsedText: null, previousForm: {},
     liveMatchData: { status: 'matched', mode, requirement: selectionRequirement, items: [item],
       counts: { direct: 0, reference: mode === 'random' ? 0 : 1, random: mode === 'random' ? 1 : 0, total: 1 },
       diagnostics: { reviewedPublished: 1, ready: 1, exclusions: { unverifiedChecklist: 0, incompleteAssets: 0, invalidData: 0, productSystem: 0, height: 0, tags: 0, dimensions: 0 } },
