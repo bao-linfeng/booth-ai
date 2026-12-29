@@ -17,7 +17,8 @@ import MainLayout from '@/layouts/MainLayout.vue'
 import RequirementForm from '@/features/selection/RequirementForm.vue'
 import RequirementField from '@/features/selection/RequirementField.vue'
 import SchemeCard from '@/features/selection/SchemeCard.vue'
-import { emptyRequirement, type Catalog, type Requirement } from '@/features/selection/types'
+import type { Catalog, Requirement } from '@/features/selection/types'
+import { areaFromDimensions, hasConflict, isValidArea, sameValue } from '@/features/selection/requirements'
 import { clarificationFields, isDimensionClarification, useSelectionFlow } from '@/features/selection/useSelectionFlow'
 import { useSelectionSession } from '@/features/selection/useSelectionSession'
 import { writeManualHandoff } from '@/features/selection/handoff'
@@ -28,10 +29,10 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
-const flow = useSelectionFlow({ enabled: () => true })
+const flow = useSelectionFlow()
 const {
   requirement, text, state, parseResult, parsedRequirement, matchData, matchId, interruptedRequest, activeImageByCode,
-  busy, stale, clarifications, textChangedSinceParse, unresolvedClarifications, clearText,
+  busy, stale, hasConditions, unrecognized, clarifications, textChangedSinceParse, unresolvedClarifications, clearText,
 } = flow
 const outcomeVisible = computed(() => state.value === 'results' || state.value === 'empty')
 const editing = ref(false)
@@ -45,12 +46,14 @@ const requirementError = computed(() => {
     const value = r[field]
     return value !== null && (!Number.isInteger(value) || value <= 0 || value > 1_000_000)
   })) return t('selection.validationDimensions')
-  if (r.areaM2 !== null && (!Number.isFinite(r.areaM2) || r.areaM2 <= 0 || r.areaM2 > 1_000_000)) return t('selection.validationArea')
-  if (r.lengthMm && r.widthMm && r.areaM2 !== null && Math.abs(r.areaM2 - r.lengthMm * r.widthMm / 1_000_000) > 0.000001) return t('selection.validationAreaMismatch')
+  if (r.areaM2 !== null && !isValidArea(r.areaM2)) return t('selection.validationArea')
+  if (r.lengthMm && r.widthMm && r.areaM2 !== null && r.areaM2 !== areaFromDimensions(r.lengthMm, r.widthMm)) return t('selection.validationAreaMismatch')
+  if (hasConflict(flow.parseForm.value)) return t('selection.conditionConflict')
   return ''
 })
 const catalogState = ref<'loading' | 'ready' | 'error'>('loading')
 const canSearch = computed(() => !busy.value && !requirementError.value && catalogState.value === 'ready')
+const needsTextEdit = computed(() => clarifications.value.some(item => !clarificationFields(item.field).length))
 const canConfirm = computed(() => canSearch.value && flow.readyToConfirm.value)
 const inspirationResults = computed(() => state.value === 'results' && matchData.value?.mode === 'random')
 const editorVisible = computed(() => editing.value || state.value === 'idle' || state.value === 'error' || inspirationResults.value || (outcomeVisible.value && stale.value))
@@ -61,7 +64,6 @@ function clearSelectionMemory() {
 }
 
 const { reset } = useSelectionSession({
-  live: ref(true),
   snapshot: flow.toSession,
   restore: flow.restore,
   clear: clearSelectionMemory,
@@ -87,23 +89,23 @@ const emptyCatalog: Catalog = { boothSpaces: [], openingCounts: [], productSyste
 const catalog = computed(() => liveCatalog.value ?? emptyCatalog)
 const sourceRows = computed(() => parseResult.value ? Object.entries(parseResult.value.fieldSources)
   .filter(([field, source]) => source.source !== 'form' || displayValue(field, requirement.value[field as keyof Requirement]) !== t('selection.fieldNotFilled') ||
-    (parsedRequirement.value && JSON.stringify(requirement.value[field as keyof Requirement]) !== JSON.stringify(parsedRequirement.value[field as keyof Requirement])))
+    (parsedRequirement.value && !sameValue(requirement.value[field as keyof Requirement], parsedRequirement.value[field as keyof Requirement])))
   .map(([field, source]) => ({
     field,
     label: fieldLabel(field),
-    source: parsedRequirement.value && JSON.stringify(requirement.value[field as keyof Requirement]) !== JSON.stringify(parsedRequirement.value[field as keyof Requirement]) ? t('selection.sourceManual') : { form: t('selection.sourceForm'), text: t('selection.sourceText'), derived: t('selection.sourceDerived') }[source.source],
+    source: parsedRequirement.value && !sameValue(requirement.value[field as keyof Requirement], parsedRequirement.value[field as keyof Requirement]) ? t('selection.sourceManual') : { form: t('selection.sourceForm'), text: t('selection.sourceText'), derived: t('selection.sourceDerived') }[source.source],
     value: displayValue(field, requirement.value[field as keyof Requirement]),
     evidence: source.evidence
   })) : [])
 const items = computed(() => flow.items.value)
 const manualQuestions = computed(() => [...new Set([
-  ...unresolvedClarifications.value.map(item => item.question),
+  ...unresolvedClarifications.value.filter(item => item.field !== 'text' || !parseResult.value?.unhandledText.length).map(item => item.question),
   ...(parseResult.value?.unhandledText.map(item => t('selection.unrecognizedItem', { item })) ?? []),
   ...(!stale.value && matchData.value?.status === 'no_match' ? matchData.value.reasons : []),
 ])].slice(0, 30))
 const manualOriginalText = computed(() => [text.value.trim(), manualDescription.value.trim()].filter(Boolean).join('\n'))
 const contactValid = computed(() => /^(?:1[3-9]\d{9}|\+[1-9]\d{7,14}|[^\s@]+@[^\s@]+\.[^\s@]+)$/.test(manualContact.value.trim()))
-const canSubmitManual = computed(() => !!manualOriginalText.value.trim() && !!manualName.value.trim() && contactValid.value && manualOriginalText.value.length <= 1000)
+const canSubmitManual = computed(() => !requirementError.value && !!manualOriginalText.value.trim() && !!manualName.value.trim() && contactValid.value && manualOriginalText.value.length <= 1000)
 
 function clearManualForm() {
   manualName.value = ''
@@ -279,28 +281,55 @@ onMounted(() => {
             </div>
           </section>
           
-          <Card v-if="state === 'needs_clarification'" class="border-warning/25 bg-warning/5"><CardHeader><CardTitle class="flex items-center gap-2 text-lg"><CircleAlert class="size-5 text-warning" />{{ t('selection.clarifyTitle') }}</CardTitle><CardDescription>{{ t('selection.clarifySubtitleLive') }}</CardDescription></CardHeader><CardContent class="space-y-4">
-            <template>
-              <div class="space-y-3">
-                <div v-for="(clarification, i) in clarifications" :key="i" class="space-y-4 rounded-lg border bg-muted/20 p-4 text-sm text-foreground">
-                  <p :class="unresolvedClarifications.includes(clarification) ? 'font-medium text-warning' : 'text-muted-foreground'">{{ clarification.question }} <span v-if="!unresolvedClarifications.includes(clarification)">{{ t('selection.confirmed') }}</span></p>
-                  <template v-if="clarificationFields(clarification.field).length">
-                    <div class="grid gap-4 sm:grid-cols-2"><RequirementField v-for="field in clarificationFields(clarification.field)" :id="`clarification-${i}-${field}`" :key="field" v-model="requirement" :field="field" :catalog="catalog" :disabled="busy" /></div>
-                    <Button v-if="unresolvedClarifications.includes(clarification)" variant="outline" size="sm" :disabled="!canSearch || (isDimensionClarification(clarification.field) && (!requirement.lengthMm || !requirement.widthMm))" @click="confirmClarification(i)">{{ t('selection.confirmCurrentValue') }}</Button>
-                  </template>
-                  <template v-else><p v-if="parseResult?.unhandledText.length" class="break-words text-muted-foreground">{{ t('selection.unrecognized') }}{{ parseResult.unhandledText.join('、') }}</p><Label :for="`clarification-text-${i}`">{{ t('selection.editRequirementText') }}</Label><Textarea :id="`clarification-text-${i}`" v-model="text" maxlength="1000" :disabled="busy" /><Button variant="outline" :disabled="!canSearch || !text.trim()" @click="reparseText">{{ t('selection.reparse') }}</Button></template>
-                </div>
-                <p v-if="!clarifications.length" class="text-sm text-muted-foreground">{{ matchData?.reasons.join('；') || t('selection.clarifyError') }}</p>
-                <Button v-if="!clarifications.length" variant="outline" @click="editRequirement">{{ t('selection.editRequirement') }}</Button>
+          <Card v-if="state === 'needs_clarification'" class="border-warning/25 bg-warning/5">
+            <CardHeader>
+              <CardTitle class="flex items-center gap-2 text-lg"><CircleAlert class="size-5 text-warning" />{{ t('selection.clarifyTitle') }}</CardTitle>
+              <CardDescription v-if="!unrecognized">{{ t('selection.clarifySubtitleLive') }}</CardDescription>
+            </CardHeader>
+            <CardContent class="space-y-4">
+              <div v-for="(clarification, i) in clarifications" :key="i" class="space-y-3 rounded-lg border bg-muted/20 p-4 text-sm">
+                <p :class="unresolvedClarifications.includes(clarification) ? 'font-medium text-warning' : 'text-muted-foreground'">
+                  {{ clarification.field === 'text' ? t(hasConditions ? 'selection.recognizedConditions' : 'selection.noReliableConditions') : clarification.question }}
+                  <span v-if="!unresolvedClarifications.includes(clarification)">{{ t('selection.confirmed') }}</span>
+                </p>
+                <template v-if="clarificationFields(clarification.field).length">
+                  <div class="grid gap-4 sm:grid-cols-2">
+                    <RequirementField v-for="field in clarificationFields(clarification.field)" :id="`clarification-${i}-${field}`" :key="field" v-model="requirement" :field="field" :catalog="catalog" :disabled="busy" />
+                  </div>
+                  <Button v-if="unresolvedClarifications.includes(clarification)" variant="outline" size="sm"
+                    :disabled="!canSearch || textChangedSinceParse || (isDimensionClarification(clarification.field) && (!requirement.lengthMm || !requirement.widthMm)) || (clarification.field === 'areaM2' && !requirement.areaM2)"
+                    @click="confirmClarification(i)">{{ t('selection.confirmCurrentValue') }}</Button>
+                </template>
+                <template v-if="clarification.field === 'text'">
+                  <p v-if="parseResult?.unhandledText.length" class="break-words text-muted-foreground">{{ t('selection.unrecognized') }}{{ parseResult.unhandledText.join('、') }}</p>
+                  <dl v-if="hasConditions" class="grid gap-3 sm:grid-cols-2">
+                    <div v-for="row in conditionRows" :key="row.field" class="min-w-0">
+                      <dt class="text-muted-foreground">{{ row.label }}</dt><dd class="mt-1 break-words">{{ row.value }}</dd>
+                    </div>
+                  </dl>
+                </template>
               </div>
-            </template>
-             <p v-if="requirementError" class="text-sm text-destructive" role="alert">{{ requirementError }}</p>
-             <p v-if="textChangedSinceParse" class="text-sm text-warning">{{ t('selection.textChangedParsePending') }}</p>
-              <p class="text-sm leading-relaxed text-muted-foreground">{{ t('selection.clarifyGuide') }}</p><div class="flex flex-wrap gap-2"><Button :disabled="!canConfirm" @click="confirm">{{ t('selection.confirmAndMatch') }}<ArrowRight class="ms-2 size-4 rtl:-scale-x-100" /></Button><Button v-if="textChangedSinceParse" variant="outline" :disabled="!canSearch || !text.trim()" @click="reparseText">{{ t('selection.reparse') }}</Button><Button variant="outline" @click="manualOpen = true">{{ t('selection.transferManual') }}</Button></div></CardContent></Card>
+              <div v-if="!editorVisible && needsTextEdit" class="space-y-2">
+                <Label for="clarification-text">{{ t('selection.editRequirementText') }}</Label>
+                <Textarea id="clarification-text" v-model="text" maxlength="1000" :disabled="busy" />
+              </div>
+              <p v-if="!clarifications.length" class="text-sm text-muted-foreground">{{ matchData?.reasons.join('；') || t('selection.clarifyError') }}</p>
+              <Button v-if="!hasConditions && !editorVisible" variant="outline" @click="editRequirement">{{ t('selection.editRequirement') }}</Button>
+              <p v-if="requirementError" class="text-sm text-destructive" role="alert">{{ requirementError }}</p>
+              <p v-if="textChangedSinceParse" class="text-sm text-warning">{{ t('selection.textChangedParsePending') }}</p>
+              <p v-if="clarifications.some(item => clarificationFields(item.field).length)" class="text-sm leading-relaxed text-muted-foreground">{{ t('selection.clarifyGuide') }}</p>
+              <div class="flex flex-wrap gap-2">
+                <Button v-if="!unrecognized || hasConditions" :disabled="!canConfirm" @click="confirm">{{ t(unrecognized ? 'selection.continueRecognized' : 'selection.confirmAndMatch') }}<ArrowRight class="ms-2 size-4 rtl:-scale-x-100" /></Button>
+                <Button v-if="textChangedSinceParse || needsTextEdit" variant="outline" :disabled="!canSearch || !text.trim()" @click="reparseText">{{ t('selection.reparse') }}</Button>
+                <Button variant="outline" @click="manualOpen = true">{{ t('selection.transferManual') }}</Button>
+              </div>
+            </CardContent>
+          </Card>
 
+          <p v-if="parseResult?.degraded && !busy" role="status" class="text-sm text-muted-foreground">{{ t('selection.sourceGuideRules') }}</p>
           <details v-if="parseResult && !busy" class="rounded-lg border px-4 py-3 text-sm">
             <summary class="cursor-pointer text-muted-foreground focus-visible:outline focus-visible:outline-ring">{{ t('selection.sourceTitle') }}</summary>
-            <div class="space-y-4 pt-4"><p class="text-xs text-muted-foreground">{{ t('selection.sourceGuideForm') }}</p><p v-if="parseResult.degraded" class="text-xs text-muted-foreground">{{ t('selection.sourceGuideRules') }}</p><dl class="grid gap-3 sm:grid-cols-2"><div v-for="row in sourceRows" :key="row.field" class="min-w-0 border-t pt-3"><dt class="flex items-center justify-between gap-2 font-medium"><span>{{ row.label }}</span><Badge variant="outline">{{ row.source }}</Badge></dt><dd class="mt-1 break-words">{{ row.value }}</dd><p v-if="row.evidence" class="mt-1 break-words text-xs text-muted-foreground">{{ t('selection.sourceBasis') }}{{ row.evidence }}</p></div></dl><div v-if="parseResult.overrides.length" class="space-y-2"><strong class="text-xs">{{ t('selection.sourceOverride') }}</strong><p v-for="override in parseResult.overrides" :key="override.field" class="break-words text-xs">{{ fieldLabel(override.field) }}：{{ displayValue(override.field, override.previousValue) }} → {{ displayValue(override.field, override.value) }} · {{ t('selection.sourceBasis') }}{{ override.evidence }}</p></div><p v-if="parseResult.unhandledText.length" class="break-words text-xs text-warning">{{ t('selection.unrecognized') }}{{ parseResult.unhandledText.join('、') }}</p><Button size="sm" variant="outline" :disabled="!canSearch || !text.trim()" @click="reparseText">{{ t('selection.reparse') }}</Button></div>
+            <div class="space-y-4 pt-4"><p class="text-xs text-muted-foreground">{{ t('selection.sourceGuideForm') }}</p><dl class="grid gap-3 sm:grid-cols-2"><div v-for="row in sourceRows" :key="row.field" class="min-w-0 border-t pt-3"><dt class="flex items-center justify-between gap-2 font-medium"><span>{{ row.label }}</span><Badge variant="outline">{{ row.source }}</Badge></dt><dd class="mt-1 break-words">{{ row.value }}</dd><p v-if="row.evidence" class="mt-1 break-words text-xs text-muted-foreground">{{ t('selection.sourceBasis') }}{{ row.evidence }}</p></div></dl><div v-if="parseResult.overrides.length" class="space-y-2"><strong class="text-xs">{{ t('selection.sourceOverride') }}</strong><p v-for="override in parseResult.overrides" :key="override.field" class="break-words text-xs">{{ fieldLabel(override.field) }}：{{ displayValue(override.field, override.previousValue) }} → {{ displayValue(override.field, override.value) }} · {{ t('selection.sourceBasis') }}{{ override.evidence }}</p></div><p v-if="parseResult.unhandledText.length" class="break-words text-xs text-warning">{{ t('selection.unrecognized') }}{{ parseResult.unhandledText.join('、') }}</p><Button v-if="state !== 'needs_clarification'" size="sm" variant="outline" :disabled="!canSearch || !text.trim()" @click="reparseText">{{ t('selection.reparse') }}</Button></div>
           </details>
           <div v-if="outcomeVisible && stale" role="status" class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4">
             <div class="min-w-0 space-y-1"><p class="flex items-center gap-2 text-sm font-medium"><CircleAlert class="size-4 shrink-0 text-warning" />{{ t('selection.staleResultNotice') }}</p><p class="text-sm text-muted-foreground">{{ t('selection.staleResultHint') }}</p><p v-if="requirementError" class="text-sm text-destructive">{{ requirementError }}</p></div>
@@ -318,6 +347,7 @@ onMounted(() => {
         <div class="space-y-2"><Label for="manual-description">{{ t('selection.manualExtraDesc', { requirement: text.trim() ? t('common.optional') : t('common.required') }) }}</Label><Textarea id="manual-description" v-model="manualDescription" maxlength="1000" :placeholder="t('selection.manualExtraPlaceholder')" /><p v-if="manualOriginalText.length > 1000" class="text-xs text-destructive">{{ t('selection.manualDescLimit') }}</p></div>
         <div class="space-y-2"><Label for="manual-name">{{ t('selection.manualName') }}</Label><Input id="manual-name" v-model="manualName" maxlength="100" :placeholder="t('selection.manualNamePlaceholder')" autocomplete="name" required /></div>
         <div class="space-y-2"><Label for="manual-contact">{{ t('selection.manualContact') }}</Label><Input id="manual-contact" v-model="manualContact" :dir="manualContact ? 'ltr' : undefined" maxlength="254" :placeholder="t('selection.manualContactPlaceholder')" autocomplete="on" required /><p v-if="manualContact && !contactValid" class="text-xs text-destructive">{{ t('selection.manualContactError') }}</p></div>
+        <p v-if="requirementError" role="alert" class="text-sm text-destructive">{{ requirementError }}</p>
         <Button type="submit" class="w-full" :disabled="!canSubmitManual">{{ t('selection.manualContinue') }}</Button>
       </form></DialogContent></Dialog>
   </MainLayout>

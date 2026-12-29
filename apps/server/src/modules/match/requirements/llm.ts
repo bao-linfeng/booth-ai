@@ -1,8 +1,8 @@
 import { textAdapter } from '../../../infra/ai/protocols.js';
 import type { ActiveAiModel } from '../../../infra/ai/types.js';
-import { emptyRequirement, validateRequirement, type Catalog, type Requirement } from '../domain.js';
+import { areaFromDimensions, emptyRequirement, isValidArea, validateRequirement, type Catalog, type Requirement } from '../domain.js';
 import { DEFAULT_MESSAGE_LOCALE, message, type MessageLocale } from '../messages/index.js';
-import { parseRequirement } from './parse.js';
+import { finishParse, scanRequirement } from './parse.js';
 import { buildSelectionMessages } from './prompt.js';
 
 type Field = keyof Requirement;
@@ -70,6 +70,11 @@ export function mergeExtraction(
   raw: unknown,
   locale: MessageLocale = DEFAULT_MESSAGE_LOCALE,
 ) {
+  return mergeModel(scanRequirement(text, form, catalog, locale), catalog, raw);
+}
+
+function mergeModel(rules: ReturnType<typeof scanRequirement>, catalog: Catalog, raw: unknown) {
+  const { text, locale } = rules;
   if (
     !isRecord(raw) ||
     !isRecord(raw.fields) ||
@@ -81,13 +86,17 @@ export function mergeExtraction(
   )
     throw new ExtractionError('invalid_structure');
   if (raw.unhandledText.some(item => !text.includes(item as string))) throw new ExtractionError('invalid_evidence', 'unhandledText');
-  const rules = parseRequirement(text, form, catalog, [], locale);
   const requirement = structuredClone(rules.requirement);
   const fieldSources = { ...rules.fieldSources };
   const overrides = [...rules.overrides];
-  const clarifications = rules.clarifications.filter(item => item.field !== 'text');
+  const clarifications = [...rules.clarifications];
   const permitted = new Set<Field>(Object.keys(emptyRequirement()) as Field[]);
   const blocked = new Set(clarifications.map(item => item.field));
+  // 无方向的成对尺寸只产生一条长宽澄清，模型不得通过另一边或整套尺寸代填。
+  if (rules.ambiguousDimensions) {
+    blocked.add('widthMm');
+    blocked.add('boothSpaceId');
+  }
   const handled = new Set<string>();
 
   for (const [field, entry] of Object.entries(raw.fields)) {
@@ -120,10 +129,7 @@ export function mergeExtraction(
     if (['lengthMm', 'widthMm', 'maxHeightMm', 'openingCount', 'areaM2'].includes(field)) {
       if (
         typeof value !== 'number' ||
-        !Number.isFinite(value) ||
-        value <= 0 ||
-        value > 1_000_000 ||
-        (field !== 'areaM2' && !Number.isInteger(value)) ||
+        (field === 'areaM2' ? !isValidArea(value) : !Number.isInteger(value) || value <= 0 || value > 1_000_000) ||
         (field === 'openingCount' && !catalog.openingCounts.some(option => option.id === String(value)))
       )
         throw new ExtractionError('invalid_value', field);
@@ -189,8 +195,8 @@ export function mergeExtraction(
     handled.add(entry.evidence);
   }
   if (requirement.lengthMm && requirement.widthMm) {
-    const area = (requirement.lengthMm * requirement.widthMm) / 1_000_000;
-    if (fieldSources.areaM2?.source === 'text' && requirement.areaM2 !== null && Math.abs(requirement.areaM2 - area) > 0.000001) {
+    const area = areaFromDimensions(requirement.lengthMm, requirement.widthMm);
+    if (fieldSources.areaM2?.source === 'text' && requirement.areaM2 !== area) {
       clarifications.push({ field: 'areaM2', reason: 'NEEDS_CONFIRMATION', question: message(locale, 'llmAreaConflict'), candidates: [] });
     }
     requirement.areaM2 = area;
@@ -201,26 +207,7 @@ export function mergeExtraction(
   } catch {
     throw new ExtractionError('invalid_requirement');
   }
-  // 规则已确定识别的片段（如“长宽 6*3”）不因模型更保守的判断再要求确认
-  const ruleEvidence = Object.values(rules.fieldSources).flatMap(source =>
-    source.source === 'text' && source.evidence ? [source.evidence] : [],
-  );
-  const modelUnhandled = (raw.unhandledText as string[]).filter(item => !ruleEvidence.some(evidence => evidence.includes(item)));
-  const unhandledText = [...new Set([...parseRequirement(text, form, catalog, [...handled], locale).unhandledText, ...modelUnhandled])];
-  if (unhandledText.length)
-    clarifications.push({ field: 'text', reason: 'NEEDS_CONFIRMATION', question: message(locale, 'llmUnhandled'), candidates: [] });
-  return {
-    ...rules,
-    status: clarifications.length ? ('needs_clarification' as const) : ('ready' as const),
-    requirement,
-    parser: 'llm',
-    degraded: false,
-    fieldSources,
-    overrides,
-    clarifications,
-    unhandledText,
-    warnings: [],
-  };
+  return finishParse({ ...rules, requirement, fieldSources, overrides, clarifications }, handled, raw.unhandledText as string[]);
 }
 
 /** 单次模型调用的超时；整轮解析（含换备用模型）不超过总预算，须小于 HTTP 请求超时（app.ts requestTimeout） */
@@ -244,11 +231,12 @@ export async function parseWithModels(
   locale: MessageLocale = DEFAULT_MESSAGE_LOCALE,
 ) {
   const deadline = Date.now() + PARSE_BUDGET_MS;
+  const rules = scanRequirement(text, form, catalog, locale);
   const attempts: ExtractionAttempt[] = [];
   for (const model of models) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const remaining = deadline - Date.now();
-      if (remaining < 200) return { result: parseRequirement(text, form, catalog, [], locale), attempts };
+      if (remaining < 200) return { result: finishParse(rules), attempts };
       const startedAt = performance.now();
       const record = (outcome: Pick<ExtractionAttempt, 'outcome' | 'httpStatus' | 'field'>) =>
         attempts.push({
@@ -260,16 +248,16 @@ export async function parseWithModels(
         });
       try {
         const raw = await extract(model, text, catalog, AbortSignal.timeout(Math.min(ATTEMPT_TIMEOUT_MS, remaining)), templateBody);
-        const result = mergeExtraction(text, form, catalog, raw, locale);
+        const result = mergeModel(rules, catalog, raw);
         record({ outcome: 'ok' });
         return { result, attempts };
       } catch (error) {
         const failure = failureOf(error);
         record(failure);
-        // 超时的模型立即重试多半仍会超时，直接换备用模型；全部失败时由规则解析兜底
-        if (failure.outcome === 'timeout') break;
+        // 超时、鉴权失败和限流直接切到备用模型，避免重复消耗预算。
+        if (failure.outcome === 'timeout' || failure.httpStatus === 401 || failure.httpStatus === 403 || failure.httpStatus === 429) break;
       }
     }
   }
-  return { result: parseRequirement(text, form, catalog, [], locale), attempts };
+  return { result: finishParse(rules), attempts };
 }

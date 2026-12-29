@@ -43,6 +43,7 @@ export const en: Messages = {
   parseDimInvalid: 'The dimension must be a positive number accurate to the millimeter. Please correct it.',
   parseHeightNeedsSize: 'The design height must be selected together with an explicit length and width as a complete size. Please confirm.',
   parseHeightNoSize: 'There is no matching complete design size. Please select an existing size or hand over to an advisor.',
+  parseAreaInvalid: 'Enter an area greater than 0 and up to 1,000,000 m², with at most 6 decimal places.',
   parseAreaMultiple: 'Multiple areas were found. Please confirm the final area.',
   parseDirection:
     'The length and width directions of "{text}" are unclear. Please confirm, taking left-right as length and front-back as width.',

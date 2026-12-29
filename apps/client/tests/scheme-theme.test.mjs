@@ -491,8 +491,13 @@ for (const reason of ['OFFER_EXPIRED', 'OFFER_STALE']) {
 }
 
 function selectionSession(matchId, requirement) {
-  writeSelectionSession({ requirement: { ...emptyRequirement(), ...requirement }, text: '', state: 'idle', snapshot: '', parseResult: null, parsedText: null,
-    parsedRequirement: null, liveMatchData: null, attemptId: 'attempt-1', visitorId: getVisitorId(), parseId: null, matchId, imagesExpiresAt: 0, activeImageByCode: {} })
+  const confirmed = { ...emptyRequirement(), ...requirement }
+  const item = { ...detail, matchType: 'direct', reasons: [], differences: [], pendingConfirmations: [], preferenceMisses: [],
+    specifications: { lengthMm: 6000, widthMm: 3000, heightMm: 4500, areaM2: 18, openingCount: 2, productSystemId: 'standard', productSystemLabel: '标准模块' } }
+  writeSelectionSession({ requirement: confirmed, text: '', state: 'results', submittedText: '', parseResult: null, parsedText: null,
+    previousForm: {}, liveMatchData: { requirement: confirmed, status: 'matched', mode: 'filtered', items: [item], reasons: [],
+      counts: { direct: 1, reference: 0, random: 0, total: 1 } },
+    attemptId: 'attempt-1', visitorId: getVisitorId(), parseId: null, matchId, imagesExpiresAt: 0, activeImageByCode: {} })
 }
 
 test('industry and style default to those confirmed in the same AI selection search', async () => {

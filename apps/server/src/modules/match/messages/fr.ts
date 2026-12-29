@@ -49,6 +49,7 @@ export const fr: Messages = {
     'La hauteur du design doit être choisie avec une longueur et une largeur explicites, comme dimensions complètes. Veuillez confirmer.',
   parseHeightNoSize:
     "Il n'existe pas de dimensions complètes correspondantes. Choisissez des dimensions existantes ou passez à un conseiller.",
+  parseAreaInvalid: 'Indiquez une surface supérieure à 0 et inférieure ou égale à 1 000 000 m², avec 6 décimales au maximum.',
   parseAreaMultiple: 'Plusieurs surfaces ont été trouvées. Veuillez confirmer la surface finale.',
   parseDirection:
     'Les sens de la longueur et de la largeur de « {text} » ne sont pas clairs. Veuillez confirmer, en prenant gauche-droite pour la longueur et avant-arrière pour la largeur.',

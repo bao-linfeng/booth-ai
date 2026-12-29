@@ -41,6 +41,7 @@ export const zh = {
   parseDimInvalid: '尺寸需为正数，精确到毫米，请修正。',
   parseHeightNeedsSize: '方案高度须与明确的长、宽一起选择完整尺寸，请确认。',
   parseHeightNoSize: '没有对应的完整方案尺寸，请选择已有尺寸或转人工确认。',
+  parseAreaInvalid: '面积应大于 0 且不超过 1,000,000 平方米，最多保留 6 位小数。',
   parseAreaMultiple: '出现多个面积，请确认最终面积。',
   parseDirection: '“{text}”的长宽方向不明确，请按左右为长、前后为宽确认。',
   parseOpeningConflict: '开口面数存在冲突，请确认。',

@@ -49,6 +49,7 @@ export const de: Messages = {
     'Die Entwurfshöhe muss zusammen mit eindeutiger Länge und Breite als vollständige Größe gewählt werden. Bitte bestätigen.',
   parseHeightNoSize:
     'Es gibt keine passende vollständige Entwurfsgröße. Wählen Sie eine vorhandene Größe oder wenden Sie sich an einen Berater.',
+  parseAreaInvalid: 'Die Fläche muss größer als 0 sein und darf 1.000.000 m² und 6 Nachkommastellen nicht überschreiten.',
   parseAreaMultiple: 'Es wurden mehrere Flächen gefunden. Bitte bestätigen Sie die endgültige Fläche.',
   parseDirection:
     'Die Richtungen von Länge und Breite bei „{text}“ sind unklar. Bitte bestätigen Sie, wobei links-rechts die Länge und vorn-hinten die Breite ist.',

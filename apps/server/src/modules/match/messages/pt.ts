@@ -47,6 +47,7 @@ export const pt: Messages = {
   parseHeightNeedsSize:
     'A altura do projeto deve ser selecionada junto com comprimento e largura explícitos como dimensão completa. Confirme.',
   parseHeightNoSize: 'Não há dimensão completa de projeto correspondente. Selecione uma dimensão existente ou passe para um consultor.',
+  parseAreaInvalid: 'Indique uma área superior a 0 e até 1.000.000 m², com no máximo 6 casas decimais.',
   parseAreaMultiple: 'Foram encontradas várias áreas. Confirme a área final.',
   parseDirection:
     'As direções de comprimento e largura de "{text}" não estão claras. Confirme, considerando esquerda-direita como comprimento e frente-fundo como largura.',

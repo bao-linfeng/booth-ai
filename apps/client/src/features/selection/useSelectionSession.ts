@@ -1,63 +1,29 @@
-import { onUnmounted, watch, type Ref } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 import { clearSelectionSession, readSelectionSession, writeSelectionSession, type PersistedSelection, type SelectionSessionInput } from './session'
 
-/**
- * 智选会话的自动保存与恢复。live 为 false（预览模式）时不读不写：切到预览前先保存真实会话，切回后再恢复。
- * 存储里没有会话（首次进入或刚重置）且之后没有任何改动时不落盘，避免写入空白会话。
- */
 export function useSelectionSession(options: {
-  live: Ref<boolean>
   snapshot: () => SelectionSessionInput
   restore: (value: PersistedSelection) => void
   clear: () => void
 }) {
-  let stopWatching: (() => void) | undefined
-  let empty = false
+  const saved = readSelectionSession()
+  if (saved) options.restore(saved)
 
-  function start() {
-    stopWatching?.()
-    stopWatching = undefined
-    if (!options.live.value) return
-    stopWatching = watch(options.snapshot, value => {
-      empty = false
-      writeSelectionSession(value)
-    }, { deep: true, flush: 'post' })
+  // 表单、解析基准和匹配结果分别替换，无需深度遍历图片和方案详情。
+  const current = computed(options.snapshot)
+  let previous = current.value
+  function save(value: SelectionSessionInput) {
+    if (previous === value) return
+    writeSelectionSession(value, previous.liveMatchData)
+    previous = value
   }
-
-  function load() {
-    const saved = readSelectionSession()
-    if (saved) options.restore(saved)
-    empty = !saved
-    start()
-  }
-
-  function save() {
-    if (options.live.value && !empty) writeSelectionSession(options.snapshot())
-  }
+  watch(current, save)
+  onBeforeUnmount(() => save(current.value))
 
   function reset() {
-    stopWatching?.()
     options.clear()
-    if (options.live.value) {
-      empty = true
-      clearSelectionSession()
-    }
-    start()
+    previous = current.value
+    clearSelectionSession()
   }
-
-  if (options.live.value) load()
-
-  watch(options.live, live => {
-    if (!live && !empty) writeSelectionSession(options.snapshot())
-    stopWatching?.()
-    options.clear()
-    if (live) load()
-  })
-
-  onUnmounted(() => {
-    save()
-    stopWatching?.()
-  })
-
   return { reset }
 }

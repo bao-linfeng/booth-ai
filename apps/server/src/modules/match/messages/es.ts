@@ -46,6 +46,7 @@ export const es: Messages = {
   parseHeightNeedsSize:
     'La altura del diseño debe seleccionarse junto con una longitud y un ancho explícitos como dimensión completa. Confirme.',
   parseHeightNoSize: 'No hay una dimensión completa de diseño que coincida. Seleccione una dimensión existente o pase a un asesor.',
+  parseAreaInvalid: 'Indique un área mayor que 0 y de hasta 1.000.000 m², con un máximo de 6 decimales.',
   parseAreaMultiple: 'Se encontraron varias áreas. Confirme el área final.',
   parseDirection:
     'Las direcciones de longitud y ancho de «{text}» no están claras. Confirme, considerando izquierda-derecha como longitud y frente-fondo como ancho.',

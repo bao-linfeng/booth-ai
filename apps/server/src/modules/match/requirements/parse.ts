@@ -1,4 +1,13 @@
-import { emptyRequirement, rulesVersion, type Catalog, type Option, type Requirement } from '../domain.js';
+import {
+  areaFromDimensions,
+  emptyRequirement,
+  isEmpty,
+  isValidArea,
+  rulesVersion,
+  type Catalog,
+  type Option,
+  type Requirement,
+} from '../domain.js';
 import { dictionaryTerms, normalizeDictionaryTerm } from '../../dictionaries/language.js';
 import { DEFAULT_MESSAGE_LOCALE, message, type MessageKey, type MessageLocale } from '../messages/index.js';
 
@@ -6,7 +15,7 @@ type FieldSource = { source: 'form' | 'text' | 'derived'; evidence?: string };
 type Override = { field: string; previousValue: unknown; value: unknown; evidence: string };
 type Clarification = { field: string; reason: string; question: string; candidates: string[] };
 
-/** 单次解析的共享状态与写入入口；各规则函数只通过它修改结果，执行顺序由 parseRequirement 决定。 */
+/** 单次解析的共享状态与写入入口；各规则函数只通过它修改结果，执行顺序由 scanRequirement 决定。 */
 interface ParseContext {
   text: string;
   requirement: Requirement;
@@ -50,7 +59,10 @@ function createContext(text: string, form: Requirement, locale: MessageLocale): 
     },
     consume: match => consumed.push([match.index!, match.index! + match[0].length]),
     consumeRange: (start, end) => consumed.push([start, end]),
-    clarify: (field, question) => clarifications.push({ field, reason: 'NEEDS_CONFIRMATION', question, candidates: [] }),
+    clarify(field, question) {
+      if (!clarifications.some(item => item.field === field && item.question === question))
+        clarifications.push({ field, reason: 'NEEDS_CONFIRMATION', question, candidates: [] });
+    },
     t: (key, params) => message(locale, key, params),
   };
 }
@@ -62,37 +74,47 @@ export function parseRequirement(
   recognizedEvidence: string[] = [],
   locale: MessageLocale = DEFAULT_MESSAGE_LOCALE,
 ) {
+  return finishParse(scanRequirement(text, form, catalog, locale), recognizedEvidence);
+}
+
+/** 每个请求只扫描一次，模型尝试与规则降级共享这份基准，不在其上回写。 */
+export function scanRequirement(text: string, form: Requirement, catalog: Catalog, locale: MessageLocale) {
   const ctx = createContext(text, form, locale);
 
   parseLabeledDimensions(ctx, catalog);
   parseDimensions(ctx);
   parseBoothSize(ctx, catalog);
-  const areaMentioned = parseArea(ctx);
-  flagAmbiguousDimensions(ctx);
+  parseArea(ctx);
+  const ambiguousDimensions = flagAmbiguousDimensions(ctx);
   parseOpenings(ctx);
   parseDictionaries(ctx, catalog);
-  deriveArea(ctx, areaMentioned);
+  deriveArea(ctx);
   checkRequiredExcludedConflict(ctx);
-  consumeRecognizedEvidence(ctx, recognizedEvidence);
+  const { requirement, fieldSources, overrides, clarifications, consumed } = ctx;
+  return { text: ctx.text, locale, requirement, fieldSources, overrides, clarifications, consumed, ambiguousDimensions };
+}
 
-  const unhandledText = findUnhandledText(ctx);
-  if (unhandledText.length) {
-    ctx.clarify('text', ctx.t('parseUnhandledRules'));
-  }
-  if (!ctx.consumed.length && ctx.text) {
-    ctx.clarify('text', ctx.t('parseNoReliable'));
+export function finishParse(scan: ReturnType<typeof scanRequirement>, evidence: Iterable<string> = [], modelUnhandled?: string[]) {
+  const { text, locale, requirement, fieldSources, overrides, consumed } = scan;
+  const clarifications = [...scan.clarifications];
+  const unhandledText = findUnhandledText(text, consumed, evidence, modelUnhandled);
+  const degraded = modelUnhandled === undefined;
+  const noReliable = text && isEmpty(requirement) && !clarifications.length;
+  if (noReliable || unhandledText.length) {
+    const key = noReliable ? 'parseNoReliable' : degraded ? 'parseUnhandledRules' : 'llmUnhandled';
+    clarifications.push({ field: 'text', reason: 'NEEDS_CONFIRMATION', question: message(locale, key), candidates: [] });
   }
 
   return {
-    status: ctx.clarifications.length ? ('needs_clarification' as const) : ('ready' as const),
-    requirement: ctx.requirement,
-    parser: 'rules',
-    degraded: true,
-    fieldSources: ctx.fieldSources,
-    overrides: ctx.overrides,
-    clarifications: ctx.clarifications,
+    status: clarifications.length ? ('needs_clarification' as const) : ('ready' as const),
+    requirement,
+    parser: degraded ? ('rules' as const) : ('llm' as const),
+    degraded,
+    fieldSources,
+    overrides,
+    clarifications,
     unhandledText,
-    warnings: [{ code: 'RULES_ONLY', message: ctx.t('parseWarningRulesOnly') }],
+    warnings: degraded ? [{ code: 'RULES_ONLY', message: message(locale, 'parseWarningRulesOnly') }] : [],
     rulesVersion,
   };
 }
@@ -102,7 +124,9 @@ export function parseRequirement(
 const DIMENSION_UNIT = '(毫米|厘米|mm|cm|米|meters?|metres?|メートル|m)';
 
 function toMm(value: number, unit: string): number {
-  return value * (/毫米|mm/i.test(unit) ? 1 : /厘米|cm/i.test(unit) ? 10 : 1000);
+  const scale = /毫米|mm/i.test(unit) ? 1 : /厘米|cm/i.test(unit) ? 10 : 1000;
+  const mm = Math.round(value * scale);
+  return mm / scale === value ? mm : Number.NaN;
 }
 
 function overlapsConsumed(ctx: ParseContext, match: RegExpMatchArray): boolean {
@@ -129,7 +153,7 @@ function parseLabeledDimensions(ctx: ParseContext, catalog: Catalog) {
     const fallback = units.findLast(unit => unit !== undefined);
     if (fallback) return numbers.map((item, index) => toMm(item, units[index] ?? fallback));
     // 未写单位：展位尺寸通常以米表述，四位数以上视为毫米，介于两者之间无法判断
-    if (numbers.every(item => item <= 100)) return numbers.map(item => item * 1000);
+    if (numbers.every(item => item <= 100)) return numbers.map(item => toMm(item, 'm'));
     if (numbers.every(item => item >= 1000)) return numbers;
     return numbers.map(() => Number.NaN);
   });
@@ -196,25 +220,28 @@ function parseBoothSize(ctx: ParseContext, catalog: Catalog): void {
   matches.forEach(ctx.consume);
 }
 
-/** @returns 原文是否出现过面积表述，供后续与长宽乘积做冲突校验。 */
-function parseArea(ctx: ParseContext): boolean {
-  const matches = [...ctx.text.matchAll(/(?:面积\s*(?:为|是|=|：)?\s*)?(\d+(?:\.\d+)?)\s*(?:平方米|平米|㎡|m²)/gi)];
-  if (new Set(matches.map(match => Number(match[1]))).size > 1) {
+function parseArea(ctx: ParseContext) {
+  const matches = [...ctx.text.matchAll(/(?:面积\s*(?:为|是|=|：)?\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:平方米|平米|㎡|m²)/gi)];
+  if (matches.some(match => !isValidArea(Number(match[1])))) {
+    ctx.clarify('areaM2', ctx.t('parseAreaInvalid'));
+  } else if (new Set(matches.map(match => Number(match[1]))).size > 1) {
     ctx.clarify('areaM2', ctx.t('parseAreaMultiple'));
   } else if (matches[0]) {
     ctx.set('areaM2', Number(matches[0][1]), matches[0][0]);
   }
   matches.forEach(ctx.consume);
-  return matches.length > 0;
 }
 
 /** “6×3”这类没有标明方向的长宽，只提示确认，不自行赋值。 */
 function flagAmbiguousDimensions(ctx: ParseContext) {
+  let ambiguous = false;
   for (const match of ctx.text.matchAll(/\d+(?:\.\d+)?\s*[×xX*]\s*\d+(?:\.\d+)?(?:\s*(?:米|m))?/g)) {
     if (overlapsConsumed(ctx, match)) continue;
     ctx.clarify('lengthMm', ctx.t('parseDirection', { text: match[0] }));
     ctx.consume(match);
+    ambiguous = true;
   }
+  return ambiguous;
 }
 
 const OPENING_NUMERALS: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4 };
@@ -241,6 +268,7 @@ const NEGATIVE_PREFIX =
 const STRONG_PREFIX = /(?:必须|务必|一定要)(?:有|包含|带)?\s*$|\b(?:must have|must include|required)\s*$/i;
 
 function parseDictionaries(ctx: ParseContext, catalog: Catalog) {
+  const input = normalizeInput(ctx.text);
   for (const [field, options] of [
     ['productSystemId', catalog.productSystems],
     ['styleIds', catalog.styles],
@@ -249,18 +277,16 @@ function parseDictionaries(ctx: ParseContext, catalog: Catalog) {
     ['zoneIds', catalog.zones],
     ['featureIds', catalog.features],
   ] as const) {
-    const hits = scanDictionary(ctx, field, options);
+    const hits = scanDictionary(ctx, input, field, options);
     applyDictionaryHits(ctx, field, hits);
   }
 }
 
-function scanDictionary(ctx: ParseContext, field: DictionaryField, options: Option[]): DictionaryHits {
-  const hits: DictionaryHits = { found: [], required: [], excluded: [] };
-  const supportsTagConstraints = field === 'zoneIds' || field === 'featureIds';
+function normalizeInput(text: string) {
   let normalized = '';
   const offsets: { start: number; end: number }[] = [];
   let offset = 0;
-  for (const char of ctx.text) {
+  for (const char of text) {
     const value = char.normalize('NFKC').toLowerCase();
     for (let index = 0; index < value.length; index++) {
       const current = /\s/u.test(value[index]!) ? ' ' : value[index]!;
@@ -272,6 +298,17 @@ function scanDictionary(ctx: ParseContext, field: DictionaryField, options: Opti
     }
     offset += char.length;
   }
+  return { normalized, offsets };
+}
+
+function scanDictionary(
+  ctx: ParseContext,
+  { normalized, offsets }: ReturnType<typeof normalizeInput>,
+  field: DictionaryField,
+  options: Option[],
+): DictionaryHits {
+  const hits: DictionaryHits = { found: [], required: [], excluded: [] };
+  const supportsTagConstraints = field === 'zoneIds' || field === 'featureIds';
   const matches: { start: number; end: number; id: string }[] = [];
   for (const option of options)
     for (const term of dictionaryTerms(option)) {
@@ -280,7 +317,7 @@ function scanDictionary(ctx: ParseContext, field: DictionaryField, options: Opti
       const isName = [option.label, ...Object.values(option.labels ?? {}), ...(option.aliases ?? []).map(alias => alias.text)].some(
         name => normalizeDictionaryTerm(name) === word,
       );
-      if (!isName && normalizeDictionaryTerm(ctx.text) !== word) continue;
+      if (!isName && normalized !== word) continue;
       let start = 0;
       while (start < normalized.length) {
         const index = normalized.indexOf(word, start);
@@ -349,12 +386,12 @@ function applyDictionaryHits(ctx: ParseContext, field: DictionaryField, { found,
 
 // ---------- 跨字段校验 ----------
 
-function deriveArea(ctx: ParseContext, areaMentioned: boolean) {
+function deriveArea(ctx: ParseContext) {
   const { requirement } = ctx;
   if (!requirement.lengthMm || !requirement.widthMm) return;
 
-  const area = (requirement.lengthMm * requirement.widthMm) / 1_000_000;
-  if (areaMentioned && requirement.areaM2 !== area) {
+  const area = areaFromDimensions(requirement.lengthMm, requirement.widthMm);
+  if (ctx.fieldSources.areaM2?.source === 'text' && requirement.areaM2 !== area) {
     ctx.clarify('areaM2', ctx.t('parseAreaTextConflict'));
   }
   requirement.areaM2 = area;
@@ -375,26 +412,23 @@ function checkRequiredExcludedConflict(ctx: ParseContext) {
 
 const FILLER_ONLY = /^(?:的|展台|展位|风格|行业|开口|需要|有|和|与|及|想要|希望|必须|不要|不需要|带|一个|一点|简洁|改成|改为|\s)+$/;
 
-/** 外部（如 LLM）已识别的证据片段同样视为已消费。 */
-function consumeRecognizedEvidence(ctx: ParseContext, recognizedEvidence: string[]) {
-  for (const evidence of recognizedEvidence) {
-    let start = 0;
-    while (start < ctx.text.length) {
-      const index = ctx.text.indexOf(evidence, start);
-      if (index < 0 || !evidence.length) break;
-      ctx.consumeRange(index, index + evidence.length);
-      start = index + evidence.length;
+function findUnhandledText(text: string, consumed: ParseContext['consumed'], evidence: Iterable<string>, modelUnhandled: string[] = []) {
+  const remainder = text.split('');
+  for (const [start, end] of consumed) remainder.fill(' ', start, end);
+  // 模型有时把规则已识别的条件或已经提示的歧义又列为未识别，避免重复提示。
+  const ruleRemainder = modelUnhandled.length ? remainder.join('') : '';
+  for (const fragment of evidence) {
+    if (!fragment) continue;
+    let start = text.indexOf(fragment);
+    while (start !== -1) {
+      remainder.fill(' ', start, start + fragment.length);
+      start = text.indexOf(fragment, start + fragment.length);
     }
   }
-}
-
-function findUnhandledText(ctx: ParseContext): string[] {
-  const remainder = ctx.text
-    .split('')
-    .map((char, index) => (ctx.consumed.some(([start, end]) => index >= start && index < end) ? ' ' : char))
-    .join('');
-  return remainder
+  const unhandled = remainder
+    .join('')
     .split(/[，,。；;\n]/)
     .map(value => value.trim())
     .filter(value => value && !FILLER_ONLY.test(value));
+  return [...new Set([...unhandled, ...modelUnhandled.filter(item => ruleRemainder.includes(item))])];
 }

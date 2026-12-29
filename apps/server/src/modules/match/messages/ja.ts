@@ -43,6 +43,7 @@ export const ja: Messages = {
   parseDimInvalid: '寸法はミリ単位までの正の数で指定してください。修正してください。',
   parseHeightNeedsSize: 'プランの高さは、明確な間口・奥行きと合わせて完全な寸法として選択する必要があります。ご確認ください。',
   parseHeightNoSize: '該当する完全なプラン寸法がありません。既存の寸法を選択するか、担当者にご相談ください。',
+  parseAreaInvalid: '面積は 0 を超え 1,000,000 ㎡ 以下の値を小数点以下 6 桁以内で入力してください。',
   parseAreaMultiple: '複数の面積が見つかりました。最終的な面積を確認してください。',
   parseDirection: '「{text}」の間口と奥行きの方向が不明確です。左右を間口、前後を奥行きとして確認してください。',
   parseOpeningConflict: '開口面数が矛盾しています。ご確認ください。',

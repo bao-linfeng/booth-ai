@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { emptyRequirement, type Catalog } from '../../src/modules/match/domain.js';
+import { emptyRequirement, validateRequirement, type Catalog } from '../../src/modules/match/domain.js';
 import { parseRequirement } from '../../src/modules/match/requirements/parse.js';
 
 const catalog: Catalog = {
@@ -35,14 +35,28 @@ test('text overrides form dimensions and replaces the entire style selection whi
   assert.ok(result.overrides.some(override => override.field === 'styleIds' && JSON.stringify(override.value) === '["tech"]'));
 });
 
-test('ambiguous dimension and unknown text block matching until clarified', () => {
+test('ambiguity and entirely unknown text each get one distinct clarification', () => {
   const ambiguous = parseRequirement('6×3', emptyRequirement(), catalog);
   assert.equal(ambiguous.status, 'needs_clarification');
   assert.ok(ambiguous.clarifications.some(item => item.field === 'lengthMm'));
   const unknown = parseRequirement('需要奇特舞台', emptyRequirement(), catalog);
   assert.equal(unknown.status, 'needs_clarification');
-  assert.ok(unknown.clarifications.some(item => item.field === 'text'));
-  assert.ok(unknown.unhandledText.length);
+  assert.deepEqual(
+    unknown.clarifications.map(item => item.field),
+    ['text'],
+  );
+  assert.deepEqual(unknown.unhandledText, ['需要奇特舞台']);
+  const partial = parseRequirement('长宽 6×3，灯光要有科技感', emptyRequirement(), { ...catalog, styles: [] });
+  assert.deepEqual(
+    partial.clarifications.map(item => item.field),
+    ['text'],
+  );
+  assert.notEqual(partial.clarifications[0]!.question, unknown.clarifications[0]!.question);
+  assert.deepEqual(partial.unhandledText, ['灯光要有科技感']);
+  assert.equal(partial.requirement.areaM2, 18);
+  const withForm = parseRequirement('灯光要有科技感', { ...emptyRequirement(), widthMm: 3000 }, { ...catalog, styles: [] });
+  assert.deepEqual(withForm.clarifications, partial.clarifications);
+  assert.equal(parseRequirement('一个展台', emptyRequirement(), catalog).status, 'needs_clarification');
 });
 
 test('dimension pairs labelled length-then-width are assigned in order', () => {
@@ -104,4 +118,51 @@ test('opening count is parsed without adding an opening direction field', () => 
   assert.equal(result.status, 'ready');
   assert.equal(result.requirement.openingCount, 2);
   assert.equal(Object.keys(result.requirement).includes('openSides'), false);
+});
+
+test('areas use exact square millimetres for input, derived dimensions and conflicts', () => {
+  for (const areaM2 of [0.000001, 18.1, 18.000001, 999999.999999, 1000000]) {
+    const result = parseRequirement(`面积${areaM2}平方米`, emptyRequirement(), catalog);
+    assert.equal(result.status, 'ready');
+    assert.equal(validateRequirement(result.requirement, catalog).areaM2, areaM2);
+  }
+  const dimensions = parseRequirement('长宽1.001×3.621，面积3.624621㎡', emptyRequirement(), catalog);
+  assert.equal(dimensions.status, 'ready');
+  assert.equal(dimensions.requirement.areaM2, 3.624621);
+  const conflict = parseRequirement('长宽 5*3.62，面积18.100001平方米', emptyRequirement(), catalog);
+  assert.equal(conflict.requirement.areaM2, 18.1);
+  assert.deepEqual(
+    conflict.clarifications.map(item => item.field),
+    ['areaM2'],
+  );
+  for (const areaM2 of [-1, 0, 1000001, 18.1000001]) {
+    const result = parseRequirement(`面积${areaM2}平方米`, emptyRequirement(), catalog);
+    assert.equal(result.requirement.areaM2, null);
+    assert.deepEqual(
+      result.clarifications.map(item => item.field),
+      ['areaM2'],
+    );
+    assert.throws(() => validateRequirement({ ...emptyRequirement(), areaM2 }, catalog), { statusCode: 400 });
+  }
+});
+
+test('required/excluded tag conflicts retain their text sources and can be corrected with the original form', () => {
+  const options = { ...catalog, features: [{ id: 'led', label: '灯箱' }], budgetTiers: [{ id: 'low', label: '低预算' }] };
+  const form = { ...emptyRequirement(), lengthMm: 6000, widthMm: 3000, areaM2: 18, budgetTierId: 'low' };
+  for (const [label, id, required, excluded] of [
+    ['储藏间', 'storage', 'requiredZoneIds', 'excludedZoneIds'],
+    ['灯箱', 'led', 'requiredFeatureIds', 'excludedFeatureIds'],
+  ] as const) {
+    const conflict = parseRequirement(`必须${label}，不要${label}`, form, options);
+    assert.deepEqual(
+      conflict.clarifications.map(item => item.field),
+      ['keywords'],
+    );
+    assert.equal(conflict.fieldSources[required]?.source, 'text');
+    assert.equal(conflict.fieldSources[excluded]?.source, 'text');
+    assert.throws(() => validateRequirement(conflict.requirement, options), { statusCode: 400 });
+    const corrected = parseRequirement(`不要${label}`, form, options);
+    assert.equal(corrected.status, 'ready');
+    assert.deepEqual(validateRequirement(corrected.requirement, options), { ...form, [excluded]: [id] });
+  }
 });

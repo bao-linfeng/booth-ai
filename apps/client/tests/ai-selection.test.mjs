@@ -68,7 +68,7 @@ const catalog = {
     { id: '6x4', label: '6x4', lengthMm: 6000, widthMm: 4000, heightMm: 3000 },
   ],
   openingCounts: [{ id: '2', label: '2 面开口' }],
-  productSystems: [], styles: [], industries: [{ id: 'medical', label: '医疗健康' }], budgetTiers: [],
+  productSystems: [], styles: [], industries: [{ id: 'medical', label: '医疗健康' }], budgetTiers: [{ id: 'medium', label: '中档' }],
   zones: [{ id: 'meeting', label: '洽谈区' }], features: [],
 }
 function matchResponse(body, status) {
@@ -87,7 +87,7 @@ function matchResponse(body, status) {
     attemptId: body.attemptId, matchId: 'search-1',
   }
 }
-async function mount({ restore = false, status = 'matched', schemeImages, parsed = {} } = {}) {
+async function mount({ restore = false, status = 'matched', schemeImages, parsed = { zoneIds: ['meeting'] }, parseReply, matchReply } = {}) {
   if (!restore) sessionStorage.clear()
   const calls = []
   globalThis.__aiSelection = {
@@ -99,10 +99,10 @@ async function mount({ restore = false, status = 'matched', schemeImages, parsed
       if (path === '/api/v1/client/match/requirements/parse') return { code: 0, data: {
         status: 'ready', requirement: { ...call.options.body.form, ...parsed }, parser: 'rules', degraded: false,
         fieldSources: {}, overrides: [], clarifications: [], unhandledText: [], warnings: [],
-        attemptId: call.options.body.attemptId, parseId: 'parse-1',
+        attemptId: call.options.body.attemptId, parseId: 'parse-1', ...await parseReply?.(call.options.body),
       } }
-      if (path === '/api/v1/client/match/records') return { code: 0, data: matchResponse(call.options.body, status) }
-      if (path.startsWith('/api/v1/client/schemes/') && schemeImages) return { code: 0, data: { images: structuredClone(schemeImages) } }
+      if (path === '/api/v1/client/match/records') return { code: 0, data: matchReply ? await matchReply(call.options.body) : matchResponse(call.options.body, status) }
+      if (path.startsWith('/api/v1/client/schemes/') && schemeImages) return { code: 0, data: { images: structuredClone(await schemeImages) } }
       assert.fail(`Unexpected API: ${path}`)
     },
   }
@@ -131,8 +131,8 @@ async function input(container, selector, value) {
   element.dispatchEvent(new Event('input', { bubbles: true }))
   await settle()
 }
-async function selectSize(container, label = '6x3') {
-  const trigger = container.querySelector('[aria-label="方案尺寸"]')
+async function selectSize(container, label = '6x3', field = '方案尺寸') {
+  const trigger = container.querySelector('[aria-label="' + field + '"]')
   assert.ok(trigger, 'Missing 方案尺寸 select trigger')
   trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   await nextTick(); await nextTick()
@@ -144,6 +144,7 @@ async function selectSize(container, label = '6x3') {
   await settle()
 }
 const posts = mounted => mounted.calls.filter(call => call.options?.method === 'POST')
+const savedResult = () => JSON.parse(sessionStorage.getItem(sessionKey + ':result'))
 const saved = () => JSON.parse(sessionStorage.getItem(sessionKey))
 function assertEditor(container, visible) {
   assert.equal(!!container.querySelector('#requirement-editor'), visible)
@@ -215,7 +216,7 @@ test('random submit and session reload keep the editor beside inspiration result
     assert.match(mounted.container.textContent, /灵感推荐 · 尚未按需求筛选/)
     assert.match(mounted.container.textContent, /SC-6030/)
     assert.equal(posts(mounted).length, 0)
-    assert.equal(saved().liveMatchData.mode, 'random')
+    assert.equal(savedResult().mode, 'random')
   } finally { await mounted.close() }
 })
 
@@ -340,7 +341,7 @@ for (const scenario of [
       mounted = await mount({ restore: true, schemeImages: scenario.images })
       assert.equal(mounted.calls.filter(call => call.path === '/api/v1/client/schemes/SC-6030').length, 1)
       assert.equal(posts(mounted).length, 0)
-      assert.equal(saved().liveMatchData.items[0].images[0].previewUrl, scenario.url)
+      assert.equal(savedResult().items[0].images[0].previewUrl, scenario.url)
       assert.equal(saved().imagesExpiresAt > Date.now() + 200_000, scenario.extended)
       assert.deepEqual(saved().activeImageByCode, { 'SC-6030': 0 })
     } finally { await mounted.close() }
@@ -358,11 +359,11 @@ for (const status of ['matched', 'no_match']) {
       assertEditor(mounted.container, true)
       assertSameNode(document.activeElement, mounted.container.querySelector('#requirement-text'), "document.activeElement vs mounted.container.querySelector('#requirement-text')")
       const postCount = posts(mounted).length
-      const snapshot = saved().snapshot
+      const snapshot = savedResult()
       await click(mounted.container, '医疗 · 带储藏间')
       assert.equal(mounted.container.querySelector('#requirement-text').value, '医疗健康行业，必须有储藏间')
       assert.equal(posts(mounted).length, postCount)
-      assert.equal(saved().snapshot, snapshot)
+      assert.deepEqual(savedResult(), snapshot)
       assert.equal(saved().state, status === 'matched' ? 'results' : 'empty')
       assert.match(mounted.container.textContent, /当前为上次匹配结果/)
       assert.equal([...mounted.container.querySelectorAll('button')].some(element => element.textContent.trim() === '收起编辑'), false)
@@ -521,5 +522,214 @@ test('a custom size parsed from the description is shown in the size select inst
     await click(mounted.container, '匹配方案')
     await click(mounted.container, '修改需求')
     assert.match(mounted.container.querySelector('[aria-label="方案尺寸"]').textContent, /自定义 7 × 4\.5 m/)
+  } finally { await mounted.close() }
+})
+
+function clarification(field, question, requirement, unhandledText = []) {
+  return { status: 'needs_clarification', requirement, unhandledText, degraded: true,
+    clarifications: [{ field, question, reason: 'NEEDS_CONFIRMATION', candidates: [] }] }
+}
+
+for (const [name, required, excluded] of [
+  ['储藏间', 'requiredZoneIds', 'excludedZoneIds'], ['灯箱', 'requiredFeatureIds', 'excludedFeatureIds'],
+]) {
+  test(`reparsing ${name} discards old conflict after reload and preserves manual dimensions and budget`, async () => {
+    const parseReply = ({ text, form }) => text.startsWith('必须')
+      ? clarification('keywords', '同一功能同时被要求和禁止，请修正。', { ...form, [required]: ['tag'], [excluded]: ['tag'] })
+      : { requirement: { ...form, [excluded]: ['tag'] }, parseId: 'parse-2' }
+    let mounted = await mount({ parseReply })
+    try {
+      await selectSize(mounted.container)
+      await input(mounted.container, '#requirement-text', `必须${name}，不要${name}`)
+      await click(mounted.container, '匹配方案')
+      assert.equal(button(mounted.container, '确认并继续匹配').disabled, true)
+      assert.equal(posts(mounted).length, 1)
+      await click(mounted.container, '修改需求')
+      await selectSize(mounted.container, '中档', '材料购买预算')
+      await mounted.close()
+      mounted = await mount({ restore: true, parseReply })
+      await input(mounted.container, '#clarification-text', '不要' + name)
+      await click(mounted.container, '重新解析文字')
+      const [parse, match] = posts(mounted).map(call => call.options.body)
+      assert.deepEqual(parse.form[required], [])
+      assert.deepEqual(parse.form[excluded], [])
+      assert.deepEqual(match.requirement, { ...parse.form, [excluded]: ['tag'] })
+      assert.equal(match.requirement.lengthMm, 6000)
+      assert.equal(match.requirement.budgetTierId, 'medium')
+      assert.equal(match.parseId, 'parse-2')
+      assert.equal(match.attemptId, parse.attemptId)
+    } finally { await mounted.close() }
+  })
+}
+
+test('partial descriptions require an explicit choice, retain the text for manual service and re-evaluate edits', async () => {
+  const text = '长宽 6×3，灯光要有科技感'
+  const mounted = await mount({ parseReply: ({ form }) => clarification('text', '请确认', { ...form, lengthMm: 6000, widthMm: 3000, areaM2: 18 }, ['灯光要有科技感']) })
+  try {
+    await input(mounted.container, '#requirement-text', text)
+    await click(mounted.container, '匹配方案')
+    assert.equal(posts(mounted).length, 1)
+    assert.match(mounted.container.textContent, /本次仅使用以下条件匹配.*18 ㎡/s)
+    await input(mounted.container, '#clarification-text', text + '。')
+    assert.equal(button(mounted.container, '按已识别条件继续匹配').disabled, true)
+    await input(mounted.container, '#clarification-text', text)
+    await click(mounted.container, '按已识别条件继续匹配')
+    const body = posts(mounted)[1].options.body
+    assert.deepEqual(body.inputContext, { textProvided: true, text, degradedParse: true })
+    assert.equal(body.requirement.areaM2, 18)
+    assert.equal(body.mode, 'filtered')
+    assert.equal(body.parseId, 'parse-1')
+    await click(mounted.container, '修改需求')
+    await selectSize(mounted.container, '6x4')
+    await click(mounted.container, '重新匹配方案')
+    assert.equal(posts(mounted).length, 2)
+    await click(mounted.container, '转人工确认')
+    await input(document, '#manual-name', '测试')
+    await input(document, '#manual-contact', 'test@example.com')
+    await click(document, '继续填写完整申请')
+    const context = readManualHandoff()
+    assert.equal(context.originalDescription, text)
+    assert.equal(context.confirmedRequirements.areaM2, 24)
+    assert.equal(context.unresolvedQuestions.filter(item => item.includes('灯光要有科技感')).length, 1)
+  } finally { await mounted.close() }
+})
+
+test('unknown-only descriptions never trigger random or filtered matches until a condition is supplied', async () => {
+  const mounted = await mount({ parseReply: ({ form, text }) => clarification('text', '请确认', form, [text]) })
+  try {
+    await input(mounted.container, '#requirement-text', '灯光要有科技感')
+    await click(mounted.container, '匹配方案')
+    assert.equal(mounted.container.textContent.split('请修改描述或补充条件').length, 2)
+    assert.doesNotMatch(mounted.container.textContent, /按已识别条件继续匹配|确认并继续匹配/)
+    await click(mounted.container, '修改需求')
+    await selectSize(mounted.container)
+    assert.equal(posts(mounted).length, 1)
+    await click(mounted.container, '按已识别条件继续匹配')
+    assert.equal(posts(mounted)[1].options.body.mode, 'filtered')
+  } finally { await mounted.close() }
+})
+
+test('ambiguous dimensions need both directions and matching uses exact square millimetres', async () => {
+  const mounted = await mount({ parseReply: ({ form }) => clarification('lengthMm', '确认长宽方向', form) })
+  try {
+    await input(mounted.container, '#requirement-text', '5×3.62')
+    await click(mounted.container, '匹配方案')
+    await input(mounted.container, '#clarification-0-lengthMm', '5')
+    assert.equal(button(mounted.container, '确认并继续匹配').disabled, true)
+    await input(mounted.container, '#clarification-0-widthMm', '3.62')
+    await click(mounted.container, '确认并继续匹配')
+    assert.equal(posts(mounted)[1].options.body.requirement.areaM2, 18.1)
+  } finally { await mounted.close() }
+})
+
+test('invalid area, excess decimals and a one-square-millimetre conflict cannot be confirmed', async () => {
+  const mounted = await mount({ parseReply: ({ form }) => clarification('areaM2', '请修正面积', form) })
+  try {
+    await input(mounted.container, '#requirement-text', '面积0平方米')
+    await click(mounted.container, '匹配方案')
+    for (const value of ['0', '1000001', '18.1000001']) {
+      await input(mounted.container, '#clarification-0-areaM2', value)
+      assert.equal(button(mounted.container, '确认并继续匹配').disabled, true)
+      assert.match(mounted.container.textContent, /6 位小数/)
+    }
+    await input(mounted.container, '#clarification-0-lengthMm', '5')
+    await input(mounted.container, '#clarification-0-widthMm', '3.62')
+    await input(mounted.container, '#clarification-0-areaM2', '18.100001')
+    assert.equal(button(mounted.container, '确认并继续匹配').disabled, true)
+    assert.match(mounted.container.textContent, /面积与长宽不一致/)
+    await input(mounted.container, '#clarification-0-areaM2', '18.1')
+    await click(mounted.container, '确认并继续匹配')
+    assert.equal(posts(mounted)[1].options.body.requirement.areaM2, 18.1)
+  } finally { await mounted.close() }
+})
+
+test('late matches are ignored after navigating away, with interrupted draft restored', async () => {
+  const pending = Promise.withResolvers()
+  let mounted = await mount({ matchReply: async body => { await pending.promise; return matchResponse(body, 'matched') } })
+  try {
+    await selectSize(mounted.container)
+    await click(mounted.container, '匹配方案')
+    await mounted.close()
+    mounted = await mount({ restore: true })
+    assert.match(mounted.container.textContent, /上次请求因页面离开而中断/)
+    assert.equal(saved().requirement.areaM2, 18)
+    pending.resolve()
+    await settle()
+    assert.equal(savedResult(), null)
+    assert.equal(posts(mounted).length, 0)
+  } finally { await mounted.close() }
+})
+
+for (const reset of [true, false]) {
+  test(`old image refresh cannot replace a ${reset ? 'reset' : 'new match'}`, async () => {
+    let mounted = await mount()
+    const pending = Promise.withResolvers()
+    try {
+      await selectSize(mounted.container)
+      await click(mounted.container, '匹配方案')
+      await mounted.close()
+      sessionStorage.setItem(sessionKey, JSON.stringify({ ...saved(), imagesExpiresAt: 0 }))
+      mounted = await mount({ restore: true, schemeImages: pending.promise })
+      assert.ok(mounted.calls.some(call => call.path.endsWith('/SC-6030')))
+      await click(mounted.container, '修改需求')
+      await click(mounted.container, reset ? '重置需求' : '重新匹配方案')
+      pending.resolve([freshFront])
+      await settle()
+      if (reset) {
+        assert.equal(saved(), null)
+        assert.equal(savedResult(), null)
+      } else assert.equal(savedResult().items[0].images[0].previewUrl, '/front.webp')
+    } finally { await mounted.close() }
+  })
+}
+
+test('result corruption only removes the result, preserves the editable draft and blocks handoff', async () => {
+  let mounted = await mount()
+  try {
+    await selectSize(mounted.container)
+    await click(mounted.container, '匹配方案')
+    await mounted.close()
+    const result = savedResult()
+    delete result.items[0].differences
+    sessionStorage.setItem(sessionKey + ':result', JSON.stringify(result))
+    mounted = await mount({ restore: true })
+    assertEditor(mounted.container, true)
+    assert.match(mounted.container.textContent, /面积 18 ㎡/)
+    assert.equal(readSelectionQuoteHandoff('SC-6030', 'search-1'), null)
+    assert.equal(posts(mounted).length, 0)
+  } finally { await mounted.close() }
+})
+
+test('manual escalation keeps the disputed description and does not submit contradictory fields or overwrite a receipt', () => {
+  sessionStorage.clear()
+  const receipt = { projectId: 'project-1', projectNo: 'MR-1' }
+  sessionStorage.setItem('booth:manual-draft', JSON.stringify({ receipt }))
+  const context = { originalDescription: '必须储藏间，不要储藏间', unresolvedQuestions: ['同一功能同时被要求和禁止，请修正。'],
+    confirmedRequirements: { ...emptyRequirement(), requiredZoneIds: ['storage', 'meeting'], excludedZoneIds: ['storage'], requiredFeatureIds: ['light'], excludedFeatureIds: ['light', 'arc'] } }
+  writeManualHandoff(context, { owner: null, name: '测试', contact: 'test@example.com' })
+  const manual = readManualHandoff()
+  assert.equal(manual.originalDescription, context.originalDescription)
+  assert.deepEqual(manual.unresolvedQuestions, context.unresolvedQuestions)
+  assert.deepEqual(manual.confirmedRequirements, { ...emptyRequirement(), requiredZoneIds: ['meeting'], excludedFeatureIds: ['arc'] })
+  assert.deepEqual(JSON.parse(sessionStorage.getItem('booth:manual-draft')), { receipt })
+})
+
+test('editing only the draft leaves the result storage untouched and preserves the parse baseline', async () => {
+  const mounted = await mount({ parsed: { maxHeightMm: 4500 } })
+  try {
+    await input(mounted.container, '#requirement-text', '限高4.5米')
+    await click(mounted.container, '匹配方案')
+    await click(mounted.container, '修改需求')
+    const resultKey = sessionKey + ':result'
+    const marker = { ...savedResult(), marker: 'unchanged' }
+    sessionStorage.setItem(resultKey, JSON.stringify(marker))
+    await input(mounted.container, '#requirement-maxHeightMm', '4.2')
+    assert.equal(saved().requirement.maxHeightMm, 4200)
+    assert.equal(saved().parseResult.requirement.maxHeightMm, 4500)
+    assert.equal('parsedRequirement' in saved(), false)
+    assert.equal('snapshot' in saved(), false)
+    assert.equal('liveMatchData' in saved(), false)
+    assert.deepEqual(savedResult(), marker)
+    assert.equal(readSelectionQuoteHandoff('SC-6030', 'search-1'), null)
   } finally { await mounted.close() }
 })

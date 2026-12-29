@@ -1,6 +1,6 @@
 import { onMounted, onUnmounted, ref, type Ref } from 'vue'
 import { getSchemeImages } from '@/services/api/match/requirements'
-import type { MatchItem, MatchResponse, SchemeImage } from './types'
+import type { MatchItem, SelectionResult, SchemeImage } from './types'
 
 // 拿到链接后按 270 秒有效期计，剩余不足 30 秒即换新；页面可见时每分钟检查一次
 const linkLifetimeMs = 270_000
@@ -9,9 +9,9 @@ const pollIntervalMs = 60_000
 
 /**
  * 匹配结果图片的链接生命周期：记录链接有效期与每个方案当前展示的图片序号，过期后按 assetId 换新链接。
- * 换链接直接替换 match 中的 items；刷新期间结果被替换（重新匹配、重置、切换预览）或页面卸载则丢弃本次刷新。
+ * 换链接直接替换 match 中的 items；刷新期间结果被替换（重新匹配、重置）或页面卸载则丢弃本次刷新。
  */
-export function useSchemeImages(match: Ref<MatchResponse | null>, enabled: () => boolean) {
+export function useSchemeImages(match: Ref<SelectionResult | null>) {
   const activeImageByCode = ref<Record<string, number>>({})
   const imagesExpiresAt = ref(0)
   let refreshing = false
@@ -48,11 +48,11 @@ export function useSchemeImages(match: Ref<MatchResponse | null>, enabled: () =>
 
   async function refreshExpired() {
     const items = match.value?.items
-    if (refreshing || disposed || !enabled() || !items?.length || imagesExpiresAt.value > Date.now() + refreshMarginMs) return
+    if (refreshing || disposed || !items?.length || imagesExpiresAt.value > Date.now() + refreshMarginMs) return
     refreshing = true
     try {
       const refreshed = await Promise.all(items.map(refreshItem))
-      if (disposed || !enabled() || !match.value || match.value.items !== items) return
+      if (disposed || !match.value || match.value.items !== items) return
       match.value = { ...match.value, items: refreshed.map((item, index) => item ?? items[index]) }
       if (refreshed.every(Boolean)) imagesExpiresAt.value = Date.now() + linkLifetimeMs
     } finally {

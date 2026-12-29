@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SlidersHorizontal } from 'lucide-vue-next'
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui/accordion'
+import { areaFromDimensions } from './requirements'
 import OptionSelect from './OptionSelect.vue'
 import RequirementField from './RequirementField.vue'
 import type { Catalog, Option, Requirement } from './types'
@@ -38,7 +39,7 @@ const sizePlaceholder = computed(() => {
 })
 function selectSize(id: string | null) {
   const size = commonSizes.value.find(item => item.id === id)
-  emit('update:modelValue', { ...props.modelValue, boothSpaceId: size?.id ?? null, lengthMm: size?.lengthMm ?? null, widthMm: size?.widthMm ?? null, areaM2: size ? size.lengthMm * size.widthMm / 1_000_000 : null })
+  emit('update:modelValue', { ...props.modelValue, boothSpaceId: size?.id ?? null, lengthMm: size?.lengthMm ?? null, widthMm: size?.widthMm ?? null, areaM2: size ? areaFromDimensions(size.lengthMm, size.widthMm) : null })
 }
 </script>
 

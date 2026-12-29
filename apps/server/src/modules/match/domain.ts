@@ -1,6 +1,6 @@
 import type { Renditions } from '../media/renditions.js';
 
-export const rulesVersion = 'selection-2026-12-28';
+export const rulesVersion = 'selection-2026-12-29';
 
 export interface MatchDiagnostics {
   reviewedPublished: number;
@@ -153,6 +153,18 @@ export function invalid(message: string): never {
   throw Object.assign(new Error(message), { statusCode: 400 });
 }
 
+const MM2_PER_M2 = 1_000_000;
+const MAX_AREA_M2 = 1_000_000;
+
+export function areaFromDimensions(lengthMm: number, widthMm: number): number {
+  return (lengthMm * widthMm) / MM2_PER_M2;
+}
+
+/** 平方毫米为最小单位。先取整再转回平方米，避免浮点除法导致合法小数不满足 multipleOf。 */
+export function isValidArea(areaM2: number): boolean {
+  return areaM2 > 0 && areaM2 <= MAX_AREA_M2 && Math.round(areaM2 * MM2_PER_M2) / MM2_PER_M2 === areaM2;
+}
+
 export function validateRequirement(input: Requirement, catalog: Catalog): Requirement {
   const r = structuredClone(input);
   if (r.boothSpaceId !== null) {
@@ -163,9 +175,10 @@ export function validateRequirement(input: Requirement, catalog: Catalog): Requi
     r.lengthMm = size.lengthMm;
     r.widthMm = size.widthMm;
   }
+  if (r.areaM2 !== null && !isValidArea(r.areaM2)) invalid('Invalid area');
   if (r.lengthMm && r.widthMm) {
-    const area = (r.lengthMm * r.widthMm) / 1_000_000;
-    if (r.areaM2 !== null && Math.abs(area - r.areaM2) > 0.0000001) invalid('Area conflicts with dimensions');
+    const area = areaFromDimensions(r.lengthMm, r.widthMm);
+    if (r.areaM2 !== null && area !== r.areaM2) invalid('Area conflicts with dimensions');
     r.areaM2 = area;
   }
   if (r.openingCount !== null && !catalog.openingCounts.some(option => option.id === String(r.openingCount)))
@@ -228,7 +241,7 @@ export const requirementSchema = {
     lengthMm: nullableDimension,
     widthMm: nullableDimension,
     maxHeightMm: nullableDimension,
-    areaM2: { anyOf: [{ type: 'number', exclusiveMinimum: 0, maximum: 1_000_000, multipleOf: 0.000001 }, { type: 'null' }] },
+    areaM2: { type: ['number', 'null'], exclusiveMinimum: 0, maximum: MAX_AREA_M2, description: '平方米，最多 6 位小数' },
     openingCount: { anyOf: [{ type: 'integer', minimum: 1, maximum: 4 }, { type: 'null' }] },
     productSystemId: nullableId,
     styleIds: ids,

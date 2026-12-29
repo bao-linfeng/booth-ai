@@ -1,7 +1,8 @@
+import { sameRequirement } from './requirements'
 import type { MatchItem, Requirement } from './types'
-import { isRecord, isRequirement, isStringArray, readSelectionSession, selectionSnapshot } from './session'
+import { isRecord, isRequirement, isStringArray, readSelectionSession } from './session'
 
-// 智选页 → 报价页 / 人工需求页的交接数据。写入方只有 Match，读取方只有 SchemeQuote；结构变更只改这里。
+// 方案匹配结果交给报价页和换主题页，人工需求单独保存。
 const manualContextKey = 'booth:manual-context'
 /** 人工需求页的表单草稿；由 QuoteRequest 维护，智选页只在没有进行中的提交时预填联系人 */
 export const manualDraftKey = 'booth:manual-draft'
@@ -34,7 +35,7 @@ export function readSelectionQuoteHandoff(schemeCode: string, matchId: string | 
   const session = readSelectionSession()
   const match = session?.liveMatchData
   if (!session || !match || session.state !== 'results' || match.status !== 'matched' || match.mode !== 'filtered') return null
-  if (session.snapshot !== selectionSnapshot(session.requirement, session.text)) return null
+  if (session.submittedText !== session.text || !sameRequirement(match.requirement, session.requirement)) return null
   if (session.matchId !== matchId) return null
   const item = match.items.find(candidate => candidate.code === schemeCode)
   if (!item) return null
@@ -57,7 +58,16 @@ function hasManualSubmission() {
 
 export function writeManualHandoff(context: ManualHandoff, contact: ManualContact) {
   try {
-    sessionStorage.setItem(manualContextKey, JSON.stringify(context))
+    // 互相矛盾的选项只保留在原文和待确认问题中，否则人工申请也会被服务端拒绝。
+    const r = context.confirmedRequirements
+    const confirmedRequirements = {
+      ...r,
+      requiredZoneIds: r.requiredZoneIds.filter(id => !r.excludedZoneIds.includes(id)),
+      excludedZoneIds: r.excludedZoneIds.filter(id => !r.requiredZoneIds.includes(id)),
+      requiredFeatureIds: r.requiredFeatureIds.filter(id => !r.excludedFeatureIds.includes(id)),
+      excludedFeatureIds: r.excludedFeatureIds.filter(id => !r.requiredFeatureIds.includes(id)),
+    }
+    sessionStorage.setItem(manualContextKey, JSON.stringify({ ...context, confirmedRequirements }))
     if (hasManualSubmission()) return
     const channel = contact.contact.includes('@') ? { email: contact.contact } : { phone: contact.contact }
     sessionStorage.setItem(manualDraftKey, JSON.stringify({ owner: contact.owner, pending: null, pendingManual: null, form: { contactName: contact.name, ...channel } }))

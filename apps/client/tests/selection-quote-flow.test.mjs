@@ -103,7 +103,7 @@ async function mount() {
       calls.push(call)
       if (path.startsWith('/api/v1/client/catalog/options')) return { code: 0, data: structuredClone(catalog) }
       if (path === '/api/v1/client/match/requirements/parse') return { code: 0, data: {
-        status: 'ready', requirement: call.body.form, parser: 'rules', degraded: false,
+        status: 'ready', requirement: { ...call.body.form, zoneIds: ['meeting'] }, parser: 'rules', degraded: false,
         fieldSources: {}, overrides: [], clarifications: [], unhandledText: [], warnings: [], attemptId: call.body.attemptId, parseId: 'parse-1',
       } }
       if (path === '/api/v1/client/match/records') return { code: 0, data: matchResponse(call.body) }
@@ -192,6 +192,11 @@ test('a saved selection with legacy searchId still attaches to the matching quot
     const quoteLink = await selectAndOpenQuote(mounted)
     const key = 'booth-ai:ai-selection'
     const saved = JSON.parse(sessionStorage.getItem(key))
+    saved.version = 5
+    saved.liveMatchData = JSON.parse(sessionStorage.getItem(key + ':result'))
+    saved.snapshot = JSON.stringify({ requirement: saved.liveMatchData.requirement, text: saved.liveMatchData.submittedText })
+    saved.parsedRequirement = saved.parseResult.requirement
+    sessionStorage.removeItem(key + ':result')
     for (const record of [saved, saved.liveMatchData]) {
       record.searchId = record.matchId
       delete record.matchId
@@ -246,3 +251,27 @@ test('selection → detail → theme: the view chosen on the result card stays s
     assert.match(mounted.container.textContent, /可用积分\s*20 积分/)
   } finally { await mounted.close() }
 })
+
+for (const [field, change, attached] of [
+  ['unused diagnostics and suggestions', result => { result.diagnostics = null; result.suggestions = 3 }, true],
+  ['attemptId', result => { result.attemptId = 'another-attempt' }, false],
+  ['parseId', result => { result.parseId = 'another-parse' }, false],
+  ['visitorId', result => { result.visitorId = 'another-visitor' }, false],
+  ['scheme summary', result => { delete result.items[0].pendingConfirmations }, false],
+]) {
+  test(`selection → detail → quote: damaged ${field} ${attached ? 'preserves' : 'blocks'} the handoff`, async () => {
+    const mounted = await mount()
+    try {
+      const quoteLink = await selectAndOpenQuote(mounted)
+      const key = 'booth-ai:ai-selection:result'
+      const result = JSON.parse(sessionStorage.getItem(key))
+      change(result)
+      sessionStorage.setItem(key, JSON.stringify(result))
+      await navigate(mounted, quoteLink)
+      const body = await submitQuote(mounted)
+      assert.equal('requirementContext' in body, attached)
+      assert.equal(body.matchId, 'search-1')
+      assert.equal(JSON.parse(sessionStorage.getItem('booth-ai:ai-selection')).text, description)
+    } finally { await mounted.close() }
+  })
+}

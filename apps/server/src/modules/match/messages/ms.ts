@@ -45,6 +45,7 @@ export const ms: Messages = {
   parseDimInvalid: 'Dimensi mestilah nombor positif yang tepat hingga milimeter. Sila betulkan.',
   parseHeightNeedsSize: 'Ketinggian reka bentuk mesti dipilih bersama panjang dan lebar yang jelas sebagai saiz lengkap. Sila sahkan.',
   parseHeightNoSize: 'Tiada saiz reka bentuk lengkap yang sepadan. Sila pilih saiz sedia ada atau serahkan kepada penasihat.',
+  parseAreaInvalid: 'Masukkan keluasan melebihi 0 dan sehingga 1,000,000 m², dengan maksimum 6 tempat perpuluhan.',
   parseAreaMultiple: 'Beberapa keluasan ditemui. Sila sahkan keluasan akhir.',
   parseDirection:
     'Arah panjang dan lebar bagi "{text}" tidak jelas. Sila sahkan, dengan kiri-kanan sebagai panjang dan depan-belakang sebagai lebar.',

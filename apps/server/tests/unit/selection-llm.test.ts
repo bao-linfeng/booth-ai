@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { emptyRequirement, type Catalog } from '../../src/modules/match/domain.js';
 import { mergeExtraction, parseWithModels, requestExtraction } from '../../src/modules/match/requirements/llm.js';
+import { parseRequirement } from '../../src/modules/match/requirements/parse.js';
 import { matchSchemes } from '../../src/modules/match/records/match.js';
 import type { ActiveAiModel } from '../../src/infra/ai/types.js';
 import { activeModel } from '../helpers/ai-fixtures.js';
@@ -219,12 +220,18 @@ test('fields outside the sidebar requirement are rejected', () => {
 
 test('ambiguous dimensions do not discard reliable model fields or get silently assigned', () => {
   const result = mergeExtraction('6×3米，简洁现代', emptyRequirement(), fullCatalog, {
-    fields: { lengthMm: { value: 6000, evidence: '6×3米' }, styleIds: { value: ['modern'], evidence: '简洁现代' } },
+    fields: {
+      lengthMm: { value: 6000, evidence: '6×3米' },
+      widthMm: { value: 3000, evidence: '6×3米' },
+      styleIds: { value: ['modern'], evidence: '简洁现代' },
+    },
     unhandledText: ['6×3米'],
   });
   assert.equal(result.parser, 'llm');
   assert.equal(result.status, 'needs_clarification');
   assert.equal(result.requirement.lengthMm, null);
+  assert.equal(result.requirement.widthMm, null);
+  assert.equal(result.clarifications.length, 1);
   assert.deepEqual(result.requirement.styleIds, ['modern']);
   assert.ok(result.clarifications.some(item => item.field === 'lengthMm'));
 });
@@ -269,13 +276,12 @@ test('primary failure switches to backup and both failures degrade to rules', as
     if (model.model === 'qwen') throw Object.assign(new Error('Model unavailable'), { status: 429 });
     return { fields: { styleIds: { value: ['modern'], evidence: '简洁现代' } }, unhandledText: [] };
   });
-  assert.deepEqual(calls, ['qwen', 'qwen', 'deepseek']);
+  assert.deepEqual(calls, ['qwen', 'deepseek']);
   assert.equal(result.parser, 'llm');
   assert.deepEqual(
     attempts.map(({ model, attempt, outcome, httpStatus }) => ({ model, attempt, outcome, httpStatus })),
     [
       { model: 'qwen', attempt: 1, outcome: 'provider_error', httpStatus: 429 },
-      { model: 'qwen', attempt: 2, outcome: 'provider_error', httpStatus: 429 },
       { model: 'deepseek', attempt: 1, outcome: 'ok', httpStatus: undefined },
     ],
   );
@@ -329,4 +335,103 @@ test('request reports non-JSON model output and provider HTTP status separately'
   await assert.rejects(requestExtraction(models[0]!, '测试需求', fullCatalog, signal), { stage: 'invalid_json' });
   fetch.mock.mockImplementation(async () => new Response('{"error":"secret detail"}', { status: 401 }));
   await assert.rejects(requestExtraction(models[0]!, '测试需求', fullCatalog, signal), { message: 'Model unavailable', status: 401 });
+});
+
+test('each request scans dictionaries once and failed model overrides never reach the next attempt or fallback', async t => {
+  const text = '长宽 5*3.62，简洁现代，舞台';
+  const form = { ...emptyRequirement(), lengthMm: 6000 };
+  const counted = { ...catalog, styles: [...catalog.styles] };
+  const scans = t.mock.fn(() => catalog.styles.values());
+  counted.styles[Symbol.iterator] = scans;
+  const baseline = parseRequirement(text, form, counted);
+  assert.equal(scans.mock.callCount(), 1);
+  const good = { fields: { styleIds: { value: ['modern'], evidence: '简洁现代' } }, unhandledText: ['舞台'] };
+  const bad = {
+    fields: { maxHeightMm: { value: 3500, evidence: '舞台' }, styleIds: { value: ['fake'], evidence: '简洁现代' } },
+    unhandledText: [],
+  };
+  const primary = await parseWithModels(text, form, counted, models, async () => good);
+  assert.equal(scans.mock.callCount(), 2);
+  assert.equal(primary.result.parser, 'llm');
+  assert.equal(primary.result.fieldSources.styleIds?.evidence, '简洁现代');
+  assert.equal(primary.result.fieldSources.areaM2?.source, 'derived');
+  assert.deepEqual(
+    primary.result.overrides.map(item => item.field),
+    ['lengthMm', 'widthMm', 'styleIds'],
+  );
+  assert.deepEqual(primary.result.unhandledText, ['舞台']);
+  assert.deepEqual(
+    primary.result.clarifications.map(item => item.field),
+    ['text'],
+  );
+  const backup = await parseWithModels(text, form, counted, models, async model => (model === models[0] ? bad : good));
+  assert.equal(scans.mock.callCount(), 3);
+  assert.deepEqual(backup.result, primary.result);
+  const failed = await parseWithModels(text, form, counted, models, async () => bad);
+  assert.equal(scans.mock.callCount(), 4);
+  assert.deepEqual(failed.result, baseline);
+  assert.equal(failed.attempts.length, 4);
+  assert.ok(failed.attempts.every(item => item.outcome === 'invalid_value'));
+});
+
+test('authorization and rate limits skip retries, with or without a backup, while 503 allows one retry', async () => {
+  for (const status of [401, 403, 429, 503]) {
+    for (const pool of [models.slice(0, 1), models]) {
+      const calls: string[] = [];
+      const { result, attempts } = await parseWithModels('面积18.1平方米', emptyRequirement(), catalog, pool, async model => {
+        calls.push(model.model);
+        throw Object.assign(new Error('unavailable'), { status });
+      });
+      assert.deepEqual(
+        calls,
+        pool.flatMap(model => (status === 503 ? [model.model, model.model] : [model.model])),
+      );
+      assert.deepEqual(
+        attempts.map(item => item.model),
+        calls,
+      );
+      assert.ok(attempts.every(item => item.outcome === 'provider_error' && item.httpStatus === status));
+      assert.equal(result.parser, 'rules');
+      assert.equal(result.requirement.areaM2, 18.1);
+    }
+  }
+});
+
+test('model calls share a 20 s budget and use at most 10 s each before falling back', async t => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  const deadlines: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    deadlines.push(ms);
+    return new AbortController().signal;
+  });
+  const { result, attempts } = await parseWithModels('长宽5*3.62', emptyRequirement(), catalog, models, async model => {
+    if (model === models[0]) {
+      now += 10005;
+      throw Object.assign(new Error('aborted'), { name: 'TimeoutError' });
+    }
+    now += 10000;
+    throw Object.assign(new Error('unavailable'), { status: 503 });
+  });
+  assert.deepEqual(deadlines, [10000, 9995]);
+  assert.deepEqual(
+    attempts.map(item => [item.model, item.outcome]),
+    [
+      ['qwen', 'timeout'],
+      ['deepseek', 'provider_error'],
+    ],
+  );
+  assert.equal(result.parser, 'rules');
+  assert.equal(result.requirement.areaM2, 18.1);
+});
+
+test('model and rules agree on area precision and a one square millimetre conflict', () => {
+  const modelArea = (value: number) =>
+    mergeExtraction('长宽 5*3.62，所需面积', emptyRequirement(), catalog, {
+      fields: { areaM2: { value, evidence: '所需面积' } },
+      unhandledText: [],
+    });
+  assert.equal(modelArea(18.1).status, 'ready');
+  assert.equal(modelArea(18.100001).clarifications[0]?.field, 'areaM2');
+  assert.throws(() => modelArea(18.1000001), { stage: 'invalid_value', field: 'areaM2' });
 });

@@ -15,7 +15,14 @@ import {
 type ExclusionKey = keyof MatchDiagnostics['exclusions'];
 type FilterExclusionKey = 'productSystem' | 'height' | 'tags' | 'dimensions';
 type Evaluation = { misses: Record<FilterExclusionKey, boolean>; deviation: number };
-type RankedItem = { item: MatchItem; deviation: number; preference: number };
+type RankedItem = {
+  candidate: Candidate;
+  direct: boolean;
+  deviation: number;
+  openingMiss: boolean;
+  score: number;
+  preferenceMisses: MessageKey[];
+};
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
 const MAX_ITEMS = 3;
@@ -125,15 +132,19 @@ function toItem(candidate: Candidate, matchType: MatchItem['matchType']): MatchI
 // ---------- random ----------
 
 function pickRandomItems(candidates: Candidate[], text: Translate): MatchItem[] {
-  const shuffled = [...candidates];
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  // 部分 Fisher–Yates：用末位填补抽中的位置，只记录换过的槽位，不复制候选池。
+  const replacements = new Map<number, Candidate>();
+  const items: MatchItem[] = [];
+  for (let remaining = candidates.length; remaining > 0 && items.length < MAX_ITEMS; remaining--) {
+    const index = randomInt(remaining);
+    const candidate = replacements.get(index) ?? candidates[index]!;
+    const last = remaining - 1;
+    replacements.set(index, replacements.get(last) ?? candidates[last]!);
+    const item = toItem(candidate, 'random');
+    item.pendingConfirmations.push({ type: 'missing_field', message: text('matchRandomPending') });
+    items.push(item);
   }
-  return shuffled.slice(0, MAX_ITEMS).map(candidate => ({
-    ...toItem(candidate, 'random'),
-    pendingConfirmations: [{ type: 'missing_field', message: text('matchRandomPending') }],
-  }));
+  return items;
 }
 
 // ---------- filtered ----------
@@ -154,16 +165,15 @@ function rankCandidates(
     for (const key of missed) diagnostics.exclusions[key]++;
     if (missed.length) continue;
 
-    const item = buildMatchItem(candidate, requirement, missingFields, text);
-    const { score, misses: preferenceMisses } = scorePreferences(candidate, requirement, text);
-    item.preferenceMisses = preferenceMisses;
-    ranked.push({ item, deviation, preference: score });
+    const openingMiss = !!requirement.openingCount && requirement.openingCount !== candidate.specifications.openingCount;
+    const direct = !missingFields.length && deviation === 0 && !openingMiss;
+    ranked.push({ candidate, direct, deviation, openingMiss, ...scorePreferences(candidate, requirement) });
   }
 
   return ranked
     .sort(compareRanked)
     .slice(0, MAX_ITEMS)
-    .map(row => row.item);
+    .map(row => buildMatchItem(row, requirement, missingFields, text));
 }
 
 /** 只归因到同时满足本次硬条件的受阻方案，避免把无关尺寸的资源缺失归给当前请求。 */
@@ -215,20 +225,19 @@ function dimensionDeviation(candidate: BlockedCandidate['candidate'], requiremen
   return Math.max(0, ...deviations);
 }
 
-/** 通过硬条件的候选：生成差异、待确认项，并在无差异无待确认时升级为 direct。 */
-function buildMatchItem(candidate: Candidate, requirement: Requirement, missingFields: string[], text: Translate): MatchItem {
-  const item = toItem(candidate, 'reference');
+function buildMatchItem(row: RankedItem, requirement: Requirement, missingFields: string[], text: Translate): MatchItem {
+  const item = toItem(row.candidate, row.direct ? 'direct' : 'reference');
+  item.preferenceMisses = row.preferenceMisses.map(key => text(key));
+  if (row.direct) {
+    item.reasons = [text('reasonSize'), text('reasonHeight')];
+    return item;
+  }
   item.pendingConfirmations = missingFields.map(field => ({
     type: 'missing_field' as const,
     field,
     message: text('pendingMissing', { field }),
   }));
-  item.differences = buildDifferences(candidate, requirement, text);
-
-  if (!item.differences.length && !item.pendingConfirmations.length) {
-    item.matchType = 'direct';
-    item.reasons = [text('reasonSize'), text('reasonHeight')];
-  }
+  item.differences = buildDifferences(row.candidate, requirement, text);
   return item;
 }
 
@@ -262,21 +271,21 @@ function buildDifferences(candidate: Candidate, requirement: Requirement, text: 
   return differences;
 }
 
-function scorePreferences(candidate: Candidate, requirement: Requirement, text: Translate): { score: number; misses: string[] } {
+function scorePreferences(candidate: Candidate, requirement: Requirement) {
   let score = 0;
-  const misses: string[] = [];
+  const preferenceMisses: MessageKey[] = [];
 
   if (requirement.styleIds.length) {
     if (candidate.styleId && requirement.styleIds.includes(candidate.styleId)) score += 3;
-    else misses.push(text('missStyle'));
+    else preferenceMisses.push('missStyle');
   }
   if (requirement.industryIds.length) {
     if (intersects(requirement.industryIds, candidate.industryIds)) score += 2;
-    else misses.push(text('missIndustry'));
+    else preferenceMisses.push('missIndustry');
   }
   if (requirement.budgetTierId) {
     if (requirement.budgetTierId === candidate.budgetTierId) score += 2;
-    else misses.push(text('missBudget'));
+    else preferenceMisses.push('missBudget');
   }
 
   score += Math.min(2, requirement.zoneIds.filter(id => candidate.zoneIds.includes(id)).length);
@@ -287,21 +296,16 @@ function scorePreferences(candidate: Candidate, requirement: Requirement, text: 
       word => candidate.keywords.includes(word) && !candidate.zoneIds.includes(word) && !candidate.featureIds.includes(word),
     ).length,
   );
-  return { score, misses };
+  return { score, preferenceMisses };
 }
 
-/** direct 优先 → 尺寸偏差小 → 开口符合 → 待确认项少 → 偏好分高 → 方案编号。 */
+/** direct 优先 → 尺寸偏差小 → 开口符合 → 偏好分高 → 方案编号。 */
 function compareRanked(a: RankedItem, b: RankedItem): number {
-  const aDirect = a.item.matchType === 'direct' ? 1 : 0;
-  const bDirect = b.item.matchType === 'direct' ? 1 : 0;
-  if (aDirect !== bDirect) return bDirect - aDirect;
+  if (a.direct !== b.direct) return a.direct ? -1 : 1;
   if (a.deviation !== b.deviation) return a.deviation - b.deviation;
-  const openingMiss = (entry: RankedItem) => entry.item.differences.some(difference => difference.field === 'openingCount');
-  if (openingMiss(a) !== openingMiss(b)) return openingMiss(a) ? 1 : -1;
-  if (a.item.pendingConfirmations.length !== b.item.pendingConfirmations.length)
-    return a.item.pendingConfirmations.length - b.item.pendingConfirmations.length;
-  if (a.preference !== b.preference) return b.preference - a.preference;
-  return a.item.code < b.item.code ? -1 : a.item.code > b.item.code ? 1 : 0;
+  if (a.openingMiss !== b.openingMiss) return a.openingMiss ? 1 : -1;
+  if (a.score !== b.score) return b.score - a.score;
+  return a.candidate.code < b.candidate.code ? -1 : a.candidate.code > b.candidate.code ? 1 : 0;
 }
 
 // ---------- no match ----------

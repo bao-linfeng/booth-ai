@@ -75,6 +75,8 @@ export interface MatchResponse {
   matchId?: string
   visitorId?: string
 }
+export type SelectionResult = Pick<MatchResponse, 'status' | 'mode' | 'requirement' | 'items' | 'counts' | 'reasons' | 'attemptId' | 'matchId' | 'visitorId'>
+
 export interface ParseResponse {
   status: 'ready' | 'needs_clarification'
   requirement: Requirement

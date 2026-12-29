@@ -68,7 +68,7 @@ export async function parseMatchRequirement(
   const { result: parsed, attempts } = models.length
     ? await parseWithModels(input.text, form, catalog, models, undefined, template?.body, locale)
     : { result: parseRequirement(input.text, form, catalog, [], locale), attempts: null };
-  const data = { ...parsed, parser: parsed.parser as 'llm' | 'rules' | 'none', dictionaryVersion: catalog.dictionaryVersion };
+  const data = { ...parsed, dictionaryVersion: catalog.dictionaryVersion };
   const parseId = await recordParse(pool, {
     attemptId,
     identity,

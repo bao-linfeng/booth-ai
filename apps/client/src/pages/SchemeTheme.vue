@@ -23,7 +23,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useCredits } from '@/composables/useCredits'
 import { blockedReasonText as getBlockedReasonText } from '@/features/theme-jobs/labels'
 import { clearPendingThemeRequest, pendingThemeRequestKey, readPendingThemeRequest, writePendingThemeRequest } from '@/features/theme-jobs/pending-request'
-import { readSelectionSession } from '@/features/selection/session'
+import { readSelectionQuoteHandoff } from '@/features/selection/handoff'
 
 const route = useRoute()
 const router = useRouter()
@@ -118,8 +118,7 @@ async function loadScheme() {
 
 // 从同一次智选检索进入时，默认采用智选中确认的行业与风格（取目录中第一个可用项），否则取目录第一项
 function selectionPreferences() {
-  const session = matchId ? readSelectionSession() : null
-  return session?.matchId === matchId && session ? session.requirement : { industryIds: [], styleIds: [] }
+  return readSelectionQuoteHandoff(schemeCode, matchId)?.requirementContext.confirmedRequirements ?? { industryIds: [], styleIds: [] }
 }
 
 function firstAvailable(options: CatalogOption[], preferred: string[]) {

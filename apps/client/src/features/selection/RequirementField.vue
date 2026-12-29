@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { areaFromDimensions, isValidArea } from './requirements'
 import OptionSelect from './OptionSelect.vue'
 import type { Catalog, Requirement } from './types'
 
@@ -54,26 +55,27 @@ const numericError = computed(() => {
   if (!numericFields.includes(props.field)) return ''
   const value = props.modelValue[props.field] as number | null
   if (value === null) return ''
-  if (!Number.isFinite(value) || value <= 0 || value > 1_000_000) return props.field === 'areaM2' ? t('requirementForm.validationArea') : t('requirementForm.validationRange')
-  if (props.field !== 'areaM2' && !Number.isInteger(value)) return t('requirementForm.validationDecimal')
+  if (props.field === 'areaM2') return isValidArea(value) ? '' : t('requirementForm.validationArea')
+  if (!Number.isFinite(value) || value <= 0 || value > 1_000_000) return t('requirementForm.validationRange')
+  if (!Number.isInteger(value)) return t('requirementForm.validationDecimal')
   return ''
 })
 function update(value: Requirement[keyof Requirement]) {
   const next = { ...props.modelValue, [props.field]: value }
   if (props.field === 'lengthMm' || props.field === 'widthMm') {
     next.boothSpaceId = null
-    next.areaM2 = next.lengthMm && next.widthMm ? Number((next.lengthMm * next.widthMm / 1_000_000).toFixed(6)) : null
+    next.areaM2 = next.lengthMm && next.widthMm ? areaFromDimensions(next.lengthMm, next.widthMm) : null
   }
   if (props.field === 'boothSpaceId') {
     const size = props.catalog.boothSpaces.find(space => space.id === value)
     next.lengthMm = size?.lengthMm ?? null
     next.widthMm = size?.widthMm ?? null
-    next.areaM2 = size ? size.lengthMm * size.widthMm / 1_000_000 : null
+    next.areaM2 = size ? areaFromDimensions(size.lengthMm, size.widthMm) : null
   }
   emit('update:modelValue', next)
 }
 function updateNumber(value: string | number) {
-  update(value === '' ? null : Number((Number(value) * (props.field === 'areaM2' ? 1 : 1000)).toFixed(6)))
+  update(value === '' ? null : props.field === 'areaM2' ? Number(value) : Number((Number(value) * 1000).toFixed(6)))
 }
 function toggle(id: string) {
   const values = props.modelValue[props.field] as string[]
