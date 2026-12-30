@@ -1069,6 +1069,7 @@
       "claimed": "{name} ist beigetreten",
       "released": "Der Mitarbeiter hat das Gespräch verlassen; Sie sind wieder in der Warteschlange",
       "transferred": "Sie wurden an einen anderen Mitarbeiter weitergeleitet",
+      "requeued": "Sie sind wieder in der Warteschlange",
       "closed": "Der Mitarbeiter hat das Gespräch beendet",
       "merged": "Frühere Gespräche wurden nach der Anmeldung zusammengeführt",
       "agent_unavailable": "Der Mitarbeiter ist nicht verfügbar; Sie sind wieder in der Warteschlange"

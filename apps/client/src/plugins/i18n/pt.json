@@ -1069,6 +1069,7 @@
       "claimed": "{name} entrou",
       "released": "O atendente saiu; você voltou para a fila",
       "transferred": "Você foi transferido para outro atendente",
+      "requeued": "Você está de volta à fila de espera",
       "closed": "O atendente encerrou esta conversa",
       "merged": "Suas conversas anteriores foram unificadas após o login",
       "agent_unavailable": "O atendente está indisponível; você voltou para a fila"

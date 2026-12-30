@@ -1069,6 +1069,7 @@
       "claimed": "{name} se ha unido",
       "released": "El agente salió; vuelves a estar en cola",
       "transferred": "Te hemos transferido a otro agente",
+      "requeued": "Vuelves a estar en la cola de espera",
       "closed": "El agente ha finalizado la conversación",
       "merged": "Tus consultas anteriores se han unido tras iniciar sesión",
       "agent_unavailable": "El agente no está disponible; vuelves a estar en cola"

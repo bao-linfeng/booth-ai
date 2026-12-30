@@ -1069,6 +1069,7 @@
       "claimed": "{name} a rejoint la conversation",
       "released": "Le conseiller est parti ; vous êtes de nouveau en file d’attente",
       "transferred": "Vous avez été transféré à un autre conseiller",
+      "requeued": "Vous êtes de nouveau dans la file d’attente",
       "closed": "Le conseiller a terminé cette conversation",
       "merged": "Vos conversations précédentes ont été fusionnées après connexion",
       "agent_unavailable": "Le conseiller est indisponible ; vous êtes de nouveau en file d’attente"

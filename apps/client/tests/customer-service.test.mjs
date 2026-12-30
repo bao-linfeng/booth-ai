@@ -475,6 +475,8 @@ test('messages render as plain text, agent replies show translations, events and
   setup({ current: conversation({ status: 'active', agent: { displayName: null } }), messages: [
     message(1, { body: '<b>bold</b><img src=x onerror=alert(1)>' }),
     message(2, { senderType: 'system', kind: 'event', eventCode: 'claimed', eventParams: { agentName: null } }),
+    message(4, { senderType: 'system', kind: 'event', eventCode: 'transferred', eventParams: { agentName: null, toQueue: true } }),
+    message(5, { senderType: 'system', kind: 'event', eventCode: 'transferred', eventParams: { agentName: null, toQueue: false } }),
     message(3, { senderType: 'agent', body: '您好', translation: { locale: 'en', status: 'pending', body: null } }),
   ] })
   appLocale.value = 'ar'
@@ -487,6 +489,8 @@ test('messages render as plain text, agent replies show translations, events and
   assertNoNode(container.querySelector('[data-cs-panel] img'), 'message HTML is not parsed')
   assert.match(panel.textContent, /<b>bold<\/b>/)
   assert.match(panel.textContent, /客服 已接入/)
+  assert.deepEqual(Array.from(panel.querySelectorAll('[data-cs-event]'), el => el.textContent.trim()).slice(-2),
+    ['正在为您重新排队', '已为您转接其他客服'])
   assert.match(panel.textContent, /翻译中/)
   assert.match(container.querySelector('[data-cs-status]').textContent, /客服 客服 已接入/)
 

@@ -289,7 +289,7 @@ export const messageJoins = `LEFT JOIN admins sa ON sa.id=m.sender_admin_id LEFT
 // 客户端只看得到事件参数的白名单（改派原因等内部信息不外泄）
 const customerEventParams: Record<EventCode, readonly string[]> = {
   claimed: ['agentName'],
-  transferred: ['agentName'],
+  transferred: ['agentName', 'toQueue'],
   released: [],
   closed: [],
   merged: [],

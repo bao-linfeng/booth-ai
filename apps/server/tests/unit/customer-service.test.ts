@@ -59,6 +59,15 @@ test('customer DTO drops internal notes, hides agent login names and strips inte
   })!;
   assert.deepEqual(transferred.eventParams, { agentName: 'Lily' });
   assert.ok(!JSON.stringify(transferred).includes('VIP'));
+  const queued = toCustomerMessage({
+    ...base,
+    senderType: 'system',
+    senderAdminId: null,
+    kind: 'event',
+    eventCode: 'transferred',
+    eventParams: { agentName: null, toQueue: true, reason: 'VIP 客户', fromAgentName: 'Tom', byAdminId: 'a2' },
+  })!;
+  assert.deepEqual(queued.eventParams, { agentName: null, toQueue: true });
   const admin = toAdminMessage({ ...base, kind: 'note', visibility: 'internal' });
   assert.equal(admin.senderName, 'agent.login');
   assert.equal(admin.visibility, 'internal');

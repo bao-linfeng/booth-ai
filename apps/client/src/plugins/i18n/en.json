@@ -1319,6 +1319,7 @@
       "claimed": "{name} has joined",
       "released": "The agent left; you are back in the queue",
       "transferred": "You have been transferred to another agent",
+      "requeued": "You’re back in the queue",
       "closed": "The agent has ended this conversation",
       "merged": "Your earlier chats were merged after sign-in",
       "agent_unavailable": "The agent is unavailable; you are back in the queue"

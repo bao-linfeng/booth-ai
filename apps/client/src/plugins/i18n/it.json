@@ -1069,6 +1069,7 @@
       "claimed": "{name} si è unito alla chat",
       "released": "L’operatore è uscito; sei di nuovo in coda",
       "transferred": "Sei stato trasferito a un altro operatore",
+      "requeued": "Sei di nuovo in coda",
       "closed": "L’operatore ha chiuso la conversazione",
       "merged": "Dopo l’accesso le conversazioni precedenti sono state unite",
       "agent_unavailable": "L’operatore non è disponibile; sei di nuovo in coda"

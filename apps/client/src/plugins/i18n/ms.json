@@ -1069,6 +1069,7 @@
       "claimed": "{name} telah menyertai",
       "released": "Ejen telah keluar; anda kembali dalam giliran",
       "transferred": "Anda telah dipindahkan kepada ejen lain",
+      "requeued": "Anda kembali dalam barisan menunggu",
       "closed": "Ejen telah menamatkan perbualan ini",
       "merged": "Perbualan terdahulu telah digabungkan selepas log masuk",
       "agent_unavailable": "Ejen tidak tersedia; anda kembali dalam giliran"

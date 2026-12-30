@@ -14,6 +14,10 @@ const showOriginal = ref(false)
 const shown = computed(() => displayBody(props.message, showOriginal.value))
 const own = computed(() => props.message.senderType === 'customer')
 const agentName = computed(() => props.message.senderName || t('customerService.defaultAgent'))
+const eventKey = computed(() => {
+  const { eventCode, eventParams } = props.message
+  return eventCode === 'transferred' && eventParams?.toQueue === true ? 'requeued' : eventCode
+})
 const eventName = computed(() => {
   const name = props.message.eventParams?.agentName
   return typeof name === 'string' && name ? name : t('customerService.defaultAgent')
@@ -26,7 +30,7 @@ const bubble = cva('max-w-[85%] rounded-2xl px-3 py-2 text-sm', {
 
 <template>
   <p v-if="message.kind === 'event'" class="text-center text-xs text-muted-foreground" data-cs-event>
-    {{ t(`customerService.events.${message.eventCode}`, { name: eventName }) }}
+    {{ t(`customerService.events.${eventKey}`, { name: eventName }) }}
   </p>
   <ContextCard v-else-if="message.kind === 'context' && message.context" :context="message.context" />
   <div v-else :class="cn('flex flex-col gap-1', own ? 'items-end' : 'items-start')" data-cs-message>

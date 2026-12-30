@@ -1320,6 +1320,7 @@
       "claimed": "{name} 已接入",
       "released": "客服已离开，正在为您重新排队",
       "transferred": "已为您转接其他客服",
+      "requeued": "正在为您重新排队",
       "closed": "客服已结束本次会话",
       "merged": "登录后已合并之前的咨询",
       "agent_unavailable": "客服暂时不可用，正在为您重新排队"
