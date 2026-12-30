@@ -213,21 +213,31 @@ afterEach(() => {
   container.remove();
 });
 
-it('warns about an expired quote and keeps the latest accepted status after a delayed failure', async () => {
+it('keeps the sales stage while queued or failed, and reflects the latest acceptance even after a delayed failure', async () => {
   const expired = {
     ...project([]),
-    status: 'quoted',
     quotationDelivery: {
       revision: 1,
       status: 'failed',
       errorCode: 'QUOTATION_EXPIRED',
     },
   };
-  api.getProjectApi.mockResolvedValue(expired);
+  api.getProjectApi.mockResolvedValue({
+    ...project([]),
+    quotationDelivery: { revision: 1, status: 'pending', errorCode: null },
+  });
   app = createApp({ render: () => h(ProjectWorkspace) });
   app.directive('access', {});
   app.mount(container);
   await flush();
+  const summary = () =>
+    container.querySelector('[data-test="summary"]')?.textContent;
+  expect(summary()).toContain('跟进中');
+  expect(summary()).toContain('r1 · 邮件待发送');
+  api.getProjectApi.mockResolvedValue(expired);
+  button(container, '刷新项目').click();
+  await flush();
+  expect(summary()).toContain('跟进中');
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
     '重新报价',
   );
@@ -236,6 +246,7 @@ it('warns about an expired quote and keeps the latest accepted status after a de
   ).toContain('过期未发送');
   api.getProjectApi.mockResolvedValue({
     ...expired,
+    status: 'quoted',
     quotationDelivery: { revision: 2, status: 'accepted', errorCode: null },
     events: [
       {
@@ -255,7 +266,8 @@ it('warns about an expired quote and keeps the latest accepted status after a de
   expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(
     container.querySelector('[data-test="summary"]')?.textContent,
-  ).toContain('r2 · 邮件服务已接受');
+  ).toContain('r2 · 邮件服务已受理');
+  expect(summary()).toContain('已报价');
   expect(container.querySelector('ol')?.textContent).toContain(
     '报价邮件 r1 发送失败',
   );

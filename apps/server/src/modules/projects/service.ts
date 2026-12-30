@@ -10,7 +10,7 @@ import {
   type QuoteInput,
   type Receipt,
 } from './domain.js';
-import { captureScheme } from './snapshot.js';
+import { captureScheme, previewScheme } from './snapshot.js';
 import { captureMatchAttribution } from '../match/analytics/events.js';
 import { loadCatalog } from '../match/records/repository.js';
 import { validateRequirement } from '../match/domain.js';
@@ -209,17 +209,8 @@ export async function createQuoteRequest(
 
 /** 询价页加载的方案上下文：当前方案与物料修订，提交时用于比对是否发生变化 */
 export async function loadQuoteContext(pool: pg.Pool, schemeCode: string) {
-  const context = await transaction(pool, client => captureScheme(client, { schemeCode }, null));
-  return {
-    schemeCode: context.snapshot.code,
-    schemeRevision: context.snapshot.revision,
-    bomRevision: context.materials.bom.revision,
-    drawingRevision: context.materials.drawings.revision,
-    artworkRevision: context.materials.artworks.revision,
-    materialsStatus: {
-      bom: context.materials.bom.status,
-      drawings: context.materials.drawings.status,
-      artworks: context.materials.artworks.status,
-    },
-  };
+  return transaction(pool, async client => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    return previewScheme(client, schemeCode);
+  });
 }

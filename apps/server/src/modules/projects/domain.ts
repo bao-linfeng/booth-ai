@@ -6,16 +6,8 @@ export { digest } from '../../lib/digest.js';
 
 export const currencyScales: Record<string, number> = { CNY: 2, USD: 2, EUR: 2, GBP: 2, HKD: 2, JPY: 0, KRW: 0, KWD: 3 };
 export const scopeCodes = ['materials', 'graphics', 'transport', 'installation', 'other'];
-export interface QuoteInput {
+export interface RequestForm {
   requestKey: string;
-  schemeCode: string;
-  schemeRevision?: number;
-  bomRevision?: number;
-  drawingRevision?: number;
-  artworkRevision?: number;
-  artworkJobId?: string;
-  themeSelection?: { themeJobId: string; resultId: string; selectionRevision: number };
-  entryPoint: 'scheme_detail' | 'bill_of_materials' | 'theme_result' | 'matching_results' | 'su';
   exhibition: { name: string; countryCode: string; city: string; startDate: string; endDate: string };
   scopeCodes: string[];
   scopeNotes?: string;
@@ -24,6 +16,16 @@ export interface QuoteInput {
   company?: string;
   contact: { name: string; email?: string; phone?: string };
   notes?: string;
+}
+export interface QuoteInput extends RequestForm {
+  schemeCode: string;
+  schemeRevision?: number;
+  bomRevision?: number;
+  drawingRevision?: number;
+  artworkRevision?: number;
+  artworkJobId?: string;
+  themeSelection?: { themeJobId: string; resultId: string; selectionRevision: number };
+  entryPoint: 'scheme_detail' | 'bill_of_materials' | 'theme_result' | 'matching_results' | 'su';
   requirementContext?: { originalDescription: string; confirmedRequirements: Requirement };
 }
 export interface Receipt {
@@ -39,17 +41,8 @@ export interface Receipt {
   materialsStatus: { bom: string; drawings: string; artworks: string };
   createdAt: string;
 }
-export interface CustomRequestInput extends Omit<
-  QuoteInput,
-  | 'schemeCode'
-  | 'schemeRevision'
-  | 'bomRevision'
-  | 'drawingRevision'
-  | 'artworkRevision'
-  | 'artworkJobId'
-  | 'themeSelection'
-  | 'requirementContext'
-> {
+export interface CustomRequestInput extends RequestForm {
+  entryPoint: QuoteInput['entryPoint'];
   originalDescription: string;
   parsedRequirements?: Requirement;
   confirmedRequirements: Requirement;
@@ -61,8 +54,7 @@ export type ContactMethod = (typeof contactMethods)[number];
 export type ProjectStatus = 'pending' | 'following' | 'quoted' | 'won' | 'lost' | 'closed';
 export const terminalStatuses: ProjectStatus[] = ['won', 'lost', 'closed'];
 export function normalizeCustomRequest(input: CustomRequestInput): CustomRequestInput {
-  const quote = normalizeQuote({ ...input, schemeCode: 'manual' });
-  const { schemeCode: _scheme, ...normalized } = quote;
+  const normalized = normalizeRequestForm(input);
   if (!input.originalDescription.trim()) throw projectError('INVALID_INPUT', 400);
   return {
     ...normalized,
@@ -76,7 +68,15 @@ export function validDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 }
 export function normalizeQuote(input: QuoteInput): QuoteInput {
-  if (input.artworkJobId && (!input.themeSelection || input.artworkRevision !== undefined)) throw projectError('INVALID_INPUT', 400);
+  if (
+    !input.schemeCode.trim() ||
+    (input.artworkJobId && !input.themeSelection) ||
+    (input.themeSelection && input.artworkRevision !== undefined)
+  )
+    throw projectError('INVALID_INPUT', 400);
+  return { ...normalizeRequestForm(input), schemeCode: input.schemeCode.trim() };
+}
+export function normalizeRequestForm<T extends RequestForm>(input: T) {
   const exhibition = { ...input.exhibition, name: input.exhibition.name.trim(), city: input.exhibition.city.trim() };
   const contact = {
     name: input.contact.name.trim(),
@@ -85,7 +85,6 @@ export function normalizeQuote(input: QuoteInput): QuoteInput {
   };
   const company = input.company?.trim() ?? '';
   if (
-    !input.schemeCode.trim() ||
     !exhibition.name ||
     !exhibition.city ||
     !validDate(exhibition.startDate) ||
@@ -109,7 +108,6 @@ export function normalizeQuote(input: QuoteInput): QuoteInput {
   const decimals = fraction.replace(/0+$/, '');
   return {
     ...input,
-    schemeCode: input.schemeCode.trim(),
     exhibition,
     contact,
     company,

@@ -160,7 +160,7 @@ describe('eventSummary', () => {
         }),
       ),
     ).toEqual({
-      title: '报价邮件 r3 邮件服务已接受',
+      title: '报价邮件 r3 邮件服务已受理',
       lines: [{ label: '收件邮箱', value: 'buyer@example.com' }],
     });
     expect(

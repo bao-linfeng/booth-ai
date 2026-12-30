@@ -16,7 +16,7 @@ import { deliverLeased, mailFailure } from './leased-batch.js';
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 // 附件报价单与后台导出同一份内容。报价单生成失败属于数据问题，直接终态失败，错误码取其 reason。
-export function deliverQuotationEmails(database: Pick<pg.Pool, 'query'>, send: MailSender, log: Logger, now: () => number = Date.now) {
+export function deliverQuotationEmails(database: pg.Pool, send: MailSender, log: Logger, now: () => number = Date.now) {
   return deliverLeased(
     {
       name: 'Quotation email',

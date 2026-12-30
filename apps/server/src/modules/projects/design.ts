@@ -27,7 +27,8 @@ export function publicDesignItems(items: BomSnapshotItem[]) {
   }));
 }
 
-export type Storage = Pick<ReturnType<typeof createStorage>, 'getBuffer' | 'putBuffer' | 'deleteObject' | 'signDownload'>;
+export type Storage = Pick<ReturnType<typeof createStorage>, 'getBuffer' | 'putBuffer' | 'deleteObject' | 'signDownload'> &
+  Partial<Pick<ReturnType<typeof createStorage>, 'objectChecksum'>>;
 export interface FrozenFile {
   kind: string;
   versionId: string;

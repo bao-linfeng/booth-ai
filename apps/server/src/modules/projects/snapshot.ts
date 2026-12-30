@@ -1,12 +1,12 @@
 import type pg from 'pg';
 import { readMappings } from '../design-materials/mappings.js';
-import { getBom } from '../schemes/bom/repository.js';
+import { findBom } from '../schemes/bom/repository.js';
 import { projectError, type QuoteInput } from './domain.js';
 import { loadCandidatePool, loadCatalog } from '../match/records/repository.js';
 import { matchSchemes } from '../match/records/match.js';
 import { isEmpty, validateRequirement, type Requirement } from '../match/domain.js';
 import { readyArtworkFiles } from '../generation/artwork/queries.js';
-import { loadAndEvaluate } from '../schemes/readiness.js';
+import { checkSchemeMaterials, loadReadinessSummary } from '../schemes/readiness.js';
 
 export interface AssetSnapshot {
   assetId: string;
@@ -76,6 +76,37 @@ interface SchemeQueryRow {
   productSystemId: string | null;
 }
 
+async function readScheme(client: pg.PoolClient, schemeCode: string, lock: boolean) {
+  const scheme = (
+    await client.query<SchemeQueryRow>(
+      `SELECT id, code, name, revision,
+       length_mm AS "lengthMm", width_mm AS "widthMm", height_mm AS "heightMm",
+       opening_count AS "openingCount", publish_status AS "publishStatus",
+       verification_status AS "verificationStatus",
+       area_sqm::text AS "areaM2",
+       product_system_id::text AS "productSystemId"
+     FROM schemes WHERE code=$1 ${lock ? 'FOR NO KEY UPDATE' : ''}`,
+      [schemeCode],
+    )
+  ).rows[0];
+  if (!scheme) throw projectError('SCHEME_UNAVAILABLE');
+  return scheme;
+}
+
+export async function previewScheme(client: pg.PoolClient, schemeCode: string) {
+  const scheme = await readScheme(client, schemeCode, false);
+  const { readiness, bomRevision } = await loadReadinessSummary(client, scheme);
+  if (!readiness.canSelect) throw projectError('SCHEME_UNAVAILABLE');
+  return {
+    schemeCode: scheme.code,
+    schemeRevision: scheme.revision,
+    bomRevision,
+    drawingRevision: scheme.revision,
+    artworkRevision: scheme.revision,
+    materialsStatus: { bom: 'available', drawings: 'available', artworks: 'available' },
+  };
+}
+
 export async function captureScheme(
   client: pg.PoolClient,
   input: Pick<
@@ -91,46 +122,38 @@ export async function captureScheme(
   >,
   userId: string | null,
 ) {
-  const scheme = (
-    await client.query<SchemeQueryRow>(
-      `SELECT id, code, name, revision,
-       length_mm AS "lengthMm", width_mm AS "widthMm", height_mm AS "heightMm",
-       opening_count AS "openingCount", publish_status AS "publishStatus",
-       verification_status AS "verificationStatus",
-       area_sqm::text AS "areaM2",
-       product_system_id::text AS "productSystemId"
-     FROM schemes WHERE code=$1 FOR NO KEY UPDATE`,
-      [input.schemeCode],
-    )
-  ).rows[0];
-  if (!scheme) throw projectError('SCHEME_UNAVAILABLE');
+  const scheme = await readScheme(client, input.schemeCode, true);
   if (input.schemeRevision !== undefined && input.schemeRevision !== scheme.revision) throw projectError('SCHEME_REVISION_CHANGED');
 
-  // 用 readiness 做完整资格检查（含审核有效性）
-  const readiness = await loadAndEvaluate(client, scheme);
-  if (!readiness.canSelect) throw projectError('SCHEME_UNAVAILABLE');
-
-  await client.query('SELECT id FROM scheme_boms WHERE scheme_id=$1 FOR UPDATE', [scheme.id]);
-  const bom = await getBom(client, scheme.code);
-  if (input.bomRevision !== undefined && (bom?.status !== 'verified' || bom.revision !== input.bomRevision))
-    throw projectError('BOM_REVISION_CHANGED');
-  const assets = (
-    await client.query<AssetSnapshot>(
-      `SELECT a.id AS "assetId",a.type,a.name,a.revision,a.metadata,
-    v.id AS "versionId",v.object_key AS "objectKey",v.checksum,v.original_filename AS filename,v.mime_type AS "mimeType"
-    FROM scheme_baseline_assets a JOIN LATERAL (SELECT * FROM asset_versions WHERE asset_id=a.id ORDER BY created_at DESC,id DESC LIMIT 1) v ON true
-    WHERE a.scheme_id=$1 AND a.is_active AND v.byte_size>0 ORDER BY a.sort_order,a.id`,
-      [scheme.id],
+  const bom = await findBom(client, scheme.id, true);
+  if (input.bomRevision !== undefined && bom?.revision !== input.bomRevision) throw projectError('BOM_REVISION_CHANGED');
+  const { readiness, assets: rows } = await checkSchemeMaterials(client, scheme, bom?.status === 'verified', true);
+  if (!readiness.canSelect || !bom) throw projectError('SCHEME_UNAVAILABLE');
+  const assets: AssetSnapshot[] = rows.map(row => {
+    if (
+      !row.versionId ||
+      !row.objectKey ||
+      row.checksum == null ||
+      row.originalFilename == null ||
+      row.mimeType == null ||
+      row.name === undefined ||
+      row.revision === undefined ||
+      row.metadata === undefined
     )
-  ).rows;
-
-  // readiness.canSelect 已保证 BOM verified 和资产完整，此处仅做快照完整性断言
-  if (
-    !bom ||
-    bom.status !== 'verified' ||
-    !['model', 'checklist', 'rendering', 'mask', 'drawing', 'artwork'].every(type => assets.some(asset => asset.type === type))
-  )
-    throw projectError('SCHEME_UNAVAILABLE');
+      throw projectError('SCHEME_UNAVAILABLE');
+    return {
+      assetId: row.id,
+      type: row.type,
+      name: row.name,
+      revision: row.revision,
+      metadata: row.metadata,
+      versionId: row.versionId,
+      objectKey: row.objectKey,
+      checksum: row.checksum,
+      filename: row.originalFilename,
+      mimeType: row.mimeType,
+    };
+  });
   if (input.themeSelection && input.artworkRevision !== undefined) throw projectError('INVALID_INPUT', 400);
   if (input.artworkJobId && (!input.themeSelection || !userId)) throw projectError('INVALID_INPUT', 400);
   const drawings = assets.filter(asset => asset.type === 'drawing');

@@ -59,14 +59,13 @@ type QueryResult = { rows: unknown[] };
 type QueryHandler = (sql: string, params?: unknown[]) => QueryResult;
 
 function poolFor(query: QueryHandler): pg.Pool {
-  const run = (sql: string, params?: unknown[]) =>
-    ['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)
-      ? { rows: [] }
-      : sql.includes("d.code = 'product_system'")
-        ? { rows: [{ exists: true }] }
-        : sql.includes('AS invalid')
-          ? { rows: [{ invalid: false }] }
-          : query(sql, params);
+  const run = (sql: string, params?: unknown[]) => {
+    if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
+    const result = query(sql, params);
+    if (sql.includes('AS "productSystemExists"'))
+      return { rows: [{ productSystemExists: true, hasInvalidTags: false, ...(result.rows[0] as object) }] };
+    return result;
+  };
   return {
     query: async (sql: string, params?: unknown[]) => run(sql, params),
     connect: async () => ({ query: async (sql: string, params?: unknown[]) => run(sql, params), release: () => {} }),
@@ -78,7 +77,7 @@ test('readiness reports active asset counts, verification and blockers', async (
     if (sql.includes('FROM schemes WHERE code')) return { rows: [scheme] };
     if (sql.includes('FROM scheme_baseline_assets'))
       return { rows: assets.filter(asset => asset.type !== 'checklist' && asset.type !== 'mask' && asset.id !== 'render-2') };
-    if (sql.includes('JOIN scheme_boms')) return { rows: [{ status: 'pending_verification' }] };
+    if (sql.includes('FROM scheme_boms')) return { rows: [{ status: 'pending_verification' }] };
     if (sql.includes('FROM scheme_reviews')) return { rows: [] };
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -98,7 +97,7 @@ test('readiness requires a valid opening count without directions', async () => 
   const pool = poolFor(sql => {
     if (sql.includes('FROM schemes WHERE code')) return { rows: [{ ...scheme, openingCount: null }] };
     if (sql.includes('FROM scheme_baseline_assets')) return { rows: assets };
-    if (sql.includes('JOIN scheme_boms')) return { rows: [{ status: 'verified' }] };
+    if (sql.includes('FROM scheme_boms')) return { rows: [{ status: 'verified' }] };
     if (sql.includes('FROM scheme_reviews')) return { rows: [passedReview] };
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -114,7 +113,7 @@ test('readiness requires masks to use the same sort order as their renderings', 
       return {
         rows: assets.map(asset => (asset.id === 'mask-1' ? { ...asset, sortOrder: 9 } : asset)),
       };
-    if (sql.includes('JOIN scheme_boms')) return { rows: [{ status: 'verified' }] };
+    if (sql.includes('FROM scheme_boms')) return { rows: [{ status: 'verified' }] };
     if (sql.includes('FROM scheme_reviews')) return { rows: [passedReview] };
     throw new Error(`Unexpected query: ${sql}`);
   });
@@ -189,7 +188,7 @@ test('publish locks the scheme, rechecks readiness and commits', async () => {
     queries.push(sql);
     if (sql.includes('FROM schemes WHERE code')) return { rows: [scheme] };
     if (sql.includes('FROM scheme_baseline_assets')) return { rows: assets };
-    if (sql.includes('JOIN scheme_boms')) return { rows: [{ status: 'verified' }] };
+    if (sql.includes('FROM scheme_boms')) return { rows: [{ status: 'verified' }] };
     if (sql.includes('FROM scheme_reviews')) return { rows: [passedReview] };
     if (sql.includes('UPDATE schemes')) return { rows: [{ ...scheme, publishStatus: 'published' }] };
     if (sql.includes('INSERT INTO admin_audit_logs')) return { rows: [] };
@@ -209,7 +208,7 @@ test('publish refuses assets changed after the overall review', async () => {
     if (sql.includes('FROM schemes WHERE code')) return { rows: [scheme] };
     if (sql.includes('FROM scheme_baseline_assets'))
       return { rows: assets.map(asset => (asset.id === 'model' ? { ...asset, updatedAt: new Date('2026-01-03T00:00:00Z') } : asset)) };
-    if (sql.includes('JOIN scheme_boms')) return { rows: [{ status: 'verified' }] };
+    if (sql.includes('FROM scheme_boms')) return { rows: [{ status: 'verified' }] };
     if (sql.includes('FROM scheme_reviews')) return { rows: [passedReview] };
     if (['BEGIN', 'ROLLBACK'].includes(sql)) return { rows: [] };
     throw new Error(`Unexpected query: ${sql}`);
@@ -222,7 +221,7 @@ test('passing an overall review requires complete assets and verified scheme dat
     if (sql.includes('FROM schemes WHERE code')) return { rows: [{ ...scheme, openingCount: null }] };
     if (sql.includes('FROM scheme_reviews')) return { rows: [] };
     if (sql.includes('FROM scheme_baseline_assets')) return { rows: assets };
-    if (sql.includes('JOIN scheme_boms')) return { rows: [{ status: 'verified' }] };
+    if (sql.includes('FROM scheme_boms')) return { rows: [{ status: 'verified' }] };
     throw new Error(`Unexpected query: ${sql}`);
   });
   await assert.rejects(
@@ -242,7 +241,7 @@ test('a complete draft can receive an overall pass before publication', async ()
     if (sql.includes('FROM schemes WHERE code')) return { rows: [scheme] };
     if (sql.includes('FROM scheme_reviews')) return { rows: [] };
     if (sql.includes('FROM scheme_baseline_assets')) return { rows: assets };
-    if (sql.includes('JOIN scheme_boms')) return { rows: [{ status: 'verified' }] };
+    if (sql.includes('FROM scheme_boms')) return { rows: [{ status: 'verified' }] };
     if (sql.includes('INSERT INTO scheme_reviews'))
       return {
         rows: [

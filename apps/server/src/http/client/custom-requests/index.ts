@@ -39,6 +39,7 @@ const customRequestSchema = {
       'bomRevision',
       'drawingRevision',
       'artworkRevision',
+      'artworkJobId',
       'themeSelection',
       'requirementContext',
     ]),

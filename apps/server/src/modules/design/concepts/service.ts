@@ -60,7 +60,7 @@ export async function uploadConceptReference(
     throw Object.assign(new Error('图片格式与内容不匹配，或像素超过 8 MP'), { statusCode: 400, reason: 'IMAGE_INVALID' });
   const id = randomUUID();
   const key = `booth-designs/${userId}/concept-input/${id}`;
-  await storage.putBuffer(key, file.buffer, file.mimeType);
+  await storage.putBuffer(key, file.buffer, file.mimeType, undefined, createHash('sha256').update(file.buffer).digest('hex'));
   try {
     await pool.query(
       `INSERT INTO design_concept_assets(id, user_id, object_key, filename, mime_type, byte_size, width_px, height_px)

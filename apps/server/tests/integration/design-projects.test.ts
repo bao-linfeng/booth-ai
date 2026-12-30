@@ -237,7 +237,7 @@ test(
       payload: { ...quote, sendEmail: true },
     });
     assert.equal(sent.statusCode, 200, sent.body);
-    assert.equal(sent.json().data.status, 'quoted');
+    assert.equal(sent.json().data.status, 'pending');
     await pool.query('UPDATE design_material_mappings SET enabled=true,reference_price=99 WHERE sku=$1', [row.sku]);
     assert.deepEqual((await getProject(pool, id)).materials, project.materials);
     assert.deepEqual(

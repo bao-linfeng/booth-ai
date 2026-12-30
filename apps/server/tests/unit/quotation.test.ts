@@ -210,6 +210,31 @@ test('each change from a BOM snapshot requires a nonblank difference reason', ()
   assert.throws(() => calculateQuotation(input({ items: [item({ kind: 'transport' })] }), bom), { reason: 'INVALID_BOM_REFERENCE' });
 });
 
+test('only unlinked custom requests without a baseline may quote material lines without a difference reason', () => {
+  const manual = { sourceType: 'custom_request', schemeCode: null } as const;
+  const added = input({ items: [item({ bomItemId: undefined })] });
+  const calculate = (value: QuotationInput) => calculateQuotation(value, [], undefined, ['materials'], manual);
+  assert.equal(calculate(added).completeness, 'ready');
+  assert.equal(calculate(input({ items: [item({ bomItemId: undefined, quantity: '4' })] })).totalAmount, '1.34');
+  assert.deepEqual(calculate(input({ items: [] })).validationIssues, ['SCOPE_MISSING:materials', 'EMPTY_ITEMS']);
+  assert.throws(() => calculate(input()), { reason: 'INVALID_BOM_REFERENCE' });
+  assert.throws(() => calculate({ ...added, changeReason: ' ' }), { reason: 'QUOTATION_RULE_INVALID' });
+  assert.throws(() => calculateQuotation(added, bom, undefined, ['materials'], manual), { reason: 'DIFFERENCE_REASON_REQUIRED' });
+  for (const project of [
+    { sourceType: 'custom_request', schemeCode: 'S1' },
+    { sourceType: 'quote_request', schemeCode: 'S1' },
+    { sourceType: 'design_quote', schemeCode: null },
+  ] as const) {
+    const quote = (value: QuotationInput, rows = bom) =>
+      calculateQuotation(value, rows, project.sourceType === 'design_quote' ? [] : undefined, ['materials'], project);
+    assert.throws(() => quote(added, []), { reason: 'DIFFERENCE_REASON_REQUIRED' });
+    assert.throws(() => quote(added), { reason: 'DIFFERENCE_REASON_REQUIRED' });
+    assert.throws(() => quote(input({ items: [item({ quantity: '4' })] })), { reason: 'DIFFERENCE_REASON_REQUIRED' });
+    assert.ok(quote(input({ items: [] })).validationIssues.includes('BOM_MISSING:bom-line'));
+    assert.ok(quote(input({ items: [], scopeMode: 'partial', exclusions: ' ' })).validationIssues.includes('EXCLUSIONS_REQUIRED'));
+  }
+});
+
 test('quotation validates identity, currency, dates, time zone and change reason', () => {
   const invalid: Partial<QuotationInput>[] = [
     { currency: 'XYZ' },

@@ -89,8 +89,13 @@ export function createStorage(config: Config) {
     async put(key: string, body: string, contentType = 'text/plain') {
       await client.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType }));
     },
-    async putBuffer(key: string, body: Buffer | Uint8Array, contentType: string, abortSignal?: AbortSignal) {
-      await client.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType }), { abortSignal });
+    async putBuffer(key: string, body: Buffer | Uint8Array, contentType: string, abortSignal?: AbortSignal, sha256?: string) {
+      const Metadata = sha256 ? { sha256 } : undefined;
+      await client.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType, Metadata }), { abortSignal });
+    },
+    async objectChecksum(key: string) {
+      const response = await client.send(new HeadObjectCommand({ Bucket, Key: key }));
+      return { size: response.ContentLength, checksum: response.Metadata?.sha256 };
     },
     async get(key: string) {
       const response = await client.send(new GetObjectCommand({ Bucket, Key: key }));

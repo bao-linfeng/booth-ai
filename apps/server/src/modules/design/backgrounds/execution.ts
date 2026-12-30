@@ -153,7 +153,7 @@ async function storeDirectionResult(
   const objectKey = `canvas-artwork-results/${jobId}/${filename}`;
   const checksum = createHash('sha256').update(image.bytes).digest('hex');
   await refreshGeneration(database, creditJob(run), run.lease, GENERATING_PHASE);
-  await storage.putBuffer(objectKey, image.bytes, CANVAS_ARTWORK_FILE.mimeType);
+  await storage.putBuffer(objectKey, image.bytes, CANVAS_ARTWORK_FILE.mimeType, undefined, checksum);
   const renditions = await createRenditionsOrDefer(storage, objectKey, image.bytes, run.log);
   await transaction(database, async client => {
     await lockRunningLease(client, creditJob(run), run.lease);

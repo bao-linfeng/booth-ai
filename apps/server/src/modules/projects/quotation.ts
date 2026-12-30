@@ -1,4 +1,5 @@
 import { currencyScales, projectError, validDate } from './domain.js';
+import type { ProjectRecord } from './repository.js';
 import type { BomSnapshotItem } from './snapshot.js';
 
 export interface QuotationItem {
@@ -76,6 +77,7 @@ export function calculateQuotation(
   bom: BomSnapshotItem[],
   designIssues?: string[],
   scopeCodes: string[] = bom.length ? ['materials'] : [],
+  project?: Pick<ProjectRecord, 'sourceType' | 'schemeCode'>,
 ): CalculatedQuotation {
   const scale = currencyScales[input.currency];
   if (
@@ -91,6 +93,7 @@ export function calculateQuotation(
     throw projectError('QUOTATION_RULE_INVALID', 422);
   }
   const ids = new Set<string>();
+  const manualWithoutBom = project?.sourceType === 'custom_request' && project.schemeCode === null && !bom.length;
   const originals = new Map(bom.map(item => [item.id, item]));
   let total = 0n;
   const issues: string[] = [...(designIssues ?? [])];
@@ -154,7 +157,8 @@ export function calculateQuotation(
         !item.differenceReason?.trim()
       )
         throw projectError('DIFFERENCE_REASON_REQUIRED', 422);
-    } else if (item.kind === 'material' && !item.differenceReason?.trim()) throw projectError('DIFFERENCE_REASON_REQUIRED', 422);
+    } else if (item.kind === 'material' && !manualWithoutBom && !item.differenceReason?.trim())
+      throw projectError('DIFFERENCE_REASON_REQUIRED', 422);
     const value = item.unitPrice === null ? null : lineAmount(item.quantity, item.unitPrice, scale);
     if (value === null) issues.push(`PRICE_MISSING:${item.clientLineId}`);
     else total += BigInt(value.replace('.', ''));

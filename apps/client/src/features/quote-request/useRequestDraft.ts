@@ -1,17 +1,20 @@
-import { reactive, ref, watch } from 'vue'
+import { reactive, ref, shallowRef, watch } from 'vue'
 import type { ProjectReceipt, QuoteRequest } from '@/services/api/quote-requests'
 import type { DesignQuoteRequest } from '@/services/api/design-quote-requests'
 import type { CustomRequest } from '@/services/api/custom-requests'
 import type { CurrentUser } from '@/services/types/user.type'
-import type { ManualHandoff } from '@/features/selection/handoff'
+import { readManualHandoff, requestDraftKey, type ManualHandoff } from '@/features/selection/handoff'
 import { isRecord, isRequirement, isStringArray } from '@/features/selection/session'
-import { emptyRequirement, type Requirement } from '@/features/selection/types'
+import { emptyRequirement } from '@/features/selection/types'
 import { createRequestForm, type RequestForm } from './form'
 
-interface StoredDraft {
-  form: Record<string, unknown>; pending: QuoteRequest | null; pendingManual?: CustomRequest | null; pendingDesign?: DesignQuoteRequest | null
-  originalDescription?: string; confirmedRequirements?: Requirement; unresolvedQuestions?: string[]
-  receipt?: ProjectReceipt | null; owner: string | null
+type Requests = { scheme: QuoteRequest; manual: CustomRequest; design: DesignQuoteRequest }
+type Source = keyof Requests
+interface StoredDraft<S extends Source> extends Partial<ManualHandoff> {
+  form: Record<string, unknown>
+  pending: Requests[S] | null
+  receipt?: ProjectReceipt | null
+  owner: string | null
 }
 
 /** 报价草稿按方案与主题/素材任务区分，同一方案不同主题的填写互不覆盖 */
@@ -19,15 +22,24 @@ export function quoteDraftKey(code: string, themeJobId: unknown, artworkJobId: u
   return `booth:quote-draft:${code}:${String(themeJobId ?? 'standard')}:${String(artworkJobId ?? 'pending')}`
 }
 
-const isSubmission = (value: unknown) => value === null || value === undefined || (isRecord(value) && typeof value.requestKey === 'string')
+function isPending(source: Source, value: unknown) {
+  if (!isRecord(value) || typeof value.requestKey !== 'string' || !value.requestKey.trim()) return false
+  if (source === 'design') return typeof value.designId === 'string' && Number.isInteger(value.expectedRevision) && typeof value.confirmationToken === 'string' && value.confirmed === true
+  if (source === 'manual') return value.entryPoint === 'matching_results' && typeof value.originalDescription === 'string' && isRequirement(value.confirmedRequirements)
+  return typeof value.schemeCode === 'string' && Number.isInteger(value.schemeRevision)
+}
 
-function isStoredDraft(value: unknown): value is StoredDraft {
-  return isRecord(value) && (value.owner === null || typeof value.owner === 'string') && isRecord(value.form)
-    && isSubmission(value.pending) && isSubmission(value.pendingManual) && isSubmission(value.pendingDesign)
-    && (value.receipt === null || value.receipt === undefined || (isRecord(value.receipt) && typeof value.receipt.projectId === 'string' && typeof value.receipt.projectNo === 'string'))
-    && (value.originalDescription === undefined || typeof value.originalDescription === 'string')
-    && (value.confirmedRequirements === undefined || isRequirement(value.confirmedRequirements))
-    && (value.unresolvedQuestions === undefined || isStringArray(value.unresolvedQuestions))
+function isStoredDraft<S extends Source>(source: S, value: unknown): value is StoredDraft<S> {
+  if (!isRecord(value) || !(value.owner === null || typeof value.owner === 'string') || !isRecord(value.form)) return false
+  // 旧草稿的待确认请求只能按原来源恢复，不能据表单重新生成幂等键。
+  const requests = [value.pending, value.pendingManual, value.pendingDesign].filter(item => item != null)
+  if (requests.length > 1 || (requests.length && (!isPending(source, requests[0]) || value.receipt))) return false
+  value.pending = requests[0] ?? null
+  return (value.receipt == null || (isRecord(value.receipt) && typeof value.receipt.projectId === 'string' && typeof value.receipt.projectNo === 'string'))
+    && (source !== 'manual' || (
+      (value.originalDescription === undefined || typeof value.originalDescription === 'string')
+      && (value.confirmedRequirements === undefined || isRequirement(value.confirmedRequirements))
+      && (value.unresolvedQuestions === undefined || isStringArray(value.unresolvedQuestions))))
 }
 
 function removeStoredDraft(key: string) {
@@ -35,13 +47,13 @@ function removeStoredDraft(key: string) {
 }
 
 /** 存储不可用、内容损坏或结构不符时按无草稿处理，并尽量清除坏数据 */
-function readStoredDraft(key: string): StoredDraft | null {
+function readStoredDraft<S extends Source>(key: string, source: S): StoredDraft<S> | null {
   let raw: string | null
   try { raw = sessionStorage.getItem(key) } catch { return null }
   if (!raw) return null
   try {
     const value: unknown = JSON.parse(raw)
-    if (isStoredDraft(value)) return value
+    if (isStoredDraft(source, value)) return value
   } catch { /* 内容损坏 */ }
   removeStoredDraft(key)
   return null
@@ -64,39 +76,38 @@ function restoreForm(form: RequestForm, saved: Record<string, unknown>) {
  * 只通过 unconfirmedGuestSubmission 提示用户先到“我的项目”查看是否已受理，避免重复申请。
  * 存储不可用时草稿只保存在内存中，persist 返回 false。
  */
-export function useRequestDraft(key: string, user: CurrentUser | null, manualHandoff: ManualHandoff | null) {
+export function useRequestDraft<S extends Source>(source: S, key: string, user: CurrentUser | null) {
   const form = reactive(createRequestForm(user))
-  const pending = ref<QuoteRequest | null>(null)
-  const pendingDesign = ref<DesignQuoteRequest | null>(null)
-  const pendingManual = ref<CustomRequest | null>(null)
-  const receipt = ref<ProjectReceipt | null>(null)
-  const owner = ref(user?.id ?? null)
-  const originalDescription = ref(manualHandoff?.originalDescription ?? '')
-  const confirmedRequirements = ref(manualHandoff?.confirmedRequirements ?? emptyRequirement())
-  const unresolvedQuestions = ref(manualHandoff?.unresolvedQuestions ?? [])
-  const unconfirmedGuestSubmission = ref(false)
-
-  const draft = readStoredDraft(key)
+  const pending = shallowRef<Requests[S] | null>(null)
+  const receipt = ref<(ProjectReceipt & { artworkFixed?: boolean }) | null>(null)
+  const owner = user?.id ?? null
+  const storageKey = source === 'design' ? key : requestDraftKey(key, owner)
+  const saved = readStoredDraft(storageKey, source)
+  const draft = saved && (saved.owner === owner || (saved.owner === null && !saved.pending && !saved.receipt)) ? saved : null
+  const guest = owner && storageKey !== key ? readStoredDraft(key, source) : null
+  const unconfirmedGuestSubmission = guest?.owner === null && !!guest.pending
   if (draft) {
-    const inFlight = !!draft.pending || !!draft.pendingManual || !!draft.pendingDesign
-    if (draft.owner === (user?.id ?? null) || (draft.owner === null && !inFlight && !draft.receipt)) {
-      pendingDesign.value = draft.pendingDesign ?? null
-      restoreForm(form, draft.form); pending.value = draft.pending ?? null; pendingManual.value = draft.pendingManual ?? null; receipt.value = draft.receipt ?? null
-      if (draft.originalDescription) originalDescription.value = draft.originalDescription
-      if (draft.confirmedRequirements) confirmedRequirements.value = draft.confirmedRequirements
-      if (draft.unresolvedQuestions) unresolvedQuestions.value = draft.unresolvedQuestions
-    } else if (draft.owner === null && user && inFlight) unconfirmedGuestSubmission.value = true
+    restoreForm(form, draft.form)
+    pending.value = draft.pending
+    receipt.value = draft.receipt ?? null
   }
-
+  const manual = source === 'manual' ? createManualFields(draft, owner, unconfirmedGuestSubmission) : null
   function persist(): boolean {
-    const draft: StoredDraft = { form: { ...form }, pending: pending.value, pendingManual: pendingManual.value, pendingDesign: pendingDesign.value, originalDescription: originalDescription.value,
-      confirmedRequirements: confirmedRequirements.value, unresolvedQuestions: unresolvedQuestions.value, receipt: receipt.value, owner: owner.value }
-    try { sessionStorage.setItem(key, JSON.stringify(draft)); return true } catch { return false }
+    const data: StoredDraft<S> = { owner, form, pending: pending.value, receipt: receipt.value, ...manual }
+    try { sessionStorage.setItem(storageKey, JSON.stringify(data)); return true } catch { return false }
   }
-  watch(form, persist, { deep: true })
-  watch(originalDescription, persist)
+  watch(form, persist)
+  if (manual) watch(manual, persist)
+  return { source, form, pending, receipt, owner, manual, unconfirmedGuestSubmission, persist }
+}
 
-  return { form, pending, pendingManual, pendingDesign, receipt, owner, originalDescription, confirmedRequirements, unresolvedQuestions, unconfirmedGuestSubmission, persist }
+function createManualFields(draft: Partial<ManualHandoff> | null, owner: string | null, guestPending: boolean) {
+  const handoff = guestPending ? null : readManualHandoff(owner)
+  return reactive({
+    originalDescription: draft?.originalDescription ?? handoff?.originalDescription ?? '',
+    confirmedRequirements: draft?.confirmedRequirements ?? handoff?.confirmedRequirements ?? emptyRequirement(),
+    unresolvedQuestions: draft?.unresolvedQuestions ?? handoff?.unresolvedQuestions ?? [],
+  })
 }
 
 export type RequestDraft = ReturnType<typeof useRequestDraft>

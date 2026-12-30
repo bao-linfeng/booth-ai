@@ -15,7 +15,7 @@ class ContextMismatch extends Error {}
  * 主题、素材必须与当前方案和已选主题版本一致才会随申请提交；路由带的 bomRevision 落后于当前版本时标记冲突，需刷新确认。
  * 读取失败分为两类：网络或服务暂不可用（retryable，可就地重试，表单保留），资料不可用或不一致（给出具体原因）。
  */
-export function useQuoteContext(code: string, enabled: boolean, status: { error: Ref<string>; conflict: Ref<boolean> }) {
+export function useQuoteContext(code: string, enabled: boolean, loadOnMount: boolean, status: { error: Ref<string>; conflict: Ref<boolean> }) {
   const route = useRoute()
   const router = useRouter()
   const { t } = useI18n()
@@ -27,7 +27,7 @@ export function useQuoteContext(code: string, enabled: boolean, status: { error:
   const artworkJobId = ref<string>()
   /** 主题任务的来源检索：undefined 表示尚未读到主题任务，null 表示任务不来自智选检索 */
   const themeMatchId = ref<string | null>()
-  const loading = ref(true)
+  const loading = ref(enabled && loadOnMount)
   const retryable = ref(false)
   // 每次加载递增；旧加载的响应（重试连点、页面已卸载）不再写入
   let seq = 0
@@ -102,7 +102,7 @@ export function useQuoteContext(code: string, enabled: boolean, status: { error:
     await load()
   }
 
-  onMounted(load)
+  if (loading.value) onMounted(load)
   onUnmounted(() => { seq++ })
   return { context, theme, themeMatchId, themePreview, standardPreview, artworkJobId, loading, retryable, reload: load, refresh }
 }

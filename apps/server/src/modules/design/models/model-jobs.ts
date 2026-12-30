@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { renderResourceStatus } from './resources.js';
 import { readSupplements, supplementKinds } from './supplements.js';
 import { claimRender, heartbeat, classifyFailure, settleRender, deliveryId, type Publish } from './render-execution.js';
@@ -273,7 +274,7 @@ export async function processDesignModelJob(
       const bytes = await readFile(join(work!, filename), { signal });
       signal.throwIfAborted();
       objectKeys.push(key);
-      await storage.putBuffer(key, bytes, contentType, signal);
+      await storage.putBuffer(key, bytes, contentType, signal, createHash('sha256').update(bytes).digest('hex'));
       return key;
     }
     const manifest = job.modelType === 'full' && job.layout.promotionVersion === 2 ? await readSupplements(work, job, signal) : undefined;

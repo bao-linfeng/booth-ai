@@ -9,6 +9,7 @@ import { createCustomProject } from '../../src/modules/projects/service.js';
 import { followUpProject, listQuotationRevisions, saveQuotation } from '../../src/modules/projects/admin-service.js';
 import { getProject, listProjects } from '../../src/modules/projects/repository.js';
 import { loadCustomerProgress } from '../../src/modules/projects/progress.js';
+import { loadQuotationDeliveries } from '../../src/modules/projects/quotation-delivery.js';
 import { claimQuotationEmails, completeQuotationEmail, failQuotationEmail } from '../../src/modules/projects/quotation-emails.js';
 import { emptyRequirement } from '../../src/modules/match/domain.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
@@ -112,12 +113,12 @@ test(
     assert.deepEqual(await emails(), []);
     assert.deepEqual([(await getProject(pool, id)).status, (await getProject(pool, id)).revision], ['pending', 1]);
 
-    // 待跟进项目一步保存完整报价、放入邮件队列并转为已报价，项目修订只加一次；范围与条款为选填
+    // 待跟进项目一步保存完整报价、放入邮件队列但保留原销售阶段，项目修订只加一次；范围与条款为选填
     const sendKey = { ...quote, requestKey: randomUUID(), inclusions: '', exclusions: '', terms: '', sendEmail: true };
     const sent = await saveQuotation(pool, id, admin, sendKey);
-    assert.deepEqual([sent.status, sent.projectRevision, sent.quotation.revision], ['quoted', 2, 1]);
+    assert.deepEqual([sent.status, sent.projectRevision, sent.quotation.revision], ['pending', 2, 1]);
     assert.deepEqual(await saveQuotation(pool, id, admin, sendKey), JSON.parse(JSON.stringify(sent)));
-    assert.deepEqual([(await getProject(pool, id)).status, (await getProject(pool, id)).revision], ['quoted', 2]);
+    assert.deepEqual([(await getProject(pool, id)).status, (await getProject(pool, id)).revision], ['pending', 2]);
     const events = (
       await pool.query<{ kind: string; payload: Record<string, unknown> }>(
         'SELECT kind,payload FROM project_events WHERE project_id=$1 ORDER BY created_at DESC,id DESC',
@@ -130,7 +131,7 @@ test(
     );
     const followUp = events[0]!.payload;
     assert.equal(followUp.content, `系统报价邮件已入队 QT-${projectNo} r1`);
-    assert.deepEqual([followUp.contactMethod, followUp.fromStatus, followUp.status, followUp.revision], ['email', 'pending', 'quoted', 2]);
+    assert.deepEqual([followUp.contactMethod, followUp.fromStatus, followUp.status, followUp.revision], ['email', 'pending', 'pending', 2]);
     assert.equal(followUp.quoteEvidence, undefined);
     assert.deepEqual([followUp.source, followUp.quotationRevision], ['quotation_email', 1]);
     assert.deepEqual(await quoteSteps(id), ['quote_pending']);
@@ -138,11 +139,11 @@ test(
     // 旧版系统跟进带有与报价事件同一项目版本号的“凭据”，不能被当作人工发送。
     await pool.query(
       `UPDATE project_events SET payload=(payload-'source'-'quotationRevision'-'nextFollowUpAction') ||
-      jsonb_build_object('quoteEvidence',$2::jsonb) WHERE project_id=$1 AND kind='follow-up'`,
+      jsonb_build_object('status','quoted','quoteEvidence',$2::jsonb) WHERE project_id=$1 AND kind='follow-up'`,
       [id, { type: 'platform', quotationRevision: 1, sentAt: sent.quotation.createdAt, channel: 'email' }],
     );
     assert.deepEqual(await quoteSteps(id), ['quote_pending']);
-    // 已报价的项目再次发送只记录一次发送
+    // 首封仍在队列时再次发起
     const resent = await saveQuotation(pool, id, admin, {
       ...quote,
       requestKey: randomUUID(),
@@ -151,7 +152,7 @@ test(
       changeReason: '调价',
       sendEmail: true,
     });
-    assert.deepEqual([resent.status, resent.projectRevision], ['quoted', 3]);
+    assert.deepEqual([resent.status, resent.projectRevision], ['pending', 3]);
     // 重放不重复入队；语言沿用受理回执
     assert.deepEqual(await emails(), [
       { projectId: id, revision: 1, recipient: 'workflow@example.com', locale: 'zh', requestedBy: admin },
@@ -168,6 +169,7 @@ test(
     );
     assert.deepEqual(await claimQuotationEmails(pool), [], 'leased emails are not claimed twice');
     await completeQuotationEmail(pool, claimed[0]!.id);
+    assert.equal((await getProject(pool, id)).status, 'pending');
     assert.equal(await failQuotationEmail(pool, claimed[1]!, 'SMTP_ECONNECTION', false), false);
     assert.deepEqual(await quoteSteps(id), ['quote_pending']);
     assert.equal(await failQuotationEmail(pool, claimed[1]!, 'SMTP_EENVELOPE', true), true);
@@ -326,7 +328,7 @@ test(
     assert.equal(published.statusCode, 200);
     assert.deepEqual(published.json().data, { projectId: id, revision: 4, publicResult: '报价已发送，等待确认' });
     const project = await getProject(pool, id);
-    assert.deepEqual([project.publicResult, project.status, project.revision], ['报价已发送，等待确认', 'quoted', 4]);
+    assert.deepEqual([project.publicResult, project.status, project.revision], ['报价已发送，等待确认', 'pending', 4]);
     const cleared = await app.inject({
       method: 'PUT',
       url: `/projects/${id}/public-result`,
@@ -336,7 +338,7 @@ test(
     assert.equal(cleared.json().data.publicResult, null);
     const detail = (await app.inject({ url: `/projects/${id}`, headers })).json().data;
     assert.deepEqual(detail.events[0].payload, { publicResult: null, revision: 5 });
-    assert.deepEqual(detail.statusTransitions, ['following', 'won', 'lost', 'closed']);
+    assert.deepEqual(detail.statusTransitions, ['following', 'quoted', 'closed']);
     assert.deepEqual(detail.quotationDelivery, { revision: 2, status: 'failed', errorCode: 'SMTP_EENVELOPE' });
     assert.equal(
       detail.events.find(
@@ -359,6 +361,7 @@ test(
     await assert.rejects(manual('2000-01-01T00:00:00Z'), { reason: 'QUOTE_EVIDENCE_INVALID' });
     assert.deepEqual(await quoteSteps(id), ['quote_failed']);
     await manual(new Date().toISOString());
+    assert.equal((await getProject(pool, id)).status, 'quoted');
     assert.equal((await quoteSteps(id)).at(-1), 'quote_sent');
     assert.equal((await listQuotationRevisions(pool, id))[0]?.deliveryStatus, 'manual');
 
@@ -366,7 +369,16 @@ test(
     await saveQuotation(pool, delayed, admin, { ...sendKey, requestKey: randomUUID() });
     await saveQuotation(pool, delayed, admin, { ...sendKey, requestKey: randomUUID(), expectedRevision: 2, expectedQuotationRevision: 1 });
     const batch = await claimQuotationEmails(pool);
-    await completeQuotationEmail(pool, batch.find(e => e.projectId === delayed && e.quotation.revision === 2)!.id);
+    const newest = batch.find(e => e.projectId === delayed && e.quotation.revision === 2)!;
+    await failQuotationEmail(pool, newest, 'SMTP_ECONNECTION', false);
+    assert.equal((await getProject(pool, delayed)).status, 'pending');
+    await pool.query('UPDATE project_quotation_emails SET next_attempt_at=now() WHERE id=$1', [newest.id]);
+    const [retry] = await claimQuotationEmails(pool);
+    assert.equal(retry?.id, newest.id);
+    await completeQuotationEmail(pool, newest.id);
+    await completeQuotationEmail(pool, newest.id);
+    const accepted = await getProject(pool, delayed);
+    assert.deepEqual([accepted.status, accepted.revision], ['quoted', 4]);
     assert.deepEqual(await quoteSteps(delayed), ['quote_sent']);
     await failQuotationEmail(
       pool,
@@ -388,6 +400,39 @@ test(
       errorCode: null,
     });
 
+    // 新报价失败后才到达的旧版受理结果仅归档，不补推项目阶段。
+    const superseded = await create();
+    await saveQuotation(pool, superseded, admin, { ...sendKey, requestKey: randomUUID() });
+    await saveQuotation(pool, superseded, admin, {
+      ...sendKey,
+      requestKey: randomUUID(),
+      expectedRevision: 2,
+      expectedQuotationRevision: 1,
+    });
+    const attempts = await claimQuotationEmails(pool);
+    await failQuotationEmail(
+      pool,
+      attempts.find(e => e.quotation.revision === 2)!,
+      'SMTP_EENVELOPE',
+      true,
+    );
+    await completeQuotationEmail(pool, attempts.find(e => e.quotation.revision === 1)!.id);
+    assert.equal((await getProject(pool, superseded)).status, 'pending');
+    assert.deepEqual(await quoteSteps(superseded), ['quote_failed']);
+    const closed = await create();
+    await saveQuotation(pool, closed, admin, { ...sendKey, requestKey: randomUUID() });
+    const [queued] = await claimQuotationEmails(pool);
+    await followUpProject(pool, closed, admin, {
+      requestKey: randomUUID(),
+      expectedRevision: 2,
+      contactMethod: 'phone',
+      contactedAt: new Date().toISOString(),
+      content: '关闭',
+      targetStatus: 'closed',
+      outcome: '结案',
+    });
+    await completeQuotationEmail(pool, queued!.id);
+    assert.equal((await getProject(pool, closed)).status, 'closed');
     // 只有历史销售阶段，无人工凭据或邮件结果，保持未确认。
     const legacy = await create();
     await pool.query(
@@ -396,6 +441,12 @@ test(
       [legacy],
     );
     assert.deepEqual(await quoteSteps(legacy), ['quote_unknown']);
+    const ids = [id, delayed, legacy, await create()];
+    const history = await loadQuotationDeliveries(pool, ids);
+    const latest = await loadQuotationDeliveries(pool, ids, 'latest');
+    assert.equal(history.get(delayed)?.length, 2);
+    assert.equal(latest.size, 3);
+    for (const projectId of ids) assert.deepEqual(latest.get(projectId), history.get(projectId)?.slice(-1));
 
     await t.test(
       'list and workspace preserve appointments across quote attempts and respect cancellation, closure and reopening',

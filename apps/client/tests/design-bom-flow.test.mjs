@@ -748,11 +748,13 @@ test('quick-saved AI layout reopens for review, updates one design and confirms 
   const receipt = { projectId: 'project-id', projectNo: 'PROJECT-001', requestNo: 'REQUEST-001',
     schemeCode: null, status: 'pending', revision: 1, createdAt: new Date().toISOString() }
   let version = 0
+  let reads = 0
   let frozen
   state.failVersion = true
   globalThis.__designApi = async (url, options) => {
     const base = '/api/v1/client/design/records/' + designId + '/quote-context'
     if (url === base || url === base + '/recalculate') {
+      reads++
       assert.equal(state.current, null)
       assert.equal(saves[0].designId, designId)
       if (url.endsWith('/recalculate')) {
@@ -773,6 +775,7 @@ test('quick-saved AI layout reopens for review, updates one design and confirms 
         throw Object.assign(new Error('conflict'), { response: { status: 409 }, data: { error: { reason: 'DESIGN_QUOTE_CHANGED' } } })
       }
       if (attempts.length === 2) throw new Error('timeout')
+      if (attempts.length === 3) throw Object.assign(new Error('file'), { response: { status: 409 }, data: { error: { reason: 'DESIGN_QUOTE_FILE_FAILED' } } })
       return { data: receipt }
     }
     if (url.startsWith('/api/v1/client/projects?')) {
@@ -816,11 +819,20 @@ test('quick-saved AI layout reopens for review, updates one design and confirms 
   await nextTick()
   submit()
   await until(() => root.textContent.includes('暂未确认受理结果'))
+  const { pending, ...saved } = JSON.parse(sessionStorage.getItem(draftKey))
+  assert.deepEqual(pending, attempts[1])
+  sessionStorage.setItem(draftKey, JSON.stringify({ ...saved, pending: null, pendingDesign: pending }))
   await router.push('/')
   await router.push('/design/' + designId + '/quote?revision=17')
   await until(() => root.textContent.includes('暂未确认受理结果'))
+  const beforeRetry = reads
+  submit()
+  await until(() => root.textContent.includes('文件保存失败'))
+  assert.doesNotMatch(root.textContent, /刷新资料并重新确认/)
   submit()
   await until(() => root.textContent.includes(receipt.projectNo))
+  assert.equal(reads, beforeRetry)
+  assert.deepEqual(attempts[3], attempts[1])
   assert.deepEqual(attempts[2], attempts[1])
   assert.notEqual(attempts[0].requestKey, attempts[1].requestKey)
   assert.equal(attempts[1].expectedRevision, 17)
@@ -841,6 +853,14 @@ test('quick-saved AI layout reopens for review, updates one design and confirms 
   click('关联项目')
   await until(() => router.currentRoute.value.path === '/projects/project-id')
   await until(() => root.textContent.includes('历史方案 · v17'))
+  const beforeStale = reads
+  await router.push('/design/' + designId + '/quote?revision=16')
+  await until(() => !!check())
+  assert.equal(reads, beforeStale + 1)
+  assert.match(root.textContent, /链接中的设计版本已过期/)
+  assert.equal(check().checked, false)
+  submit()
+  assert.equal(attempts.length, 4)
 })
 
 test('editor and history consult the saved revision even when BOM archiving fails', async t => {

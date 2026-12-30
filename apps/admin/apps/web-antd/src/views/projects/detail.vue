@@ -201,7 +201,7 @@ async function onSaved(changedStatus?: ProjectStatus) {
     title: '是否同时更新客户说明？',
     content:
       changedStatus === 'quoted'
-        ? '销售阶段已更新为「已报价」。客户仅在邮件服务接受报价邮件或登记有效人工发送凭据后看到「报价已发送」。如需告知后续安排，可补充一段客户说明。'
+        ? '已登记人工发送凭据，客户可在「我的项目」中看到「报价已发送」。如需告知后续安排，可补充一段客户说明。'
         : `项目已变为「${statusLabels[changedStatus]}」，客户在「我的项目」中会自动看到这一进度节点。如需告知后续安排，可补充一段客户说明。`,
     okText: '更新客户说明',
     cancelText: '暂不',
@@ -629,7 +629,7 @@ onMounted(load);
           />
         </TabPane>
         <TabPane key="quotation" tab="报价">
-          <QuotationEditor :project="project" @reload="onSaved" />
+          <QuotationEditor :project="project" @reload="load" />
         </TabPane>
         <TabPane key="timeline" tab="时间线">
           <Card>

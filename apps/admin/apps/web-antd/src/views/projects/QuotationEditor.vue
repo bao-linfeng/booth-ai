@@ -4,7 +4,6 @@ import type { Reference } from './design-review';
 import type {
   BomItem,
   ProjectDetail,
-  ProjectStatus,
   Quotation,
   QuotationInput,
   QuotationItem,
@@ -41,9 +40,9 @@ import { randomUuid } from '#/utils/random-uuid';
 
 import {
   canAdopt,
-  designReviewIssues,
-  differenceRequired,
+  quotationValidityIssue,
   referenceText,
+  reviewQuotationRows,
 } from './design-review';
 import {
   failureReason,
@@ -63,8 +62,7 @@ import {
 } from './quotation-math';
 
 const props = defineProps<{ project: ProjectDetail }>();
-/** 报价随保存登记发送时带上 quoted，详情页据此提示更新客户说明 */
-const emit = defineEmits<{ reload: [changedStatus?: ProjectStatus] }>();
+const emit = defineEmits<{ reload: [] }>();
 const commonTimeZones = [
   'Asia/Shanghai',
   'Asia/Hong_Kong',
@@ -109,17 +107,29 @@ const requestedScope = computed(() =>
     ?.map((code) => scopeLabels[code] ?? code)
     .join('、'),
 );
-const reviewIssues = computed(() => {
-  const issues = designReviewIssues(
+const rowReview = computed(() =>
+  reviewQuotationRows(
     props.project,
     items.value,
+    sources.value,
     currency.value,
     basis.value,
-  );
+  ),
+);
+const validUntil = ref('');
+const validityTimeZone = ref('');
+function sendIssues() {
+  const issues = [...rowReview.value.issues];
   if (!partial.value) issues.push(...gaps.value);
   else if (!exclusions.value.trim()) issues.push('分项报价须填写不包含范围');
+  const validityIssue = quotationValidityIssue(
+    validUntil.value,
+    validityTimeZone.value,
+  );
+  if (validityIssue) issues.push(validityIssue);
   return issues;
-});
+}
+const reviewIssues = computed(sendIssues);
 const displayed = ref<null | Quotation>(null);
 const baseRevision = ref(0);
 const baseProjectRevision = ref(0);
@@ -156,40 +166,29 @@ let sendEmail = false;
 const unassigned = computed(() => !props.project.assigneeAdminId);
 /** 终态或待分配项目不能保存报价 */
 const locked = computed(() => terminal.value || unassigned.value);
+function syncReviewValues(values: Record<string, unknown>) {
+  partial.value = values.scopeMode === 'partial';
+  exclusions.value = String(values.exclusions ?? '');
+  validUntil.value = String(values.validUntil ?? '');
+  validityTimeZone.value = String(values.validityTimeZone ?? '');
+  if (typeof values.currency === 'string') currency.value = values.currency;
+  if (typeof values.priceBasis === 'string') basis.value = values.priceBasis;
+}
 const [Form, formApi] = useVbenForm({
   showDefaultActions: false,
   wrapperClass: 'grid-cols-2',
   handleValuesChange: (values) => {
-    partial.value = values.scopeMode === 'partial';
-    exclusions.value = String(values.exclusions ?? '');
-    if (typeof values.currency === 'string') currency.value = values.currency;
-    if (typeof values.priceBasis === 'string') basis.value = values.priceBasis;
+    syncReviewValues(values);
     if (!initializing) dirty.value = true;
   },
   handleSubmit: async (values: Record<string, unknown>) => {
     if (!canEdit.value || saving.value || locked.value || viewingHistory.value)
       return;
-    if (invalidRows.value.length > 0) {
-      message.error(
-        `第 ${invalidRows.value.join('、')} 行数量或单价格式不正确：数量需大于 0，最多 12 位整数、6 位小数；单价可留空表示待补。`,
-      );
-      return;
-    }
-    if (sendEmail && !canSend.value) return;
-    if (sendEmail && reviewIssues.value.length > 0) {
-      message.error(reviewIssues.value[0]);
-      return;
-    }
-    const changed = items.value.findIndex((line) =>
-      differenceRequired(
-        sources.value.get(line.bomItemId ?? ''),
-        line,
-        String(values.currency),
-        String(values.priceBasis),
-      ),
-    );
-    if (changed !== -1) {
-      message.error(`请填写报价第 ${changed + 1} 行的差异原因`);
+    if (sendEmail && (!canSend.value || !recipient.value)) return;
+    syncReviewValues(values);
+    const issue = sendEmail ? sendIssues()[0] : rowReview.value.draftIssue;
+    if (issue) {
+      message.error(issue);
       return;
     }
     const payload: QuotationInput = {
@@ -227,11 +226,10 @@ const [Form, formApi] = useVbenForm({
       dirty.value = false;
       message.success(
         payload.sendEmail
-          ? '报价修订已保存，报价邮件已进入发送队列，项目已转为已报价'
+          ? '报价修订已保存，报价邮件已进入发送队列。请刷新项目查看发送结果。'
           : '报价修订已保存，项目状态未自动变更',
       );
-      emit('reload', payload.sendEmail ? 'quoted' : undefined);
-      void loadRevisions();
+      emit('reload');
     } catch (error) {
       const reason = failureReason(error);
       if (
@@ -359,12 +357,6 @@ const blankPrice = (item: QuotationItem) =>
 const quantityInvalid = (item: QuotationItem) => !isQuantity(item.quantity);
 const priceInvalid = (item: QuotationItem) =>
   !blankPrice(item) && !isDecimal(item.unitPrice);
-/** 数量或单价格式不合法的行号（从 1 开始） */
-const invalidRows = computed(() =>
-  items.value.flatMap((item, index) =>
-    quantityInvalid(item) || priceInvalid(item) ? [index + 1] : [],
-  ),
-);
 const issueTexts = computed(() =>
   (displayed.value?.validationIssues ?? []).map((issue) =>
     validationIssueText(issue, displayed.value?.items ?? [], frozenItems.value),
@@ -383,15 +375,16 @@ const revisionOptions = computed(() =>
     } · ${revision.createdByName ?? '—'} ${formatDateTime(revision.createdAt)}`,
   })),
 );
-async function loadRevisions() {
-  if (!props.project.quotation) {
+async function loadRevisions(project: ProjectDetail) {
+  if (!project.quotation) {
     revisions.value = [];
     return;
   }
   try {
-    revisions.value = await quotationRevisionsApi(props.project.projectId);
+    const result = await quotationRevisionsApi(project.projectId);
+    if (project === props.project) revisions.value = result;
   } catch {
-    revisions.value = [];
+    // 同项目保留上次加载的历史，错误由请求拦截器提示。
   }
 }
 /** 修订冲突后载入最新：刷新项目并改用最新修订号，草稿保留 */
@@ -399,21 +392,10 @@ function loadLatest() {
   adoptLatest = true;
   emit('reload');
 }
-/** 发送前先在前端拦下不完整的草稿：至少一行且每行都已填价 */
 function openSendDialog() {
-  if (reviewIssues.value.length > 0) {
-    message.error(reviewIssues.value[0]);
-    return;
-  }
-  const unpriced = items.value.flatMap((item, index) =>
-    blankPrice(item) ? [index + 1] : [],
-  );
-  if (items.value.length === 0) {
-    message.error('还没有报价行，补全后才能发送');
-    return;
-  }
-  if (unpriced.length > 0) {
-    message.error(`第 ${unpriced.join('、')} 行未填单价，补全价格后才能发送`);
+  const issue = sendIssues()[0];
+  if (issue) {
+    message.error(issue);
     return;
   }
   sendDialog.open();
@@ -463,8 +445,16 @@ async function initialize(quotation: null | Quotation, historyMode = false) {
 }
 watch(
   () => props.project,
-  () => {
-    void loadRevisions();
+  (project, previous) => {
+    void loadRevisions(project);
+    if (previous && previous.projectId !== project.projectId) {
+      revisions.value = [];
+      history.value = undefined;
+      adoptLatest = false;
+      sendDialog.close();
+      void discardDraft();
+      return;
+    }
     if (adoptLatest) {
       adoptLatest = false;
       conflict.value = '';
@@ -535,7 +525,10 @@ async function loadHistory(revision: unknown) {
     return;
   }
   history.value = revision;
-  const result = await quotationApi(props.project.projectId, revision);
+  const projectId = props.project.projectId;
+  const result = await quotationApi(projectId, revision);
+  if (projectId !== props.project.projectId || history.value !== revision)
+    return;
   await initialize(result.quotation, true);
 }
 /** 放弃草稿：丢弃未保存的修改，回到当前修订 */
@@ -1009,8 +1002,14 @@ watch(
       </p>
       <p class="text-sm text-muted-foreground">
         单价留空表示待补，0 是有效零价；行金额按币种小数位逐行 HALF_UP
-        舍入，编辑时实时计算，保存后以服务端结果为准。保存、导出不表示发送。新增材料、变更清单或正式单价与标准
-        BOM 单价、询价时参考价及其口径有差异时须填写差异原因。
+        舍入，编辑时实时计算，保存后以服务端结果为准。保存、导出不表示发送。
+        <template v-if="rowReview.manualWithoutBom">
+          该定制需求没有原始清单，材料行可免填差异原因。
+        </template>
+        <template v-else>
+          新增材料、变更清单或正式单价与标准 BOM
+          单价、询价时参考价及其口径有差异时须填写差异原因。
+        </template>
       </p>
       <Alert
         v-if="reviewIssues.length && !viewingHistory"
@@ -1082,7 +1081,8 @@ watch(
       </p>
       <p class="text-sm">
         保存新修订后，报价邮件（含 Excel 附件）将进入发送队列，收件邮箱为
-        <strong data-test="send-recipient">{{ recipient }}</strong>，项目转为「已报价」。
+        <strong data-test="send-recipient">{{ recipient }}</strong>。
+        入队不改变项目状态。邮件服务受理后，项目才转为「已报价」。受理不代表客户已收件。
       </p>
       <p class="mt-2 text-sm text-muted-foreground">
         发送结果会记录在时间线中。保存时已过期的修订无法保存，排队期间过期则保留修订并停止发送。

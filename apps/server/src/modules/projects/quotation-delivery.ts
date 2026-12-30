@@ -17,6 +17,10 @@ export function isQuotationEmailFollowUpSql(alias: string) {
       AND saved.payload->>'quotationRevision'=${alias}.payload#>>'{quoteEvidence,quotationRevision}')))`;
 }
 
+// 新邮件入队不改变销售阶段。旧邮件和人工交付仍按已报价跟进记录识别。
+export const deliveryAttemptSql = `kind='follow-up' AND (payload->>'source'='quotation_email'
+  OR (payload->>'status'='quoted' AND (payload->>'fromStatus' IS DISTINCT FROM 'quoted' OR payload ? 'quoteEvidence')))`;
+
 type EvidenceQuotation = Pick<SavedQuotation, 'completeness' | 'createdAt' | 'validUntil' | 'validityTimeZone'>;
 export function validPlatformEvidence(quotation: EvidenceQuotation | null, sentAt: string) {
   return (
@@ -70,7 +74,7 @@ interface QuotationDelivery {
 }
 
 /** 按发起顺序而非 Worker 完成顺序归档。旧修订的迟到结果不能覆盖新修订。 */
-export async function loadQuotationDeliveries(db: pg.Pool | pg.PoolClient, ids: string[]) {
+export async function loadQuotationDeliveries(db: pg.Pool | pg.PoolClient, ids: string[], scope: 'latest' | 'history' = 'history') {
   const byProject = new Map<string, QuotationDelivery[]>();
   if (!ids.length) return byProject;
   const { rows } = await db.query<DeliveryRow>(
@@ -84,7 +88,11 @@ export async function loadQuotationDeliveries(db: pg.Pool | pg.PoolClient, ids: 
         ELSE outcome.payload->>'status' END AS result,
       coalesce(m.delivered_at,m.failed_at,outcome.created_at) AS "resultAt",
       coalesce(m.last_error_code,outcome.payload->>'errorCode') AS "errorCode"
-    FROM project_events e JOIN projects p ON p.id=e.project_id
+    FROM (
+      SELECT ${scope === 'latest' ? 'DISTINCT ON (project_id)' : ''} project_id,id,created_at,payload
+      FROM project_events WHERE project_id=ANY($1::uuid[]) AND ${deliveryAttemptSql}
+      ${scope === 'latest' ? 'ORDER BY project_id,created_at DESC,id DESC' : ''}
+    ) e JOIN projects p ON p.id=e.project_id
     LEFT JOIN project_quotation_revisions q ON q.project_id=e.project_id
       AND q.revision::text=coalesce(e.payload->>'quotationRevision',e.payload#>>'{quoteEvidence,quotationRevision}')
     LEFT JOIN project_quotation_emails m ON m.project_id=e.project_id AND m.quotation_revision=q.revision
@@ -92,8 +100,6 @@ export async function loadQuotationDeliveries(db: pg.Pool | pg.PoolClient, ids: 
       SELECT payload,created_at FROM project_events WHERE project_id=e.project_id AND kind='quotation-email'
       AND payload->>'quotationRevision'=q.revision::text ORDER BY created_at DESC,id DESC LIMIT 1
     ) outcome ON m.id IS NULL
-    WHERE e.project_id=ANY($1::uuid[]) AND e.kind='follow-up' AND e.payload->>'status'='quoted'
-      AND (e.payload->>'fromStatus' IS DISTINCT FROM 'quoted' OR e.payload ? 'quoteEvidence' OR e.payload->>'source'='quotation_email')
     ORDER BY e.created_at,e.id`,
     [ids],
   );
@@ -116,6 +122,7 @@ export async function withQuotationDelivery<T extends { projectId: string }>(db:
   const deliveries = await loadQuotationDeliveries(
     db,
     projects.map(project => project.projectId),
+    'latest',
   );
   return projects.map(project => {
     const latest = deliveries.get(project.projectId)?.at(-1);

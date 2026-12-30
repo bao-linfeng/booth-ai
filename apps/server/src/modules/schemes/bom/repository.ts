@@ -67,8 +67,8 @@ function record(row: BomRow): BomRecord {
   return { ...row, verifiedAt: iso(row.verifiedAt), createdAt: iso(row.createdAt) ?? '', updatedAt: iso(row.updatedAt) ?? '' };
 }
 
-export async function findBom(client: DbClient, schemeId: string): Promise<BomRecord | null> {
-  const row = (await client.query<BomRow>(`${snapshotSql} WHERE b.scheme_id = $1`, [schemeId])).rows[0];
+export async function findBom(client: DbClient, schemeId: string, lock = false): Promise<BomRecord | null> {
+  const row = (await client.query<BomRow>(`${snapshotSql} WHERE b.scheme_id = $1 ${lock ? 'FOR UPDATE OF b' : ''}`, [schemeId])).rows[0];
   return row ? record(row) : null;
 }
 

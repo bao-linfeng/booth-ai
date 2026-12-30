@@ -23,8 +23,8 @@ const auth = useAuthStore()
 const designId = String(route.params.designId)
 const revision = Number(route.query.revision)
 const owner = auth.currentUser!.id
-const draft = useRequestDraft(`booth:design-quote:${owner}:${designId}:${revision}`, auth.currentUser, null)
-const { form, pendingDesign: pending, receipt } = draft
+const draft = useRequestDraft('design', `booth:design-quote:${owner}:${designId}:${revision}`, auth.currentUser)
+const { form, pending, receipt } = draft
 const { validate, fieldErrors } = useRequestValidation(form, { isLoggedIn: () => auth.isLoggedIn })
 const { consult } = useDesignCustomerService('design_history')
 const notice = ref(saveNotice.value?.owner === owner ? saveNotice.value.message : '')
@@ -58,8 +58,7 @@ async function refresh(recalculate = false, initial = false) {
     const result = await loadDesignQuote(designId, recalculate ? context.value?.designSnapshot.revision : undefined)
     context.value = result
     if (initial && revision && revision !== result.designSnapshot.revision) {
-      conflict.value = true
-      error.value = t('designQuote.changed')
+      notice.value = [notice.value, t('designQuote.latest')].filter(Boolean).join(' ')
     }
   } catch (failure) {
     const reason = (failure as { data?: { error?: { reason?: string } } }).data?.error?.reason
@@ -70,7 +69,7 @@ async function refresh(recalculate = false, initial = false) {
 }
 
 const { busy, submit } = useRequestSubmission<DesignQuoteRequest>({
-  draft, pending, error, conflict, validate, reasonMessages, send: submitDesignQuote,
+  draft, error, conflict, resumeEditing: async () => { if (!context.value) await refresh() }, validate, reasonMessages, send: submitDesignQuote,
   currentUserId: () => auth.currentUser?.id ?? null,
   ready: () => ready.value && confirmed.value && !conflict.value && !loading.value && auth.currentUser?.id === owner,
   messages: { accountChanged: 'quoteRequest.errorAccountChanged', rejected: 'quoteRequest.errorFormInvalid', network: 'quoteRequest.errorNetworkSubmit' },
@@ -90,7 +89,7 @@ if (!receipt.value && !pending.value) void refresh(false, true)
 </script>
 
 <template>
-  <RequestReceipt v-if="receipt" :receipt="receipt" logged-in :guest-email="form.email" :artwork-fixed="false" @new-request="newRequest" />
+  <RequestReceipt v-if="receipt" :receipt="receipt" logged-in :guest-email="form.email" @new-request="newRequest" />
   <div v-else class="space-y-6">
     <h1 class="studio-title">{{ t('projects.sourceDesignQuote') }}</h1>
     <p v-if="notice" role="status" class="rounded-lg bg-muted p-3">{{ notice }}</p>

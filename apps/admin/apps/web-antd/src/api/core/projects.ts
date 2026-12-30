@@ -305,7 +305,7 @@ export interface QuotationRevisionSummary {
 }
 export type QuotationInput = {
   expectedQuotationRevision: number;
-  /** 保存后由系统邮件把报价单发给客户联系邮箱并转为已报价；邮件进入发送队列 */
+  /** 保存后将报价邮件入队，邮件服务受理后再更新项目状态。 */
   sendEmail?: boolean;
 } & Change &
   Omit<

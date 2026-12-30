@@ -309,7 +309,7 @@ test('manual handoff carries the requirement context and only seeds the contact 
   const context = { originalDescription: '科技展台', confirmedRequirements: { ...emptyRequirement(), lengthMm: 6000 }, unresolvedQuestions: ['开口数？'] }
   writeManualHandoff(context, { owner: 'user-1', name: '王测试', contact: 'test@example.com' })
   assert.deepEqual(readManualHandoff(), context)
-  assert.deepEqual(JSON.parse(sessionStorage.getItem('booth:manual-draft')), { owner: 'user-1', pending: null, pendingManual: null, form: { contactName: '王测试', email: 'test@example.com' } })
+  assert.deepEqual(JSON.parse(sessionStorage.getItem('booth:manual-draft')), { owner: 'user-1', pending: null, form: { contactName: '王测试', email: 'test@example.com' } })
   const inFlight = { owner: 'user-1', form: { contactName: '旧联系人' }, pending: null, pendingManual: { requestKey: 'request-1' } }
   sessionStorage.setItem('booth:manual-draft', JSON.stringify(inFlight))
   writeManualHandoff({ ...context, originalDescription: '医疗展台' }, { owner: 'user-1', name: '李测试', contact: '13800000000' })

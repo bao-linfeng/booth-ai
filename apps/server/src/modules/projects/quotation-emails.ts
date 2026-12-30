@@ -1,5 +1,7 @@
 import { receiptEmailMessages } from './receipt-email-messages.js';
 import type pg from 'pg';
+import { transaction } from '../../infra/database.js';
+import { deliveryAttemptSql } from './quotation-delivery.js';
 import { leasedOutbox } from '../../infra/leased-outbox.js';
 import { escapeHtml, fill } from '../../infra/mail-template.js';
 import { MAIL_RETRY_BACKOFF } from '../../infra/mailer.js';
@@ -8,7 +10,7 @@ import { quotationEmailMessages } from './quotation-email-messages.js';
 import type { SavedQuotation } from './quotation.js';
 import { quotationScopeRows, quotationWorkbookMessages } from './quotation-workbook-messages.js';
 
-// 入队只推进销售阶段。delivered_at 代表邮件服务接受，不代表客户收到或已读。
+// 入队不改变销售阶段。delivered_at 代表邮件服务接受，不代表客户收到或已读。
 export const QUOTATION_EMAIL_MAX_ATTEMPTS = 6;
 export const QUOTATION_EMAIL_LEASE_SECONDS = 120;
 
@@ -63,13 +65,31 @@ const recordEvent = (status: 'delivered' | 'failed') => `INSERT INTO project_eve
       jsonb_build_object('status','${status}','quotationRevision',quotation_revision,'recipient',recipient,'errorCode',last_error_code),
       clock_timestamp() FROM done`;
 
-export const completeQuotationEmail = (database: Pick<pg.Pool, 'query'>, id: string) =>
-  outbox.complete(
-    database,
-    id,
-    update => `WITH done AS (${update} RETURNING project_id, quotation_revision, recipient, last_error_code)
+export async function completeQuotationEmail(database: pg.Pool, id: string) {
+  await transaction(database, async client => {
+    // SMTP 调用已结束。先与保存、人工交付串行，再用下一条语句的快照判断最新发起记录。
+    await client.query('SELECT id FROM projects WHERE id=(SELECT project_id FROM project_quotation_emails WHERE id=$1) FOR UPDATE', [id]);
+    await outbox.complete(
+      client,
+      id,
+      update => `WITH done AS (
+      ${update} AND failed_at IS NULL RETURNING project_id, quotation_revision, recipient, last_error_code
+    ), latest AS (
+      SELECT payload FROM project_events WHERE project_id=(SELECT project_id FROM done)
+        AND ((${deliveryAttemptSql}) OR (kind='follow-up' AND payload->>'status' IN ('won','lost','closed')))
+      ORDER BY created_at DESC,id DESC LIMIT 1
+    ), advanced AS (
+      UPDATE projects p SET status='quoted',revision=revision+1,updated_at=clock_timestamp()
+      FROM done d, latest l
+      WHERE p.id=d.project_id AND p.status IN ('pending','following')
+        AND l.payload->>'source'='quotation_email' AND l.payload->>'quotationRevision'=d.quotation_revision::text
+        AND l.payload->>'status' IS DISTINCT FROM 'quoted'
+      RETURNING p.revision
+    )
     ${recordEvent('delivered')}`,
-  );
+    );
+  });
+}
 
 export const releaseQuotationEmails = (database: Pick<pg.Pool, 'query'>, ids: string[]) => outbox.release(database, ids);
 

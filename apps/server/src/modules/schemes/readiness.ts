@@ -227,74 +227,88 @@ export function evaluateReadiness(data: SchemeReadinessData): SchemeReadiness {
 }
 
 export async function loadAndEvaluate(client: DbClient, scheme: SchemeRow): Promise<SchemeReadiness> {
-  const assetRows = await client.query<SchemeReadinessData['assets'][number]>(
+  return (await loadReadinessSummary(client, scheme)).readiness;
+}
+
+export async function loadReadinessSummary(client: DbClient, scheme: SchemeRow) {
+  const bom = (
+    await client.query<{ status: string; revision: number }>('SELECT status, revision FROM scheme_boms WHERE scheme_id=$1', [scheme.id])
+  ).rows[0];
+  const { readiness } = await checkSchemeMaterials(client, scheme, bom?.status === 'verified');
+  return { readiness, bomRevision: bom?.revision ?? null };
+}
+
+type ReadinessAsset = SchemeReadinessData['assets'][number] & {
+  name?: string;
+  revision?: number;
+  metadata?: Record<string, unknown>;
+  versionId?: string | null;
+  checksum?: string | null;
+};
+
+// 冻结时通过同一次版本选择读取快照字段，避免资格检查与冻结使用不同的资产。
+export async function checkSchemeMaterials(client: DbClient, scheme: SchemeRow, bomVerified: boolean, freeze = false) {
+  const assetRows = await client.query<ReadinessAsset>(
     `
     SELECT a.id::text AS id, a.type, a.sort_order AS "sortOrder",
       a.related_asset_id::text AS "relatedAssetId", a.updated_at AS "updatedAt",
       v.width_px AS "widthPx", v.height_px AS "heightPx",
       v.mime_type AS "mimeType", v.byte_size::text AS "byteSize", v.object_key AS "objectKey", v.original_filename AS "originalFilename"
+      ${freeze ? ', a.name, a.revision, a.metadata, v.id AS "versionId", v.checksum' : ''}
     FROM scheme_baseline_assets a
     LEFT JOIN LATERAL (
-      SELECT width_px, height_px, mime_type, byte_size, object_key, original_filename
+      SELECT width_px, height_px, mime_type, byte_size, object_key, original_filename ${freeze ? ', id, checksum' : ''}
       FROM asset_versions WHERE asset_id = a.id
       ORDER BY created_at DESC, id DESC LIMIT 1
     ) v ON true
-    WHERE a.scheme_id = $1 AND a.is_active = true`,
+    WHERE a.scheme_id = $1 AND a.is_active = true ${freeze ? 'ORDER BY a.sort_order, a.id' : ''}`,
     [scheme.id],
   );
-
-  const bom = await client.query<{ status: string | null; pending: boolean | null; reviewed_at: Date | null }>(
-    'SELECT b.status, rr.pending, rr.reviewed_at FROM schemes s LEFT JOIN scheme_boms b ON b.scheme_id = s.id LEFT JOIN scheme_render_review_status rr ON rr.scheme_id=s.id WHERE s.id = $1',
-    [scheme.id],
-  );
-  const bomVerified = bom.rows[0]?.status === 'verified';
-
-  const review = await client.query<{ decision: string; createdAt: Date | string }>(
-    `SELECT decision, created_at AS "createdAt" FROM scheme_reviews
-     WHERE scheme_id = $1 AND scheme_revision = $2 AND phase = 'overall'
-     ORDER BY created_at DESC, id DESC LIMIT 1`,
-    [scheme.id, scheme.revision],
-  );
-  const lastOverallReview = review.rows[0] ?? null;
-
-  const product = scheme.productSystemId
-    ? await client.query<{ exists: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM dictionary_items i
-           JOIN dictionaries d ON d.id = i.dictionary_id
-           WHERE d.code = 'product_system' AND d.enabled AND i.enabled AND i.id = $1
-         ) AS exists`,
-        [scheme.productSystemId],
-      )
-    : null;
-  const productSystemExists = product?.rows[0]?.exists === true;
-
-  const invalidTags = await client.query<{ invalid: boolean }>(
-    `
-    SELECT EXISTS (
-      SELECT 1 FROM schemes s
-      CROSS JOIN LATERAL unnest(array_remove(
-        ARRAY[s.product_system_id, s.style_id, s.budget_tier_id]
-        || s.industry_ids || s.zone_ids || s.feature_ids, NULL
-      )) tag(id)
-      LEFT JOIN dictionary_items i ON i.id = tag.id AND i.enabled
-      LEFT JOIN dictionaries d ON d.id = i.dictionary_id AND d.enabled
-      WHERE s.id = $1 AND d.id IS NULL
-    ) AS invalid`,
-    [scheme.id],
-  );
-  const hasInvalidTags = invalidTags.rows[0]?.invalid === true;
-
-  return evaluateReadiness({
+  const checks = (
+    await client.query<{
+      pending: boolean | null;
+      reviewedAt: Date | null;
+      decision: string | null;
+      createdAt: Date | null;
+      productSystemExists: boolean;
+      hasInvalidTags: boolean;
+    }>(
+      `SELECT rr.pending, rr.reviewed_at AS "reviewedAt", review.decision, review.created_at AS "createdAt",
+       EXISTS (
+         SELECT 1 FROM dictionary_items i JOIN dictionaries d ON d.id = i.dictionary_id
+         WHERE d.code = 'product_system' AND d.enabled AND i.enabled AND i.id = $3
+       ) AS "productSystemExists",
+       EXISTS (
+         SELECT 1 FROM unnest(array_remove(
+           ARRAY[s.product_system_id, s.style_id, s.budget_tier_id]
+           || s.industry_ids || s.zone_ids || s.feature_ids, NULL
+         )) tag(id)
+         LEFT JOIN dictionary_items i ON i.id = tag.id AND i.enabled
+         LEFT JOIN dictionaries d ON d.id = i.dictionary_id AND d.enabled
+         WHERE d.id IS NULL
+       ) AS "hasInvalidTags"
+     FROM schemes s
+     LEFT JOIN scheme_render_review_status rr ON rr.scheme_id=s.id
+     LEFT JOIN LATERAL (
+       SELECT decision, created_at FROM scheme_reviews
+       WHERE scheme_id=s.id AND scheme_revision=$2 AND phase='overall'
+       ORDER BY created_at DESC, id DESC LIMIT 1
+     ) review ON true
+     WHERE s.id=$1`,
+      [scheme.id, scheme.revision, scheme.productSystemId],
+    )
+  ).rows[0];
+  const readiness = evaluateReadiness({
     scheme,
     assets: assetRows.rows,
-    renderReviewPending: bom.rows[0]?.pending === true,
-    renderReviewedAt: bom.rows[0]?.reviewed_at,
+    renderReviewPending: checks?.pending === true,
+    renderReviewedAt: checks?.reviewedAt,
     bomVerified,
-    lastOverallReview,
-    productSystemExists,
-    hasInvalidTags,
+    lastOverallReview: checks?.decision && checks.createdAt ? { decision: checks.decision, createdAt: checks.createdAt } : null,
+    productSystemExists: checks?.productSystemExists === true,
+    hasInvalidTags: checks?.hasInvalidTags === true,
   });
+  return { readiness, assets: assetRows.rows };
 }
 
 export async function getSchemeReadiness(pool: pg.Pool, code: string): Promise<SchemeReadiness> {

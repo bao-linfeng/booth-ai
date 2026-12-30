@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, toRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { FileText, Loader2 } from 'lucide-vue-next'
@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth'
 import { submitQuote, type QuoteRequest } from '@/services/api/quote-requests'
 import { submitCustomRequest, type CustomRequest } from '@/services/api/custom-requests'
 import MatchSummary from '@/features/selection/MatchSummary.vue'
-import { manualDraftKey, readManualHandoff, readSelectionQuoteHandoff } from '@/features/selection/handoff'
+import { manualDraftKey, readSelectionQuoteHandoff } from '@/features/selection/handoff'
 import { toRequestPayload } from '@/features/quote-request/form'
 import { quoteDraftKey, useRequestDraft } from '@/features/quote-request/useRequestDraft'
 import { useQuoteContext } from '@/features/quote-request/useQuoteContext'
@@ -26,21 +26,22 @@ const router = useRouter()
 const { t } = useI18n()
 const auth = useAuthStore()
 const code = String(route.params.code)
-const manual = route.name === 'CustomRequest'
-const draft = useRequestDraft(manual ? manualDraftKey : quoteDraftKey(code, route.query.themeJobId, route.query.artworkJobId), auth.currentUser, manual ? readManualHandoff() : null)
-const { form, pending, pendingManual, receipt, originalDescription, confirmedRequirements, unresolvedQuestions, unconfirmedGuestSubmission } = draft
+const draft = route.name === 'CustomRequest'
+  ? useRequestDraft('manual', manualDraftKey, auth.currentUser)
+  : useRequestDraft('scheme', quoteDraftKey(code, route.query.themeJobId, route.query.artworkJobId), auth.currentUser)
+const { form, pending, receipt, manual, unconfirmedGuestSubmission } = draft
 const error = ref('')
 const conflict = ref(false)
-const { context, theme, themeMatchId, themePreview, standardPreview, artworkJobId, loading, retryable, reload: reloadContext, refresh: refreshContext } = useQuoteContext(code, !manual, { error, conflict })
+const { context, theme, themeMatchId, themePreview, standardPreview, artworkJobId, loading, retryable, reload: reloadContext, refresh: refreshContext } = useQuoteContext(code, !manual, !pending.value && !receipt.value, { error, conflict })
 // 智选需求交接：带主题任务时只认任务自身记录的来源检索（未来自检索或尚未读到任务时不附带需求），
 // 避免同一方案在其他检索中的条件被串入；标准报价沿用详情页链路带来的 matchId
 const selectionHandoff = computed(() => {
-  if (manual) return null
+  if (manual || pending.value) return null
   if (typeof route.query.themeJobId === 'string') return themeMatchId.value ? readSelectionQuoteHandoff(code, themeMatchId.value) : null
   return readSelectionQuoteHandoff(code, typeof route.query.matchId === 'string' ? route.query.matchId : undefined)
 })
 const matchingSummary = computed(() => selectionHandoff.value?.matchingSummary ?? null)
-const { descriptionError, fieldErrors, validate } = useRequestValidation(form, { description: manual ? originalDescription : undefined, isLoggedIn: () => auth.isLoggedIn })
+const { descriptionError, fieldErrors, validate } = useRequestValidation(form, { description: manual ? toRef(manual, 'originalDescription') : undefined, isLoggedIn: () => auth.isLoggedIn })
 const currentUserId = () => auth.currentUser?.id ?? null
 
 function buildQuote(requestKey: string): QuoteRequest {
@@ -53,37 +54,36 @@ function buildQuote(requestKey: string): QuoteRequest {
     entryPoint: theme.value ? 'theme_result' : route.query.entryPoint === 'bill_of_materials' ? 'bill_of_materials' : 'scheme_detail',
     ...toRequestPayload(form), ...(selectionHandoff.value ? { requirementContext: selectionHandoff.value.requirementContext } : {}) }
 }
-const { busy, submit } = manual
-  ? useRequestSubmission({ draft, pending: pendingManual, error, currentUserId, validate, ready: () => true, send: submitCustomRequest,
+const { busy, submit } = draft.source === 'manual'
+  ? useRequestSubmission({ draft, error, currentUserId, validate, ready: () => true, send: submitCustomRequest,
       messages: { accountChanged: 'quoteRequest.errorAccountChanged2', rejected: 'quoteRequest.errorFormInvalid2', network: 'quoteRequest.errorNetworkRetry' },
-      build: (requestKey): CustomRequest => ({ requestKey, originalDescription: originalDescription.value, confirmedRequirements: confirmedRequirements.value,
-        unresolvedQuestions: unresolvedQuestions.value, entryPoint: 'matching_results', ...toRequestPayload(form) }) })
-  : useRequestSubmission({ draft, pending, error, conflict, currentUserId, validate, ready: () => !!context.value, send: submitQuote, build: buildQuote,
+      build: (requestKey): CustomRequest => ({ requestKey, ...manual!, entryPoint: 'matching_results', ...toRequestPayload(form) }) })
+  : useRequestSubmission({ draft, error, conflict, resumeEditing: async () => { if (!context.value) await reloadContext() }, currentUserId, validate, ready: () => !!context.value && !conflict.value, send: async payload => ({ ...await submitQuote(payload), artworkFixed: !!payload.artworkJobId }), build: buildQuote,
       messages: { accountChanged: 'quoteRequest.errorAccountChanged', rejected: 'quoteRequest.errorFormInvalid', network: 'quoteRequest.errorNetworkSubmit' } })
-const frozen = computed(() => busy.value || pending.value !== null || pendingManual.value !== null)
+const frozen = computed(() => busy.value || pending.value !== null)
 // 匿名提交结果未确认时不引导登录：登录后服务端按账号去重，无法再确认这次匿名提交，重新提交会重复建项目
-const unconfirmed = computed(() => pending.value !== null || pendingManual.value !== null)
+const unconfirmed = computed(() => pending.value !== null)
 
 function login() { draft.persist(); void router.push({ path: '/login', query: { redirect: receipt.value ? '/projects' : route.fullPath } }) }
-async function newRequest() { receipt.value = null; pending.value = null; pendingManual.value = null; draft.persist(); await refreshContext() }
+async function newRequest() { receipt.value = null; pending.value = null; draft.persist(); if (!manual) await refreshContext() }
 </script>
 
 <template>
   <MainLayout><main id="main-content" class="studio-page">
-    <RequestReceipt v-if="receipt" :receipt="receipt" :logged-in="auth.isLoggedIn" :guest-email="form.email.trim()" :artwork-fixed="!!artworkJobId" @login="login" @new-request="newRequest" />
+    <RequestReceipt v-if="receipt" :receipt="receipt" :logged-in="auth.isLoggedIn" :guest-email="form.email.trim()" @login="login" @new-request="newRequest" />
     <template v-else>
       <p v-if="unconfirmedGuestSubmission" role="status" class="rounded-md border border-warning/40 p-4 text-sm">{{ t('quoteRequest.guestSubmissionUnconfirmed') }}<RouterLink to="/projects" class="ml-1 font-medium text-primary underline">{{ t('quoteRequest.viewProjects') }}</RouterLink></p>
       <header class="studio-header"><p class="studio-eyebrow">{{ t('quoteRequest.pageTitle') }}{{ manual ? t('quoteRequest.typeManual') : t('quoteRequest.typeQuote') }}</p><h1 class="studio-title">{{ manual ? t('quoteRequest.headingManual') : t('quoteRequest.headingQuote') }}</h1><p class="text-base text-muted-foreground">{{ t('quoteRequest.formDesc') }}</p></header>
       <div class="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-12">
         <form class="space-y-5" novalidate @submit.prevent="submit">
           <fieldset :disabled="frozen" class="studio-panel min-w-0 divide-y">
-            <section v-if="manual"><CardHeader><CardTitle class="text-lg">{{ t('quoteRequest.requirementTitle') }}</CardTitle></CardHeader><CardContent class="space-y-3"><Textarea id="request-description" v-model="originalDescription" required maxlength="5000" class="min-h-32" :aria-label="t('quoteRequest.requirementTitle')" :aria-invalid="!!descriptionError" :aria-describedby="descriptionError ? 'request-description-error' : undefined" :placeholder="t('quoteRequest.requirementPlaceholder')" /><p v-if="descriptionError" id="request-description-error" role="alert" class="text-sm text-destructive">{{ descriptionError }}</p><p v-for="question in unresolvedQuestions" :key="question" class="text-sm text-warning">{{ t('quoteRequest.pendingConfirm') }}{{ question }}</p><p class="text-sm text-muted-foreground">{{ t('quoteRequest.manualNote') }}</p></CardContent></section>
+            <section v-if="manual"><CardHeader><CardTitle class="text-lg">{{ t('quoteRequest.requirementTitle') }}</CardTitle></CardHeader><CardContent class="space-y-3"><Textarea id="request-description" v-model="manual.originalDescription" required maxlength="5000" class="min-h-32" :aria-label="t('quoteRequest.requirementTitle')" :aria-invalid="!!descriptionError" :aria-describedby="descriptionError ? 'request-description-error' : undefined" :placeholder="t('quoteRequest.requirementPlaceholder')" /><p v-if="descriptionError" id="request-description-error" role="alert" class="text-sm text-destructive">{{ descriptionError }}</p><p v-for="question in manual.unresolvedQuestions" :key="question" class="text-sm text-warning">{{ t('quoteRequest.pendingConfirm') }}{{ question }}</p><p class="text-sm text-muted-foreground">{{ t('quoteRequest.manualNote') }}</p></CardContent></section>
             <RequestFormFields :form="form" :errors="fieldErrors" :frozen="frozen" :logged-in="auth.isLoggedIn" />
           </fieldset>
           <p v-if="error" role="alert" class="rounded-md border border-destructive/30 p-4 text-sm text-destructive">{{ error }}</p>
           <Button v-if="conflict" type="button" variant="outline" @click="refreshContext">{{ t('quoteRequest.refreshAndConfirm') }}</Button>
           <Button v-else-if="retryable && !loading" type="button" variant="outline" @click="reloadContext">{{ t('quoteRequest.retryLoadContext') }}</Button>
-          <Button :disabled="busy || loading || (!manual && !pending && (!context || conflict))" type="submit" class="w-full sm:w-auto"><Loader2 v-if="busy" class="mr-2 size-4 animate-spin" />{{ busy ? t('quoteRequest.submitting') : pending || pendingManual ? t('quoteRequest.retrySubmit') : manual ? t('quoteRequest.submitManual') : t('quoteRequest.submitQuote') }}</Button>
+          <Button :disabled="busy || loading || (!manual && !pending && (!context || conflict))" type="submit" class="w-full sm:w-auto"><Loader2 v-if="busy" class="mr-2 size-4 animate-spin" />{{ busy ? t('quoteRequest.submitting') : pending ? t('quoteRequest.retrySubmit') : manual ? t('quoteRequest.submitManual') : t('quoteRequest.submitQuote') }}</Button>
           <template v-if="!auth.isLoggedIn"><p v-if="unconfirmed" class="text-sm text-muted-foreground">{{ t('quoteRequest.loginAfterConfirm') }}</p><Button v-else type="button" variant="link" @click="login">{{ t('quoteRequest.loginFirst') }}</Button></template>
         </form>
         <aside class="space-y-4 lg:sticky lg:top-24"><section class="border-t"><CardHeader class="px-0"><FileText class="size-6 text-muted-foreground" /><CardTitle class="text-lg">{{ manual ? t('quoteRequest.manualSideTitle') : t('quoteRequest.schemeSideTitle') }}</CardTitle></CardHeader><CardContent class="space-y-4 px-0 text-sm">

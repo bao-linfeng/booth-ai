@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { digest, normalizeQuote, type QuoteInput } from '../../src/modules/projects/domain.js';
+import {
+  digest,
+  normalizeQuote,
+  normalizeCustomRequest,
+  normalizeRequestForm,
+  type QuoteInput,
+} from '../../src/modules/projects/domain.js';
+import { emptyRequirement } from '../../src/modules/match/domain.js';
 import { resolvePrincipal } from '../../src/modules/identity/principal.js';
 import { registerQuoteRequestRoutes } from '../../src/http/client/quote-requests/index.js';
 import { configuredAssignee } from '../../src/modules/projects/assignment.js';
@@ -38,6 +45,44 @@ test('quote validates calendar dates, positive budget, scope and international c
   assert.equal(
     normalizeQuote({ ...quoteInput, contact: { name: '联系人', phone: '+44 (20) 1234-5678' } }).contact.phone,
     '+44 (20) 1234-5678',
+  );
+});
+test('all sources normalize the same fields without introducing scheme or entry-point placeholders', () => {
+  const { schemeCode, entryPoint, ...form } = quoteInput;
+  const expected = {
+    ...form,
+    exhibition: { ...form.exhibition, name: '测试展会' },
+    materialBudget: { currency: 'CNY', amount: '30000' },
+    scopeNotes: '',
+    notes: '',
+  };
+  assert.deepEqual(normalizeQuote(quoteInput), { ...expected, schemeCode, entryPoint });
+  const manual = { ...form, entryPoint, originalDescription: ' 原始需求 ', confirmedRequirements: emptyRequirement() };
+  assert.deepEqual(normalizeCustomRequest(manual), {
+    ...expected,
+    entryPoint,
+    originalDescription: '原始需求',
+    confirmedRequirements: manual.confirmedRequirements,
+    unresolvedQuestions: [],
+  });
+  const design = {
+    designId: randomUUID(),
+    expectedRevision: 1,
+    bomVersionId: randomUUID(),
+    confirmationToken: 'a'.repeat(64),
+    confirmed: true,
+  };
+  assert.deepEqual(normalizeRequestForm({ ...form, ...design }), { ...expected, ...design });
+  assert.throws(() => normalizeCustomRequest({ ...manual, originalDescription: ' ' }), { reason: 'INVALID_INPUT' });
+  assert.throws(() => normalizeQuote({ ...quoteInput, artworkJobId: randomUUID() }), { reason: 'INVALID_INPUT' });
+  assert.throws(
+    () =>
+      normalizeQuote({
+        ...quoteInput,
+        artworkRevision: 1,
+        themeSelection: { themeJobId: randomUUID(), resultId: randomUUID(), selectionRevision: 1 },
+      }),
+    { reason: 'INVALID_INPUT' },
   );
 });
 test('canonical hash is independent of object field order', () => {

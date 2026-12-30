@@ -357,7 +357,7 @@ export function eventSummary(event: ProjectEvent): {
           ? '发送前报价已过期'
           : String(payload.errorCode ?? '未知');
       return {
-        title: `报价邮件 r${String(payload.quotationRevision)} ${delivered ? '邮件服务已接受' : '发送失败'}`,
+        title: `报价邮件 r${String(payload.quotationRevision)} ${delivered ? '邮件服务已受理' : '发送失败'}`,
         lines: compact([
           ['收件邮箱', text(payload.recipient)],
           ['失败原因', delivered ? undefined : reason],

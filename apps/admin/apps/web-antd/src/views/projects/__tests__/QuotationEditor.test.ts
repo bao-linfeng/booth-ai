@@ -7,6 +7,8 @@ import { createApp, h, shallowRef } from 'vue';
 import { message } from 'ant-design-vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { reviewQuotationRows } from '../design-review';
+import { quotationGaps } from '../presentation';
 import QuotationEditor from '../QuotationEditor.vue';
 import { button, flush } from './fake-vben';
 
@@ -185,7 +187,7 @@ const savedQuotation: Quotation = {
   totalAmount: null,
   validationIssues: [],
   validityTimeZone: 'Asia/Shanghai',
-  validUntil: '2026-11-30',
+  validUntil: '2099-11-30',
 };
 function savedLine(index: number) {
   const line = savedQuotation.items[index];
@@ -278,6 +280,79 @@ afterEach(() => {
 });
 
 describe('quotation editor', () => {
+  it('waives difference reasons only for a custom request without an original BOM', async () => {
+    access.codes.add('projects.follow-up');
+    const line = { ...savedLine(0), kind: 'material' as const, name: '横梁' };
+    const quotation = { ...savedQuotation, items: [line] };
+    const manual = project({
+      sourceType: 'custom_request',
+      schemeCode: null,
+      materials: {},
+      request: {
+        scopeCodes: ['materials'],
+        contact: { name: '客户', email: 'buyer@example.com' },
+      },
+      quotation,
+    });
+    await mount(manual);
+    expect(container.textContent).toContain('材料行可免填差异原因');
+    expect(quotationGaps(manual, [])).toHaveLength(1);
+    api.saveQuotationApi.mockResolvedValue({ projectRevision: 6, quotation });
+    await save();
+    expect(saved()[0].items[0]).not.toHaveProperty('differenceReason');
+    button(container, '保存并发送报价').click();
+    await flush();
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    for (const overrides of [
+      { sourceType: 'quote_request' as const },
+      { sourceType: 'design_quote' as const },
+      { schemeCode: 'linked' },
+    ]) {
+      const result = reviewQuotationRows(
+        { ...manual, ...overrides },
+        [line],
+        new Map(),
+        'CNY',
+        'excluded',
+      );
+      expect(result.draftIssue).toContain('差异原因');
+    }
+  });
+
+  it.each(['custom_request', 'quote_request', 'design_quote'] as const)(
+    'requires explanations for additions and quantity changes and reports omitted BOM lines for %s',
+    (sourceType) => {
+      const initial = project({
+        sourceType,
+        schemeCode: sourceType === 'design_quote' ? null : 'linked',
+      });
+      const source = initial.materials.bom?.items[0];
+      if (!source) throw new Error('Missing BOM fixture');
+      const line = {
+        ...savedLine(0),
+        kind: 'material' as const,
+        name: source.productName,
+        model: source.productModel ?? '',
+        specificationMm: source.specificationMm ?? '',
+        pricingUnit: source.pricingUnit,
+        quantity: source.quantity,
+      };
+      const sources = new Map([[source.id, source]]);
+      const review = (item: Quotation['items'][number]) =>
+        reviewQuotationRows(initial, [item], sources, 'CNY', 'excluded')
+          .draftIssue;
+      expect(review(line)).toContain('差异原因');
+      const linked = { ...line, bomItemId: source.id };
+      expect(review(linked)).toBe('');
+      expect(review({ ...linked, quantity: '7' })).toContain('差异原因');
+      expect(
+        review({ ...linked, quantity: '7', differenceReason: '备用' }),
+      ).toBe('');
+      expect(quotationGaps(initial, [])).toEqual([
+        expect.stringContaining('未导入'),
+      ]);
+    },
+  );
   it('keeps BOM and catalog prices separate, checks the price basis and requires confirmation before applying a change', async () => {
     const initial = project();
     const source = initial.materials.bom?.items[0];
@@ -437,7 +512,7 @@ describe('quotation editor', () => {
     expect(frozen).toMatchObject({ quantity: '6', erpCode: null });
   });
   it('starts a first revision from the BOM snapshot and saves it against the project revision', async () => {
-    await mount(project());
+    const current = await mount(project());
     expect(form.state.values).toMatchObject({
       currency: 'USD',
       priceBasis: 'excluded',
@@ -478,6 +553,13 @@ describe('quotation editor', () => {
     ]);
     expect(message.success).toHaveBeenCalled();
     expect(reloads).toHaveBeenCalledTimes(1);
+    expect(api.quotationRevisionsApi).not.toHaveBeenCalled();
+    current.value = project({
+      quotation: { ...savedQuotation, revision: 1 },
+      revision: 6,
+    });
+    await flush();
+    expect(api.quotationRevisionsApi).toHaveBeenCalledTimes(1);
   });
 
   it('strips server line amounts, sends blank prices as null and chains the next save onto the saved revision', async () => {
@@ -552,9 +634,44 @@ describe('quotation editor', () => {
     const options = container.querySelector(
       '[data-test="history"]',
     )?.textContent;
-    expect(options).toContain('r3 · 待发送');
+    expect(options).toContain('r3 · 邮件待发送');
     expect(options).toContain('r2 · 人工已发送');
     expect(options).toContain('r1 · 发送结果未确认');
+  });
+
+  it('retains history on a refresh failure and ignores late responses after switching projects', async () => {
+    const current = await mount(project({ quotation: savedQuotation }));
+    const history = () =>
+      container.querySelector('[data-test="history"]')?.textContent;
+    api.quotationRevisionsApi.mockRejectedValueOnce(new Error('network'));
+    current.value = { ...current.value };
+    await flush();
+    expect(history()).toContain('r2 ·');
+    let resolveHistory!: (rows: unknown[]) => void;
+    api.quotationRevisionsApi.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveHistory = resolve;
+      }),
+    );
+    current.value = { ...current.value };
+    await flush();
+    api.quotationApi.mockResolvedValueOnce({
+      quotation: { ...savedQuotation, revision: 1 },
+    });
+    chooseHistory(1);
+    await flush();
+    expect(container.textContent).toContain('历史报价');
+    api.quotationRevisionsApi.mockRejectedValueOnce(new Error('network'));
+    current.value = project({
+      projectId: 'project-2',
+      quotation: savedQuotation,
+    });
+    await flush();
+    resolveHistory([summary(9)]);
+    await flush();
+    expect(history()).not.toContain('r2 ·');
+    expect(history()).not.toContain('r9 ·');
+    expect(container.textContent).toContain('当前编辑');
   });
 
   it('blocks switching to history while dirty, and history is read-only', async () => {
@@ -745,6 +862,51 @@ describe('quotation editor', () => {
     });
   });
 
+  it('checks validity on open and rechecks prices and expiry when confirming', async () => {
+    access.codes.add('projects.follow-up');
+    await mount(
+      project({
+        request: {
+          scopeCodes: ['installation'],
+          contact: { email: 'buyer@example.com', name: '客户' },
+        },
+        quotation: { ...savedQuotation, items: [savedLine(0)] },
+      }),
+    );
+    async function send() {
+      button(container, '保存并发送报价').click();
+      await flush();
+      return container.querySelector('[role="dialog"]');
+    }
+    form.edit({ validUntil: '2099-02-30' });
+    expect(await send()).toBeNull();
+    expect(message.error).toHaveBeenCalledWith('报价有效期无效');
+    form.edit({ validUntil: '2099-02-28' });
+    const dialog = await send();
+    if (!dialog) throw new Error('Missing dialog');
+    form.edit({ validUntil: '2000-01-01' });
+    button(dialog, '保存并发送').click();
+    await flush();
+    expect(message.error).toHaveBeenCalledWith(
+      expect.stringContaining('已过期'),
+    );
+    form.edit({ validUntil: '2099-02-28' });
+    const next = await send();
+    if (!next) throw new Error('Missing dialog');
+    const price = container.querySelector<HTMLInputElement>(
+      '[data-field="unitPrice"] input',
+    );
+    if (!price) throw new Error('Missing price');
+    price.value = '';
+    price.dispatchEvent(new Event('input'));
+    button(next, '保存并发送').click();
+    await flush();
+    expect(message.error).toHaveBeenCalledWith(
+      expect.stringContaining('未填单价'),
+    );
+    expect(api.saveQuotationApi).not.toHaveBeenCalled();
+  });
+
   it('saves and queues the quotation email in one request when allowed to follow up', async () => {
     const contact = {
       scopeCodes: ['installation'],
@@ -790,7 +952,8 @@ describe('quotation editor', () => {
       { ...summary(2), deliveryStatus: 'accepted' },
       { ...summary(1), deliveryStatus: 'pending' },
     ]);
-    await mount(withEmail(priced));
+    const current = await mount(withEmail(priced));
+    api.quotationRevisionsApi.mockClear();
     form.edit({ changeReason: '发送前调价' });
     button(container, '保存并发送报价').click();
     await flush();
@@ -799,12 +962,15 @@ describe('quotation editor', () => {
     expect(
       dialog.querySelector('[data-test="send-recipient"]')?.textContent,
     ).toBe('buyer@example.com');
-    expect(dialog.textContent).toContain('项目转为「已报价」');
+    expect(dialog.textContent).toContain(
+      '邮件服务受理后，项目才转为「已报价」',
+    );
+    expect(dialog.textContent).toContain('受理不代表客户已收件');
     expect(dialog.textContent).toContain('发送新修订不会取消此前的邮件');
     api.saveQuotationApi.mockResolvedValue({
       projectRevision: 6,
       quotation: { ...priced, revision: 3 },
-      status: 'quoted',
+      status: 'following',
     });
     button(dialog, '保存并发送').click();
     await flush();
@@ -816,19 +982,31 @@ describe('quotation editor', () => {
       expect.stringContaining('报价邮件已进入发送队列'),
     );
     expect(container.querySelector('[role="dialog"]')).toBeNull();
-    // 发送带上已报价，详情页据此提示更新客户说明
-    expect(reloads).toHaveBeenLastCalledWith('quoted');
+    expect(reloads).toHaveBeenLastCalledWith();
+    current.value = { ...withEmail({ ...priced, revision: 3 }), revision: 6 };
+    await flush();
+    expect(api.quotationRevisionsApi).toHaveBeenCalledTimes(1);
+    expect(
+      container.querySelector('[data-test="history"]')?.textContent,
+    ).toContain('r2 · 邮件服务已受理');
 
-    // 普通保存不携带发送标记
+    // Worker 已受理邮件并推进项目版本，普通保存应使用刷新后的版本。
+    current.value = { ...current.value, status: 'quoted', revision: 7 };
+    await flush();
+    api.quotationRevisionsApi.mockClear();
     form.edit({ changeReason: '再次调整' });
     api.saveQuotationApi.mockResolvedValue({
-      projectRevision: 7,
+      projectRevision: 8,
       quotation: { ...priced, revision: 4 },
       status: 'quoted',
     });
     await save();
     expect(saved()[1]).not.toHaveProperty('sendEmail');
-    expect(reloads).toHaveBeenLastCalledWith(undefined);
+    expect(saved()[1].expectedRevision).toBe(7);
+    expect(reloads).toHaveBeenLastCalledWith();
+    current.value = withEmail({ ...priced, revision: 4 });
+    await flush();
+    expect(api.quotationRevisionsApi).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to save while the project is waiting in the assignment pool', async () => {

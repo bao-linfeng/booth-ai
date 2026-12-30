@@ -66,7 +66,7 @@ async function mount({ manual = false, form = {}, description = '需要科技感
   auth = { isLoggedIn: true, currentUser: user }, context, failures = {}, dictionary, customerService = false } = {}) {
   if (!restore) {
     sessionStorage.clear()
-    sessionStorage.setItem(draftKey(manual, themeJob?.jobId, artworkJob?.jobId), JSON.stringify({ owner: user.id, form: { ...validForm, ...form }, pending: null, pendingManual: null, originalDescription: description, ...draft }))
+    sessionStorage.setItem(draftKey(manual, themeJob?.jobId, artworkJob?.jobId), JSON.stringify({ owner: user.id, form: { ...validForm, ...form }, pending: null, ...(manual ? { originalDescription: description } : {}), ...draft }))
     if (selection) writeSelectionSession(selection)
   }
   const calls = []
@@ -96,7 +96,7 @@ async function mount({ manual = false, form = {}, description = '需要科技感
       assert.equal(path, manual ? '/api/v1/client/custom-requests' : '/api/v1/client/quote-requests')
       assert.equal(options.method, 'POST')
       if (respond) await respond(calls.filter(call => call.method === 'POST').length)
-      return { code: 0, data: { projectId: 'project-1', projectNo: 'PJ-001', requestNo: 'REQ-001', status: 'pending', revision: 1 } }
+      return { code: 0, data: { projectId: 'project-1', projectNo: 'PJ-001', requestNo: 'REQ-001', materialsStatus: { artworks: 'available' }, status: 'pending', revision: 1 } }
     },
   }
   const container = document.createElement('div'); document.body.append(container)
@@ -124,6 +124,8 @@ for (const manual of [false, true]) {
       assertNoNode(mounted.container.querySelector('[data-cs-send-context]'), 'no project before submission')
       await submit(mounted)
       assert.match(mounted.container.textContent, /申请已受理/)
+      assert.match(mounted.container.textContent, /PJ-001/)
+      assert.doesNotMatch(mounted.container.textContent, /REQ-001/)
       const button = mounted.container.querySelector('[data-cs-send-context]')
       assert.equal(button?.textContent.trim(), '发送当前项目')
       assert.match(button.title, /PJ-001/)
@@ -166,7 +168,7 @@ function assertPreserved(mounted, manual) {
   for (const [selector, value] of [['#exhibition', validForm.exhibitionName], ['#budget', validForm.amount], ['#contact', validForm.contactName], ['#notes', validForm.notes]]) assert.equal(mounted.container.querySelector(selector).value, value)
   const draft = JSON.parse(sessionStorage.getItem(draftKey(manual)))
   assert.equal(draft.form.exhibitionName, validForm.exhibitionName); assert.equal(draft.form.notes, validForm.notes)
-  assert.equal(draft.pending, null); assert.equal(draft.pendingManual, null)
+  assert.equal(draft.pending, null); assert.equal(draft.pendingManual, undefined)
 }
 async function selectDate(container, selector, value) {
   const trigger = container.querySelector(selector)
@@ -420,10 +422,10 @@ test('quote: unconfirmed result keeps the pending submission and the retry reuse
   } finally { await mounted.close() }
 })
 test('quote: version conflict drops the pending submission; refreshing context allows a new request key', async () => {
-  const mounted = await mount({ respond: attempt => { if (attempt === 1) throw httpFailure(409) } })
+  const mounted = await mount({ respond: attempt => { if (attempt === 1) throw httpFailure(409, 'SCHEME_REVISION_CHANGED') } })
   try {
     await submit(mounted)
-    assert.match(mounted.container.textContent, /资料或主题选择已更新/)
+    assert.match(mounted.container.textContent, /方案资料已更新/)
     assert.equal(draftOf(false).pending, null)
     assert.equal(mounted.container.querySelector('button[type="submit"]').disabled, true)
     const refresh = [...mounted.container.querySelectorAll('button')].find(button => button.textContent.includes('刷新'))
@@ -435,17 +437,17 @@ test('quote: version conflict drops the pending submission; refreshing context a
     assert.match(mounted.container.textContent, /申请已受理/)
   } finally { await mounted.close() }
 })
-test('manual: a pending submission is discarded instead of resent after the account changes', async () => {
+test('manual: a pending submission is kept without resending after the account changes', async () => {
   const mounted = await mount({ manual: true, respond: attempt => { if (attempt === 1) throw httpFailure(503) } })
   try {
     await submit(mounted)
-    assert.ok(draftOf(true).pendingManual, 'pending manual request must be kept after an unconfirmed result')
+    assert.ok(draftOf(true).pending, 'pending manual request must be kept after an unconfirmed result')
     globalThis.__quoteRequest.auth.currentUser = { ...user, id: 'another-user' }
     await submit(mounted)
     assert.equal(posts(mounted).length, 1)
     assert.match(mounted.container.textContent, /登录账户已变化，请重新确认。/)
-    assert.equal(draftOf(true).pendingManual, null)
-    assert.equal(mounted.container.querySelector('fieldset').disabled, false)
+    assert.deepEqual(draftOf(true).pending, posts(mounted)[0].body)
+    assert.equal(mounted.container.querySelector('fieldset').disabled, true)
   } finally { await mounted.close() }
 })
 const buttonByText = (container, text) => [...container.querySelectorAll('button')].find(button => button.textContent.trim() === text)
@@ -511,7 +513,7 @@ test('quote: while an anonymous submission is unconfirmed, login is replaced by 
   } finally { await mounted.close(); localStorage.removeItem('booth-ai:cs-visitor') }
 })
 test('quote: after logging in, an unconfirmed anonymous submission is neither restored nor resent; the user is pointed to My projects', async () => {
-  const mounted = await mount({ draft: { owner: null, pending: { requestKey: 'guest-key', schemeCode: 'SC-6030' } } })
+  const mounted = await mount({ draft: { owner: null, pending: { requestKey: 'guest-key', schemeCode: 'SC-6030', schemeRevision: 1 } } })
   try {
     assert.match(mounted.container.textContent, /您登录前提交的申请尚未确认受理结果/)
     assert.ok([...mounted.container.querySelectorAll('a')].some(link => link.getAttribute('href') === '/projects'))
@@ -627,3 +629,131 @@ test('quote: switching country discards the late city response of the previous c
     assert.equal(posts(mounted)[0].body.exhibition.city, 'New York')
   } finally { await mounted.close() }
 })
+
+for (const [reason, message, changed] of [
+  ['DRAWING_REVISION_CHANGED', /方案资料已更新/, true],
+  ['ARTWORK_REVISION_CHANGED', /方案资料已更新/, true],
+  ['BOM_REVISION_CHANGED', /清单已更新/, true],
+  ['THEME_SELECTION_CHANGED', /主题选择已更新/, true],
+  ['DESIGN_RECORD_CONFLICT', /设计或清单已更新/, true],
+  ['IDEMPOTENCY_CONFLICT', /核实原提交结果/, false],
+  ['UNKNOWN', /申请提交失败/, false],
+]) {
+  test('quote: ' + reason + ' refreshes only changed materials', async () => {
+    const mounted = await mount({ respond() { throw httpFailure(409, reason) } })
+    try {
+      await submit(mounted)
+      assert.match(mounted.container.textContent, message)
+      assert.equal(!!buttonByText(mounted.container, '刷新资料并重新确认'), changed)
+      assert.equal(submitButton(mounted.container).disabled, changed)
+      assert.equal(posts(mounted).length, 1)
+      assert.equal(mounted.calls.filter(call => call.path.endsWith('/quote-context')).length, 1)
+    } finally { await mounted.close() }
+  })
+}
+for (const guest of [false, true]) {
+  test('quote: known first rate limit allows edits, guest=' + guest, async () => {
+    const mounted = await mount({ ...(guest ? { auth: { isLoggedIn: false, currentUser: null }, draft: { owner: null } } : {}),
+      respond() { throw httpFailure(429, 'RATE_LIMITED') } })
+    try {
+      await submit(mounted)
+      assert.match(mounted.container.textContent, /提交过于频繁，请稍后再提交/)
+      assert.equal(mounted.container.querySelector('fieldset').disabled, false)
+      assert.equal(draftOf(false).pending, null)
+    } finally { await mounted.close() }
+  })
+}
+test('quote: pending and receipt restore without context, previews or jobs, preserving the attached artwork', async () => {
+  const artworkJob = { jobId: 'artwork-1', deliveryStatus: 'ready', schemeCode: 'SC-6030', themeSelection: { themeJobId: 'theme-1', resultId: 'result-1', selectionRevision: 2 } }
+  const options = { themeJob: themeJob(null), artworkJob, query: '?themeJobId=theme-1&artworkJobId=artwork-1' }
+  let mounted = await mount({ ...options, respond() { throw httpFailure(408) } })
+  const reads = () => mounted.calls.filter(call => call.method === 'GET' && /schemes|scheme-theme-jobs|scheme-artwork-jobs/.test(call.path)).length
+  try {
+    assert.equal(reads(), 4)
+    await submit(mounted)
+    const original = posts(mounted)[0].body
+    await mounted.close()
+    mounted = await mount({ ...options, restore: true, respond(attempt) { if (attempt === 1) throw httpFailure(429, 'RATE_LIMITED') } })
+    assert.equal(reads(), 0)
+    await submit(mounted)
+    assert.match(mounted.container.textContent, /原申请的受理结果仍未确认/)
+    assert.equal(mounted.container.querySelector('fieldset').disabled, true)
+    await submit(mounted)
+    assert.deepEqual(posts(mounted).map(post => post.body), [original, original])
+    assert.equal(reads(), 0)
+    await mounted.close()
+    mounted = await mount({ ...options, restore: true })
+    assert.equal(reads(), 0)
+    assert.match(mounted.container.textContent, /四面素材已固定到项目/)
+    buttonByText(mounted.container, '填写另一份申请').click()
+    await settle()
+    assert.equal(reads(), 4)
+  } finally { await mounted.close() }
+})
+test('quote: a rejected restored submission reloads the editable context', async () => {
+  let mounted = await mount({ respond() { throw new Error('timeout') } })
+  try {
+    await submit(mounted)
+    const original = posts(mounted)[0].body
+    await mounted.close()
+    mounted = await mount({ restore: true, respond() { throw httpFailure(400) } })
+    await submit(mounted)
+    assert.deepEqual(posts(mounted)[0].body, original)
+    assert.equal(mounted.calls.filter(call => call.path.endsWith('/quote-context')).length, 1)
+    assert.equal(mounted.container.querySelector('fieldset').disabled, false)
+    assert.match(mounted.container.textContent, /请核对日期/)
+  } finally { await mounted.close() }
+})
+test('manual: old pending survives new handoff and account switch and replays once', async () => {
+  let mounted = await mount({ manual: true, respond() { throw new Error('offline') } })
+  try {
+    await submit(mounted)
+    const original = posts(mounted)[0].body
+    const { pending, ...draft } = draftOf(true)
+    assert.deepEqual(pending, original)
+    assert.equal('pendingManual' in draft, false)
+    await mounted.close()
+    sessionStorage.setItem(draftKey(true), JSON.stringify({ ...draft, pending: null, pendingManual: pending }))
+    writeManualHandoff({ originalDescription: '新需求', confirmedRequirements: emptyRequirement(), unresolvedQuestions: [] }, { owner: 'other', name: '新客户', contact: 'another@example.com' })
+    mounted = await mount({ manual: true, restore: true, auth: { isLoggedIn: true, currentUser: { ...user, id: 'other' } } })
+    assert.equal(mounted.container.querySelector('#request-description').value, '新需求')
+    input(mounted.container, '#notes', '另一个账号'); await settle()
+    assert.deepEqual(draftOf(true).pendingManual, original)
+    await mounted.close()
+    mounted = await mount({ manual: true, restore: true })
+    await submit(mounted)
+    assert.deepEqual(posts(mounted)[0].body, original)
+    assert.equal('pendingManual' in draftOf(true), false)
+  } finally { await mounted.close() }
+})
+
+const { useRequestDraft } = await server.ssrLoadModule('/src/features/quote-request/useRequestDraft.ts')
+for (const [source, fields] of [
+  ['scheme', { schemeCode: 'SC-6030', schemeRevision: 1 }],
+  ['manual', { entryPoint: 'matching_results', originalDescription: '测试', confirmedRequirements: emptyRequirement() }],
+  ['design', { designId: 'design-1', expectedRevision: 1, confirmationToken: 'revision-1', bomVersionId: 'bom-1', confirmed: true }],
+]) {
+  test(source + ': draft isolation, malformed pending and unavailable storage', async () => {
+    sessionStorage.clear()
+    const keyFor = owner => source === 'design' ? 'booth:design-quote:' + owner + ':design-1:1' : 'test-draft:' + source
+    const key = keyFor(user.id)
+    const pending = { requestKey: 'request-1', ...fields }
+    const draft = useRequestDraft(source, key, user)
+    draft.pending.value = pending
+    assert.equal(draft.persist(), true)
+    assert.deepEqual(useRequestDraft(source, key, user).pending.value, pending)
+    const other = useRequestDraft(source, keyFor('other'), { ...user, id: 'other' })
+    assert.equal(other.pending.value, null)
+    assert.equal(other.persist(), true)
+    assert.deepEqual(useRequestDraft(source, key, user).pending.value, pending)
+    sessionStorage.setItem(key, JSON.stringify({ owner: user.id, form: validForm, pending: { requestKey: 'broken' } }))
+    assert.equal(useRequestDraft(source, key, user).pending.value, null)
+    assert.equal(sessionStorage.getItem(key), null)
+    await withStorage({ getItem: storageFailure, setItem: storageFailure, removeItem: storageFailure }, async () => {
+      const inMemory = useRequestDraft(source, key, user)
+      inMemory.pending.value = pending
+      assert.equal(inMemory.persist(), false)
+      assert.deepEqual(inMemory.pending.value, pending)
+    })
+  })
+}

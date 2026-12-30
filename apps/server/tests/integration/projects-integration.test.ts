@@ -6,7 +6,7 @@ import { contractApp } from '../helpers/http-app.js';
 import type { Redis } from 'ioredis';
 import { registerQuoteRequestRoutes } from '../../src/http/client/quote-requests/index.js';
 import { registerAuthentication } from '../../src/http/authentication.js';
-import { createCustomProject, createQuoteRequest } from '../../src/modules/projects/service.js';
+import { createCustomProject, createQuoteRequest, loadQuoteContext } from '../../src/modules/projects/service.js';
 import { linkProjectScheme, saveQuotation, type SchemeLinkInput } from '../../src/modules/projects/admin-service.js';
 import { getProject } from '../../src/modules/projects/repository.js';
 import { claimQuotationEmails, releaseQuotationEmails, renderQuotationEmail } from '../../src/modules/projects/quotation-emails.js';
@@ -14,6 +14,8 @@ import type { CustomRequestInput, QuoteInput } from '../../src/modules/projects/
 import { getMatchRanking, publishInquiryEvents } from '../../src/modules/match/analytics/events.js';
 import { getDashboardAnalytics } from '../../src/modules/dashboard/analytics.js';
 import { emptyRequirement } from '../../src/modules/match/domain.js';
+import { addAssetVersion } from '../../src/modules/assets/service.js';
+import { createReview, publishScheme, unpublishScheme } from '../../src/modules/schemes/reviews.js';
 import { listDeliverables, signDeliverable } from '../../src/modules/assets/deliverables.js';
 
 test(
@@ -108,6 +110,30 @@ test(
       company: '测试公司',
       contact: { name: '联系人', email: 'test@example.com' },
     };
+    const preview = await loadQuoteContext(pool, code);
+    assert.deepEqual(preview, {
+      schemeCode: code,
+      schemeRevision: 1,
+      bomRevision: 3,
+      drawingRevision: 1,
+      artworkRevision: 1,
+      materialsStatus: { bom: 'available', drawings: 'available', artworks: 'available' },
+    });
+    const assertUnavailable = async () => {
+      await assert.rejects(loadQuoteContext(pool, code), { reason: 'SCHEME_UNAVAILABLE' });
+      await assert.rejects(createQuoteRequest(pool, user, { ...input, requestKey: randomUUID() }), { reason: 'SCHEME_UNAVAILABLE' });
+    };
+    for (const type of ['model', 'checklist', 'rendering', 'mask', 'drawing', 'artwork']) {
+      await pool.query('UPDATE scheme_assets SET is_active=false WHERE scheme_id=$1 AND type=$2', [id, type]);
+      await assertUnavailable();
+      await pool.query('UPDATE scheme_assets SET is_active=true WHERE scheme_id=$1 AND type=$2', [id, type]);
+    }
+    await pool.query("UPDATE scheme_boms SET status='pending_verification' WHERE id=$1", [bom]);
+    await assertUnavailable();
+    await pool.query("UPDATE scheme_boms SET status='verified' WHERE id=$1", [bom]);
+    await pool.query("UPDATE scheme_reviews SET decision='reject' WHERE scheme_id=$1", [id]);
+    await assertUnavailable();
+    await pool.query("UPDATE scheme_reviews SET decision='pass' WHERE scheme_id=$1", [id]);
     const results = await Promise.all(Array.from({ length: 4 }, () => createQuoteRequest(pool, user, input)));
     const receipt = results[0]!.receipt;
     projects.push(receipt.projectId);
@@ -158,9 +184,6 @@ test(
       VALUES($1,$1,'test',$2,'filtered','matched','{}',$3,'r','d',1)`,
       [matchId, user, JSON.stringify([{ code }])],
     );
-    await pool.query(`CREATE FUNCTION fail_inquiry() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN RAISE EXCEPTION 'simulated failure'; END $$;
-      CREATE TRIGGER fail_tracking BEFORE INSERT ON match_events FOR EACH ROW EXECUTE FUNCTION fail_inquiry()`);
     const created = await app.inject({ method: 'POST', url: '/quote-requests', headers, payload });
     assert.equal(created.statusCode, 201);
     const createdId = created.json<{ data: { projectId: string } }>().data.projectId;
@@ -170,7 +193,6 @@ test(
     );
     assert.equal((await pool.query('SELECT 1 FROM match_events')).rowCount, 0);
     assert.equal((await getMatchRanking(pool, {})).ranking[0]?.inquiries, 1);
-    await pool.query('DROP TRIGGER fail_tracking ON match_events');
     const replayedInquiry = await app.inject({
       method: 'POST',
       url: '/quote-requests',
@@ -179,6 +201,19 @@ test(
     });
     assert.equal(replayedInquiry.statusCode, 200);
     assert.equal(replayedInquiry.json().data.projectId, createdId);
+    assert.equal((await pool.query('SELECT 1 FROM match_events')).rowCount, 0);
+    await publishInquiryEvents(pool);
+    assert.equal(
+      (
+        await pool.query(
+          `SELECT 1 FROM match_events e JOIN project_match_attribution a
+      ON a.match_id=e.match_id AND a.scheme_code=e.scheme_code AND a.created_at=e.created_at
+      WHERE a.project_id=$1 AND a.recorded_at IS NOT NULL`,
+          [createdId],
+        )
+      ).rowCount,
+      1,
+    );
     assert.equal(
       (await pool.query("SELECT 1 FROM match_events WHERE match_id=$1 AND scheme_code=$2 AND kind='inquiry'", [matchId, code])).rowCount,
       1,
@@ -486,7 +521,47 @@ test(
     assert.equal(frozen.referenceCurrency, 'CNY');
     assert.equal(frozen.referencePriceBasis, 'included');
     assert.equal(frozen.sourceQuantity, '2500.000000');
-    await pool.query("UPDATE schemes SET publish_status='unpublished',revision=revision+1 WHERE id=$1", [id]);
+    // 下架本身不改修订号。分别替换图纸与画稿并重新审核发布，不能让旧预览静默引用新版本。
+    for (const type of ['drawing', 'artwork']) {
+      const before = await loadQuoteContext(pool, code);
+      await unpublishScheme(pool, code, admin, undefined, before.schemeRevision);
+      await assert.rejects(loadQuoteContext(pool, code), { reason: 'SCHEME_UNAVAILABLE' });
+      const asset = (
+        await pool.query<{ id: string; revision: number }>(
+          'SELECT id,revision FROM scheme_baseline_assets WHERE scheme_id=$1 AND type=$2',
+          [id, type],
+        )
+      ).rows[0]!;
+      await addAssetVersion(
+        pool,
+        admin,
+        code,
+        asset.id,
+        {
+          objectKey: 'project-tests/' + randomUUID(),
+          originalFilename: type + '.png',
+          mimeType: 'image/png',
+          byteSize: 12,
+          checksum: 'new-hash',
+        },
+        asset.revision,
+      );
+      const schemeRevision = before.schemeRevision + 1;
+      await createReview(pool, code, admin, {
+        requestKey: randomUUID(),
+        schemeRevision,
+        phase: 'overall',
+        decision: 'pass',
+        checks: { assetsComplete: true, bomVerified: true, renderingsAndMasks: true, drawingsComplete: true },
+      });
+      await publishScheme(pool, code, admin, schemeRevision);
+      assert.equal((await loadQuoteContext(pool, code)).schemeRevision, schemeRevision);
+      await assert.rejects(createQuoteRequest(pool, user, { ...input, requestKey: randomUUID(), schemeRevision: before.schemeRevision }), {
+        reason: 'SCHEME_REVISION_CHANGED',
+      });
+    }
+    const latest = await loadQuoteContext(pool, code);
+    await unpublishScheme(pool, code, admin);
     assert.deepEqual((await createQuoteRequest(pool, user, input)).receipt, receipt);
     assert.deepEqual(await linkProjectScheme(pool, manualId, admin, linkInput), linked);
     const fixedManual = await getProject(pool, manualId);
@@ -515,7 +590,7 @@ test(
     assert.equal(saved.materials_snapshot.bom.items[0]?.pricingUnit, 'm');
     assert.ok(saved.assignee_admin_id);
     await assert.rejects(createQuoteRequest(pool, user, { ...input, requestKey: randomUUID() }), { reason: 'SCHEME_REVISION_CHANGED' });
-    await assert.rejects(createQuoteRequest(pool, user, { ...input, schemeRevision: 2, requestKey: randomUUID() }), {
+    await assert.rejects(createQuoteRequest(pool, user, { ...input, schemeRevision: latest.schemeRevision, requestKey: randomUUID() }), {
       reason: 'SCHEME_UNAVAILABLE',
     });
     assert.equal((await pool.query('SELECT id FROM projects WHERE customer_user_id=$1', [user])).rowCount, 4);

@@ -44,11 +44,11 @@ export async function captureMatchAttribution(
 }
 
 /** 事件与补记标识在同一条语句中提交。使用首次受理时间，补记时无需重新判断 168 小时窗口。 */
-export async function publishInquiryEvents(pool: pg.Pool, projectId?: string) {
+export async function publishInquiryEvents(pool: pg.Pool) {
   await pool.query(
     `WITH pending AS (
        SELECT project_id,match_id,scheme_code,created_at FROM project_match_attribution
-       WHERE match_id IS NOT NULL AND recorded_at IS NULL AND ($1::uuid IS NULL OR project_id=$1)
+       WHERE match_id IS NOT NULL AND recorded_at IS NULL
        ORDER BY created_at,project_id LIMIT 100 FOR UPDATE SKIP LOCKED
      ), emitted AS (
        INSERT INTO match_events(match_id,scheme_code,kind,created_at)
@@ -56,7 +56,6 @@ export async function publishInquiryEvents(pool: pg.Pool, projectId?: string) {
        ON CONFLICT DO NOTHING
      )
      UPDATE project_match_attribution a SET recorded_at=now() FROM pending p WHERE a.project_id=p.project_id`,
-    [projectId ?? null],
   );
 }
 

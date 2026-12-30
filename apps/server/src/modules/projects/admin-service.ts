@@ -309,7 +309,7 @@ export async function quotationRevision(db: pg.Pool | pg.PoolClient, id: string,
   return row?.snapshot ?? null;
 }
 /**
- * 保存报价修订；sendEmail 时在同一事务内把报价邮件放入发送队列、登记发送并转为已报价（已是已报价则只记录一次发送）。
+ * 保存报价修订；sendEmail 时在同一事务内把报价邮件放入发送队列、登记发起记录。邮件服务受理后再推进销售阶段。
  * 客户没有邮箱、修订不完整或已过有效期时整体回滚，修订也不保存。
  */
 export async function saveQuotation(pool: pg.Pool, id: string, adminId: string, input: QuotationInput & { sendEmail?: boolean }) {
@@ -326,7 +326,13 @@ export async function saveQuotation(pool: pg.Pool, id: string, adminId: string, 
       if ((previous?.revision ?? 0) !== input.expectedQuotationRevision) throw projectError('QUOTATION_REVISION_CHANGED');
       const { sendEmail, ...quotationInput } = input;
       const designIssues = project.sourceType === 'design_quote' ? await engineeringIssues(client, id) : undefined;
-      const calculated = calculateQuotation(quotationInput, project.materials.bom?.items ?? [], designIssues, project.request.scopeCodes);
+      const calculated = calculateQuotation(
+        quotationInput,
+        project.materials.bom?.items ?? [],
+        designIssues,
+        project.request.scopeCodes,
+        project,
+      );
       const quotation: SavedQuotation = {
         ...calculated,
         quotationNo: `QT-${project.projectNo}`,
@@ -344,19 +350,17 @@ export async function saveQuotation(pool: pg.Pool, id: string, adminId: string, 
         changeReason: input.changeReason,
         revision,
       });
-      let status = project.status;
+      const status = project.status;
       if (sendEmail) {
         const recipient = project.request.contact.email?.trim();
         if (!recipient) throw projectError('CUSTOMER_EMAIL_MISSING', 422);
         if (quotation.completeness !== 'ready') throw projectError('QUOTATION_INCOMPLETE', 422);
         assertQuotationValid(quotation, quotation.createdAt);
         await enqueueQuotationEmail(client, { projectId: id, quotationRevision: quotation.revision, recipient, requestedBy: adminId });
-        status = 'quoted';
         await event(client, id, adminId, 'follow-up', {
           contactMethod: 'email',
           contactedAt: quotation.createdAt,
           content: `系统报价邮件已入队 ${quotation.quotationNo} r${quotation.revision}`,
-          targetStatus: status,
           source: 'quotation_email',
           quotationRevision: quotation.revision,
           nextFollowUpAction: 'keep',
@@ -365,7 +369,7 @@ export async function saveQuotation(pool: pg.Pool, id: string, adminId: string, 
           revision,
         });
       }
-      await client.query('UPDATE projects SET status=$2,revision=revision+1,updated_at=now() WHERE id=$1', [id, status]);
+      await client.query('UPDATE projects SET revision=revision+1,updated_at=now() WHERE id=$1', [id]);
       return { projectId: id, projectRevision: revision, status, quotation };
     },
     { requireAssignee: true },

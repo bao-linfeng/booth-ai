@@ -60,7 +60,7 @@ export function canAdopt(
   );
 }
 
-export function differenceRequired(
+function differenceRequired(
   source: BomItem | undefined,
   line: QuotationItem,
   currency: string,
@@ -88,13 +88,21 @@ export function differenceRequired(
   );
 }
 
-export function designReviewIssues(
+export function reviewQuotationRows(
   project: Project,
   lines: QuotationItem[],
+  sources: ReadonlyMap<string, BomItem>,
   currency: string,
   basis: string,
 ) {
   const issues: string[] = [];
+  const manualWithoutBom =
+    project.sourceType === 'custom_request' &&
+    project.schemeCode === null &&
+    sources.size === 0;
+  const invalidRows: number[] = [];
+  const unpriced: number[] = [];
+  let differenceIssue = '';
   const design = project.sourceType === 'design_quote';
   const snapshot = project.designSnapshot;
   if (
@@ -112,9 +120,8 @@ export function designReviewIssues(
     issues.push('请在「设计与物料快照」中完成工程复核');
   }
 
-  const bom = project.materials.bom?.items ?? [];
-  if (design && bom.length === 0) issues.push('无可用的冻结清单');
-  const sources = new Map(bom.map((item) => [item.id, item]));
+  if (design && sources.size === 0) issues.push('无可用的冻结清单');
+  if (lines.length === 0) issues.push('还没有报价行，补全后才能发送');
   const imported = new Set<string>();
   for (const [index, line] of lines.entries()) {
     const reasons: string[] = [];
@@ -137,14 +144,46 @@ export function designReviewIssues(
     }
     if (!line.name?.trim()) reasons.push('待补名称');
     if (!line.pricingUnit?.trim()) reasons.push('待补计价单位');
-    if (!isQuantity(line.quantity)) reasons.push('数量无效');
-    if (design && !isDecimal(line.unitPrice)) reasons.push('待补有效单价');
-    if (differenceRequired(source, line, currency, basis))
+    const invalidQuantity = !isQuantity(line.quantity);
+    const missingPrice = line.unitPrice === null || line.unitPrice === '';
+    const invalidPrice = !missingPrice && !isDecimal(line.unitPrice);
+    if (invalidQuantity || invalidPrice) invalidRows.push(index + 1);
+    if (invalidQuantity) reasons.push('数量无效');
+    if (invalidPrice || (design && missingPrice)) reasons.push('待补有效单价');
+    if (!design && missingPrice) unpriced.push(index + 1);
+    if (
+      !manualWithoutBom &&
+      differenceRequired(source, line, currency, basis)
+    ) {
+      differenceIssue ||= `请填写报价第 ${index + 1} 行的差异原因`;
       reasons.push('待填差异原因');
+    }
     if (reasons.length > 0)
       issues.push(
         `报价第 ${index + 1} 行「${line.name}」${reasons.join('、')}`,
       );
   }
-  return issues;
+  if (unpriced.length > 0)
+    issues.push(`第 ${unpriced.join('、')} 行未填单价，补全价格后才能发送`);
+  const draftIssue =
+    invalidRows.length > 0
+      ? `第 ${invalidRows.join('、')} 行数量或单价格式不正确：数量需大于 0，最多 12 位整数、6 位小数；单价可留空表示待补。`
+      : differenceIssue;
+  return { draftIssue, issues, manualWithoutBom };
+}
+
+/** 发送当天仍有效，按报价指定的时区判断。 */
+export function quotationValidityIssue(validUntil: string, timeZone: string) {
+  if (!timeZone || !/^\d{4}-\d{2}-\d{2}$/.test(validUntil))
+    return '请填写有效期和时区';
+  try {
+    if (new Date(validUntil).toISOString().slice(0, 10) !== validUntil)
+      return '报价有效期无效';
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone }).format(
+      new Date(),
+    );
+    if (validUntil < today) return '报价已过期，请更新有效期后再发送';
+  } catch {
+    return '报价有效期或时区无效';
+  }
 }

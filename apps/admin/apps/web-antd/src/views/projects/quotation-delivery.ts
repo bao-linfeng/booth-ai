@@ -1,8 +1,8 @@
 import type { QuotationDeliveryStatus } from '#/api/core/projects';
 
 const labels: Record<QuotationDeliveryStatus, string> = {
-  pending: '待发送',
-  accepted: '邮件服务已接受',
+  pending: '邮件待发送',
+  accepted: '邮件服务已受理',
   failed: '发送失败',
   manual: '人工已发送',
   unknown: '发送结果未确认',

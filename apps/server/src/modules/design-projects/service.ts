@@ -11,15 +11,12 @@ import {
   type Storage,
   type FrozenFile,
 } from '../projects/design.js';
-import { normalizeQuote, projectError, digest, type QuoteInput } from '../projects/domain.js';
+import { normalizeRequestForm, projectError, digest, type RequestForm } from '../projects/domain.js';
 import type { MessageLocale } from '../match/messages/index.js';
 import { readMappings } from '../design-materials/mappings.js';
 import { conversionVersion, convertMaterials } from '../design-materials/materials.js';
 
-export type DesignInput = Pick<
-  QuoteInput,
-  'requestKey' | 'exhibition' | 'contact' | 'company' | 'customerType' | 'scopeCodes' | 'scopeNotes' | 'notes' | 'materialBudget'
-> & {
+export type DesignInput = RequestForm & {
   designId: string;
   expectedRevision: number;
   bomVersionId: string;
@@ -39,21 +36,40 @@ function confirmed(state: Capture, files: FrozenFile[]) {
   if (!state.snapshot.bomVersionId || !state.items.length || state.snapshot.issues.some(i => i.severity === 'error')) return null;
   return digest([state.fingerprint, files.map(f => [f.name, f.checksum])]);
 }
+const maxFileBytes = 256 * 1024 * 1024;
+export async function readQuoteFile(
+  storage: Pick<Storage, 'objectChecksum' | 'getBuffer'>,
+  file: Pick<Capture['files'][number], 'objectKey' | 'inlineData' | 'checksum'>,
+  freeze: boolean,
+) {
+  try {
+    if (!freeze) {
+      // Inline data was already validated and hashed by quoteAttachments.
+      if (file.inlineData && file.checksum) return { checksum: file.checksum };
+      if (!file.inlineData && storage.objectChecksum) {
+        const { size, checksum } = await storage.objectChecksum(file.objectKey);
+        if (size === 0) return {};
+        if (size !== undefined && size > maxFileBytes) throw projectError('DESIGN_QUOTE_FILE_FAILED', 503);
+        if (size && size > 0 && checksum && /^[a-f0-9]{64}$/.test(checksum)) return { checksum };
+      }
+    }
+    // Legacy objects have no server-written hash. Always hash the exact bytes frozen on submission.
+    const body = file.inlineData ? Buffer.from(file.inlineData, 'base64') : await storage.getBuffer(file.objectKey, maxFileBytes);
+    return body?.length ? { body, checksum: createHash('sha256').update(body).digest('hex') } : {};
+  } catch (error) {
+    if ((error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404) return {};
+    throw error;
+  }
+}
 async function assets(pool: pg.Pool, storage: Storage, state: Capture, batch?: string) {
   const result: FrozenFile[] = [];
   for (const [index, file] of state.files.entries()) {
     try {
-      const body = file.inlineData
-        ? Buffer.from(file.inlineData, 'base64')
-        : await storage.getBuffer(file.objectKey, 256 * 1024 * 1024).catch((error: unknown) => {
-            if ((error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404) return null;
-            throw error;
-          });
-      if (!body?.length) {
+      const { body, checksum } = await readQuoteFile(storage, file, !!batch);
+      if (!checksum) {
         state.snapshot.omissions.push(file.kind + ':missing');
         continue;
       }
-      const checksum = createHash('sha256').update(body).digest('hex');
       if (file.checksum && checksum !== file.checksum) {
         state.snapshot.omissions.push(file.kind + ':stale');
         continue;
@@ -61,7 +77,7 @@ async function assets(pool: pg.Pool, storage: Storage, state: Capture, batch?: s
       const extension = file.mimeType === 'model/gltf-binary' ? 'glb' : file.mimeType.split('/')[1];
       const name = file.kind + '-' + index + '.' + extension;
       const objectKey = batch ? 'project-designs/' + batch + '/' + name : file.objectKey;
-      if (batch) {
+      if (batch && body) {
         await pool.query('INSERT INTO project_design_files(object_key,batch_id) VALUES($1,$2)', [objectKey, batch]);
         await storage.putBuffer(objectKey, body, file.mimeType);
       }
@@ -94,7 +110,7 @@ export async function quoteContext(pool: pg.Pool, storage: Storage, userId: stri
   };
 }
 export async function submitDesign(pool: pg.Pool, storage: Storage, userId: string, raw: DesignInput, locale: MessageLocale) {
-  const { schemeCode: _scheme, requestKey, ...normalized } = normalizeQuote({ ...raw, schemeCode: 'design', entryPoint: 'scheme_detail' });
+  const { requestKey, ...normalized } = normalizeRequestForm(raw);
   const request = { ...normalized, entryPoint: 'design' };
   const submission = { userId, key: requestKey, hash: digest(request) };
   const receipt = await transaction(pool, db => priorDesignReceipt(db, submission));

@@ -232,6 +232,13 @@ export async function deleteAsset(
 
 async function recordChange(client: pg.PoolClient, schemeId: string, adminId: string | null, assetId: string, action: string) {
   const offline = await invalidatePublication(client, schemeId, adminId);
+  // 手动下架保留原修订号，换稿后必须使下架前的报价预览失效。
+  if (!offline)
+    await client.query(
+      `UPDATE schemes SET revision=revision+1, verification_status='unverified', updated_by=$2, updated_at=now()
+       WHERE id=$1 AND publish_status='unpublished'`,
+      [schemeId, adminId],
+    );
   if (!adminId) return;
   await client.query(
     `INSERT INTO admin_audit_logs(admin_id,action,target_type,target_id,detail)

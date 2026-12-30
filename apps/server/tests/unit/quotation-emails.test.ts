@@ -72,11 +72,23 @@ test('quotation email summarises the revision, shows only filled customer sectio
   assert.ok(renderQuotationEmail({ ...email, locale: 'en' }).subject.startsWith('Quotation · '));
 });
 
+function mailPool(db: { query: (sql: string, values: unknown[]) => Promise<unknown> }) {
+  return {
+    ...db,
+    async connect() {
+      return {
+        query: (sql: string, values: unknown[]) => (sql.startsWith('WITH done') ? db.query(sql, values) : Promise.resolve({ rows: [] })),
+        release() {},
+      };
+    },
+  } as unknown as pg.Pool;
+}
+
 test('the attached workbook uses the customer locale', async () => {
   const sent: MailMessage[] = [];
-  const database = {
-    query: async (sql: string) => ({ rows: sql.includes('SET attempts') ? [{ ...email, locale: 'en' }] : [] }),
-  } as unknown as Pick<pg.Pool, 'query'>;
+  const database = mailPool({
+    query: async (sql: string, _values?: unknown[]) => ({ rows: sql.includes('SET attempts') ? [{ ...email, locale: 'en' }] : [] }),
+  });
   const log = { info: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
   await deliverQuotationEmails(database, async message => void sent.push(message), log, lastMinute);
   const workbook = new ExcelJS.Workbook();
@@ -102,13 +114,13 @@ test('delivery attaches the quotation workbook, dead-letters bad data and stops 
     { ...email, id: 'quotation-email-3' },
     { ...email, id: 'quotation-email-4' },
   ];
-  const database = {
+  const database = mailPool({
     query: async (sql: string, values: unknown[] = []) => {
       if (sql.includes('UPDATE project_quotation_emails e SET attempts')) return { rows: claimed };
       updates.push({ sql, values });
       return { rows: [] };
     },
-  } as unknown as Pick<pg.Pool, 'query'>;
+  });
   const sent: MailMessage[] = [];
   const send = async (message: MailMessage) => {
     sent.push(message);
@@ -144,13 +156,13 @@ test('quotation delivery checks the revision timezone on every attempt, includin
   const failures: unknown[][] = [];
   let calls = 0;
   let attempts = 0;
-  const database = {
+  const database = mailPool({
     query: async (sql: string, values: unknown[]) => {
       if (sql.includes('SET attempts')) return { rows: [{ ...email, attempts: ++attempts }] };
       failures.push(values);
       return { rows: [] };
     },
-  } as unknown as Pick<pg.Pool, 'query'>;
+  });
   const send = async () => {
     calls++;
     throw new MailDeliveryError('SMTP_ECONNECTION', false);
