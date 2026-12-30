@@ -21,6 +21,15 @@ const models: ActiveAiModel[] = ['qwen', 'deepseek'].map((name, index) =>
   activeModel('openai', 'match_parse', { model: name, position: index + 1, apiKey: 'test-key' }),
 );
 
+test('model output ignores standalone separators but keeps unsupported requirements', () => {
+  const result = mergeExtraction('长6米、宽3米，旋转舞台', emptyRequirement(), catalog, {
+    fields: {},
+    unhandledText: ['、', '旋转舞台'],
+  });
+  assert.deepEqual(result.unhandledText, ['旋转舞台']);
+  assert.equal(result.status, 'needs_clarification');
+});
+
 const fullCatalog: Catalog = {
   ...catalog,
   boothSpaces: [{ id: '6000-3000-4000', label: '6 × 3 × 4 m', lengthMm: 6000, widthMm: 3000, heightMm: 4000 }],

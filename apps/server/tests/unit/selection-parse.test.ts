@@ -35,6 +35,18 @@ test('text overrides form dimensions and replaces the entire style selection whi
   assert.ok(result.overrides.some(override => override.field === 'styleIds' && JSON.stringify(override.value) === '["tech"]'));
 });
 
+test('the built-in meeting space example matches without clarifying the enumeration comma', () => {
+  const result = parseRequirement('长6米、宽3米，现代简约风格，需要洽谈区', emptyRequirement(), {
+    ...catalog,
+    zones: [{ id: 'talk', label: '洽谈区' }],
+  });
+  assert.deepEqual(result.unhandledText, []);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.requirement.areaM2, 18);
+  assert.deepEqual(result.requirement.styleIds, ['modern']);
+  assert.deepEqual(result.requirement.zoneIds, ['talk']);
+});
+
 test('ambiguity and entirely unknown text each get one distinct clarification', () => {
   const ambiguous = parseRequirement('6×3', emptyRequirement(), catalog);
   assert.equal(ambiguous.status, 'needs_clarification');

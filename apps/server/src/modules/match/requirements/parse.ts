@@ -427,8 +427,9 @@ function findUnhandledText(text: string, consumed: ParseContext['consumed'], evi
   }
   const unhandled = remainder
     .join('')
-    .split(/[，,。；;\n]/)
+    .split(/[、，,。；;\n]/)
     .map(value => value.trim())
     .filter(value => value && !FILLER_ONLY.test(value));
-  return [...new Set([...unhandled, ...modelUnhandled.filter(item => ruleRemainder.includes(item))])];
+  const modelRemainder = modelUnhandled.filter(item => /[^、，,。；;\s]/.test(item) && ruleRemainder.includes(item));
+  return [...new Set([...unhandled, ...modelRemainder])];
 }
