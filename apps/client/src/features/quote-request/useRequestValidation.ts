@@ -6,6 +6,7 @@ import type { RequestForm } from './form'
 export interface RequestFieldErrors {
   exhibitionName: string; countryCode: string; city: string; startDate: string; endDate: string; scope: string; scopeNotes: string
   amount: string; company: string; contactName: string; contact: string
+  contactField?: 'email' | 'phone'
 }
 
 // 与服务端 normalizeQuote 的规则一致：预算为正数、最多 12 位整数与 6 位小数（需求预算不按币种小数位限制）；电话 7–15 位数字
@@ -62,6 +63,8 @@ export function useRequestValidation(form: RequestForm, options: { description?:
     company: when(form.customerType === 'company' && !form.company.trim(), 'validationCompany'),
     contactName: when(!form.contactName.trim(), 'validationContactName'),
     contact: attempted.value && contactProblem.value ? t(`quoteRequest.${contactProblem.value.key}`) : '',
+    contactField: !attempted.value || !contactProblem.value || contactProblem.value.key === 'validationContact'
+      ? undefined : contactProblem.value.target === '#phone' ? 'phone' : 'email',
   }))
 
   function validate() {

@@ -339,11 +339,30 @@ for (const manual of [false, true]) {
       assert.deepEqual(posts(mounted)[0].body.scopeCodes, ['materials'])
     } finally { await mounted.close() }
   })
+  test(`${label}: guests need email even with a valid phone number`, async () => {
+    const mounted = await mount({ manual, customerService: true, auth: { isLoggedIn: false, currentUser: null }, draft: { owner: null }, form: { email: '', phone: '+86 13800000000' } })
+    try {
+      assert.equal(mounted.container.querySelector('label[for="email"]').textContent, '邮箱 *')
+      assert.equal(mounted.container.querySelector('#email').required, true)
+      await submit(mounted)
+      error(mounted.container, '#email', 'request-contact-error')
+      assert.notEqual(mounted.container.querySelector('#phone').getAttribute('aria-invalid'), 'true')
+      assert.equal(posts(mounted).length, 0)
+      input(mounted.container, '#email', validForm.email); await settle()
+      await submit(mounted)
+      const path = manual ? '/api/v1/client/custom-requests' : '/api/v1/client/quote-requests'
+      const requests = posts(mounted).filter(call => call.path === path)
+      assert.equal(requests.length, 1)
+      assert.equal(requests[0].body.contact.email, validForm.email)
+    } finally { await mounted.close(); localStorage.removeItem('booth-ai:cs-visitor') }
+  })
   test(`${label}: blank email and phone show associated nearby error; repair removes it without losing other input`, async () => {
     const mounted = await mount({ manual, form: { email: ' ', phone: ' ' } })
     try {
       input(mounted.container, '#notes', validForm.notes); await settle(); await submit(mounted)
       const email = error(mounted.container, '#email', 'request-contact-error')
+      assert.equal(email.required, false)
+      assert.equal(mounted.container.querySelector('label[for="email"]').textContent, '邮箱（与电话至少一项）')
       error(mounted.container, '#phone', 'request-contact-error')
       assertSameNode(document.activeElement, email, "document.activeElement vs email"); assert.equal(posts(mounted).length, 0); assertPreserved(mounted, manual)
       input(mounted.container, '#phone', '+86 13800000000'); await settle()

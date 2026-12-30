@@ -93,8 +93,14 @@ const invalid = (message: string, id: string) => message ? { 'aria-invalid': tru
     <div class="space-y-2"><Label for="customer-type">{{ t('quoteRequest.clientTypeLabel') }}</Label><Select :model-value="form.customerType" @update:model-value="form.customerType = $event as 'company' | 'individual'"><SelectTrigger id="customer-type"><SelectValue :placeholder="t('quoteRequest.clientTypePlaceholder')" /></SelectTrigger><SelectContent><SelectItem value="individual">{{ t('quoteRequest.clientTypePersonal') }}</SelectItem><SelectItem value="company">{{ t('quoteRequest.clientTypeEnterprise') }}</SelectItem></SelectContent></Select></div>
     <div class="space-y-2"><Label for="company">{{ t('quoteRequest.enterpriseName') }}{{ form.customerType === 'company' ? ' *' : '' }}</Label><Input id="company" v-model="form.company" :required="form.customerType === 'company'" maxlength="200" v-bind="invalid(errors.company, 'request-company-error')" /><p v-if="errors.company" id="request-company-error" role="alert" class="text-sm text-destructive">{{ errors.company }}</p></div>
     <div class="space-y-2 sm:col-span-2"><Label for="contact">{{ t('quoteRequest.contactName') }}</Label><Input id="contact" v-model="form.contactName" required maxlength="100" autocomplete="name" v-bind="invalid(errors.contactName, 'request-contact-name-error')" /><p v-if="errors.contactName" id="request-contact-name-error" role="alert" class="text-sm text-destructive">{{ errors.contactName }}</p></div>
-    <div class="space-y-2"><Label for="email">{{ t('quoteRequest.emailLabel') }}</Label><Input id="email" v-model="form.email" type="email" maxlength="254" autocomplete="email" :aria-invalid="!!errors.contact" :aria-describedby="errors.contact ? 'request-contact-error' : undefined" /></div>
-    <div class="space-y-2"><Label for="phone">{{ t('quoteRequest.phoneLabel') }}</Label><Input id="phone" v-model="form.phone" type="tel" maxlength="30" autocomplete="tel" :aria-invalid="!!errors.contact" :aria-describedby="errors.contact ? 'request-contact-error' : undefined" /></div>
+    <div class="space-y-2">
+      <Label for="email">{{ loggedIn ? t('quoteRequest.emailLabel') : t('profile.email') + ' *' }}</Label>
+      <Input id="email" v-model="form.email" type="email" :required="!loggedIn" maxlength="254" autocomplete="email" v-bind="invalid(errors.contactField === 'phone' ? '' : errors.contact, 'request-contact-error')" />
+    </div>
+    <div class="space-y-2">
+      <Label for="phone">{{ t('quoteRequest.phoneLabel') }}</Label>
+      <Input id="phone" v-model="form.phone" type="tel" maxlength="30" autocomplete="tel" v-bind="invalid(errors.contactField === 'email' ? '' : errors.contact, 'request-contact-error')" />
+    </div>
     <p v-if="errors.contact" id="request-contact-error" role="alert" class="text-sm text-destructive sm:col-span-2">{{ errors.contact }}</p>
     <p v-else-if="!loggedIn" class="text-sm text-muted-foreground sm:col-span-2">{{ t('quoteRequest.guestHint') }}</p>
     <div class="space-y-2 sm:col-span-2"><Label for="notes">{{ t('quoteRequest.remarksLabel') }}</Label><Textarea id="notes" v-model="form.notes" maxlength="2000" /></div>
