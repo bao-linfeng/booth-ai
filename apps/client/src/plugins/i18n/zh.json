@@ -233,6 +233,7 @@
     "dialogResultsDesc": "选择喜欢的概念图，确认展位尺寸后生成可编辑的平面初稿。",
     "dialogRetry": "重新填写",
     "canvasTitle": "AI 生成展台背景图",
+    "canvasPreviewTitle": "展台背景图",
     "canvasAction": "生成背景图",
     "canvasDialogTitle": "AI 生成展台背景图",
     "canvasDialogDescription": "描述行业、配色和视觉风格，为展台的正面、背面及左右两侧生成背景底图。底图不含品牌文字和标识，可在编辑器内继续添加。",

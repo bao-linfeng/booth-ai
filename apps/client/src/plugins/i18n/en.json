@@ -232,6 +232,7 @@
     "dialogResultsDesc": "Choose a concept and confirm booth dimensions to generate an editable draft plan.",
     "dialogRetry": "Edit brief",
     "canvasTitle": "AI booth backgrounds",
+    "canvasPreviewTitle": "Booth background",
     "canvasAction": "Generate backgrounds",
     "canvasDialogTitle": "Generate booth backgrounds with AI",
     "canvasDialogDescription": "Describe your industry, colors and style to generate front, back, left and right backgrounds. Add brand text and logos later in the editor.",

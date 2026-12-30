@@ -1146,7 +1146,7 @@ async function toggleCanvasJob(jobId: string) {
       <ImageLightbox
         :open="Boolean(selectedImage)"
         :src="selectedImage ?? undefined"
-        :title="t('designStudio.resultsHeading')"
+        :title="t(artMode ? 'designStudio.canvasPreviewTitle' : 'designStudio.resultsHeading')"
         @update:open="(open) => { if (!open) selectedImage = null }"
       />
 
