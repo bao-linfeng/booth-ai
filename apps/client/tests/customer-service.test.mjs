@@ -96,8 +96,8 @@ function setup({ loggedIn = false, agentsOnline = true, current = conversation()
       if (custom !== undefined) return { code: 0, data: custom }
       if (path.endsWith('/visitors')) return { code: 0, data: { visitorId: `v${++issued}` } }
       if (path.endsWith('/visitors/merge')) return { code: 0, data: { mergedConversations: 1 } }
-      if (path.endsWith('/conversations')) return { code: 0, data: { conversation: current, contexts: [], agentsOnline } }
-      if (path.endsWith('/conversations/current')) return { code: 0, data: { conversation: current, contexts: [], unreadCount: 0, agentsOnline } }
+      if (path.endsWith('/conversations')) return { code: 0, data: { conversation: current, agentsOnline } }
+      if (path.endsWith('/conversations/current')) return { code: 0, data: { conversation: current, unreadCount: 0, agentsOnline } }
       if (path.endsWith('/messages') && call.method === 'GET') return { code: 0, data: { items: messages, hasMore: false } }
       if (path.endsWith('/events-ticket')) return { code: 0, data: { ticket: 'ticket-1' } }
       if (path.endsWith('/read')) return { code: 0, data: { customerReadSeq: options.body.seq } }
@@ -139,7 +139,7 @@ test('idle badge stops when empty, coalesces wake events and polls until all unr
   let current = null
   let unreadCount = 0
   const calls = setup({ loggedIn: true, respond: call => {
-    if (call.path.endsWith('/current')) return { conversation: current, contexts: [], unreadCount, agentsOnline: true }
+    if (call.path.endsWith('/current')) return { conversation: current, unreadCount, agentsOnline: true }
   } })
   const advance = idleClock(t)
   await advance()
@@ -200,7 +200,7 @@ test('opening chat invalidates an older empty badge response and closing resumes
   const advance = idleClock(t)
   await advance()
   await cs.openWith(undefined, 'floating')
-  resolveCurrent({ conversation: null, contexts: [], unreadCount: 0, agentsOnline: false })
+  resolveCurrent({ conversation: null, unreadCount: 0, agentsOnline: false })
   await advance()
   assert.equal(cs.useCustomerService().state.conversation?.status, 'queued')
   cs.closePanel()
@@ -323,19 +323,19 @@ test('login merges the cookie-held visitor once and clears the marker; without a
   assert.equal(calls.filter(call => call.path.endsWith('/visitors/merge')).length, 1)
 })
 
-test('a failed merge keeps the marker and is retried before the next signed-in request until it succeeds', async () => {
+test('a failed merge retains the marker, backs off and shares the next attempt', async t => {
+  t.mock.timers.enable({ apis: ['Date'] })
   localStorage.setItem('booth-ai:cs-visitor', '1')
   let failures = 1
   const calls = setup({ loggedIn: true, respond: call => {
     if (call.path.endsWith('/visitors/merge') && failures-- > 0) throw new TypeError('Failed to fetch')
   } })
-  const warn = console.warn
-  console.warn = () => {}
-  try { await cs.handleCustomerServiceLogin() } finally { console.warn = warn }
+  await cs.handleCustomerServiceLogin()
   assert.equal(localStorage.getItem('booth-ai:cs-visitor'), '1', 'the marker survives a network failure')
   await cs.refreshCurrent()
-  const paths = calls.map(call => call.path.replace(/^.*\/customer-service/, ''))
-  assert.deepEqual(paths, ['/visitors/merge', '/visitors/merge', '/conversations/current'], 'the retry runs before loading the conversation')
+  assert.equal(calls.filter(call => call.path.endsWith('/visitors/merge')).length, 1)
+  t.mock.timers.tick(30_000)
+  await Promise.all([cs.refreshCurrent(), cs.refreshCurrent()])
   assert.equal(localStorage.getItem('booth-ai:cs-visitor'), null)
   await cs.refreshCurrent()
   assert.equal(calls.filter(call => call.path.endsWith('/visitors/merge')).length, 2, 'no further merge once it succeeded')
@@ -403,7 +403,8 @@ test('a queued conversation asks the customer to send a message first and shows 
 })
 
 test('replies arriving while the page is in the background are only marked read once it is visible again', async () => {
-  const calls = setup({ messages: [message(1), message(2, { senderType: 'agent' })] })
+  const messages = [message(1), message(2, { senderType: 'agent' })]
+  const calls = setup({ messages })
   const { unmount } = await mount()
   await cs.openWith(undefined, 'floating')
   await settle()
@@ -412,7 +413,8 @@ test('replies arriving while the page is in the background are only marked read 
   let hidden = true
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') })
   try {
-    FakeEventSource.instances[0].emit('update', { type: 'message.created', message: message(3, { senderType: 'agent' }) })
+    messages.push(message(3, { senderType: 'agent' }))
+    FakeEventSource.instances[0].emit('update', { type: 'message.created', message: messages.at(-1) })
     await sleep(350)
     assert.deepEqual(reads(), [{ seq: 2 }], 'a panel left open in a background tab does not count as read')
     hidden = false
@@ -426,7 +428,8 @@ test('replies arriving while the page is in the background are only marked read 
 })
 
 test('closing the panel cancels a delayed read; reopening and later replies can still be marked read', async t => {
-  const calls = setup({ messages: [message(1), message(2, { senderType: 'agent' })] })
+  const messages = [message(1), message(2, { senderType: 'agent' })]
+  const calls = setup({ messages })
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)) }
   const reads = () => calls.filter(call => call.path.endsWith('/read')).map(call => call.body)
@@ -435,7 +438,8 @@ test('closing the panel cancels a delayed read; reopening and later replies can 
     await flush()
     assert.deepEqual(reads(), [{ seq: 2 }])
 
-    FakeEventSource.instances[0].emit('update', { type: 'message.created', message: message(3, { senderType: 'agent' }) })
+    messages.push(message(3, { senderType: 'agent' }))
+    FakeEventSource.instances[0].emit('update', { type: 'message.created', message: messages.at(-1) })
     t.mock.timers.tick(299)
     await flush()
     assert.deepEqual(reads(), [{ seq: 2 }], 'the reply is not read before the delay expires')
@@ -447,7 +451,8 @@ test('closing the panel cancels a delayed read; reopening and later replies can 
     await cs.openWith(undefined, 'floating')
     await flush()
     assert.deepEqual(reads(), [{ seq: 2 }, { seq: 3 }], 'reopening marks the previously unread reply read')
-    FakeEventSource.instances.at(-1).emit('update', { type: 'message.created', message: message(4, { senderType: 'agent' }) })
+    messages.push(message(4, { senderType: 'agent' }))
+    FakeEventSource.instances.at(-1).emit('update', { type: 'message.created', message: messages.at(-1) })
     t.mock.timers.tick(300)
     await flush()
     assert.deepEqual(reads(), [{ seq: 2 }, { seq: 3 }, { seq: 4 }], 'delayed reads still work while the panel stays open')
@@ -635,16 +640,16 @@ test('a backlog larger than one page built up while disconnected is fetched page
   FakeEventSource.instances[0].emit('open')
   await flush()
 
-  // 断线期间积压 250 条：超过单页上限（SSE 补发同样有上限），重连后要逐页追平
+  // 断线期间积压 550 条：超过单页上限（SSE 补发同样有上限），重连后要逐页追平
   FakeEventSource.instances[0].onerror()
-  items = Array.from({ length: 252 }, (_, index) => message(index + 1))
+  items = Array.from({ length: 552 }, (_, index) => message(index + 1))
   t.mock.timers.tick(3000)
   await flush()
   const before = calls.length
   FakeEventSource.instances[1].emit('open')
   await flush()
   assert.deepEqual(state.messages.map(item => item.seq), items.map(item => item.seq), 'no gaps and no duplicates')
-  assert.deepEqual(calls.slice(before).filter(call => call.method === 'GET' && call.path.endsWith('/messages')).map(call => call.query.after), [2, 102, 202])
+  assert.deepEqual(calls.slice(before).filter(call => call.method === 'GET' && call.path.endsWith('/messages')).map(call => call.query.after), [2, 102, 202, 302, 402, 502])
   closePanel()
 })
 
@@ -657,7 +662,7 @@ test('a late pending copy never downgrades a finished translation', () => {
 })
 
 test('?cs=open from reply emails opens the panel and removes the query; the launcher shows unread replies', async () => {
-  setup({ loggedIn: true, respond: call => (call.path.endsWith('/conversations/current') ? { conversation: conversation(), contexts: [], unreadCount: 3, agentsOnline: true } : undefined) })
+  setup({ loggedIn: true, respond: call => (call.path.endsWith('/conversations/current') ? { conversation: conversation(), unreadCount: 3, agentsOnline: true } : undefined) })
   const { unmount, container, router } = await mount()
   assert.equal(container.querySelector('[data-cs-unread]')?.textContent.trim(), '3')
   await router.push('/?cs=open&utm=mail')
@@ -784,7 +789,7 @@ test('the project detail registers its project: the panel offers "send this proj
   const calls = setup({ loggedIn: true, respond: call => {
     if (call.path.endsWith('/conversations') && call.body.context) {
       if (limited) throw failure(429, 'RATE_LIMITED')
-      return { conversation: conversation(), contexts: [projectContext], agentsOnline: true }
+      return { conversation: conversation(), agentsOnline: true }
     }
     if (call.path.endsWith('/contexts')) return { message: message(++seq, { senderType: 'system', kind: 'context', context: projectContext }), conversation: conversation() }
   } })
@@ -823,12 +828,12 @@ test('responses started before logout and an account switch never restore the pr
   let account = 'A'
   const calls = setup({ loggedIn: true, respond: call => {
     if (account === 'B') {
-      if (call.path.endsWith('/conversations')) return { conversation: conversation({ id: conversationB, conversationNo: 'CS-00000002' }), contexts: [], agentsOnline: false }
+      if (call.path.endsWith('/conversations')) return { conversation: conversation({ id: conversationB, conversationNo: 'CS-00000002' }), agentsOnline: false }
       if (call.path.endsWith('/messages') && call.method === 'GET') return { items: [message(1, { id: 'b1', conversationId: conversationB, body: 'from B' })], hasMore: false }
       return
     }
     if (call.path.endsWith('/messages') && call.method === 'GET') return hold({ items: [message(5, { senderType: 'agent', body: 'from A' })], hasMore: true })
-    if (call.path.endsWith('/conversations/current')) return hold({ conversation: conversation(), contexts: [], unreadCount: 7, agentsOnline: true })
+    if (call.path.endsWith('/conversations/current')) return hold({ conversation: conversation(), unreadCount: 7, agentsOnline: true })
   } })
   const { state } = cs.useCustomerService()
   const openingA = cs.openWith(undefined, 'floating')
@@ -885,4 +890,149 @@ test('a stream ticket requested before an account switch does not open a second 
   releaseTicket()
   await settle()
   assert.deepEqual(FakeEventSource.instances.map(source => source.url.match(/ticket=([^&]+)/)[1]), ['ticket-1'])
+})
+
+
+const flushEvents = () => new Promise(resolve => setImmediate(resolve))
+
+test('empty signed-in first open takes three HTTP requests, and empty or automatic cards do not keep idle polling alive', async t => {
+  let current = conversation({ awaitingSince: null })
+  const calls = setup({ loggedIn: true, current, respond: call => {
+    if (call.path.endsWith('/current')) return { conversation: current, unreadCount: 0, agentsOnline: true }
+  } })
+  const advance = idleClock(t)
+  await advance()
+  calls.length = 0
+  await cs.openWith(undefined, 'floating')
+  await advance()
+  const [stream] = FakeEventSource.instances
+  stream.emit('open')
+  stream.emit('update', { type: 'ready', conversation: current })
+  stream.emit('update', { type: 'presence', agentsOnline: true, lastPublicSeq: null })
+  await advance()
+  assert.deepEqual(calls.map(call => call.path.split('/').at(-1)), ['conversations', 'messages', 'events-ticket'])
+  cs.closePanel()
+  await advance(180_000)
+  assert.equal(calls.length, 3)
+  await cs.openWith({ kind: 'scheme', schemeCode: 'S' }, 'scheme_detail')
+  cs.closePanel()
+  await advance(180_000)
+  assert.equal(calls.filter(call => call.path.endsWith('/current')).length, 0)
+  current = conversation({ status: 'active', awaitingSince: null })
+  window.dispatchEvent(new Event('focus'))
+  await advance()
+  await advance(60_000)
+  assert.equal(calls.filter(call => call.path.endsWith('/current')).length, 2)
+})
+
+for (const stage of ['/conversations', '/messages', '/events-ticket']) {
+  test('closing during ' + stage + ' invalidates the old response, including after a fast reopen', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+    let release
+    const calls = setup({ loggedIn: true, respond: call => {
+      if (call.path.endsWith(stage) && !release) return new Promise(resolve => { release = resolve })
+    } })
+    const old = cs.openWith(undefined, 'floating')
+    await flushEvents()
+    cs.closePanel()
+    await cs.openWith(undefined, 'floating')
+    await flushEvents()
+    release()
+    await old
+    await flushEvents()
+    assert.equal(FakeEventSource.instances.length, 1)
+    const stream = FakeEventSource.instances[0]
+    stream.onerror()
+    cs.closePanel()
+    const before = calls.length
+    stream.emit('open')
+    stream.emit('update', { type: 'message.created', message: message(17) })
+    t.mock.timers.tick(60_000)
+    await flushEvents()
+    const { state } = cs.useCustomerService()
+    assert.deepEqual([state.open, state.connection, state.messages.length, stream.closed], [false, 'idle', 0, true])
+    assert.equal(calls.length, before)
+  })
+}
+
+test('poll and reconnect share one recovery, and a late page after close cannot change messages', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  let release
+  const calls = setup({ loggedIn: true, respond: call => {
+    if (call.query?.after !== undefined) return new Promise(resolve => { release = resolve })
+  } })
+  await cs.openWith(undefined, 'floating')
+  await flushEvents()
+  FakeEventSource.instances[0].onerror()
+  t.mock.timers.tick(5000)
+  await flushEvents()
+  FakeEventSource.instances[1].emit('open')
+  await flushEvents()
+  assert.equal(calls.filter(call => call.query?.after !== undefined).length, 1)
+  cs.closePanel()
+  release({ items: [message(2)], hasMore: false })
+  await flushEvents()
+  assert.equal(cs.useCustomerService().state.messages.length, 0)
+  assert.equal(calls.some(call => call.path.endsWith('/current')), false)
+})
+
+test('missing public replies are fetched before reads, global gaps are allowed and a failed read remains retryable', async () => {
+  const agent = seq => message(seq, { senderType: 'agent' })
+  const items = [message(1)]
+  let fail = true
+  const calls = setup({ loggedIn: true, messages: items, respond: call => {
+    if (call.query?.after !== undefined) return { items: items.filter(item => item.seq > call.query.after), hasMore: false }
+    if (call.path.endsWith('/read') && fail) throw failure(503)
+  } })
+  await cs.openWith(undefined, 'floating')
+  await flushEvents()
+  const { state } = cs.useCustomerService()
+  const stream = FakeEventSource.instances[0]
+  items.push(agent(3), agent(7))
+  for (let i = 0; i < 2; i++) stream.emit('update', { type: 'message.created', message: agent(7) })
+  await cs.markRead()
+  assert.deepEqual(state.messages.map(m => m.seq), [1, 3, 7])
+  assert.deepEqual(calls.slice(-2).map(c => c.query?.after ?? c.body?.seq), [1, 7])
+  assert.equal(state.unreadCount, 2)
+  fail = false
+  await cs.markRead()
+  assert.equal(state.unreadCount, 0)
+  assert.deepEqual(calls.filter(c => c.path.endsWith('/read')).map(c => c.body.seq), [7, 7])
+  items.push(agent(10))
+  stream.emit('update', { type: 'presence', agentsOnline: true, lastPublicSeq: 10 })
+  await flushEvents()
+  assert.equal(state.messages.at(-1).seq, 10)
+  assert.equal(calls.at(-1).query.after, 7)
+})
+
+test('the oldest unread round is completed before advancing its read position', async () => {
+  const reply = seq => message(seq, { senderType: 'agent', conversationId: 'earlier' })
+  const calls = setup({ loggedIn: true, respond: call => {
+    if (call.query?.before) return { items: [reply(1)], hasMore: false }
+    if (call.query?.limit) return { items: [reply(5), message(10)], hasMore: true }
+  } })
+  await cs.openWith(undefined, 'floating')
+  const { state } = cs.useCustomerService()
+  assert.deepEqual(state.messages.map(m => m.seq), [1, 5, 10])
+  assert.ok(calls.findIndex(c => c.query?.before === 5) < calls.findIndex(c => c.path.endsWith('/earlier/read')))
+  assert.equal(state.unreadCount, 0)
+})
+
+test('a lost send response replays against the original closed conversation without replacing a newer round', async () => {
+  let attempt = 0
+  const calls = setup({ loggedIn: true, respond: call => {
+    if (call.method === 'POST' && call.path.endsWith('/messages')) {
+      if (attempt++ === 0) throw failure(503)
+      return { message: message(3, { clientMessageId: call.body.clientMessageId }), conversation: conversation({ status: 'closed' }) }
+    }
+  } })
+  await cs.openWith(undefined, 'floating')
+  const { state } = cs.useCustomerService()
+  assert.equal(await cs.send('unknown outcome'), false)
+  state.conversation = conversation({ id: 'new' })
+  assert.equal(await cs.retry(state.pending[0].clientMessageId), true)
+  assert.equal(state.conversation.id, 'new')
+  assert.equal(state.pending.length, 0)
+  const posts = calls.filter(c => c.path.endsWith('/messages') && c.method === 'POST')
+  assert.deepEqual(posts.map(c => c.path), Array(2).fill('/api/v1/client/customer-service/conversations/' + conversationId + '/messages'))
 })

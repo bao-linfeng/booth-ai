@@ -18,7 +18,7 @@ import { customerOnline } from '../modules/customer-service/presence.js';
 import { deliverLeased, mailFailure, skip } from './leased-batch.js';
 
 export function deliverCsEmails(
-  database: Pick<pg.Pool, 'query'>,
+  database: pg.Pool,
   redis: Redis,
   send: MailSender,
   clientPublicUrl: string,
@@ -40,15 +40,20 @@ export function deliverCsEmails(
           return skip;
         }
         const content = await loadEmailContent(database, email);
-        if (content.lines.length === 0) {
+        if (email.kind === 'offline_notice' && content.lines.length === 0) {
           await cancelCsEmail(database, email.id);
           return skip;
         }
-        if (email.kind === 'reply_notice' && email.deferrable && (await customerOnline(redis, email.conversationId))) {
+        if (
+          email.kind === 'reply_notice' &&
+          content.lines.length &&
+          email.deferrable &&
+          (await customerOnline(redis, email.conversationId))
+        ) {
           await deferCsEmail(database, email.id);
           return skip;
         }
-        if (email.kind === 'reply_notice' && !(await beginReplyDelivery(database, email.id))) return skip;
+        if (email.kind === 'reply_notice' && !(await beginReplyDelivery(database, email, content.lines[0]?.seq))) return skip;
         return content;
       },
       send: (email, content) => send({ to: email.recipient, ...renderCsEmail(email, content, clientPublicUrl) }),

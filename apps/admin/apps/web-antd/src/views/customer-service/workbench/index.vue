@@ -6,19 +6,16 @@ import type {
   WorkbenchEvent,
 } from '#/api/core/customer-service';
 
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useAccess } from '@vben/access';
 import { Page } from '@vben/common-ui';
 import { debounce } from '@vben/utils';
 
-import { Badge, Switch, Tooltip } from 'ant-design-vue';
+import { Badge, Button, Switch, Tooltip } from 'ant-design-vue';
 
-import {
-  getConversationApi,
-  listConversationsApi,
-} from '#/api/core/customer-service';
+import { getConversationApi } from '#/api/core/customer-service';
 import { useCustomerServiceStore } from '#/store';
 
 import ContextPanel from './components/ContextPanel.vue';
@@ -31,12 +28,16 @@ const route = useRoute();
 const router = useRouter();
 const store = useCustomerServiceStore();
 const { hasAccessByCodes } = useAccess();
-const canReply = hasAccessByCodes(['customer-service.reply']);
-const supervise = hasAccessByCodes(['customer-service.supervise']);
+const canReply = computed(() => hasAccessByCodes(['customer-service.reply']));
+const supervise = computed(() =>
+  hasAccessByCodes(['customer-service.supervise']),
+);
 
 // 恢复上次停留的标签；“全部”仅主管可见
 const tab = ref<ConversationTab>(
-  store.workbenchTab === 'all' && !supervise ? 'queue' : store.workbenchTab,
+  store.workbenchTab === 'all' && !supervise.value
+    ? 'queue'
+    : store.workbenchTab,
 );
 const page = ref(1);
 const items = ref<AdminConversation[]>([]);
@@ -47,6 +48,8 @@ const selectedId = ref<null | string>(
     ? route.query.conversationId
     : null,
 );
+const detailFailed = ref(false);
+let detailVersion = 0;
 const detail = ref<ConversationDetail | null>(null);
 const panelEvent = ref<null | { event: WorkbenchEvent; version: number }>(null);
 const transferRef = ref<InstanceType<typeof TransferModal>>();
@@ -58,7 +61,7 @@ async function loadList() {
   const version = ++listVersion;
   listLoading.value = true;
   try {
-    const result = await listConversationsApi({
+    const result = await store.loadPage({
       page: page.value,
       pageSize: PAGE_SIZE,
       tab: tab.value,
@@ -66,7 +69,9 @@ async function loadList() {
     if (version !== listVersion) return;
     items.value = result.items;
     total.value = result.total;
-    store.counts = result.counts;
+  } catch {
+    // 请求拦截器已提示失败，保留当前页。
+    if (version === listVersion) void store.refreshCounts();
   } finally {
     if (version === listVersion) listLoading.value = false;
   }
@@ -74,23 +79,26 @@ async function loadList() {
 
 async function loadDetail() {
   const id = selectedId.value;
-  if (!id) {
-    detail.value = null;
-    return;
-  }
+  const version = ++detailVersion;
+  detailFailed.value = false;
+  if (!id) return;
   try {
     const result = await getConversationApi(id);
-    if (selectedId.value === id) detail.value = result;
-  } catch {
-    // 会话已不可见（例如被改派给他人）时清空面板
-    if (selectedId.value === id) {
-      detail.value = null;
-      selectedId.value = null;
-    }
+    if (version !== detailVersion) return;
+    if (result.conversation.id === id) detail.value = result;
+    else detailFailed.value = true;
+  } catch (error) {
+    if (version !== detailVersion) return;
+    const status = (error as { response?: { status?: number } })?.response
+      ?.status;
+    if (status === 403 || status === 404) selectedId.value = null;
+    else detailFailed.value = true;
   }
 }
 
 function refreshAll() {
+  refreshList.cancel();
+  refreshDetail.cancel();
   void loadList();
   void loadDetail();
 }
@@ -99,50 +107,79 @@ const refreshList = debounce(loadList, 300);
 const refreshDetail = debounce(loadDetail, 300);
 
 function select(id: string) {
+  if (selectedId.value === id && detailFailed.value) void loadDetail();
   selectedId.value = id;
   store.requestNotificationPermission();
 }
 
-watch(selectedId, (id) => {
-  void router.replace({
-    query: { ...route.query, conversationId: id ?? undefined },
-  });
-  void loadDetail();
-});
+watch(
+  selectedId,
+  (id) => {
+    detail.value = null;
+    panelEvent.value = null;
+    refreshDetail.cancel();
+    void router.replace({
+      query: { ...route.query, conversationId: id ?? undefined },
+    });
+    void loadDetail();
+  },
+  { flush: 'sync' },
+);
 watch(tab, (value) => {
   store.workbenchTab = value;
-  page.value = 1;
-  void loadList();
+  if (page.value === 1) void loadList();
+  else page.value = 1;
 });
 watch(page, () => void loadList());
 
 let unsubscribe: (() => void) | undefined;
 onMounted(() => {
-  refreshAll();
   // 事件只含 ID：列表防抖重拉；当前会话的事件交给对话面板增量拉取。
   // ready 只在重连或降级轮询时转发，表示可能漏了事件：列表、详情、消息全部校准
   unsubscribe = store.subscribe((event) => {
-    refreshList();
+    if (
+      event.type !== 'message.translated' &&
+      (event.type !== 'read' ||
+        items.value.some((item) => item.id === event.conversationId))
+    )
+      refreshList();
     if (event.type === 'ready') {
       refreshDetail();
       panelEvent.value = { event, version: ++eventVersion };
       return;
     }
-    if (event.conversationId === selectedId.value) {
-      panelEvent.value = { event, version: ++eventVersion };
+    if (event.conversationId === selectedId.value && event.type !== 'read') {
+      // 改派、结束或被他人抢接时，复核完成前禁止继续操作旧详情。
       if (
-        event.type !== 'message.created' &&
-        event.type !== 'message.translated'
-      )
+        event.type === 'queue.changed' ||
+        event.type === 'conversation.updated'
+      ) {
+        ++detailVersion;
+        detail.value = null;
         refreshDetail();
+        return;
+      }
+      panelEvent.value = { event, version: ++eventVersion };
     }
   });
+  refreshAll();
 });
-onBeforeUnmount(() => unsubscribe?.());
+onBeforeUnmount(() => {
+  ++listVersion;
+  ++detailVersion;
+  refreshList.cancel();
+  refreshDetail.cancel();
+  unsubscribe?.();
+});
 
 function openTransfer() {
   const conversation = detail.value?.conversation;
-  if (conversation)
+  if (
+    supervise.value &&
+    conversation &&
+    conversation.id === selectedId.value &&
+    conversation.status !== 'closed'
+  )
     transferRef.value?.open(conversation.id, conversation.agentAdminId);
 }
 
@@ -191,17 +228,29 @@ async function togglePresence(online: boolean) {
         :total="total"
         @select="select"
       />
-      <ConversationPanel
-        class="min-w-0 flex-1"
-        :can-reply="canReply"
-        :detail="detail"
-        :event="panelEvent"
-        :supervise="supervise"
-        @changed="refreshAll"
-        @transfer="openTransfer"
-      />
+      <div class="flex min-w-0 flex-1 flex-col">
+        <Button v-if="detailFailed" type="link" @click="loadDetail">
+          详情加载失败，点击重试
+        </Button>
+        <span v-else-if="selectedId && !detail" class="text-center">正在加载会话…</span>
+        <ConversationPanel
+          v-show="detail || !selectedId"
+          class="min-h-0 flex-1"
+          :can-reply="canReply"
+          :detail="detail"
+          :event="panelEvent"
+          :supervise="supervise"
+          @changed="refreshAll"
+          @transfer="openTransfer"
+        />
+      </div>
       <ContextPanel class="w-80 shrink-0" :detail="detail" @select="select" />
     </div>
-    <TransferModal ref="transferRef" @done="refreshAll" />
+    <TransferModal
+      v-if="supervise && detail && detail.conversation.status !== 'closed'"
+      :key="detail.conversation.id"
+      ref="transferRef"
+      @done="refreshAll"
+    />
   </Page>
 </template>

@@ -1,12 +1,22 @@
 import type { AdminMessage, Translation } from '#/api/core/customer-service';
 
-/** 合并消息：按 id 去重（后到的覆盖，例如译文更新），按 seq 升序 */
+/** 合并消息：按 id 去重（保护已完成的译文，避免慢请求覆盖），按 seq 升序 */
 export function mergeMessages(
   current: AdminMessage[],
   incoming: AdminMessage[],
 ): AdminMessage[] {
   const byId = new Map(current.map((message) => [message.id, message]));
-  for (const message of incoming) byId.set(message.id, message);
+  for (const message of incoming) {
+    const previous = byId.get(message.id)?.translations[0];
+    const next = message.translations[0];
+    if (
+      previous &&
+      previous.status !== 'pending' &&
+      (!next || next.status === 'pending' || previous.status === 'done')
+    )
+      continue;
+    byId.set(message.id, message);
+  }
   return [...byId.values()].toSorted((a, b) => a.seq - b.seq);
 }
 

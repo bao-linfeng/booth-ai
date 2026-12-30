@@ -10,6 +10,8 @@ import { createSession, destroySession } from '../../src/infra/session.js';
 import { requeueAgentConversations } from '../../src/modules/customer-service/agents.js';
 import {
   claimConversation,
+  currentConversation,
+  loadContexts,
   closeConversation,
   getConversationDetail,
   listConversations,
@@ -92,13 +94,17 @@ test(
       { context: { kind: 'scheme', schemeCode: 'S-001' }, entryPoint: 'scheme_detail' },
       'en',
     );
+    assert.equal('contexts' in again, false);
+    const contexts = await loadContexts(pool, conversationId);
+    const current = await currentConversation(pool, redis, subject);
+    assert.equal('contexts' in current, false);
     assert.deepEqual(
-      again.contexts.map(context => context.kind),
+      contexts.map(context => context.kind),
       ['project', 'scheme'],
     );
-    const project = again.contexts[0]!;
+    const project = contexts[0]!;
     assert.equal(project.kind === 'project' && project.snapshot.exhibitionName, 'IFA');
-    assert.ok(!JSON.stringify(again.contexts).includes('secret-budget') && !JSON.stringify(again.contexts).includes('buyer@example.com'));
+    assert.ok(!JSON.stringify(contexts).includes('secret-budget') && !JSON.stringify(contexts).includes('buyer@example.com'));
     // 每次带上下文打开都追加一张卡片（10 次项目 + 2 次方案），上下文记录按会话去重
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM cs_messages WHERE kind='context'")).rows[0].n, 12);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM cs_conversation_contexts')).rows[0].n, 2);
@@ -160,6 +166,7 @@ test("context cards are resent on demand, reuse the snapshot record and only go 
   const input = { context: { kind: 'scheme' as const, schemeCode: 'S-RESEND' }, entryPoint: 'scheme_detail' as const };
   const opened = await openConversation(pool, redis, subject, input, 'en');
   const conversationId = opened.conversation.id;
+  const initialCard = (await listCustomerMessages(pool, subject, { limit: 1 })).items[0]!.context!;
   // 打开时自动附带的卡片不进待接入队列；主动发送视同发言，重复发送不刷新等待起点
   assert.equal(opened.conversation.awaitingSince, null);
 
@@ -170,7 +177,7 @@ test("context cards are resent on demand, reuse the snapshot record and only go 
   assert.notEqual(first.message.id, second.message.id);
   assert.deepEqual(
     [first.message.kind, first.message.context?.id, second.message.context?.id],
-    ['context', opened.contexts[0]!.id, opened.contexts[0]!.id],
+    ['context', initialCard.id, initialCard.id],
   );
   assert.equal(second.message.context?.kind === 'scheme' && second.message.context.snapshot.schemeCode, 'S-RESEND');
   assert.deepEqual(
@@ -211,13 +218,14 @@ test("scheme cards carry the selected theme rendering of the customer's own fini
   });
   const opened = await openConversation(pool, redis, subject, scheme(), 'en');
   const conversationId = opened.conversation.id;
+  const initialCard = (await listCustomerMessages(pool, subject, { limit: 1 })).items[0]!.context!;
 
   const first = (await sendContext(pool, redis, subject, conversationId, scheme(theme.jobId), 'en')).message.context!;
   assert.equal(first.kind === 'scheme' && first.schemeCode, 'S-THEME');
   assert.equal(first.kind === 'scheme' && first.snapshot.themeResultId, theme.results[0]!.resultId);
-  assert.notEqual(first.id, opened.contexts[0]!.id, 'a themed card does not reuse the plain scheme snapshot');
+  assert.notEqual(first.id, initialCard.id, 'a themed card does not reuse the plain scheme snapshot');
   assert.equal(await themeContextObjectKey(pool, first.id), theme.results[0]!.objectKey);
-  await assert.rejects(themeContextObjectKey(pool, opened.contexts[0]!.id), { statusCode: 404, reason: 'CONTEXT_NOT_FOUND' });
+  await assert.rejects(themeContextObjectKey(pool, initialCard.id), { statusCode: 404, reason: 'CONTEXT_NOT_FOUND' });
   await assert.rejects(themeContextObjectKey(pool, randomUUID()), { reason: 'CONTEXT_NOT_FOUND' });
 
   // 改选后再发送：新卡片用此刻选定的那张，早先卡片的图不变
@@ -250,10 +258,7 @@ test("scheme cards carry the selected theme rendering of the customer's own fini
   assert.equal(cover.statusCode, 302, cover.body);
   assert.equal(cover.headers.location, `http://localhost:19000/test/${theme.results[0]!.objectKey}?expires=300`);
   assert.equal(cover.headers['cache-control'], 'private, max-age=240');
-  assert.equal(
-    (await app.inject({ url: `/api/v1/client/customer-service/contexts/${opened.contexts[0]!.id}/theme-cover` })).statusCode,
-    404,
-  );
+  assert.equal((await app.inject({ url: `/api/v1/client/customer-service/contexts/${initialCard.id}/theme-cover` })).statusCode, 404);
   assert.equal((await app.inject({ url: '/api/v1/client/customer-service/contexts/not-a-uuid/theme-cover' })).statusCode, 400);
 });
 
@@ -333,7 +338,7 @@ test(
       exists: async () => {
         throw new Error('ECONNREFUSED');
       },
-      zremrangebyscore: async () => {
+      zcount: async () => {
         throw new Error('down');
       },
     } as unknown as Redis;
@@ -510,8 +515,8 @@ test(
     await redis.zadd('cs:presence', Date.now() + 45_000, await seedAdmin(pool));
     assert.equal(await customerStreamHeartbeat(pool, redis, conversationId, subject, loggedOut, send), true);
     assert.deepEqual(sent, [
-      { type: 'presence', agentsOnline: false },
-      { type: 'presence', agentsOnline: true },
+      { type: 'presence', agentsOnline: false, lastPublicSeq: null },
+      { type: 'presence', agentsOnline: true, lastPublicSeq: null },
     ]);
     await destroySession(redis, loggedOut.token);
     assert.equal(
@@ -1034,7 +1039,11 @@ test('design cards freeze only owned saved revisions without BOM or models', ena
   }
   const opened = await open(context);
   assert.equal(opened.statusCode, 201, opened.body);
-  const { conversation, contexts } = opened.json().data;
+  const { conversation } = opened.json().data;
+  assert.equal('contexts' in opened.json().data, false);
+  const contexts = (await app.inject({ url: '/api/v1/client/customer-service/messages', headers }))
+    .json()
+    .data.items.map((item: { context: unknown }) => item.context);
   assert.equal(contexts[0].designId, designId);
   assert.deepEqual(contexts[0].snapshot, { name: 'First', revision: 1 });
   const resend = (revision: number) =>
@@ -1069,4 +1078,99 @@ test('design cards freeze only owned saved revisions without BOM or models', ena
   await assert.rejects(pool.query('DELETE FROM design_records WHERE id=$1', [designId]), {
     constraint: 'cs_conversation_contexts_design_id_fkey',
   });
+});
+
+test(
+  'retention protects real consultations and locked rows, and drains idle cards and empty conversations in batches',
+  enabled,
+  async t => {
+    const pool = await csTestPool(t);
+    const redis = csTestRedis(t);
+    await seedScheme(pool, 'S-IDLE');
+    const open = async (card = false) => {
+      const subject = { kind: 'user' as const, userId: await seedUser(pool) };
+      const { conversation } = await openConversation(
+        pool,
+        redis,
+        subject,
+        card ? { entryPoint: 'scheme_detail', context: { kind: 'scheme', schemeCode: 'S-IDLE' } } : { entryPoint: 'floating' },
+        'zh',
+      );
+      return { subject, id: conversation.id };
+    };
+    const idle = await open(true);
+    const manual = await open(true);
+    const reopened = await open();
+    const active = await open();
+    const offline = await open();
+    const locked = await open();
+    const recent = await open();
+    await sendContext(
+      pool,
+      redis,
+      manual.subject,
+      manual.id,
+      { entryPoint: 'scheme_detail', context: { kind: 'scheme', schemeCode: 'S-IDLE' } },
+      'zh',
+    );
+    await claimConversation(pool, redis, { adminId: await seedAdmin(pool), supervise: false }, active.id);
+    await postCustomerMessage(
+      pool,
+      redis,
+      offline.subject,
+      offline.id,
+      { ...text('offline'), kind: 'offline', contactEmail: 'offline@example.test' },
+      'zh',
+    );
+    await pool.query("UPDATE cs_messages SET created_at=now()-interval '7 months'");
+    await pool.query(
+      "UPDATE cs_conversations SET created_at=now()-interval '7 months',last_message_at=now()-interval '7 months' WHERE id<>$1",
+      [recent.id],
+    );
+    await pool.query("UPDATE cs_conversations SET created_at=now()-interval '6 months'+interval '1 hour' WHERE id=$1", [recent.id]);
+    await openConversation(pool, redis, reopened.subject, { entryPoint: 'floating' }, 'zh');
+    await pool.query(`WITH visitors AS (INSERT INTO cs_visitors(token_hash,locale,last_seen_at)
+    SELECT encode(sha256(i::text::bytea),'hex'),'zh',now()-interval '7 months' FROM generate_series(1,1001) i RETURNING id)
+    INSERT INTO cs_conversations(visitor_id,customer_locale,created_at) SELECT id,'zh',now()-interval '7 months' FROM visitors`);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT id FROM cs_conversations WHERE id=$1 FOR UPDATE', [locked.id]);
+      const result = await runRetention(pool);
+      assert.equal(result.conversations, 1002);
+      assert.equal(result.visitors, 1001);
+      assert.equal((await currentConversation(pool, redis, idle.subject)).conversation, null);
+      await client.query('UPDATE cs_conversations SET awaiting_since=now() WHERE id=$1', [locked.id]);
+      await client.query('COMMIT');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+    assert.equal((await runRetention(pool)).conversations, 0);
+    for (const entry of [manual, reopened, active, offline, locked, recent]) {
+      assert.equal((await currentConversation(pool, redis, entry.subject)).conversation?.id, entry.id);
+    }
+  },
+);
+
+test('retention rolls back an interrupted batch and repairs previously stranded translations', enabled, async t => {
+  const pool = await csTestPool(t);
+  const redis = csTestRedis(t);
+  const subject = { kind: 'user' as const, userId: await seedUser(pool) };
+  const { conversation } = await openConversation(pool, redis, subject, { entryPoint: 'floating' }, 'zh');
+  const { message } = await postCustomerMessage(pool, redis, subject, conversation.id, text('preserved'), 'zh');
+  await pool.query("UPDATE cs_messages SET created_at=now()-interval '7 months'");
+  await pool.query("INSERT INTO cs_message_translations(message_id,target_locale) VALUES($1,'en')", [message.id]);
+  await pool.query(`CREATE FUNCTION interrupt_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'interrupted'; END $$;
+    CREATE TRIGGER interrupt BEFORE UPDATE ON cs_message_translations FOR EACH ROW EXECUTE FUNCTION interrupt_cleanup()`);
+  await assert.rejects(runRetention(pool), /interrupted/);
+  assert.equal((await listCustomerMessages(pool, subject, { limit: 10 })).items.length, 1);
+  await pool.query('DROP TRIGGER interrupt ON cs_message_translations');
+  assert.equal((await runRetention(pool)).messages, 1);
+  await pool.query("INSERT INTO cs_message_translations(message_id,target_locale) VALUES($1,'fr')", [message.id]);
+  assert.equal((await runRetention(pool)).messages, 0);
+  assert.equal(
+    (await pool.query("SELECT 1 FROM cs_message_translations WHERE status='failed' AND last_error_code='RETENTION'")).rowCount,
+    2,
+  );
 });

@@ -6,7 +6,13 @@ import type { Config } from '../../../config.js';
 import type { createStorage } from '../../../infra/storage.js';
 import { themeContextObjectKey } from '../../../modules/customer-service/contexts.js';
 import { signImageByKey } from '../../../modules/media/links.js';
-import { currentConversation, openConversation, ownedConversation, sendContext } from '../../../modules/customer-service/conversations.js';
+import {
+  customerHeartbeatState,
+  currentConversation,
+  openConversation,
+  ownedConversation,
+  sendContext,
+} from '../../../modules/customer-service/conversations.js';
 import { notFound, type Subject } from '../../../modules/customer-service/domain.js';
 import { conversationChannel } from '../../../modules/customer-service/events.js';
 import {
@@ -16,7 +22,7 @@ import {
   postCustomerMessage,
 } from '../../../modules/customer-service/messages.js';
 import { agentsOnline, touchCustomer } from '../../../modules/customer-service/presence.js';
-import { issueVisitor, mergeVisitor, resolveVisitor, touchVisitor, visitorActive } from '../../../modules/customer-service/visitors.js';
+import { issueVisitor, mergeVisitor, resolveVisitor, visitorActive } from '../../../modules/customer-service/visitors.js';
 import { loadConversation } from '../../../modules/customer-service/store.js';
 import { revalidatePrincipal, type Principal } from '../../../modules/identity/principal.js';
 import { clientUserId, issueEventTicket, requirePrincipal } from '../../authentication.js';
@@ -49,16 +55,19 @@ export async function customerStreamHeartbeat(
   conversationId: string,
   subject: Subject,
   principal: Principal | null,
-  send: (event: { type: 'presence'; agentsOnline: boolean }) => void,
+  send: (event: { type: 'presence'; agentsOnline: boolean; lastPublicSeq: number | null }) => void,
 ): Promise<boolean> {
   if (subject.kind === 'user') {
     if (!principal || !(await revalidatePrincipal(pool, redis, principal))) return false;
-  } else {
-    await touchVisitor(pool, subject.visitorId);
-    if (!(await visitorActive(pool, subject.visitorId))) return false;
   }
+  const state = await customerHeartbeatState(pool, subject, conversationId);
+  if (!state) return false;
   await touchCustomer(redis, conversationId);
-  send({ type: 'presence', agentsOnline: await agentsOnline(redis) });
+  send({
+    type: 'presence',
+    agentsOnline: await agentsOnline(redis),
+    lastPublicSeq: state.lastPublicSeq === null ? null : Number(state.lastPublicSeq),
+  });
   return true;
 }
 

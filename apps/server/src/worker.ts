@@ -232,7 +232,7 @@ async function main() {
     { connection: consumerRedis, concurrency: config.designRenderer.concurrency },
   );
   designRenderWorker.on('error', () => log.error({ queue: DESIGN_RENDER_QUEUE_NAME }, 'Worker connection error'));
-  // 客服翻译：每次尝试按主备顺序调用全部模型，3 次都失败后标记 failed，前端显示原文
+  // 客服翻译：主备与瞬时重试在任务内完成。异常退出时兜底落终态，前端仍显示原文。
   const csTranslation = (data: unknown): { messageId: string; locale: CsLocale } | null => {
     const value = data as { messageId?: unknown; locale?: unknown } | null;
     return typeof value?.messageId === 'string' && CS_LOCALES.includes(value.locale as CsLocale)

@@ -9,7 +9,8 @@ export async function dispatchCsTranslations(database: Pick<pg.Pool, 'query'>, q
   for (const item of claimed) {
     await queue.add(CS_TRANSLATE_TASK_NAME, item, {
       jobId: `cs-translate-${item.messageId}-${item.locale}`,
-      attempts: 3,
+      // 模型重试与总时限都由 translateMessage 控制，数据库异常不应重放整轮模型调用。
+      attempts: 1,
       removeOnComplete: true,
       removeOnFail: true,
     });

@@ -120,3 +120,14 @@ describe('customer service timeline', () => {
     );
   });
 });
+
+it('does not replace a finished translation with a stale pending response', () => {
+  const done = message(1, {
+    translations: [{ locale: 'zh', body: '完成', status: 'done' }],
+  });
+  const pending = message(1, {
+    translations: [{ locale: 'zh', body: null, status: 'pending' }],
+  });
+  expect(mergeMessages([done], [pending])).toEqual([done]);
+  expect(mergeMessages([pending], [done])).toEqual([done]);
+});

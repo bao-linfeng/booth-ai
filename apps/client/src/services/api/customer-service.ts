@@ -66,10 +66,10 @@ export type CustomerEvent =
   | { type: 'read'; agentReadSeq: number }
   | { type: 'ready'; conversation: ConversationDto | null }
   /** 服务端每次心跳（15 秒）推送的坐席在线状态 */
-  | { type: 'presence'; agentsOnline: boolean }
+  | { type: 'presence'; agentsOnline: boolean; lastPublicSeq: number | null }
 
-export interface OpenResult { conversation: ConversationDto; contexts: ContextDto[]; agentsOnline: boolean }
-export interface CurrentResult { conversation: ConversationDto | null; contexts: ContextDto[]; unreadCount: number; agentsOnline: boolean }
+export interface OpenResult { conversation: ConversationDto; agentsOnline: boolean }
+export interface CurrentResult { conversation: ConversationDto | null; unreadCount: number; agentsOnline: boolean }
 
 const base = '/api/v1/client/customer-service'
 type Envelope<T> = { code: number; data: T }

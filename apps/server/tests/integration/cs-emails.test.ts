@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { logger } from '../../src/infra/logger.js';
 import { MailDeliveryError, type MailMessage } from '../../src/infra/mailer.js';
-import { claimConversation, openConversation } from '../../src/modules/customer-service/conversations.js';
+import { claimConversation, closeConversation, openConversation } from '../../src/modules/customer-service/conversations.js';
 import type { Subject } from '../../src/modules/customer-service/domain.js';
 import {
   csEmailBackoffSeconds,
@@ -482,5 +482,65 @@ test(
       released: 0,
     });
     assert.match(sent.at(-1)!.text, /后台页面/);
+  },
+);
+
+test(
+  'claimed reminder survives a reply between empty content and cancellation, and replies during SMTP are requeued',
+  { skip: !process.env.CS_TEST_DATABASE_URL || !process.env.CS_TEST_REDIS_URL, timeout: 20_000 },
+  async t => {
+    const pool = await csTestPool(t);
+    const redis = csTestRedis(t);
+    const viewer = { adminId: await seedAdmin(pool), supervise: false };
+    const customer: Subject = { kind: 'user', userId: await seedUser(pool, 'reader@example.com') };
+    const {
+      conversation: { id },
+    } = await openConversation(pool, redis, customer, { entryPoint: 'floating' }, 'zh');
+    await postCustomerMessage(pool, redis, customer, id, { clientMessageId: randomUUID(), body: '你好', kind: 'text' }, 'zh');
+    await claimConversation(pool, redis, viewer, id);
+    const reply = (body: string) => postAgentMessage(pool, redis, viewer, id, { clientMessageId: randomUUID(), body, kind: 'text' });
+    const first = await reply('已读内容');
+    const sent: MailMessage[] = [];
+    let failOnce = true;
+    const deliver = async (database = pool) => {
+      await pool.query("UPDATE cs_email_outbox SET due_at=now() WHERE kind='reply_notice'");
+      return deliverCsEmails(
+        database,
+        redis,
+        async message => {
+          if (failOnce) {
+            failOnce = false;
+            throw new MailDeliveryError('SMTP_ETIMEDOUT', false);
+          }
+          sent.push(message);
+          if (sent.length === 1) await reply('投递中新回复');
+        },
+        'https://booth.example.com',
+        logger,
+      );
+    };
+    // 让两个独立的业务事务分别在领取后、未读查询后提交，精确控制 Worker 看到的快照。
+    const worker = Object.create(pool) as typeof pool;
+    worker.connect = pool.connect.bind(pool);
+    worker.query = (async (sql: string, values: unknown[]) => {
+      const result = await pool.query(sql, values);
+      if (sql.includes('FOR UPDATE SKIP LOCKED')) await markCustomerRead(pool, redis, customer, id, first.message.seq);
+      if (sql.includes('SELECT m.seq, m.body')) {
+        assert.equal(result.rowCount, 0);
+        await reply('复核前的新回复');
+      }
+      return result;
+    }) as typeof pool.query;
+    assert.equal((await deliver(worker)).delivered, 0);
+    assert.equal((await deliver()).failed, 1);
+    assert.equal(sent.length, 0);
+    assert.equal((await deliver()).delivered, 1);
+    assert.match(sent[0]!.text, /复核前的新回复/);
+    assert.doesNotMatch(sent[0]!.text, /已读内容/);
+    await closeConversation(pool, redis, viewer, id);
+    assert.equal((await deliver()).delivered, 1);
+    assert.match(sent[1]!.text, /投递中新回复/);
+    assert.doesNotMatch(sent[1]!.text, /复核前的新回复|已读内容/);
+    assert.equal((await deliver()).delivered, 0);
   },
 );

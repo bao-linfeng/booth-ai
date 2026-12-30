@@ -24,16 +24,24 @@ export function ensureVisitor(): Promise<void> {
 }
 
 let merging: Promise<void> | null = null
+let retryAt = 0
 
-/**
- * 登录后把访客会话合并到账号（服务端读取 Cookie，合并成功或确认令牌失效后清除）。
- * 只有请求成功才清除本地标记；失败只记录日志并保留标记，下次登录态的客服请求前再重试（服务端合并幂等）。
- * 并发调用共享同一个请求，从不抛错。
- */
+export function resetVisitorMerge() {
+  merging = null
+  retryAt = 0
+}
+
+/** 合并失败不阻塞客服，保留标记并在 30 秒后允许重试。切换身份后旧响应不能清除新标记。 */
 export function mergePendingVisitor(): Promise<void> {
-  if (!hasVisitor()) return Promise.resolve()
-  merging ??= mergeVisitor()
-    .then(() => { clearVisitor() }, (error) => { console.warn('Customer service visitor merge failed', error) })
-    .finally(() => { merging = null })
-  return merging
+  if (merging) return merging
+  if (!hasVisitor() || Date.now() < retryAt) return Promise.resolve()
+  const task = mergeVisitor()
+    .then(() => {
+      if (merging === task) clearVisitor()
+    }, () => {
+      if (merging === task) retryAt = Date.now() + 30_000
+    })
+    .finally(() => { if (merging === task) merging = null })
+  merging = task
+  return task
 }

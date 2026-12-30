@@ -86,8 +86,8 @@ export async function listAdminMessages(db: Db, viewer: Viewer, conversationId: 
 
 async function settings(db: Db) {
   return (
-    await db.query<{ agentLocale: CsLocale; offlineNotifyEmails: string[] }>(
-      'SELECT agent_locale AS "agentLocale", offline_notify_emails AS "offlineNotifyEmails" FROM cs_settings WHERE id',
+    await db.query<{ agentLocale: CsLocale; translationEnabled: boolean; offlineNotifyEmails: string[] }>(
+      'SELECT translation_enabled AS "translationEnabled", agent_locale AS "agentLocale", offline_notify_emails AS "offlineNotifyEmails" FROM cs_settings WHERE id',
     )
   ).rows[0]!;
 }
@@ -168,16 +168,17 @@ export async function postCustomerMessage(
       )
     ).rows[0]!;
     const config = await settings(client);
-    await queueTranslation(client, message.id, locale, config.agentLocale);
+    await queueTranslation(client, message.id, locale, config.agentLocale, config.translationEnabled);
     if (offline) await enqueueOfflineNotice(client, conversationId, config.offlineNotifyEmails, config.agentLocale);
     return { created: true, messageId: message.id, queueChanged: updated.awaiting };
   });
   if (result.created) {
-    await announce(pool, redis, conversationId, {
-      messageIds: [result.messageId],
+    const { customer, message } = await announce(pool, redis, conversationId, {
+      messageId: result.messageId,
       conversationChanged: true,
       ...(result.queueChanged ? { agentEvent: 'queue.changed' as const } : {}),
     });
+    return { created: true, message: toCustomerMessage(message)!, conversation: customer };
   }
   const [message] = await loadMessages(pool, [result.messageId]);
   const conversation = await loadConversation(pool, conversationId);
@@ -228,7 +229,7 @@ export async function postAgentMessage(pool: pg.Pool, redis: Redis, viewer: View
     if (row.status === 'closed') throw csError('CONVERSATION_CLOSED');
     const mine = row.status === 'active' && row.agentAdminId === viewer.adminId;
     if (input.kind === 'text' ? !mine : !(mine || viewer.supervise)) throw csError('NOT_CONVERSATION_AGENT');
-    const { agentLocale } = await settings(client);
+    const { agentLocale, translationEnabled } = await settings(client);
     const message = await insertMessage(client, conversationId, {
       senderType: 'agent',
       senderAdminId: viewer.adminId,
@@ -244,13 +245,14 @@ export async function postAgentMessage(pool: pg.Pool, redis: Redis, viewer: View
         message.seq,
       ]);
     if (input.kind === 'text') {
-      await queueTranslation(client, message.id, agentLocale, row.customerLocale);
+      await queueTranslation(client, message.id, agentLocale, row.customerLocale, translationEnabled);
       await scheduleReplyNotice(client, conversationId);
     }
     return { created: true, messageId: message.id };
   });
-  if (result.created) await announce(pool, redis, conversationId, { messageIds: [result.messageId] });
-  const [message] = await loadMessages(pool, [result.messageId]);
+  const message = result.created
+    ? (await announce(pool, redis, conversationId, { messageId: result.messageId })).message
+    : (await loadMessages(pool, [result.messageId]))[0];
   return { created: result.created, message: toAdminMessage(message!) };
 }
 

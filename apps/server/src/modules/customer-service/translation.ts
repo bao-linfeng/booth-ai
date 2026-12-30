@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type pg from 'pg';
 import { activeAiModels, assignedAiModels } from '../../infra/ai/config.js';
 import { textAdapter } from '../../infra/ai/protocols.js';
@@ -14,11 +15,9 @@ export async function queueTranslation(
   messageId: string,
   source: CsLocale,
   target: CsLocale,
+  enabled: boolean,
 ): Promise<boolean> {
-  if (source === target) return false;
-  const enabled = (await client.query<{ enabled: boolean }>('SELECT translation_enabled AS enabled FROM cs_settings WHERE id')).rows[0]
-    ?.enabled;
-  if (!enabled || (await assignedAiModels(client, 'cs_translation')).length === 0) return false;
+  if (!enabled || source === target || (await assignedAiModels(client, 'cs_translation')).length === 0) return false;
   await client.query('INSERT INTO cs_message_translations(message_id,target_locale) VALUES($1,$2) ON CONFLICT DO NOTHING', [
     messageId,
     target,
@@ -135,11 +134,35 @@ async function publishTranslation(redis: CsPublisher, source: Source, messageId:
   });
 }
 
-export type TranslateOutcome = 'done' | 'skipped' | 'unavailable';
+export type TranslateOutcome = 'done' | 'skipped' | 'unavailable' | 'failed';
+
+const TOTAL_MS = 30_000;
+const CALL_MS = 10_000;
+const RETRY_DELAY_MS = 500;
+
+function modelFailure(error: unknown) {
+  if (error && typeof error === 'object' && 'status' in error && typeof error.status === 'number') {
+    const status = error.status;
+    return { code: `HTTP_${status}`, transient: status === 408 || status === 429 || status >= 500 };
+  }
+  const code = errorCode(error);
+  const cause = error instanceof Error ? errorCode(error.cause) : undefined;
+  const transient = ['AbortError', 'TimeoutError', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'];
+  return { code, transient: transient.includes(code) || (cause && transient.includes(cause)) };
+}
+
+async function requestTranslation(model: ActiveAiModel, messages: ReturnType<typeof translationMessages>, timeout: number) {
+  const signal = AbortSignal.timeout(timeout);
+  // 适配器的 DNS 检查不接收 signal，故在外层同时限制等待时间。
+  return Promise.race([
+    textAdapter(model).complete(model, { messages, maxTokens: 2000, json: false, signal }),
+    new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+  ]);
+}
 
 /**
- * 按主备顺序调用 cs_translation 模型；占位符缺失视为该模型失败并换下一个。全部失败时抛错交给队列重试。
- * 没有可用模型时直接标记 failed（重试没有意义）。
+ * 主备按配置顺序各调用一次，仅首个瞬时失败的模型可在末尾再试一次。模型等待和退避合计最多 30 秒。
+ * 模型失败直接落终态，数据库异常上抛给 Worker 处理，不切换模型。
  */
 export async function translateMessage(
   pool: Pick<pg.Pool, 'query'>,
@@ -157,35 +180,52 @@ export async function translateMessage(
     return 'unavailable';
   }
   const { text, tokens } = protectTokens(source.body, source.schemeCodes);
-  let lastError: unknown = null;
-  for (const model of candidates) {
-    try {
-      const output = await textAdapter(model).complete(model, {
-        messages: translationMessages(text, source.locale, locale),
-        maxTokens: 2000,
-        json: false,
-        signal: AbortSignal.timeout(30_000),
-      });
-      const body = restoreTokens(output.trim(), tokens);
-      if (!body) throw new PlaceholderError('Empty translation');
-      const updated = await pool.query(
-        `UPDATE cs_message_translations SET status='done', body=$3, model_id=$4, attempts=attempts+1,
-        last_error_code=NULL, updated_at=now() WHERE message_id=$1 AND target_locale=$2 AND status='pending'`,
-        [messageId, locale, body.slice(0, 4000), model.id],
-      );
-      if (updated.rowCount === 1) await publishTranslation(redis, source, messageId, { locale, status: 'done', body: body.slice(0, 4000) });
-      return 'done';
-    } catch (error) {
-      lastError = error;
-      logger.warn({ messageId, locale, modelId: model.id, code: errorCode(error) }, 'Customer service translation attempt failed');
+  const messages = translationMessages(text, source.locale, locale);
+  const deadline = Date.now() + TOTAL_MS;
+  let retry: ActiveAiModel | undefined;
+  let lastCode = 'TRANSLATION_TIMEOUT';
+  let attempts = 0;
+  while (attempts < candidates.length || (attempts === candidates.length && retry)) {
+    const model = candidates[attempts] ?? retry!;
+    if (attempts === candidates.length) {
+      if (deadline - Date.now() <= RETRY_DELAY_MS) break;
+      await sleep(RETRY_DELAY_MS);
     }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    attempts++;
+    let output: string;
+    try {
+      output = (await requestTranslation(model, messages, Math.min(CALL_MS, remaining))).trim();
+    } catch (error) {
+      const { code, transient } = modelFailure(error);
+      lastCode = code;
+      if (transient) retry ??= model;
+      logger.warn({ messageId, locale, modelId: model.id, code }, 'Customer service translation attempt failed');
+      continue;
+    }
+    if (!output) {
+      lastCode = 'EMPTY_TRANSLATION';
+      continue;
+    }
+    let body: string;
+    try {
+      body = restoreTokens(output, tokens);
+    } catch (error) {
+      if (!(error instanceof PlaceholderError)) throw error;
+      lastCode = error.code;
+      continue;
+    }
+    const updated = await pool.query(
+      `UPDATE cs_message_translations SET status='done', body=$3, model_id=$4, attempts=attempts+$5,
+        last_error_code=NULL, updated_at=now() WHERE message_id=$1 AND target_locale=$2 AND status='pending'`,
+      [messageId, locale, body.slice(0, 4000), model.id, attempts],
+    );
+    if (updated.rowCount === 1) await publishTranslation(redis, source, messageId, { locale, status: 'done', body: body.slice(0, 4000) });
+    return 'done';
   }
-  await pool.query(
-    `UPDATE cs_message_translations SET attempts=attempts+1, last_error_code=$3, updated_at=now()
-    WHERE message_id=$1 AND target_locale=$2 AND status='pending'`,
-    [messageId, locale, errorCode(lastError).slice(0, 64)],
-  );
-  throw lastError instanceof Error ? lastError : new Error('Translation failed');
+  await failTranslation(pool, redis, messageId, locale, lastCode, attempts);
+  return 'failed';
 }
 
 /** 重试耗尽或无模型时终态失败；前端显示原文并标注“翻译失败” */
@@ -195,11 +235,12 @@ export async function failTranslation(
   messageId: string,
   locale: CsLocale,
   code: string,
+  attempts = 0,
 ): Promise<void> {
   const updated = await pool.query(
-    `UPDATE cs_message_translations SET status='failed', last_error_code=$3, updated_at=now()
+    `UPDATE cs_message_translations SET status='failed', last_error_code=$3, attempts=attempts+$4, updated_at=now()
     WHERE message_id=$1 AND target_locale=$2 AND status='pending'`,
-    [messageId, locale, code.slice(0, 64)],
+    [messageId, locale, code.slice(0, 64), attempts],
   );
   if (updated.rowCount !== 1) return;
   const source = await loadSource(pool, messageId, locale);

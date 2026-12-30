@@ -41,6 +41,7 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
   let source: EventSource | undefined;
   let failures = 0;
   let running = false;
+  let session = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let countsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -52,49 +53,68 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
   const canReply = () =>
     accessStore.accessCodes.includes('customer-service.reply');
 
+  let countVersion = 0;
+  let baseline = false;
+  let dirty = false;
+  // 同一个防抖窗口可能既入队又抢接，仅比较总数会漏掉仍在排队的新咨询。
+  const queued = new Set<string>();
+
+  async function loadPage(params: Parameters<typeof listConversationsApi>[0]) {
+    const version = ++countVersion;
+    const page = await listConversationsApi(params);
+    if (version === countVersion) applyCounts(page.counts);
+    return page;
+  }
+
   async function refreshCounts() {
     try {
-      const page = await listConversationsApi({ tab: 'queue', pageSize: 1 });
-      applyCounts(page.counts);
+      await loadPage({ tab: 'queue', pageSize: 1 });
     } catch {
       // 轮询失败时保持上次计数
     }
   }
 
   function applyCounts(next: ConversationCounts) {
-    // 以待接入数增加作为“新会话入队”提醒，不依赖事件类型
-    if (next.queue > counts.value.queue) remind('有新的客户咨询等待接入');
+    const growth = Math.max(
+      next.queue - counts.value.queue,
+      Math.min(next.queue, queued.size),
+    );
+    const shouldRemind = baseline && growth > 0;
+    baseline = true;
+    dirty = false;
+    queued.clear();
     counts.value = next;
+    if (shouldRemind) remind('有新的客户咨询等待接入', growth);
   }
 
   function subscribe(listener: Listener) {
+    clearTimeout(countsTimer);
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    return () => {
+      listeners.delete(listener);
+      if (running && listeners.size === 0 && dirty) void refreshCounts();
+    };
   }
 
   function notify(event: WorkbenchEvent) {
     for (const listener of listeners) listener(event);
   }
 
-  /** 降级轮询：计数之外也通知页面重拉列表、详情与消息 */
-  async function poll() {
-    await refreshCounts();
-    notify({ counts: counts.value, type: 'ready' });
+  function poll() {
+    if (listeners.size > 0) notify({ counts: counts.value, type: 'ready' });
+    else void refreshCounts();
   }
 
   function handle(event: WorkbenchEvent) {
     if (event.type === 'ready') {
-      // 首次连接只同步计数；重连后断线期间的事件已丢失，转给页面做一次全量校准
+      ++countVersion;
+      applyCounts(event.counts);
       if (lost) {
         lost = false;
-        applyCounts(event.counts);
         notify(event);
-      } else {
-        counts.value = event.counts;
       }
       return;
     }
-    // 只有客户发来的消息才提醒；客服回复、内部备注与系统消息不提醒，入队提醒见 applyCounts
     if (
       event.type === 'message.created' &&
       event.senderType === 'customer' &&
@@ -103,9 +123,22 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
     ) {
       remind('我的会话有新消息');
     }
+    if (
+      event.type === 'queue.changed' ||
+      event.type === 'conversation.updated' ||
+      (event.type === 'message.created' && event.kind === 'offline')
+    ) {
+      ++countVersion;
+      dirty = true;
+      if (event.type === 'queue.changed' && event.status === 'queued')
+        queued.add(event.conversationId);
+      else if (event.status !== 'queued') queued.delete(event.conversationId);
+      if (listeners.size === 0) {
+        clearTimeout(countsTimer);
+        countsTimer = setTimeout(refreshCounts, 300);
+      }
+    }
     notify(event);
-    clearTimeout(countsTimer);
-    countsTimer = setTimeout(refreshCounts, 300);
   }
 
   function fail(next: EventSource) {
@@ -118,15 +151,17 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
   }
 
   function arm(next: EventSource) {
+    if (source !== next) return;
     clearTimeout(staleTimer);
     staleTimer = setTimeout(() => fail(next), STALE_MS);
   }
 
   async function connect() {
     if (!running) return;
+    const version = session;
     try {
       const next = await openWorkbenchEvents();
-      if (!running) {
+      if (!running || version !== session) {
         next.close();
         return;
       }
@@ -134,6 +169,7 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
       arm(next);
       next.addEventListener('ping', () => arm(next));
       next.addEventListener('update', (message) => {
+        if (source !== next) return;
         arm(next);
         try {
           handle(JSON.parse((message as MessageEvent<string>).data));
@@ -142,6 +178,7 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
         }
       });
       next.addEventListener('open', () => {
+        if (source !== next) return;
         arm(next);
         connected.value = true;
         failures = 0;
@@ -149,7 +186,7 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
       });
       next.addEventListener('error', () => fail(next));
     } catch {
-      scheduleReconnect();
+      if (version === session) scheduleReconnect();
     }
   }
 
@@ -195,16 +232,20 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
     }
   }
 
-  function remind(text: string) {
+  function remind(text: string, amount = 1) {
     beep();
     if (document.visibilityState === 'hidden') {
-      unseen.value++;
+      unseen.value += amount;
       if ('Notification' in window && Notification.permission === 'granted') {
-        const notification = new Notification('在线客服', {
-          body: text,
-          tag: 'booth-cs',
-        });
-        notification.addEventListener('click', () => window.focus());
+        try {
+          const notification = new Notification('在线客服', {
+            body: text,
+            tag: 'booth-cs',
+          });
+          notification.addEventListener('click', () => window.focus());
+        } catch {
+          // 部分浏览器不支持直接构造通知，仍需更新列表与标题。
+        }
       }
     }
   }
@@ -252,12 +293,17 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
     lost = false;
     document.addEventListener('visibilitychange', onVisibility);
     if (canReply()) void setPresenceApi(presence.value).catch(() => undefined);
-    void refreshCounts();
+    if (listeners.size === 0) void refreshCounts();
     void connect();
   }
 
   function stop() {
     running = false;
+    ++session;
+    ++countVersion;
+    baseline = false;
+    dirty = false;
+    queued.clear();
     source?.close();
     source = undefined;
     connected.value = false;
@@ -284,6 +330,7 @@ export const useCustomerServiceStore = defineStore('customer-service', () => {
     $reset,
     connected,
     counts,
+    loadPage,
     presence,
     refreshCounts,
     requestNotificationPermission,

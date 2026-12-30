@@ -7,7 +7,7 @@ interface Handlers {
   onState: (state: ConnectionState) => void
   /** 断线期间每 5 秒调用一次，补拉消息与会话状态 */
   poll: () => Promise<void>
-  /** 每次（重新）连上后调用：重新读取坐席在线状态；连接期间由服务端心跳推送 presence 事件更新 */
+  /** 仅在断线或申请票据失败后连接恢复时调用 */
   onReconnected: () => void
   after: () => number
 }
@@ -16,7 +16,7 @@ interface Handlers {
 export const STALE_MS = 45_000
 
 /**
- * 会话 SSE：先订阅后补发（after=已知最大 seq）。断线时降级为每 5 秒轮询，
+ * 会话 SSE：先订阅后补发（after=已确认同步位置）。断线时降级为每 5 秒轮询，
  * 同时按 3、6、12……秒（上限 30 秒）退避重连，连上后回到实时。
  */
 export function useCustomerServiceConnection(handlers: Handlers) {
@@ -73,17 +73,20 @@ export function useCustomerServiceConnection(handlers: Handlers) {
       const next = openCustomerServiceEvents(id, ticket, handlers.after())
       source = next
       arm(next)
-      next.addEventListener('ping', () => arm(next))
+      next.addEventListener('ping', () => { if (source === next) arm(next) })
       next.addEventListener('update', message => {
+        if (source !== next) return
         arm(next)
         try { handlers.onEvent(JSON.parse((message as MessageEvent<string>).data) as CustomerEvent) } catch {}
       })
       next.addEventListener('open', () => {
+        if (source !== next) return
         arm(next)
+        const recovering = attempt > 0
         attempt = 0
         stopPolling()
         handlers.onState('live')
-        handlers.onReconnected()
+        if (recovering) handlers.onReconnected()
       })
       next.onerror = () => fail(next)
     } catch {
@@ -92,7 +95,7 @@ export function useCustomerServiceConnection(handlers: Handlers) {
   }
 
   function open(id: string) {
-    if (conversationId === id && source) return
+    if (conversationId === id) return
     close()
     session++
     conversationId = id

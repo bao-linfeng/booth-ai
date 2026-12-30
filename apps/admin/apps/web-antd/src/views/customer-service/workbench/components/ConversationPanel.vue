@@ -80,7 +80,7 @@ const userStore = useUserStore();
 const messages = ref<AdminMessage[]>([]);
 /** 发送队列与草稿按会话保存：切走再切回时仍能看到发送中/失败的消息并重试 */
 const outbox = reactive(new Map<string, Pending[]>());
-const drafts = new Map<string, string>();
+const drafts = new Map<string, Pick<Pending, 'body' | 'kind'>>();
 /**
  * 消息窗口版本：每次切换会话递增。异步请求发出时记下版本，返回时版本不同就丢弃，
  * 避免旧会话（或同一会话上一轮窗口）的响应写进当前面板。
@@ -108,17 +108,25 @@ const canText = computed(() => props.canReply && isMine.value);
 const canNote = computed(
   () =>
     props.canReply &&
-    conversation.value?.status !== 'closed' &&
+    !!conversation.value &&
+    conversation.value.status !== 'closed' &&
     (isMine.value || props.supervise),
 );
-const canCompose = computed(() =>
-  mode.value === 'text' ? canText.value : canNote.value,
+function allowed(kind: Pending['kind']) {
+  return kind === 'text' ? canText.value : canNote.value;
+}
+const canEnd = computed(
+  () =>
+    props.canReply &&
+    (isMine.value ||
+      (props.supervise && conversation.value?.status !== 'closed')),
 );
-
-watch(canText, (allowed) => {
-  if (!allowed && canNote.value) mode.value = 'note';
-  if (allowed) mode.value = 'text';
-});
+const canCompose = computed(() => allowed(mode.value));
+const loadFailed = ref(false);
+// 只用已拉取的消息推进游标。发送回执和单条译文可能比尚未拉到的来信序号更大。
+let cursor = 0;
+let pendingSync = false;
+let recalibrate = false;
 
 async function scrollToBottom() {
   await nextTick();
@@ -127,11 +135,19 @@ async function scrollToBottom() {
 
 /** 只在页面可见时上报已读：后台标签页收到的消息不算读到，切回前台时再补报 */
 async function reportRead() {
-  if (document.visibilityState !== 'visible') return;
+  if (
+    document.visibilityState !== 'visible' ||
+    loadFailed.value ||
+    loading.value
+  )
+    return;
   const current = conversation.value;
   if (!current || !props.canReply || current.status !== 'active') return;
   if (!isMine.value && !props.supervise) return;
-  const seq = readTarget(messages.value, current.agentReadSeq);
+  const seq = readTarget(
+    messages.value.filter((item) => item.seq <= cursor),
+    current.agentReadSeq,
+  );
   if (seq !== null) await markReadApi(current.id, seq).catch(() => undefined);
 }
 
@@ -149,47 +165,60 @@ onBeforeUnmount(() =>
 watch(
   () => conversation.value?.id,
   async (id, previousId) => {
-    const version = ++windowVersion;
     if (previousId) {
-      if (body.value) drafts.set(previousId, body.value);
-      else drafts.delete(previousId);
+      drafts.set(previousId, { body: body.value, kind: mode.value });
     }
+    const draft = id ? drafts.get(id) : undefined;
+    body.value = draft?.body ?? '';
+    mode.value =
+      draft?.kind ?? (!canText.value && canNote.value ? 'note' : 'text');
     messages.value = [];
     hasMore.value = false;
     expanded.value = new Set();
-    body.value = (id && drafts.get(id)) || '';
-    if (!id) {
-      loading.value = false;
-      return;
-    }
-    loading.value = true;
-    try {
-      const page = await listMessagesApi(id, { limit: 30 });
-      if (version !== windowVersion) return;
-      messages.value = page.items;
-      hasMore.value = page.hasMore;
-      await scrollToBottom();
-      await reportRead();
-    } finally {
-      if (version === windowVersion) loading.value = false;
-    }
+    await loadWindow();
   },
   { immediate: true },
 );
 
-/**
- * 增量拉取直到 hasMore=false。默认从已有最大 seq 之后拉；
- * 校准时从已加载窗口起点重拉，顺带更新断线期间完成的译文。
- */
-async function fetchNewer(after = maxSeq(messages.value)) {
+async function loadWindow() {
+  const version = ++windowVersion;
+  const id = conversation.value?.id;
+  cursor = 0;
+  pendingSync = false;
+  recalibrate = false;
+  loadFailed.value = false;
+  loading.value = !!id;
+  if (!id) return;
+  try {
+    const page = await listMessagesApi(id, { limit: 30 });
+    if (version !== windowVersion) return;
+    cursor = maxSeq(page.items);
+    messages.value = mergeMessages(messages.value, page.items);
+    hasMore.value = page.hasMore;
+    await scrollToBottom();
+  } catch {
+    if (version === windowVersion) loadFailed.value = true;
+    return;
+  } finally {
+    if (version === windowVersion) loading.value = false;
+  }
+  if (version !== windowVersion) return;
+  await (pendingSync ? fetchNewer(recalibrate) : reportRead());
+}
+
+async function fetchNewer(full: boolean) {
   const id = conversation.value?.id;
   if (!id) return;
   const version = windowVersion;
+  const first = minSeq(messages.value);
+  const after =
+    full && first !== undefined ? Math.min(cursor, first - 1) : cursor;
   const items = await fetchAllAfter(
-    (cursor) => listMessagesApi(id, { after: cursor, limit: 100 }),
+    (seq) => listMessagesApi(id, { after: seq, limit: 100 }),
     after,
   );
-  if (version !== windowVersion || items.length === 0) return;
+  if (version !== windowVersion) return;
+  cursor = Math.max(cursor, maxSeq(items));
   const atBottom =
     !scroller.value ||
     scroller.value.scrollHeight -
@@ -198,7 +227,7 @@ async function fetchNewer(after = maxSeq(messages.value)) {
       80;
   messages.value = mergeMessages(messages.value, items);
   if (atBottom) await scrollToBottom();
-  await reportRead();
+  if (version === windowVersion) await reportRead();
 }
 
 // 收到事件后按 after 增量拉取；译文完成时只重取该条；ready 表示可能漏了事件，整窗校准
@@ -207,12 +236,16 @@ watch(
   async () => {
     const id = conversation.value?.id;
     const event = props.event?.event;
-    if (!id || !event) return;
-    if (event.type === 'ready') {
-      // 首屏仍在加载时拿到的就是最新数据，无需校准
-      if (loading.value) return;
-      const first = minSeq(messages.value);
-      await fetchNewer(first === undefined ? 0 : first - 1);
+    if (
+      !id ||
+      !event ||
+      (event.type !== 'ready' && event.conversationId !== id)
+    )
+      return;
+    if (loading.value || loadFailed.value) {
+      pendingSync = true;
+      recalibrate ||=
+        event.type === 'ready' || event.type === 'message.translated';
       return;
     }
     if (event.type === 'message.translated' && event.seq) {
@@ -225,7 +258,7 @@ watch(
       messages.value = mergeMessages(messages.value, page.items);
       return;
     }
-    await fetchNewer();
+    await fetchNewer(event.type === 'ready');
   },
 );
 
@@ -247,6 +280,7 @@ async function loadOlder() {
 
 async function deliver(item: Pending) {
   const id = item.conversationId;
+  if (id !== conversation.value?.id || !allowed(item.kind)) return;
   item.status = 'sending';
   try {
     const { message } = await postMessageApi(id, {
@@ -284,7 +318,7 @@ async function send() {
   const item = queue?.at(-1);
   if (!item) return;
   body.value = '';
-  await scrollToBottom();
+  void scrollToBottom();
   await deliver(item);
 }
 
@@ -326,7 +360,10 @@ function close() {
     title: '结束本次会话？',
     content: '结束后客户再次发消息会开始新一轮会话。',
     okText: '结束会话',
-    onOk: () => act(() => closeConversationApi(id), '会话已结束'),
+    onOk: () => {
+      if (conversation.value?.id === id && canEnd.value)
+        return act(() => closeConversationApi(id), '会话已结束');
+    },
   });
 }
 
@@ -373,7 +410,9 @@ function toggle(id: string) {
           >
             抢接
           </Button>
-          <Button v-if="isMine" :loading="acting" @click="release">释放</Button>
+          <Button v-if="canText" :loading="acting" @click="release">
+            释放
+          </Button>
           <Button
             v-if="supervise && conversation.status !== 'closed'"
             :disabled="acting"
@@ -381,15 +420,7 @@ function toggle(id: string) {
           >
             改派
           </Button>
-          <Button
-            v-if="
-              canReply &&
-              (isMine || (supervise && conversation.status !== 'closed'))
-            "
-            :loading="acting"
-            danger
-            @click="close"
-          >
+          <Button v-if="canEnd" :loading="acting" danger @click="close">
             结束
           </Button>
         </Space>
@@ -400,6 +431,9 @@ function toggle(id: string) {
         class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3"
         :class="{ 'opacity-60': loading }"
       >
+        <Button v-if="loadFailed" type="link" @click="loadWindow">
+          消息加载失败，点击重试
+        </Button>
         <div v-if="hasMore" class="text-center">
           <Button size="small" type="link" @click="loadOlder">
             加载更早的消息
@@ -583,6 +617,7 @@ function toggle(id: string) {
           <div class="max-w-[75%] rounded-lg bg-primary/5 px-3 py-2 opacity-70">
             <div class="whitespace-pre-wrap break-words">{{ item.body }}</div>
             <div class="mt-1 text-xs">
+              <Tag v-if="item.kind === 'note'" color="gold">内部备注</Tag>
               <span v-if="item.status === 'sending'">发送中…</span>
               <span v-else class="text-red-500">
                 发送失败
@@ -590,6 +625,7 @@ function toggle(id: string) {
                   class="h-auto p-0 text-xs"
                   size="small"
                   type="link"
+                  :disabled="!allowed(item.kind)"
                   @click="deliver(item)"
                   >重试</Button>
               </span>
@@ -598,6 +634,14 @@ function toggle(id: string) {
         </div>
       </div>
 
+      <div
+        v-if="body && !canCompose"
+        class="px-4 py-2 text-sm text-muted-foreground"
+      >
+        当前无权发送{{
+          mode === 'note' ? '内部备注' : '公开回复'
+        }}，草稿已保留。
+      </div>
       <div
         v-if="canText || canNote"
         class="flex flex-col gap-2 border-t border-border px-4 py-2"

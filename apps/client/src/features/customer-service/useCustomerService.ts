@@ -1,15 +1,15 @@
-import { reactive, shallowRef } from 'vue'
+import { reactive, shallowRef, watch } from 'vue'
 import { randomUuid } from '@/lib/random-uuid'
 import { useAuthStore } from '@/stores/auth'
 import {
   errorReason, getCurrentConversation, listMessages, markRead as markReadApi, openConversation, postContext, postMessage,
-  type ContextDto, type ContextInput, type ConversationDto, type CustomerEvent, type EntryPoint, type MessageDto,
+  type ContextInput, type ConversationDto, type CustomerEvent, type EntryPoint, type MessageDto, type OpenResult,
 } from '@/services/api/customer-service'
-import { applyTranslation, maxSeq, mergeMessages, minSeq, readTargets, syncAfter } from './timeline'
+import { applyTranslation, maxSeq, mergeMessages, minSeq, readTargets, syncAfter, unreadCount } from './timeline'
 import { useCustomerServiceConnection, type ConnectionState } from './useCustomerServiceConnection'
-import { clearVisitor, ensureVisitor, hasVisitor, mergePendingVisitor } from './visitor'
+import { clearVisitor, ensureVisitor, hasVisitor, mergePendingVisitor, resetVisitorMerge } from './visitor'
 
-export interface PendingMessage { clientMessageId: string; body: string; kind: 'text' | 'offline'; contactEmail?: string; status: 'sending' | 'failed' }
+export interface PendingMessage { conversationId?: string; clientMessageId: string; body: string; kind: 'text' | 'offline'; contactEmail?: string; status: 'sending' | 'failed' }
 
 /**
  * 在线客服全局状态（不持久化）。用模块级响应式单例而不是 Pinia store：
@@ -18,7 +18,6 @@ export interface PendingMessage { clientMessageId: string; body: string; kind: '
 const state = reactive({
   open: false,
   conversation: null as ConversationDto | null,
-  contexts: [] as ContextDto[],
   messages: [] as MessageDto[],
   pending: [] as PendingMessage[],
   hasMore: false,
@@ -41,7 +40,7 @@ let idleRequest: symbol | undefined
 let lastIdleCheck = -Infinity
 let readTimer: ReturnType<typeof setTimeout> | undefined
 /**
- * 身份生命周期版本：退出或切换账号时递增。每个异步流程开始时记下版本（epoch），
+ * 关闭面板、退出或切换账号时递增。每个异步流程开始时记下版本（epoch），
  * 请求返回时版本已变就抛 StaleError，旧账号的响应和后续步骤都不能再写回状态或建立连接。
  */
 let generation = 0
@@ -89,17 +88,47 @@ async function withSubject<T>(epoch: number, run: () => Promise<T>): Promise<T> 
   }
 }
 
+// HTTP 分页确认的公开时间线位置。实时推送和发送回执可先展示，但无法证明之前的消息都已收到。
+let confirmedSeq = 0
+let syncing: Promise<void> | undefined
+let recovering: Promise<void> | undefined
+let reading: Promise<void> | undefined
+
 const connection = useCustomerServiceConnection({
-  after: () => maxSeq(state.messages.filter(message => message.conversationId === state.conversation?.id)),
+  after: () => confirmedSeq,
   onState: value => { state.connection = value },
   onEvent: handleEvent,
-  poll: async () => { const epoch = generation; await fetchNewer(epoch); await refresh(epoch) },
-  // 重连时 SSE 只补发新 seq，断线期间完成的译文要靠 fetchNewer 重取校准；与轮询一样最后刷新，未读数以服务端为准
-  onReconnected: () => {
-    const epoch = generation
-    void fetchNewer(epoch).catch(() => undefined).then(() => refresh(epoch)).catch(() => undefined)
-  },
+  poll: recover,
+  onReconnected: () => { void recover().catch(() => undefined) },
 })
+
+// 无论打开、重新发言、发卡或从其他标签页切换轮次，都由同一个入口决定连接。
+watch(() => [state.open, state.loaded, state.conversation?.id, state.busy] as const,
+  ([open, loaded, id, busy], previous) => {
+    if (!open || !id || previous[2] !== id) connection.close()
+    if (open && loaded && id && !busy) connection.open(id)
+  }, { flush: 'sync' })
+
+function recover() {
+  const epoch = generation
+  recovering ??= fetchNewer(epoch)
+    .then(() => refresh(epoch))
+    .then(() => markReadFor(epoch))
+    .finally(() => { if (generation === epoch) recovering = undefined })
+  return recovering
+}
+
+function applyConversation(conversation: ConversationDto) {
+  state.conversation = conversation
+  readSeqs.set(conversation.id, Math.max(readSeqs.get(conversation.id) ?? 0, conversation.customerReadSeq))
+}
+
+function calibrate(lastPublicSeq: number | null) {
+  // 即便 Redis 漏掉最后一条发布，心跳也会暴露服务端进度。全局 seq 跳号本身不表示缺失。
+  if ((lastPublicSeq ?? 0) > confirmedSeq || state.messages.some(m => m.translation?.status === 'pending')) {
+    void fetchNewer(generation).catch(() => undefined)
+  }
+}
 
 function handleEvent(event: CustomerEvent) {
   if (event.type === 'message.created') {
@@ -107,11 +136,15 @@ function handleEvent(event: CustomerEvent) {
   } else if (event.type === 'message.translated') {
     state.messages = applyTranslation(state.messages, event.messageId, event.translation)
   } else if ((event.type === 'conversation.updated' || event.type === 'ready') && event.conversation) {
-    if (!state.conversation || event.conversation.id === state.conversation.id) state.conversation = event.conversation
+    if (event.conversation.id !== state.conversation?.id) return
+    applyConversation(event.conversation)
+    if (event.type === 'ready') calibrate(event.conversation.lastPublicSeq)
   } else if (event.type === 'read' && state.conversation) {
     state.conversation = { ...state.conversation, agentReadSeq: event.agentReadSeq }
   } else if (event.type === 'presence') {
     state.agentsOnline = event.agentsOnline
+    calibrate(event.lastPublicSeq)
+    if (state.unreadCount) scheduleMarkRead()
   }
 }
 
@@ -123,41 +156,53 @@ function addMessages(messages: MessageDto[]) {
   const delivered = new Set(messages.map(message => message.clientMessageId).filter(Boolean))
   state.pending = state.pending.filter(item => !delivered.has(item.clientMessageId))
   if (added.some(message => message.senderType === 'agent')) {
-    if (state.open) scheduleMarkRead()
-    else state.unreadCount += added.filter(message => message.senderType === 'agent').length
+    state.unreadCount = Math.max(state.unreadCount, unreadCount(state.messages, readSeqs))
+    if (state.open && !state.busy) scheduleMarkRead()
   }
 }
 
 /** 补拉新消息；有译文未完成的消息时从最早那条起重取，顺带把断线期间完成的译文校准为 done/failed */
-async function fetchNewer(epoch: number) {
-  if (!state.loaded) return
-  let after = syncAfter(state.messages)
+function fetchNewer(epoch: number) {
+  if (!state.loaded || epoch !== generation) return Promise.resolve()
+  syncing ??= catchUp(epoch).finally(() => { if (epoch === generation) syncing = undefined })
+  return syncing
+}
+
+async function catchUp(epoch: number) {
+  let after = Math.min(confirmedSeq, syncAfter(state.messages))
   for (;;) {
     const page = await withSubject(epoch, () => listMessages({ after, limit: 100 }))
+    ensureCurrent(epoch)
     addMessages(page.items)
-    if (!page.hasMore || !page.items.length) return
-    after = maxSeq(page.items)
+    const next = maxSeq(page.items)
+    confirmedSeq = Math.max(confirmedSeq, next)
+    if (!page.hasMore || next <= after) return
+    after = next
   }
 }
 
 async function loadLatest(epoch: number) {
   const page = await withSubject(epoch, () => listMessages({ limit: 30 }))
-  state.messages = mergeMessages([], page.items)
+  ensureCurrent(epoch)
+  confirmedSeq = maxSeq(page.items)
+  addMessages(page.items)
   state.hasMore = page.hasMore
   state.loaded = true
 }
 
 export async function loadOlder() {
+  const epoch = generation
   const before = minSeq(state.messages)
   if (before === undefined || !state.hasMore) return
   let page
   try {
-    page = await withSubject(generation, () => listMessages({ before, limit: 30 }))
+    page = await withSubject(epoch, () => listMessages({ before, limit: 30 }))
+    ensureCurrent(epoch)
   } catch (failure) {
     if (failure instanceof StaleError) return
     throw failure
   }
-  state.messages = mergeMessages(state.messages, page.items)
+  addMessages(page.items)
   state.hasMore = page.hasMore
 }
 
@@ -170,32 +215,32 @@ async function refresh(epoch: number, idleId?: symbol) {
   const current = await withSubject(epoch, getCurrentConversation)
   // 打开面板后，旧的角标查询不能覆盖刚创建的会话。
   if (idleId && idleId !== idleRequest) return
-  state.unreadCount = state.open ? 0 : current.unreadCount
+  ensureCurrent(epoch)
+  state.unreadCount = current.unreadCount
   state.agentsOnline = current.agentsOnline
   if (current.conversation) {
-    state.conversation = current.conversation
-    state.contexts = current.contexts
+    applyConversation(current.conversation)
   } else if (state.conversation && state.conversation.status !== 'closed') {
     state.conversation = { ...state.conversation, status: 'closed' }
   }
 }
 
-function applyOpen(result: { conversation: ConversationDto; contexts: ContextDto[]; agentsOnline: boolean }) {
-  state.conversation = result.conversation
-  state.contexts = result.contexts
+function applyOpen(epoch: number, result: OpenResult) {
+  ensureCurrent(epoch)
+  applyConversation(result.conversation)
   state.agentsOnline = result.agentsOnline
 }
 
 async function openRound(epoch: number, entryPoint: EntryPoint, context?: ContextInput) {
   try {
-    applyOpen(await withSubject(epoch, () => openConversation(entryPoint, context)))
+    applyOpen(epoch, await withSubject(epoch, () => openConversation(entryPoint, context)))
   } catch (failure) {
     // 上下文不存在或无权使用、或发卡片太频繁时仍打开面板，只是不附带上下文
     const { status, reason } = errorReason(failure)
     const changed = context?.kind === 'design' && reason === 'DESIGN_RECORD_CONFLICT'
     if (!context || (!changed && status !== 429 && reason !== 'CONTEXT_NOT_FOUND')) throw failure
     state.notice = changed ? 'designChanged' : status === 429 ? 'rateLimited' : 'contextUnavailable'
-    applyOpen(await withSubject(epoch, () => openConversation(entryPoint)))
+    applyOpen(epoch, await withSubject(epoch, () => openConversation(entryPoint)))
   }
 }
 
@@ -203,20 +248,20 @@ async function openRound(epoch: number, entryPoint: EntryPoint, context?: Contex
 export async function openWith(context: ContextInput | undefined, entryPoint: EntryPoint) {
   const epoch = generation
   cancelIdleCheck()
+  state.busy = true
   state.open = true
   state.notice = ''
-  state.busy = true
   try {
     await openRound(epoch, entryPoint, context)
     if (!state.loaded) await loadLatest(epoch)
     else await fetchNewer(epoch)
-    connection.open(state.conversation!.id)
-    await markReadFor(epoch)
   } catch {
     if (epoch === generation) state.notice = 'openFailed'
+    return
   } finally {
     if (epoch === generation) state.busy = false
   }
+  await markReadFor(epoch)
 }
 
 export function setPageContext(value: PageContext | null) {
@@ -241,8 +286,8 @@ export async function sendPageContext() {
       await openRound(epoch, 'floating')
       result = await post()
     }
-    connection.open(state.conversation!.id)
-    state.conversation = result.conversation
+    ensureCurrent(epoch)
+    applyConversation(result.conversation)
     if (state.loaded) addMessages([result.message])
     else await loadLatest(epoch)
     return true
@@ -256,12 +301,19 @@ export async function sendPageContext() {
   }
 }
 
-export function closePanel() {
+function invalidatePanel() {
+  generation++
+  syncing = recovering = reading = undefined
   state.open = false
+  state.busy = false
   clearTimeout(readTimer)
   readTimer = undefined
-  connection.close()
-  scheduleIdleCheck()
+}
+
+export function closePanel() {
+  invalidatePanel()
+  if (state.unreadCount || state.pending.length || state.notice === 'openFailed') void checkIdle()
+  else scheduleIdleCheck()
 }
 
 function scheduleMarkRead() {
@@ -274,45 +326,71 @@ export function markRead() {
 }
 
 /** 只在面板打开且页面可见时标记已读：页面在后台不算读到，服务端据此照常发送回复提醒邮件；切回前台时再补标 */
-async function markReadFor(epoch: number) {
-  if (!state.open || document.visibilityState !== 'visible') return
-  for (const [conversationId, seq] of readTargets(state.messages)) {
-    if (seq <= (readSeqs.get(conversationId) ?? 0)) continue
+function markReadFor(epoch: number) {
+  if (epoch !== generation || !state.open || document.visibilityState !== 'visible') return Promise.resolve()
+  reading ??= confirmReads(epoch)
+    .catch(() => { /* 保留未确认位置，下一次心跳或回到前台再试 */ })
+    .finally(() => { if (generation === epoch) reading = undefined })
+  return reading
+}
+
+async function confirmReads(epoch: number) {
+  // 有推送先于分页到达时，从上一次确认位置校准后才能越过它上报已读。
+  if (state.messages.some(m => m.senderType === 'agent' && m.seq > confirmedSeq)) await fetchNewer(epoch)
+  ensureCurrent(epoch)
+  const targets = readTargets(state.messages.filter(message => message.seq <= confirmedSeq))
+  for (const [conversationId, seq] of targets) {
+    const previous = readSeqs.get(conversationId) ?? 0
+    if (seq <= previous) continue
+    // 首屏可能从未读回复中间截断。只补齐目标轮次的未读范围，不能提前取消旧轮次提醒。
+    while (state.hasMore && state.messages[0]?.conversationId === conversationId && state.messages[0].seq > previous) {
+      const before = state.messages[0].seq
+      const page = await withSubject(epoch, () => listMessages({ before, limit: 100 }))
+      ensureCurrent(epoch)
+      if (!page.items.length || minSeq(page.items)! >= before) return
+      state.messages = mergeMessages(state.messages, page.items)
+      state.hasMore = page.hasMore
+    }
+    if (document.visibilityState !== 'visible') return
     try {
-      await withSubject(epoch, () => markReadApi(conversationId, seq))
-      readSeqs.set(conversationId, seq)
+      const { customerReadSeq } = await withSubject(epoch, () => markReadApi(conversationId, seq))
+      ensureCurrent(epoch)
+      const count = state.messages.filter(m => m.conversationId === conversationId && m.senderType === 'agent'
+        && m.seq > previous && m.seq <= customerReadSeq).length
+      readSeqs.set(conversationId, Math.max(previous, customerReadSeq))
+      state.unreadCount = Math.max(0, state.unreadCount - count)
     } catch (failure) {
       if (failure instanceof StaleError) return
     }
   }
-  state.unreadCount = 0
 }
 
 async function deliver(epoch: number, item: PendingMessage) {
   item.status = 'sending'
-  const post = () => withSubject(epoch, () => postMessage(state.conversation!.id, { clientMessageId: item.clientMessageId, body: item.body,
-    kind: item.kind, ...(item.contactEmail ? { contactEmail: item.contactEmail } : {}) }))
-  const reopen = async () => {
-    await openRound(epoch, 'floating')
-    connection.open(state.conversation!.id)
+  function post() {
+    // 响应丢失后仍先向原会话重放。服务端会先检查幂等键，再判断会话是否已结束。
+    const id = item.conversationId ??= state.conversation!.id
+    return withSubject(epoch, () => postMessage(id, { clientMessageId: item.clientMessageId, body: item.body,
+      kind: item.kind, ...(item.contactEmail ? { contactEmail: item.contactEmail } : {}) }))
   }
   try {
     // 会话不存在或已结束时先开启新一轮；开启失败与发送失败一样留在待发送列表中，重试时再开启
-    if (!state.conversation || state.conversation.status === 'closed') await reopen()
+    if (!item.conversationId && (!state.conversation || state.conversation.status === 'closed')) await openRound(epoch, 'floating')
     let result
     try {
       result = await post()
     } catch (failure) {
       // 本轮已被结束：开启新一轮后用同一个 clientMessageId 重发（幂等键按会话区分）
       if (errorReason(failure).reason !== 'CONVERSATION_CLOSED') throw failure
-      await reopen()
+      item.conversationId = undefined
+      await openRound(epoch, 'floating')
       result = await post()
     }
-    state.conversation = result.conversation
+    ensureCurrent(epoch)
+    if (result.conversation.id === state.conversation?.id) applyConversation(result.conversation)
     addMessages([result.message])
     return true
   } catch {
-    // 版本已变时 item 已随旧的 pending 列表一起被丢弃，改它不影响当前状态
     item.status = 'failed'
     return false
   }
@@ -336,7 +414,7 @@ export function sendOffline(body: string, contactEmail: string) {
 
 export function retry(clientMessageId: string) {
   const item = state.pending.find(pending => pending.clientMessageId === clientMessageId)
-  return item ? deliver(generation, item) : Promise.resolve(false)
+  return item?.status === 'failed' ? deliver(generation, item) : Promise.resolve(false)
 }
 
 function cancelIdleCheck() {
@@ -347,8 +425,10 @@ function cancelIdleCheck() {
 
 function scheduleIdleCheck(retry = false) {
   clearTimeout(idleTimer)
-  const active = state.conversation && state.conversation.status !== 'closed'
-  if (idleEnabled && !state.open && (retry || active || state.unreadCount > 0)) {
+  const conversation = state.conversation
+  const active = conversation?.status === 'active' ||
+    (conversation?.status === 'queued' && (conversation.awaitingSince || conversation.hasOfflineMessage))
+  if (idleEnabled && !state.open && (retry || active || state.unreadCount > 0 || (loggedIn() && hasVisitor()))) {
     idleTimer = setTimeout(checkIdle, 60_000)
   }
 }
@@ -397,13 +477,13 @@ export function stopIdlePolling() {
 
 /** 退出登录或切换账号：让进行中的请求与定时回调失效，断开连接并清空本地会话状态 */
 export function resetCustomerService() {
-  generation++
+  invalidatePanel()
   cancelIdleCheck()
-  clearTimeout(readTimer)
-  connection.close()
+  resetVisitorMerge()
+  confirmedSeq = 0
   readSeqs.clear()
   Object.assign(state, {
-    open: false, conversation: null, contexts: [], messages: [], pending: [], hasMore: false, loaded: false,
+    open: false, conversation: null, messages: [], pending: [], hasMore: false, loaded: false,
     agentsOnline: false, unreadCount: 0, notice: '', busy: false,
   })
 }

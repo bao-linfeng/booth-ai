@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { transaction } from '../../infra/database.js';
 import { leasedOutbox } from '../../infra/leased-outbox.js';
 import { escapeHtml, fill } from '../../infra/mail-template.js';
 import { MAIL_RETRY_BACKOFF } from '../../infra/mailer.js';
@@ -70,18 +71,27 @@ export async function cancelPendingReplyNotices(db: Db): Promise<void> {
   await db.query(`UPDATE cs_email_outbox SET cancelled_at=now(), locked_until=NULL WHERE kind='reply_notice' AND ${pending}`);
 }
 
-/** SMTP 调用前的最后一道检查。行锁让该检查等到并发取消提交，发送时不持锁。 */
-export async function beginReplyDelivery(db: Db, id: string): Promise<boolean> {
-  const row = (
-    await db.query<{ enabled: boolean }>(
-      `SELECT s.reply_email_enabled AS enabled FROM cs_email_outbox o CROSS JOIN cs_settings s
-       WHERE o.id=$1 AND ${pending} AND locked_until > now() FOR UPDATE OF o`,
-      [id],
-    )
-  ).rows[0];
-  if (!row) return false;
-  if (!row.enabled) await cancelCsEmail(db, id);
-  return row.enabled;
+/** 和发消息一样先锁会话，再用新快照复核未读。若查询正文期间有新回复或部分已读，保留提醒重新取正文。 */
+export async function beginReplyDelivery(pool: pg.Pool, email: CsEmail, firstSeq: string | undefined): Promise<boolean> {
+  return transaction(pool, async db => {
+    await db.query('SELECT id FROM cs_conversations WHERE id=$1 FOR UPDATE', [email.conversationId]);
+    const row = (
+      await db.query<{ unread: boolean; stale: boolean }>(
+        `SELECT s.reply_email_enabled AND c.deleted_at IS NULL AND EXISTS (
+           SELECT 1 FROM cs_messages m WHERE m.conversation_id=c.id AND m.seq > GREATEST(o.after_seq, c.customer_read_seq)
+           AND m.deleted_at IS NULL AND m.visibility='public' AND m.sender_type='agent' AND m.kind='text'
+         ) AS unread, c.customer_read_seq >= $2::bigint AS stale
+         FROM cs_email_outbox o JOIN cs_conversations c ON c.id=o.conversation_id CROSS JOIN cs_settings s
+         WHERE o.id=$1 AND ${pending} AND locked_until > clock_timestamp() AND o.attempts=$3 FOR UPDATE OF o`,
+        [email.id, firstSeq ?? '0', email.attempts],
+      )
+    ).rows[0];
+    if (!row) return false;
+    if (!row.unread) await cancelCsEmail(db, email.id);
+    else if (row.stale) await deferCsEmail(db, email.id);
+    else return true;
+    return false;
+  });
 }
 
 /** 客户读完全部消息时取消尚未投递的回复提醒；正在投递（租约内）的不受影响，投递时会按已读游标重新筛选 */
@@ -253,24 +263,28 @@ export function renderCsEmail(email: CsEmail, content: EmailContent, clientPubli
  * 标记已发送并记录覆盖到的 seq。投递期间新到的消息不在本封邮件内，此时补一封待发邮件：
  * 离线通知距本封 10 分钟后发送，回复通知 5 分钟后发送（到期时同样按已读游标筛选、在线时顺延）。
  */
-export async function completeCsEmail(db: Db, email: CsEmail, coveredSeq: string): Promise<void> {
-  // 已经交给 SMTP 的邮件无法撤回。如投递期间关闭，按实际送达记账，但不再补排提醒。
-  const completed = await db.query<{ cancelled: boolean }>(
-    `UPDATE cs_email_outbox SET sent_at=now(), covered_seq=$2, locked_until=NULL, last_error_code=NULL, cancelled_at=NULL
+export async function completeCsEmail(pool: pg.Pool, email: CsEmail, coveredSeq: string): Promise<void> {
+  await transaction(pool, async db => {
+    await db.query('SELECT id FROM cs_conversations WHERE id=$1 FOR UPDATE', [email.conversationId]);
+    if (email.kind === 'reply_notice') await db.query('SELECT id FROM cs_settings WHERE id FOR SHARE');
+    // 已经交给 SMTP 的邮件无法撤回。如投递期间关闭，按实际送达记账，但不再补排提醒。
+    const completed = await db.query<{ cancelled: boolean }>(
+      `UPDATE cs_email_outbox SET sent_at=now(), covered_seq=$2, locked_until=NULL, last_error_code=NULL, cancelled_at=NULL
      WHERE id=$1 AND sent_at IS NULL RETURNING OLD.cancelled_at IS NOT NULL AS cancelled`,
-    [email.id, coveredSeq],
-  );
-  if (!completed.rows[0] || completed.rows[0].cancelled) return;
-  const offline = email.kind === 'offline_notice';
-  await db.query(
-    `INSERT INTO cs_email_outbox(conversation_id,kind,recipient,locale,after_seq,due_at)
+      [email.id, coveredSeq],
+    );
+    if (!completed.rows[0] || completed.rows[0].cancelled) return;
+    const offline = email.kind === 'offline_notice';
+    await db.query(
+      `INSERT INTO cs_email_outbox(conversation_id,kind,recipient,locale,after_seq,due_at)
     SELECT $1,$2,$3,$4,$5,now() + make_interval(mins => $6)
-    WHERE ${offline ? '' : 'EXISTS (SELECT 1 FROM cs_settings WHERE id AND reply_email_enabled FOR SHARE) AND'}
+    WHERE ${offline ? '' : 'EXISTS (SELECT 1 FROM cs_settings WHERE id AND reply_email_enabled) AND'}
       EXISTS (SELECT 1 FROM cs_messages m JOIN cs_conversations c ON c.id=m.conversation_id WHERE m.conversation_id=$1 AND m.seq > $5
       AND m.deleted_at IS NULL AND c.deleted_at IS NULL AND ${offline ? "m.kind='offline'" : "m.sender_type='agent' AND m.kind='text' AND m.seq > c.customer_read_seq"})
     ON CONFLICT DO NOTHING`,
-    [email.conversationId, email.kind, email.recipient, email.locale, coveredSeq, offline ? 10 : REPLY_DELAY_MINUTES],
-  );
+      [email.conversationId, email.kind, email.recipient, email.locale, coveredSeq, offline ? 10 : REPLY_DELAY_MINUTES],
+    );
+  });
 }
 
 /** 客户仍在线：释放租约并稍后重新检查，不计入尝试次数 */

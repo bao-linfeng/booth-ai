@@ -14,7 +14,6 @@ import {
   toContext,
   toCustomerConversation,
   toCustomerMessage,
-  type AdminConversationDto,
   type ContextDto,
   type ContextInput,
   type ContextRow,
@@ -54,35 +53,36 @@ export async function announce(
   redis: Redis,
   conversationId: string,
   change: {
-    messageIds?: string[];
+    messageId: string;
+    adminDetail?: boolean;
     conversationChanged?: boolean;
     agentEvent?: AgentEventType;
     extraAgentIds?: (string | null)[];
   },
-): Promise<void> {
-  const conversation = await loadConversation(pool, conversationId);
-  if (!conversation) return;
-  const { row } = conversation;
-  for (const message of await loadMessages(pool, change.messageIds ?? [])) {
-    const dto = toCustomerMessage(message);
-    if (dto) await publishCustomer(redis, conversationId, { type: 'message.created', message: dto });
-    await publishAgents(redis, {
-      type: 'message.created',
-      conversationId,
-      status: row.status,
-      agentAdminId: row.agentAdminId,
-      seq: Number(message.seq),
-      senderType: message.senderType,
-      kind: message.kind,
-    });
-  }
-  if (change.conversationChanged)
-    await publishCustomer(redis, conversationId, { type: 'conversation.updated', conversation: conversation.customer });
+) {
+  const row = change.adminDetail ? await adminConversation(pool, conversationId) : (await loadConversation(pool, conversationId))?.row;
+  if (!row) throw notFound();
+  const [message] = await loadMessages(pool, [change.messageId]);
+  if (!message) throw notFound();
+  const customer = toCustomerConversation(row);
+  const dto = toCustomerMessage(message);
+  if (dto) await publishCustomer(redis, conversationId, { type: 'message.created', message: dto });
+  await publishAgents(redis, {
+    type: 'message.created',
+    conversationId,
+    status: row.status,
+    agentAdminId: row.agentAdminId,
+    seq: Number(message.seq),
+    senderType: message.senderType,
+    kind: message.kind,
+  });
+  if (change.conversationChanged) await publishCustomer(redis, conversationId, { type: 'conversation.updated', conversation: customer });
   if (change.agentEvent) {
     for (const agentAdminId of new Set([row.agentAdminId, ...(change.extraAgentIds ?? [])])) {
       await publishAgents(redis, { type: change.agentEvent, conversationId, status: row.status, agentAdminId });
     }
   }
+  return { row, customer, message };
 }
 
 /**
@@ -127,13 +127,22 @@ export async function openConversation(
   const result = await transaction(pool, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`cs-open:${subjectKey(subject)}`]);
     const [condition, subjectId] = subjectCondition(subject, 'c', 1);
-    let id = (
-      await client.query<{ id: string }>(
-        `SELECT c.id FROM cs_conversations c WHERE ${condition} AND c.status<>'closed' AND c.deleted_at IS NULL
-      FOR UPDATE`,
+    if (subject.kind === 'visitor') {
+      const visitor = await client.query(
+        'SELECT id FROM cs_visitors WHERE id=$1 AND deleted_at IS NULL AND merged_user_id IS NULL FOR UPDATE',
+        [subjectId],
+      );
+      if (!visitor.rowCount) throw notFound();
+    }
+    const existing = (
+      await client.query<{ id: string; refresh: boolean }>(
+        `SELECT c.id, c.status='queued' AND c.awaiting_since IS NULL
+            AND COALESCE(c.last_opened_at,c.created_at)<now()-interval '1 day' AS refresh
+          FROM cs_conversations c WHERE ${condition} AND c.status<>'closed' AND c.deleted_at IS NULL FOR UPDATE`,
         [subjectId],
       )
-    ).rows[0]?.id;
+    ).rows[0];
+    let id = existing?.id;
     const created = !id;
     if (!id) {
       id = (
@@ -144,16 +153,17 @@ export async function openConversation(
         )
       ).rows[0]!.id;
     }
+    if (existing?.refresh) await client.query('UPDATE cs_conversations SET last_opened_at=now() WHERE id=$1', [id]);
     const resolved = input.context ? await resolveContext(client, subject, input.context) : null;
     const messageId = resolved ? await appendContextCard(client, id, resolved, input.entryPoint, locale) : null;
     return { id, created, messageId };
   });
-  if (result.messageId) await announce(pool, redis, result.id, { messageIds: [result.messageId] });
-  const conversation = await loadConversation(pool, result.id);
+  const conversation = result.messageId
+    ? await announce(pool, redis, result.id, { messageId: result.messageId })
+    : await loadConversation(pool, result.id);
   return {
     created: result.created,
     conversation: conversation!.customer,
-    contexts: await loadContexts(pool, result.id),
     agentsOnline: await agentsOnline(redis),
   };
 }
@@ -189,13 +199,11 @@ export async function sendContext(
     return { messageId, queueChanged };
   });
   const messageId = result.messageId;
-  await announce(pool, redis, conversationId, {
-    messageIds: [messageId],
+  const { customer, message } = await announce(pool, redis, conversationId, {
+    messageId,
     ...(result.queueChanged ? { conversationChanged: true, agentEvent: 'queue.changed' as const } : {}),
   });
-  const [message] = await loadMessages(pool, [messageId]);
-  const conversation = await loadConversation(pool, conversationId);
-  return { message: toCustomerMessage(message!)!, conversation: conversation!.customer };
+  return { message: toCustomerMessage(message)!, conversation: customer };
 }
 
 export async function currentConversation(pool: Db, redis: Redis, subject: Subject) {
@@ -216,7 +224,6 @@ export async function currentConversation(pool: Db, redis: Redis, subject: Subje
   ).rows[0]!.count;
   return {
     conversation: row ? toCustomerConversation(row) : null,
-    contexts: row ? await loadContexts(pool, row.id) : [],
     unreadCount: unread,
     agentsOnline: await agentsOnline(redis),
   };
@@ -234,6 +241,28 @@ export async function ownedConversation(db: Db, subject: Subject, conversationId
   ).rows[0];
   if (!row) throw notFound();
   return row;
+}
+
+/** Only the public high-water mark is safe to send to customers. */
+export async function customerHeartbeatState(db: Db, subject: Subject, conversationId: string) {
+  const [condition, subjectId] = subjectCondition(subject, 'c', 2);
+  const visitor = subject.kind === 'visitor';
+  return (
+    await db.query<{ lastPublicSeq: string | null }>(
+      `${
+        visitor
+          ? `WITH touched AS (
+      UPDATE cs_visitors SET last_seen_at=now() WHERE id=$2 AND deleted_at IS NULL AND merged_user_id IS NULL
+      AND last_seen_at < now() - interval '5 minutes'
+    )`
+          : ''
+      }
+    SELECT c.last_public_seq AS "lastPublicSeq" FROM cs_conversations c
+    ${visitor ? 'JOIN cs_visitors v ON v.id=c.visitor_id AND v.deleted_at IS NULL AND v.merged_user_id IS NULL' : ''}
+    WHERE c.id=$1 AND ${condition} AND c.deleted_at IS NULL`,
+      [conversationId, subjectId],
+    )
+  ).rows[0];
 }
 
 // ---------------------------------------------------------------- 工作台
@@ -359,10 +388,6 @@ async function agentName(db: Db, adminId: string): Promise<string | null> {
   );
 }
 
-async function adminView(db: Db, id: string): Promise<AdminConversationDto> {
-  return toAdminConversation((await adminConversation(db, id))!);
-}
-
 export async function claimConversation(pool: pg.Pool, redis: Redis, viewer: Viewer, id: string) {
   const messageId = await transaction(pool, async client => {
     if (!(await eligibleAgent(client, viewer.adminId))) throw csError('AGENT_UNAVAILABLE');
@@ -382,13 +407,14 @@ export async function claimConversation(pool: pg.Pool, redis: Redis, viewer: Vie
     return (await insertEventMessage(client, id, 'claimed', { agentName: await agentName(client, viewer.adminId) })).id;
   });
   // 队列变化对所有坐席可见（agentAdminId=null），本人会话事件只发给接入坐席
-  await announce(pool, redis, id, {
-    messageIds: [messageId],
+  const { row } = await announce(pool, redis, id, {
+    adminDetail: true,
+    messageId,
     conversationChanged: true,
     agentEvent: 'queue.changed',
     extraAgentIds: [null],
   });
-  return { conversation: await adminView(pool, id) };
+  return { conversation: toAdminConversation(row) };
 }
 
 export async function releaseConversation(pool: pg.Pool, redis: Redis, viewer: Viewer, id: string) {
@@ -401,13 +427,14 @@ export async function releaseConversation(pool: pg.Pool, redis: Redis, viewer: V
     );
     return (await insertEventMessage(client, id, 'released', {})).id;
   });
-  await announce(pool, redis, id, {
-    messageIds: [messageId],
+  const { row } = await announce(pool, redis, id, {
+    adminDetail: true,
+    messageId,
     conversationChanged: true,
     agentEvent: 'queue.changed',
     extraAgentIds: [viewer.adminId],
   });
-  return { conversation: await adminView(pool, id) };
+  return { conversation: toAdminConversation(row) };
 }
 
 /** 主管改派：指定有效坐席，或不传 adminId 退回队列；原因只给后台看，客户端只显示“已为您转接” */
@@ -447,13 +474,14 @@ export async function transferConversation(
     });
     return { messageId: message.id, previous: row.agentAdminId };
   });
-  await announce(pool, redis, id, {
-    messageIds: [result.messageId],
+  const { row } = await announce(pool, redis, id, {
+    adminDetail: true,
+    messageId: result.messageId,
     conversationChanged: true,
     agentEvent: 'queue.changed',
     extraAgentIds: [result.previous, null],
   });
-  return { conversation: await adminView(pool, id) };
+  return { conversation: toAdminConversation(row) };
 }
 
 /** 当前坐席或主管可结束；排队中的会话只有主管可结束。离线通知与回复提醒照常发出。 */
@@ -468,6 +496,11 @@ export async function closeConversation(pool: pg.Pool, redis: Redis, viewer: Vie
     );
     return (await insertEventMessage(client, id, 'closed', {})).id;
   });
-  await announce(pool, redis, id, { messageIds: [messageId], conversationChanged: true, agentEvent: 'conversation.updated' });
-  return { conversation: await adminView(pool, id) };
+  const { row } = await announce(pool, redis, id, {
+    adminDetail: true,
+    messageId,
+    conversationChanged: true,
+    agentEvent: 'conversation.updated',
+  });
+  return { conversation: toAdminConversation(row) };
 }

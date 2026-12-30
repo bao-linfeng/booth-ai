@@ -1,12 +1,11 @@
 import { ENTRY_POINTS } from '../../../modules/customer-service/domain.js';
-import { contextSchema, conversationSchema, messagePageSchema, messageSchema } from '../../customer-service-schemas.js';
+import { conversationSchema, messagePageSchema, messageSchema } from '../../customer-service-schemas.js';
 import { successResponse } from '../../schemas.js';
 
 const uuid = { type: 'string', format: 'uuid' } as const;
 const seq = { type: 'integer', minimum: 0 } as const;
 const tags = ['client-customer-service'];
 const conversationParams = { type: 'object', required: ['conversationId'], properties: { conversationId: uuid } } as const;
-const contexts = { type: 'array', items: contextSchema } as const;
 
 export const visitorIssueSchema = {
   tags,
@@ -70,8 +69,8 @@ export const openConversationSchema = {
     '2xx': successResponse({
       type: 'object',
       additionalProperties: false,
-      required: ['conversation', 'contexts', 'agentsOnline'],
-      properties: { conversation: conversationSchema, contexts, agentsOnline: { type: 'boolean' } },
+      required: ['conversation', 'agentsOnline'],
+      properties: { conversation: conversationSchema, agentsOnline: { type: 'boolean' } },
     }),
   },
 } as const;
@@ -105,10 +104,9 @@ export const currentConversationSchema = {
     200: successResponse({
       type: 'object',
       additionalProperties: false,
-      required: ['conversation', 'contexts', 'unreadCount', 'agentsOnline'],
+      required: ['conversation', 'unreadCount', 'agentsOnline'],
       properties: {
         conversation: { anyOf: [conversationSchema, { type: 'null' }] },
-        contexts,
         unreadCount: { type: 'integer' },
         agentsOnline: { type: 'boolean' },
       },

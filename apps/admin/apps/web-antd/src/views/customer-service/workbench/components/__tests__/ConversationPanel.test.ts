@@ -88,7 +88,20 @@ vi.mock('ant-design-vue', async () => {
     Image: passthrough,
     Input: { TextArea },
     Modal: { confirm: vi.fn() },
-    Radio: { Button: passthrough, Group: passthrough },
+    Radio: {
+      Button: passthrough,
+      Group: defineComponent({
+        emits: ['update:value'],
+        setup:
+          (_, { emit }) =>
+          () =>
+            render(
+              'button',
+              { onClick: () => emit('update:value', 'note') },
+              '内部备注',
+            ),
+      }),
+    },
     Space: passthrough,
     Tag: passthrough,
     message: { success: vi.fn() },
@@ -208,6 +221,8 @@ function serveInitialPages() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  state.canReply = true;
+  state.supervise = false;
   state.detail = null;
   state.event = null;
   api.markReadApi.mockResolvedValue(undefined);
@@ -434,4 +449,105 @@ describe('conversation panel read reporting', () => {
     expect(text()).toContain('A 首屏消息');
     expect(api.markReadApi).not.toHaveBeenCalled();
   });
+});
+
+describe('draft visibility and synchronization', () => {
+  it('keeps private drafts through a queue, a transfer and revoked permissions, including retries', async () => {
+    api.postMessageApi.mockRejectedValueOnce(new Error('timeout'));
+    await mount('A');
+    button('内部备注').click();
+    await type('私密内容');
+    await open('B');
+    const queued = conversation('Q');
+    queued.conversation.status = 'queued';
+    state.detail = queued;
+    await flush();
+    await open('A');
+    expect(textarea().value).toBe('私密内容');
+    state.canReply = false;
+    await flush();
+    expect(text()).toContain('草稿已保留');
+    state.canReply = true;
+    const assigned = conversation('A');
+    assigned.conversation.agentAdminId = 'admin-2';
+    state.detail = assigned;
+    await flush();
+    expect(text()).toContain('草稿已保留');
+    state.supervise = true;
+    await flush();
+    textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await flush();
+    expect(api.postMessageApi).toHaveBeenCalledWith(
+      'A',
+      expect.objectContaining({ body: '私密内容', kind: 'note' }),
+    );
+    state.supervise = false;
+    await flush();
+    expect(button('重试').disabled).toBe(true);
+    await open('A');
+    api.postMessageApi.mockResolvedValueOnce({
+      message: message('A', 11, '私密内容'),
+    });
+    button('重试').click();
+    await flush();
+    expect(api.postMessageApi.mock.calls[1]).toEqual(
+      api.postMessageApi.mock.calls[0],
+    );
+    await type('仍为备注');
+    button('发送').click();
+    await flush();
+    expect(api.postMessageApi).toHaveBeenLastCalledWith(
+      'A',
+      expect.objectContaining({ kind: 'note' }),
+    );
+  });
+  it.each([true, false])(
+    'catches up once after a slow first page, calibration=%s',
+    async (calibrate) => {
+      const first = deferred<{ hasMore: boolean; items: AdminMessage[] }>();
+      const prior = message('A', 31, '首屏');
+      api.listMessagesApi
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({
+          hasMore: false,
+          items: [
+            ...(calibrate
+              ? [
+                  {
+                    ...prior,
+                    translations: [
+                      { body: '已翻译', locale: 'zh', status: 'done' },
+                    ],
+                  },
+                ]
+              : []),
+            message('A', 32, '新来信'),
+          ],
+        });
+      await mount('A');
+      let version = 0;
+      for (const type of [
+        ...(calibrate ? ['ready', 'message.translated'] : []),
+        'message.created',
+        'message.created',
+      ]) {
+        state.event = {
+          event: { conversationId: 'A', type, seq: 31 } as WorkbenchEvent,
+          version: ++version,
+        };
+        await flush();
+      }
+      expect(api.listMessagesApi).toHaveBeenCalledTimes(1);
+      first.resolve({ hasMore: true, items: [prior] });
+      await flush();
+      expect(api.listMessagesApi).toHaveBeenCalledTimes(2);
+      expect(api.listMessagesApi).toHaveBeenLastCalledWith('A', {
+        after: calibrate ? 30 : 31,
+        limit: 100,
+      });
+      expect(text()).toContain('新来信');
+      expect(text().match(/首屏/g)).toHaveLength(1);
+      expect(text().includes('已翻译')).toBe(calibrate);
+    },
+  );
 });

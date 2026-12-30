@@ -35,9 +35,7 @@ export async function isAway(redis: Redis, adminId: string): Promise<boolean> {
 /** 在线坐席 ID；Redis 不可用时视为无人在线（客户端进入留言模式，比误显示在线更安全） */
 export async function onlineAgentIds(redis: Redis): Promise<Set<string>> {
   try {
-    const now = Date.now();
-    await redis.zremrangebyscore(PRESENCE_KEY, '-inf', now);
-    return new Set(await redis.zrangebyscore(PRESENCE_KEY, now, '+inf'));
+    return new Set(await redis.zrangebyscore(PRESENCE_KEY, `(${Date.now()}`, '+inf'));
   } catch (error) {
     logger.warn({ code: errorCode(error) }, 'Customer service presence unavailable');
     return new Set();
@@ -45,7 +43,16 @@ export async function onlineAgentIds(redis: Redis): Promise<Set<string>> {
 }
 
 export async function agentsOnline(redis: Redis): Promise<boolean> {
-  return (await onlineAgentIds(redis)).size > 0;
+  try {
+    return (await redis.zcount(PRESENCE_KEY, `(${Date.now()}`, '+inf')) > 0;
+  } catch (error) {
+    logger.warn({ code: errorCode(error) }, 'Customer service presence unavailable');
+    return false;
+  }
+}
+
+export async function pruneAgentPresence(redis: Redis) {
+  await redis.zremrangebyscore(PRESENCE_KEY, '-inf', Date.now());
 }
 
 export async function touchCustomer(redis: Redis, conversationId: string): Promise<void> {
