@@ -1163,7 +1163,6 @@
     "loadError": "加载失败，请重试。"
   },
   "projects": {
-    "pageTitle": "展会项目 / 申请记录",
     "detailTitle": "项目详情",
     "listTitle": "我的项目",
     "pageDesc": "查看本人提交的报价申请和人工需求，了解当前状态与最新进展。",

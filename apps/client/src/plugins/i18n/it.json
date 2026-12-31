@@ -911,7 +911,6 @@
     "loadError": "Errore caricamento. Riprova."
   },
   "projects": {
-    "pageTitle": "Progetti fieristici / Richieste",
     "detailTitle": "Dettagli progetto",
     "listTitle": "I miei progetti",
     "pageDesc": "Visualizza le richieste di preventivo e i requisiti speciali.",

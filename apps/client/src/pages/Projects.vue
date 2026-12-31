@@ -130,13 +130,10 @@ onBeforeUnmount(() => { loadSeq++ })
 
 <template>
   <MainLayout>
-    <main id="main-content" class="studio-page">
-      <header class="flex flex-wrap items-center justify-between gap-4">
-        <div class="space-y-2">
-          <p class="text-sm text-primary">{{ t('projects.pageTitle') }}</p>
-          <h1 class="studio-title">{{ route.params.projectId ? t('projects.detailTitle') : t('projects.listTitle') }}</h1>
-          <p class="text-sm text-muted-foreground">{{ t('projects.pageDesc') }}</p>
-        </div>
+    <main id="main-content" class="studio-page space-y-4 pt-5 md:space-y-5 md:pt-6">
+      <header class="space-y-2">
+        <h1 class="studio-title">{{ route.params.projectId ? t('projects.detailTitle') : t('projects.listTitle') }}</h1>
+        <p class="text-sm text-muted-foreground">{{ t('projects.pageDesc') }}</p>
       </header>
 
       <Card v-if="!auth.isLoggedIn">

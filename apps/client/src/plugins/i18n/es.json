@@ -911,7 +911,6 @@
     "loadError": "Error de carga. Inténtalo de nuevo."
   },
   "projects": {
-    "pageTitle": "Proyectos feriales / Solicitudes",
     "detailTitle": "Detalles del proyecto",
     "listTitle": "Mis proyectos",
     "pageDesc": "Ver solicitudes de presupuesto y requisitos especiales.",

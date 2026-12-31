@@ -911,7 +911,6 @@
     "loadError": "Échec du chargement. Veuillez réessayer."
   },
   "projects": {
-    "pageTitle": "Projets / Demandes",
     "detailTitle": "Détails du projet",
     "listTitle": "Mes projets",
     "pageDesc": "Consultez vos demandes de devis et besoins spéciaux.",

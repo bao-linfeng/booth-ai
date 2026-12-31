@@ -911,7 +911,6 @@
     "loadError": "Laden nicht möglich. Bitte versuchen Sie es erneut."
   },
   "projects": {
-    "pageTitle": "Ausstellungsprojekte / Anfragehistorie",
     "detailTitle": "Projektdetails",
     "listTitle": "Meine Projekte",
     "pageDesc": "Sehen Sie sich Ihre Angebotsanfragen und vom Berater unterstützten Anforderungen an, einschließlich ihres aktuellen Status und neuesten Fortschritts.",

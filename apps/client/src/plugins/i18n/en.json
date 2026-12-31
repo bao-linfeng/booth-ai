@@ -1162,7 +1162,6 @@
     "loadError": "Unable to load. Please try again."
   },
   "projects": {
-    "pageTitle": "Exhibition projects / Request history",
     "detailTitle": "Project details",
     "listTitle": "My projects",
     "pageDesc": "View your quotation requests and advisor-assisted requirements, including their current status and latest progress.",
