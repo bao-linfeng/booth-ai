@@ -5,11 +5,16 @@
 @layer base {
   :root {
     --radius: 0.5rem;
+    --studio-inset: 1rem;
     --font-sans: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
     /* semantic color fallbacks — overridden per theme in themes.css */
     --success: 158 72% 27%;
     --warning: 32 90% 33%;
     --info: 214 80% 42%;
+  }
+
+  @screen md {
+    :root { --studio-inset: 1.5rem; }
   }
 
   html.dark {
@@ -37,8 +42,12 @@
 }
 
 @layer components {
+  .studio-container {
+    @apply mx-auto w-full min-w-0 max-w-[1280px] px-4 py-8 md:px-8 md:py-12 lg:px-10;
+  }
+
   .studio-page {
-    @apply mx-auto w-full min-w-0 max-w-[1280px] space-y-8 px-4 py-8 md:space-y-10 md:px-8 md:py-12 lg:px-10;
+    @apply studio-container space-y-8 md:space-y-10;
   }
 
   .studio-header {
@@ -46,7 +55,27 @@
   }
 
   .studio-title {
-    @apply text-[28px] font-semibold leading-snug tracking-tight md:text-[32px];
+    @apply break-words text-[28px] font-semibold leading-snug tracking-tight md:text-[32px];
+  }
+
+  .studio-hero-title {
+    @apply break-words text-[clamp(2rem,4.7vw,3.5rem)] font-semibold leading-[1.15] tracking-tight;
+  }
+
+  .studio-section-title {
+    @apply text-lg font-semibold md:text-xl;
+  }
+
+  .studio-card-title {
+    @apply text-base font-semibold;
+  }
+
+  :is(.studio-title, .studio-hero-title, .studio-eyebrow):dir(rtl) {
+    @apply tracking-normal leading-normal;
+  }
+
+  .studio-grid {
+    @apply grid grid-cols-1 gap-5 md:grid-cols-2 md:gap-6 lg:grid-cols-3;
   }
 
   .studio-eyebrow {

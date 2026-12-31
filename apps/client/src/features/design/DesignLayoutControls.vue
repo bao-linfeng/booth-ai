@@ -4,6 +4,7 @@ import { planAngle, rotateEntity, positionIsClear } from './placement-geometry'
 import { planTone, wallTone } from './plan-colors'
 import { computed, nextTick, ref, watch } from 'vue'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import DesignControlSurface from './DesignControlSurface.vue'
 import ModuleIcon from './DesignModuleIcon.vue'
 import { Palette, Package, PanelsTopLeft, Blocks, Box, Layers, SlidersHorizontal, ChevronDown, Copy, Lock, LockOpen, Plus, RotateCcw, RotateCw, Trash2 } from 'lucide-vue-next'
 import type { LayoutArch, LayoutBrief, LayoutEntity, LayoutEntityKind } from './types'
@@ -40,6 +41,7 @@ const props = defineProps<{
   fixtureModelsState?: 'loading' | 'ready' | 'unavailable'
 }>()
 
+const surface = ref<InstanceType<typeof DesignControlSurface>>()
 const panelTitle = computed(() => props.activeTab === 'layout' ? '布局设置' : '画面设置')
 
 const emit = defineEmits<{
@@ -116,6 +118,7 @@ const panels = [
   { id: 'layers', title: '图层', icon: Layers },
   { id: 'properties', title: '属性', icon: SlidersHorizontal },
 ] as const
+const artPanel = ref('art')
 const artPanels = [
   { id: 'art', title: '画面设计', icon: Palette },
   { id: 'brand', title: '品牌与商品', icon: Package },
@@ -135,6 +138,7 @@ function status(item: LayoutEntity) {
   return item.unconfirmed ? '待确认' : ''
 }
 function inspect(id?: string) {
+  surface.value?.reveal()
   if (id) emit('select', id)
   panel.value = 'properties'
 }
@@ -302,6 +306,7 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
 </script>
 
 <template>
+  <DesignControlSurface ref="surface" :title="panelTitle">
   <section class="design-control-panel" :aria-label="panelTitle">
     <Tabs v-if="activeTab === 'layout'" v-model="panel" class="layout-tabs">
       <TabsList class="panel-tabs" aria-label="布局设置">
@@ -550,7 +555,7 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
         <p v-else class="design-control-hint text-center py-8">在画布中选择构件以编辑属性</p>
       </TabsContent>
     </Tabs>
-    <Tabs v-else default-value="art" class="layout-tabs">
+    <Tabs v-else v-model="artPanel" class="layout-tabs">
       <TabsList class="panel-tabs" aria-label="画面设置">
         <TabsTrigger v-for="tab in artPanels" :key="tab.id" :value="tab.id" class="panel-tab">
           <component :is="tab.icon" class="size-4" />{{ tab.title }}
@@ -576,62 +581,63 @@ function editArchSide(wall: LayoutEntity, index: number, arch: LayoutArch, side:
       </template>
     </footer>
   </section>
+  </DesignControlSurface>
 </template>
 
 <style scoped>
-.design-control-panel { display: flex; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .75rem; min-height: 0; flex-direction: column; height: 100%; background: hsl(var(--card)); }
+.design-control-panel { display: flex; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: var(--radius); min-height: 0; flex-direction: column; height: 100%; background: hsl(var(--card)); }
 .design-control-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: .7rem; scrollbar-gutter: stable; }
-.design-control-section { display: grid; gap: .55rem; margin-bottom: .65rem; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: .65rem; background: hsl(var(--card)); }
-.design-control-section h3 { display: flex; justify-content: space-between; margin: 0; font-size: .9rem; }
+.design-control-section { display: grid; gap: .5rem; margin-bottom: 1rem; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+.design-control-section h3 { display: flex; justify-content: space-between; margin: 0; font-size: 1rem; }
 .design-control-section h3 span { color: hsl(var(--muted-foreground)); font-size: .75rem; font-weight: 500; }
-.design-control-section label { display: grid; grid-template-columns: 5rem 1fr; align-items: center; gap: .55rem; color: hsl(var(--muted-foreground)); font-size: .75rem; }
-.design-control-section :deep(.design-select-trigger) { height: 2.15rem; padding: 0 .55rem; font-size: .8rem; }
-.design-control-section :deep(input) { height: 2.15rem; padding: 0 .55rem; font-size: .8rem; }
+.design-control-section label { display: grid; grid-template-columns: 5rem 1fr; align-items: center; gap: .5rem; color: hsl(var(--muted-foreground)); font-size: .875rem; }
+.design-control-section :deep(.design-select-trigger) { height: 2.25rem; padding: 0 .55rem; font-size: .875rem; }
+.design-control-section :deep(input) { height: 2.25rem; padding: 0 .55rem; font-size: .875rem; }
 .design-input-unit { display: flex; align-items: center; gap: .3rem; }
 .design-input-unit small { color: hsl(var(--muted-foreground)); }
-.design-control-hint { margin: 0; color: hsl(var(--muted-foreground)); font-size: .72rem; }
-.design-control-error { grid-column: 1 / -1; margin: 0; color: hsl(var(--destructive)); font-size: .75rem; white-space: normal; }
-.design-confirm-review { display: grid; gap: .55rem; margin-top: .65rem; padding: .75rem; border: 1px solid hsl(var(--destructive) / .45); border-radius: .65rem; background: hsl(var(--destructive) / .06); }
+.design-control-hint { margin: 0; color: hsl(var(--muted-foreground)); font-size: .75rem; }
+.design-control-error { grid-column: 1 / -1; margin: 0; color: hsl(var(--destructive)); font-size: .875rem; white-space: normal; }
+.design-confirm-review { display: grid; gap: .5rem; margin-top: .65rem; padding: .75rem; border: 1px solid hsl(var(--destructive) / .45); border-radius: var(--radius); background: hsl(var(--destructive) / .06); }
 .design-review-acknowledgement { display: flex; align-items: flex-start; gap: .45rem; color: hsl(var(--foreground)); font-size: .75rem; line-height: 1.5; }
 .design-review-acknowledgement input { width: 1rem; height: 1rem; margin-top: .12rem; flex: 0 0 auto; accent-color: hsl(var(--destructive)); }
 .design-confirm-button { width: 100%; min-height: 2.65rem; font-weight: 700; }
 .design-confirm-button:disabled { cursor: not-allowed; opacity: .5; }
-.design-control-accordion { margin-bottom: .65rem; }
-.design-accordion-trigger { justify-content: space-between; padding: 0; color: hsl(var(--primary)); font-size: .78rem; font-weight: 700; text-decoration: none; }
+.design-control-accordion { margin-bottom: 1rem; }
+.design-accordion-trigger { justify-content: space-between; padding: 0; color: hsl(var(--primary)); font-size: .875rem; font-weight: 500; text-decoration: none; }
 .design-accordion-content { padding-top: .5rem; }
-.design-component-row { display: flex; height: auto; align-items: center; gap: .55rem; padding: .4rem; border-radius: .4rem; text-align: left; }
+.design-component-row { display: flex; height: auto; align-items: center; gap: .5rem; padding: .4rem; border-radius: .4rem; text-align: left; }
 .design-component-row:hover,.design-component-row.active { background: hsl(var(--muted) / .65); }
 i[data-plan-tone] { display: inline-block; flex: none; width: .65rem; height: .65rem; border-radius: .15rem; background: hsl(var(--plan-color)); }
 .design-component-row i { width: 1.55rem; height: .8rem; }
 .design-component-row span { display: grid; flex: 1; gap: .1rem; min-width: 0; }
-.design-component-row strong { overflow: hidden; font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; }
-.design-component-row small { color: hsl(var(--muted-foreground)); font-size: .67rem; }
+.design-component-row strong { overflow: hidden; font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+.design-component-row small { color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .design-component-row b { color: hsl(var(--muted-foreground)); font-size: 1rem; }
 .design-top-arch-button { min-height: 2.7rem; padding: .45rem .55rem; }
 .design-top-arch-button svg { color: hsl(var(--primary)); }
 .design-top-arch-button small { white-space: normal; }
 .design-brief-section label { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
-.design-brief-section :deep(textarea) { padding: .45rem .55rem; font-size: .8rem; resize: vertical; }
-.design-outline-button { height: auto; min-height: 2.1rem; padding: .45rem .65rem; font-size: .76rem; }
+.design-brief-section :deep(textarea) { padding: .45rem .55rem; font-size: .875rem; resize: vertical; }
+.design-outline-button { height: auto; min-height: 2.25rem; padding: .5rem .75rem; font-size: .875rem; }
 .design-selected-heading { display: flex; align-items: center; justify-content: space-between; }
 .design-selected-heading h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .design-selected-heading :deep(button),.design-angle-row :deep(button:not([role="combobox"])) { width: 2rem; height: 2rem; }
 .design-angle-row { display: grid; grid-template-columns: 1fr 2rem minmax(5rem, 1.5fr) 2rem; gap: .35rem; align-items: center; color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .design-control-scroll details { margin-bottom: .7rem; }
-.design-control-scroll summary { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .2rem; padding: .55rem; cursor: pointer; font-size: .85rem; }
+.design-control-scroll summary { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .2rem; padding: .55rem; cursor: pointer; font-size: .75rem; }
 .design-control-scroll summary::-webkit-details-marker { display: none; }
 .design-control-scroll details[open] > summary svg { transform: rotate(180deg); }
 .layout-tabs { display: flex; flex-direction: column; min-height: 0; flex: 1; container-type: inline-size; }
 .panel-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; flex: none; height: 3.15rem; padding: 0 .45rem; background: transparent; border-radius: 0; border-bottom: 1px solid hsl(var(--border)); }
 .panel-tab :deep(span) { display: flex; align-items: center; gap: .3rem; }
-.panel-tab { height: 100%; gap: .3rem; padding: 0; font-size: .82rem; border-radius: 0; border-bottom: 2px solid transparent; }
+.panel-tab { height: 100%; gap: .3rem; padding: 0; font-size: .875rem; border-radius: 0; border-bottom: 2px solid transparent; }
 .panel-tab[data-state="active"] { color: hsl(var(--primary)); border-color: currentColor; background: transparent; box-shadow: none; }
 .layout-tabs .design-control-scroll { margin: 0; padding: 0 1rem 1rem; scrollbar-width: thin; scrollbar-gutter: auto; }
 .layout-tabs [data-state="inactive"][role="tabpanel"] { display: none; }
-.layout-tabs .design-control-section { border: none; padding: .9rem 0; margin: 0; border-radius: 0; border-bottom: 1px solid hsl(var(--border)); }
+.layout-tabs .design-control-section { border: none; padding: 1rem 0; margin: 0; border-radius: 0; border-bottom: 1px solid hsl(var(--border)); }
 .layout-tabs .design-control-section:last-child { border: none; }
 .categories { display: flex; gap: .2rem; flex-wrap: wrap; position: sticky; top: 0; z-index: 1; background: hsl(var(--card)); padding: .8rem 0 .5rem; }
-.categories button { flex: auto; font-size: .75rem; height: 1.8rem; padding: 0 .35rem; }
+.categories button { flex: auto; font-size: .75rem; height: 2.25rem; padding: 0 .35rem; }
 .categories button[aria-pressed=true], .layer.active, .design-option-button.active { color: hsl(var(--primary)); background: hsl(var(--primary) / .09); }
 .design-module-grid, .dimensions, .design-pill-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .5rem; }
 .dimensions { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -651,7 +657,7 @@ i[data-plan-tone] { display: inline-block; flex: none; width: .65rem; height: .6
 .design-library :deep(button[draggable="true"]) { cursor: grab; }
 .design-library :deep(button[draggable="true"]:active) { cursor: grabbing; }
 .design-selected-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .4rem; }
-.design-selected-grid label { display: grid; grid-template-columns: 1rem 1fr; gap: .25rem; font-size: .7rem; }
+.design-selected-grid label { display: grid; grid-template-columns: 1rem 1fr; gap: .25rem; font-size: .75rem; }
 .design-selected-grid :deep(input) { height: 2rem; padding: 0 .45rem; }
 .design-wall-dimension { grid-column: 1 / -1; grid-template-columns: 5rem minmax(0, 1fr) !important; }
 .design-wall-dimension :deep([role="combobox"]) { width: 100%; min-width: 0; }
@@ -666,24 +672,29 @@ i[data-plan-tone] { display: inline-block; flex: none; width: .65rem; height: .6
 .design-arch-editor.is-selected { border-color: hsl(var(--primary)); }
 .design-arch-editor-heading { display: flex; align-items: center; justify-content: space-between; font-size: .75rem; }
 .design-arch-editor > label { grid-template-columns: 5rem minmax(0, 1fr) !important; }
-.design-control-footer { display: grid; grid-template-columns: 1fr; gap: .45rem; padding: .7rem; border-top: 1px solid hsl(var(--border)); }
+.design-control-footer { display: grid; grid-template-columns: 1fr; gap: .5rem; padding: .75rem; border-top: 1px solid hsl(var(--border)); }
 .design-control-footer:has(button + button) { grid-template-columns: 1fr 1.3fr; }
 .design-control-footer:has(span + button) { grid-template-columns: 1fr 1.3fr; align-items: center; }
-.design-control-footer :deep(button) { min-height: 2.4rem; height: auto; padding: .45rem; font-size: .72rem; white-space: normal; }
-.design-footer-hint { color: hsl(var(--muted-foreground)); font-size: .7rem; line-height: 1.4; }
+.design-control-footer :deep(button) { min-height: 2.4rem; height: auto; padding: .45rem; font-size: .875rem; white-space: normal; }
+.design-footer-hint { color: hsl(var(--muted-foreground)); font-size: .75rem; line-height: 1.4; }
 .design-fixture-model-picker { display: grid; gap: .4rem; margin-top: .4rem; }
-.design-fixture-model-label { color: hsl(var(--muted-foreground)); font-size: .72rem; }
-.design-fixture-model-hint { color: hsl(var(--muted-foreground)); font-size: .72rem; }
+.design-fixture-model-label { color: hsl(var(--muted-foreground)); font-size: .75rem; }
+.design-fixture-model-hint { color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .design-fixture-model-select { width: 100%; }
-.design-fixture-group-label { padding: .3rem .55rem .15rem; color: hsl(var(--muted-foreground)); font-size: .68rem; font-weight: 600; }
+.design-fixture-group-label { padding: .3rem .55rem .15rem; color: hsl(var(--muted-foreground)); font-size: .75rem; font-weight: 600; }
 .design-fixture-option { display: flex; align-items: center; gap: .65rem; min-height: 3.75rem; }
 .design-fixture-selected-value { display: flex; width: 100%; min-width: 0; align-items: center; gap: .45rem; overflow: hidden; }
 .design-fixture-selected-value > span { display: grid; min-width: 0; gap: 0; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.design-fixture-selected-value small { display: block; color: hsl(var(--muted-foreground)); font-size: .65rem; line-height: 1.1; }
-.design-fixture-selected-value .design-fixture-thumb { width: 1.8rem; height: 1.8rem; }
+.design-fixture-selected-value small { display: block; color: hsl(var(--muted-foreground)); font-size: .75rem; line-height: 1.1; }
+.design-fixture-selected-value .design-fixture-thumb { width: 1.8rem; height: 2.25rem; }
 .design-fixture-option > span { display: grid; gap: .1rem; }
-.design-fixture-option small { display: block; color: hsl(var(--muted-foreground)); font-size: .67rem; }
+.design-fixture-option small { display: block; color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .design-fixture-thumb { width: 3rem; height: 3rem; border-radius: .35rem; object-fit: cover; border: 1px solid hsl(var(--border)); background: hsl(var(--muted)); flex-shrink: 0; }
-.design-fixture-over-limit { color: hsl(var(--destructive)); font-size: .67rem; font-weight: 600; }
-@media (max-width: 800px) { .design-control-panel { height: auto; } .design-control-scroll { flex: none; overflow-y: visible; } .design-control-footer { grid-template-columns: 1fr; } }
+.design-fixture-over-limit { color: hsl(var(--destructive)); font-size: .875rem; font-weight: 600; }
+@media (max-width: 800px) {
+  .design-control-section :deep(input), .design-control-section :deep(.design-select-trigger) { height: 2.75rem; font-size: 1rem; }
+  .design-brief-section :deep(textarea) { font-size: 1rem; }
+  .design-control-panel { flex: 1; }
+  .design-control-footer :deep(button) { min-height: 2.75rem; }
+}
 </style>

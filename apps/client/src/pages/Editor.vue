@@ -76,17 +76,17 @@ const activeView = computed(() => route.query.view === 'layout' || route.query.l
 </script>
 
 <template>
-  <RouterLink v-if="!authorized" to="/design">账号已切换，返回展台设计</RouterLink>
+  <RouterLink v-if="!authorized" class="studio-container block text-center text-sm underline underline-offset-4" to="/design">账号已切换，返回展台设计</RouterLink>
   <template v-else>
     <DraftActions ref="actions" />
-    <p v-if="error" role="alert" class="flex flex-wrap items-center justify-center gap-3 p-3 text-destructive">{{ error }}
+    <p v-if="error" role="alert" class="mx-auto my-4 flex w-[calc(100%-2rem)] max-w-[1320px] flex-wrap items-center justify-center gap-3 rounded-lg border border-destructive/40 bg-card p-4 text-sm text-destructive [&_a]:underline">{{ error }}
       <RouterLink v-if="existingId" :to="{ path: editorPath(existingId), query: { view: 'layout' } }">继续编辑</RouterLink>
       <Button v-else-if="!ready" variant="link" @click="openEditor">重新加载</Button>
       <Button v-else-if="blocked" variant="link" @click="reloadDraft">重新加载</Button>
       <Button v-else-if="isDraft" variant="link" @click="sync().catch(() => {})">重试</Button>
       <RouterLink to="/design">返回展台设计</RouterLink>
     </p>
-    <p v-else-if="!ready" role="status" class="p-3 text-center text-muted-foreground">正在加载设计…</p>
+    <p v-else-if="!ready" role="status" class="studio-container text-center text-sm text-muted-foreground">正在加载设计…</p>
     <component v-if="ready && route.params.designId === session.id" :is="activeView" />
   </template>
 </template>

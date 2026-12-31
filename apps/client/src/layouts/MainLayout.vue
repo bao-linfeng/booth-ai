@@ -15,7 +15,7 @@ const { t } = useI18n()
     <MainNavigation />
     <PageBreadcrumb :context="breadcrumbContext" />
     <slot />
-    <footer class="mt-auto mx-auto flex w-full max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 pb-8 pt-4 text-xs text-muted-foreground md:px-8 lg:px-10">
+    <footer class="mt-auto mx-auto flex w-full max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 pb-8 pt-4 text-xs text-muted-foreground md:px-8 lg:ps-10 lg:pe-24 min-[1400px]:pe-10">
       <span>{{ t('controls.footerCompany') }}</span>
       <a
         class="tracking-wider underline-offset-2 hover:underline"

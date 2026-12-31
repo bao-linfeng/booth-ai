@@ -18,8 +18,8 @@ function omissionLabel(text: string) {
 </script>
 
 <template>
-  <section class="studio-panel min-w-0 space-y-4 p-5">
-    <h2 class="break-words text-lg font-semibold">{{ snapshot.title }} · v{{ snapshot.revision }}</h2>
+  <section class="studio-panel min-w-0 space-y-4 p-4 md:p-6">
+    <h2 class="studio-section-title break-words">{{ snapshot.title }} · v{{ snapshot.revision }}</h2>
     <div v-if="preview" class="rounded-lg bg-muted/40 p-4 text-center text-sm">
       <DesignThumbnail class="mx-auto mb-2 h-44 w-full text-primary" :preview="preview" />
       {{ preview.width / 1000 }} × {{ preview.depth / 1000 }} m
@@ -34,7 +34,7 @@ function omissionLabel(text: string) {
     <ul v-if="snapshot.omissions.length" class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
       <li v-for="(item, index) in snapshot.omissions" :key="index">{{ omissionLabel(item) }}</li>
     </ul>
-    <h3 class="font-medium">{{ t('projects.materialBom') }} <span v-if="snapshot.bomRevision">v{{ snapshot.bomRevision }}</span> ({{ items.length }})</h3>
+    <h3 class="studio-card-title">{{ t('projects.materialBom') }} <span v-if="snapshot.bomRevision">v{{ snapshot.bomRevision }}</span> ({{ items.length }})</h3>
     <ul class="max-h-96 divide-y overflow-y-auto text-sm">
       <li v-for="row in items" :key="row.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
         <div class="min-w-0 break-words">

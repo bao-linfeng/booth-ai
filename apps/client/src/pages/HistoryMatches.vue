@@ -75,15 +75,15 @@ onMounted(() => load())
 
 <template>
   <MainLayout>
-    <main id="main-content" class="studio-page">
+    <main id="main-content" class="studio-container space-y-4 md:space-y-5">
       <HistoryNav active="searches" action-to="/match" :action-label="t('searches.reSearch')" />
 
-        <div v-if="loading && !list" role="status" class="flex items-center gap-3 p-6">
+        <div v-if="loading && !list" role="status" class="flex items-center gap-3 p-4 md:p-6">
           <Loader2 class="size-5 animate-spin" />{{ t('searches.loading') }}
         </div>
 
         <Card v-if="error" role="alert">
-          <CardContent class="space-y-3 p-6">
+          <CardContent class="space-y-3 p-4 md:p-6">
             <p class="text-destructive">{{ error }}</p>
             <Button variant="outline" @click="load()">{{ t('searches.reload') }}</Button>
           </CardContent>
@@ -91,10 +91,10 @@ onMounted(() => load())
 
         <template v-if="list && !error">
           <Card v-if="!list.items.length">
-            <CardContent class="flex flex-col items-center justify-center gap-4 p-12 text-center text-muted-foreground">
-              <Search class="size-12 opacity-50" />
+            <CardContent class="flex flex-col items-center justify-center gap-4 p-4 text-center md:p-6 text-muted-foreground">
+              <Search class="size-8 opacity-50" />
               <div class="space-y-1">
-                <h2 class="text-lg font-medium text-foreground">{{ t('searches.empty') }}</h2>
+                <h2 class="studio-section-title text-foreground">{{ t('searches.empty') }}</h2>
                 <p class="text-sm">{{ t('searches.emptyDesc') }}</p>
               </div>
               <Button as-child class="mt-4">
@@ -104,8 +104,8 @@ onMounted(() => load())
           </Card>
 
           <div v-else class="space-y-4">
-            <Card v-for="record in list.items" :key="record.id" :data-record="record.id" class="shadow-sm">
-              <CardContent class="space-y-4 p-4 sm:p-5">
+            <Card v-for="record in list.items" :key="record.id" :data-record="record.id">
+              <CardContent class="space-y-4 p-4 md:p-6">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                   <div class="min-w-0 space-y-2">
                     <div class="flex flex-wrap items-center gap-2">

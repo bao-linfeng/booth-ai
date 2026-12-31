@@ -19,7 +19,7 @@ const tab = computed(() => {
 
 <template>
   <MainLayout>
-    <main id="main-content" class="studio-page">
+    <main id="main-content" class="studio-container space-y-4 md:space-y-5">
       <HistoryNav
         :active="tab"
         :action-to="tab === 'art' ? '/background' : '/design'"

@@ -124,22 +124,22 @@ watch([() => auth.currentUser?.id, page, retry], async ([owner], _, cleanup) => 
     <CurrentDraftCard :state="state" :actions="actions" can-retry @resume="resume" @saved="saved" />
     <DraftActions ref="actions" />
     <LegacyDraftImport v-if="auth.currentUser && !recent" :key="auth.currentUser.id" :owner="auth.currentUser.id" />
-    <h2 v-if="auth.currentUser && !recent" class="text-lg font-semibold">
+    <h2 v-if="auth.currentUser && !recent" class="studio-section-title">
       {{ t('aiWorkbench.savedDesigns') }} <span v-if="designs" class="text-muted-foreground">({{ designs.total }})</span>
     </h2>
     <RouterLink v-if="!auth.currentUser" :to="{ path: '/login', query: { redirect: $route.fullPath } }" >{{ t('aiWorkbench.login') }}</RouterLink>
     <Button v-else-if="failed" variant="outline" @click="retry++">{{ t('aiWorkbench.retry') }}</Button>
     <template v-else-if="designs">
       <p v-if="!designs.items.length" class="text-muted-foreground">{{ t('aiWorkbench.empty') }}</p>
-      <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div v-else class="studio-grid">
         <div v-for="design in designs.items" :key="design.designId"
-          class="min-w-0 rounded-xl border bg-card p-4 transition-colors hover:border-primary/60">
-          <RouterLink class="group block" :to="editLink(design)">
-            <div class="mb-4 flex h-32 justify-center rounded-lg bg-muted/50 p-4 text-primary" aria-hidden="true">
+          class="flex min-w-0 flex-col rounded-lg border bg-card p-4 md:p-6 transition-colors hover:border-primary/60">
+          <RouterLink class="group block flex-1" :to="editLink(design)">
+            <div class="mb-4 flex aspect-[4/3] justify-center rounded-md bg-image-surface p-4 text-primary" aria-hidden="true">
               <DesignThumbnail v-if="design.preview" class="size-full" :preview="design.preview" />
               <Box v-else class="size-10 self-center opacity-50" />
             </div>
-            <h3 class="truncate font-semibold group-hover:text-primary">{{ design.name }}</h3>
+            <h3 class="studio-card-title line-clamp-2 break-words group-hover:text-primary">{{ design.name }}</h3>
             <p v-if="design.preview" class="mt-1 text-sm text-muted-foreground">{{ design.preview.width / 1000 }} × {{ design.preview.depth / 1000 }} m</p>
             <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <time class="text-muted-foreground" :datetime="design.updatedAt">{{ new Date(design.updatedAt).toLocaleString() }}</time>

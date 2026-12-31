@@ -23,7 +23,7 @@ const categories = [
   <nav class="flex flex-wrap gap-2 border-b pb-3" :aria-label="t('titles.workbenchHistory')">
     <RouterLink v-for="category in categories" :key="category.id" :to="category.to"
       :aria-current="active === category.id ? 'page' : undefined"
-      class="rounded-md px-3 py-2 text-sm font-medium"
+      class="inline-flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring md:min-h-9"
       :class="active === category.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'">
       {{ t(category.label) }}
     </RouterLink>

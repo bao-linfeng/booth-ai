@@ -194,12 +194,12 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
 
       <div v-if="loading" class="space-y-4" role="status">
         <p class="text-sm text-muted-foreground">{{ t('themeJob.jobLoading') }}</p>
-        <Skeleton class="aspect-video w-full rounded-xl" />
+        <Skeleton class="aspect-video w-full rounded-lg" />
       </div>
 
-      <div v-else-if="error" role="alert" class="rounded-lg border border-destructive/50 bg-destructive/10 p-6 text-center text-destructive sm:p-12">
+      <div v-else-if="error" role="alert" class="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-center text-destructive md:p-6">
         <CircleAlert class="size-8 mx-auto mb-4 opacity-50" />
-        <h2 class="text-lg font-semibold mb-2">{{ t('themeJob.jobLoadError') }}</h2>
+        <h2 class="studio-section-title mb-2">{{ t('themeJob.jobLoadError') }}</h2>
         <p class="text-sm">{{ t('themeJob.jobLoadErrorDesc') }}</p>
         <div class="mt-6 flex flex-wrap justify-center gap-3">
           <Button variant="outline" @click="fetchJob(true)">{{ t('themeJob.jobReload') }}</Button>
@@ -217,10 +217,10 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
         </div>
         <!-- 进度视图 -->
         <Card v-if="isPending" class="border-dashed">
-          <CardContent class="flex min-h-[360px] flex-col items-center justify-center space-y-6 p-6 sm:p-12" role="status">
+          <CardContent class="flex min-h-[360px] flex-col items-center justify-center space-y-6 p-4 md:p-6" role="status">
             <Loader2 class="size-10 animate-spin text-primary" />
             <div class="text-center space-y-2">
-              <h2 class="text-lg font-medium">{{ phaseText }}</h2>
+              <h2 class="studio-section-title">{{ phaseText }}</h2>
               <p class="text-sm text-muted-foreground">{{ t('themeJob.processingNotice') }}</p>
             </div>
             <div class="grid w-full max-w-md grid-cols-2 gap-4 opacity-50" aria-hidden="true">
@@ -232,12 +232,12 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
 
         <!-- 失败视图 -->
         <Card v-else-if="isFailed" class="border-destructive/30">
-          <CardContent class="flex flex-col items-center justify-center space-y-6 p-6 sm:p-12">
+          <CardContent class="flex flex-col items-center justify-center space-y-6 p-4 md:p-6">
             <div class="rounded-full bg-destructive/10 p-4">
               <CircleAlert class="size-8 text-destructive" />
             </div>
             <div class="text-center space-y-2">
-              <h2 class="text-lg font-semibold">{{ t('themeJob.resultFailed') }}</h2>
+              <h2 class="studio-section-title">{{ t('themeJob.resultFailed') }}</h2>
               <p class="text-sm text-muted-foreground">{{ failureReason }}</p>
               <p v-if="jobData.credits.status === 'released'" class="pt-2 text-sm text-muted-foreground">{{ t('themeJob.creditsReleased') }}</p>
             </div>
@@ -257,7 +257,7 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
           <div v-if="isPartial" class="flex items-start gap-3 rounded-lg bg-warning/10 p-4 text-warning">
             <CircleAlert class="size-5 shrink-0 mt-0.5" />
             <div>
-              <h3 class="font-medium">{{ t('themeJob.partialSuccess') }}</h3>
+              <h3 class="studio-card-title">{{ t('themeJob.partialSuccess') }}</h3>
               <p class="text-sm mt-1">{{ t('themeJob.partialSuccessCount', { success: jobData.usableCount, total: jobData.requestedCount }) }}</p>
             </div>
           </div>
@@ -265,7 +265,7 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
           <div class="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
             <section class="min-w-0 space-y-4" aria-labelledby="preview-heading">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="preview-heading" class="text-lg font-semibold" aria-live="polite">{{ t('themeJob.previewingN', { n: activeResultIndex + 1, total: jobData.results.length }) }}</h2>
+                <h2 id="preview-heading" class="studio-section-title" aria-live="polite">{{ t('themeJob.previewingN', { n: activeResultIndex + 1, total: jobData.results.length }) }}</h2>
                 <Badge v-if="activeResult?.resultId === selectedResultId && !selectionUncertain" variant="outline" class="gap-1 border-success/30 text-success"><CheckCircle2 class="size-3.5" />{{ t('themeJob.selectedEffect') }}</Badge>
                 <Badge v-else variant="secondary">{{ t('themeJob.previewOnly') }}</Badge>
               </div>
@@ -309,9 +309,9 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
               </details>
             </section>
 
-            <aside class="studio-panel min-w-0 space-y-5 p-6 lg:sticky lg:top-24" aria-labelledby="selected-heading" :aria-busy="selectionBusy">
+            <aside class="studio-panel min-w-0 space-y-5 p-4 md:p-6 lg:sticky lg:top-24" aria-labelledby="selected-heading" :aria-busy="selectionBusy">
               <div class="space-y-2">
-                <h2 id="selected-heading" class="flex items-center gap-2 text-lg font-semibold"><CheckCircle2 class="size-5 text-primary" />{{ t('themeJob.selectedTitle') }}</h2>
+                <h2 id="selected-heading" class="studio-section-title flex items-center gap-2"><CheckCircle2 class="size-5 text-primary" />{{ t('themeJob.selectedTitle') }}</h2>
                 <p class="text-sm text-muted-foreground">{{ t('themeJob.selectedDesc') }}</p>
               </div>
               <div v-if="selectionUncertain" class="space-y-2 rounded-lg bg-warning/10 p-4 text-sm text-warning">
@@ -326,7 +326,7 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
                 </div>
                 <p v-if="activeResult?.resultId !== selectedResultId" class="text-sm text-muted-foreground">{{ t('themeJob.previewingDifferent', { preview: activeResultIndex + 1, selected: selectedResultIndex + 1 }) }}</p>
               </div>
-              <div v-else class="space-y-2 rounded-lg border border-dashed p-5 text-sm">
+              <div v-else class="space-y-2 rounded-lg border border-dashed p-4 text-sm">
                 <p class="font-medium">{{ selectedResultId ? t('themeJob.unavailableTitle') : t('themeJob.noSelectionTitle') }}</p>
                 <p class="text-muted-foreground">{{ t('themeJob.noSelectionHint') }}</p>
               </div>
@@ -341,8 +341,8 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
             </aside>
           </div>
         </div>
-        <div v-else-if="isFinished" class="space-y-3 rounded-lg border p-6" role="status">
-          <h2 class="font-semibold">{{ t('themeJob.noEffectsTitle') }}</h2>
+        <div v-else-if="isFinished" class="space-y-3 rounded-lg border p-4 md:p-6" role="status">
+          <h2 class="studio-section-title">{{ t('themeJob.noEffectsTitle') }}</h2>
           <p class="text-sm text-muted-foreground">{{ t('themeJob.noEffectsHint') }}</p>
           <Button variant="outline" @click="fetchJob(true)">{{ t('themeJob.reloadTask') }}</Button>
         </div>

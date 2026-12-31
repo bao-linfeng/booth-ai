@@ -101,11 +101,11 @@ async function download(view: View) {
 </template>
 
 <style scoped>
-.wb-render-stage { width: 100%; aspect-ratio: 1; max-height: 68vh; overflow: hidden; border-radius: .55rem; background: hsl(var(--muted) / .2); cursor: zoom-in; }
+.wb-render-stage { width: 100%; aspect-ratio: 1; max-height: 68vh; overflow: hidden; border-radius: var(--radius); background: hsl(var(--image-surface)); cursor: zoom-in; }
 .wb-render-stage img, .render-select img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .wb-render-cameras { --thumb-height: clamp(4rem, 10vw, 8rem); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .render-card { position: relative; display: flex; flex-direction: column; }
-.render-select { display: grid; flex: 1; grid-template-rows: var(--thumb-height) auto; align-items: start; gap: .3rem; padding: .35rem; border: 1px solid hsl(var(--border)); border-radius: .45rem; background: hsl(var(--card)); color: hsl(var(--muted-foreground)); font-size: .68rem; }
+.render-select { display: grid; flex: 1; grid-template-rows: var(--thumb-height) auto; align-items: start; gap: .3rem; padding: .35rem; border: 1px solid hsl(var(--border)); border-radius: .45rem; background: hsl(var(--card)); color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .render-select[aria-pressed="true"] { border-color: hsl(var(--primary)); color: hsl(var(--foreground)); }
 .render-select img { background: hsl(var(--muted) / .2); }
 .render-actions { position: absolute; top: .5rem; right: .5rem; display: flex; justify-content: center; gap: .25rem; }

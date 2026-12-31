@@ -19,16 +19,16 @@ const handleLogin = async () => {
 </script>
 
 <template>
-  <div class="flex items-center justify-center min-h-screen p-4 min-w-screen">
+  <div class="flex items-center justify-center min-h-screen p-4 w-full">
     <div class="app-backdrop" aria-hidden="true" />
     <main class="flex flex-col gap-6 w-full max-w-sm">
       <div class="flex flex-col items-center gap-2 text-center">
-        <h1 class="text-2xl font-bold tracking-tight">{{ t('nav.brand') }}</h1>
+        <h1 class="studio-title">{{ t('nav.brand') }}</h1>
         <p class="text-sm text-muted-foreground">{{ t('auth.loginSubtitle') }}</p>
       </div>
       <Card class="w-full">
         <CardHeader>
-          <CardTitle class="text-2xl">{{ t('auth.login') }}</CardTitle>
+          <CardTitle class="studio-section-title">{{ t('auth.login') }}</CardTitle>
           <CardDescription>
             {{ t('auth.loginDescription') }}
           </CardDescription>
@@ -42,7 +42,7 @@ const handleLogin = async () => {
             <Label for="password">{{ t('auth.password') }}</Label>
             <Input id="password" v-model="password" type="password" required placeholder="*********" @keyup.enter="handleLogin" />
           </div>
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <a href="https://lingtong.net.cn/forgetPassword" target="_blank" rel="noopener noreferrer" class="text-sm text-muted-foreground underline-offset-4 hover:underline">{{ t('auth.forgotPassword') }}</a>
             <a href="https://lingtong.net.cn/register" target="_blank" rel="noopener noreferrer" class="text-sm text-muted-foreground underline-offset-4 hover:underline">{{ t('auth.register') }}</a>
           </div>

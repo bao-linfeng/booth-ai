@@ -811,29 +811,29 @@ async function toggleCanvasJob(jobId: string) {
 
 <template>
   <component :is="historyTab ? 'div' : MainLayout">
-    <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="historyTab ? 'space-y-4 md:space-y-5' : 'design-page'">
+    <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="historyTab ? 'space-y-4 md:space-y-5' : 'studio-container design-page'">
 
-      <header v-if="!historyTab" class="design-header">
-        <h1>{{ t(artMode ? 'designStudio.canvasTitle' : 'designStudio.heading') }}</h1>
+      <header v-if="!historyTab" class="design-header mb-8 md:mb-10">
+        <h1 class="studio-hero-title">{{ t(artMode ? 'designStudio.canvasTitle' : 'designStudio.heading') }}</h1>
         <p class="design-intro">{{ t(artMode ? 'designStudio.canvasDialogDescription' : 'designStudio.intro') }}</p>
       </header>
 
       <Button v-if="artMode && !historyTab" @click="openCanvasDialog">{{ t('designStudio.canvasAction') }}<Wand2 class="size-4" /></Button>
       <CurrentDraftCard v-if="!artMode" :state="layoutDraft" :actions="actions" :can-retry="planGenerationAvailable" @resume="resumePlan" />
-      <section v-if="!historyTab && !artMode" class="design-options" :aria-label="t('designStudio.heading')">
-        <article class="design-option design-option--reference">
+      <section v-if="!historyTab && !artMode" class="studio-grid" :aria-label="t('designStudio.heading')">
+        <article class="design-option studio-panel flex min-w-0 flex-col p-4 md:p-6 design-option--reference">
           <div class="design-option__icon"><ImagePlus class="size-5" aria-hidden="true" /></div>
           <p class="design-option__eyebrow">{{ t('designStudio.referenceEyebrow') }}</p>
-          <h2>{{ t('designStudio.referenceTitle') }}</h2>
+          <h2 class="studio-card-title">{{ t('designStudio.referenceTitle') }}</h2>
           <p>{{ t('designStudio.referenceDescription') }}</p>
           <ul><li>{{ t('designStudio.referenceFeatureOne') }}</li><li>{{ t('designStudio.referenceFeatureTwo') }}</li></ul>
           <Button class="design-option__button" :disabled="draftLoading || draftLoadFailed || planSubmitting" @click="openReferenceDialog">{{ t('designStudio.referenceAction') }}<Ruler class="size-4" aria-hidden="true" /></Button>
         </article>
 
-        <article class="design-option design-option--concept">
+        <article class="design-option studio-panel flex min-w-0 flex-col p-4 md:p-6 design-option--concept">
           <div class="design-option__icon"><Sparkles class="size-5" aria-hidden="true" /></div>
           <p class="design-option__eyebrow">{{ t('designStudio.conceptEyebrow') }}</p>
-          <h2>{{ t('designStudio.conceptTitle') }}</h2>
+          <h2 class="studio-card-title">{{ t('designStudio.conceptTitle') }}</h2>
           <p>{{ t('designStudio.conceptDescription') }}</p>
           <ul><li>{{ t('designStudio.conceptFeatureOne') }}</li><li>{{ t('designStudio.conceptFeatureTwo') }}</li></ul>
           <Button class="design-option__button" :disabled="!capabilitiesLoaded" @click="openConceptDialog">
@@ -841,10 +841,10 @@ async function toggleCanvasJob(jobId: string) {
           </Button>
         </article>
 
-        <article class="design-option design-option--blank">
+        <article class="design-option studio-panel flex min-w-0 flex-col p-4 md:p-6 design-option--blank">
           <div class="design-option__icon"><PencilRuler class="size-5" aria-hidden="true" /></div>
           <p class="design-option__eyebrow">{{ t('designStudio.blankEyebrow') }}</p>
-          <h2>{{ t('designStudio.blankTitle') }}</h2>
+          <h2 class="studio-card-title">{{ t('designStudio.blankTitle') }}</h2>
           <p>{{ t('designStudio.blankDescription') }}</p>
           <ul><li>{{ t('designStudio.blankFeatureOne') }}</li><li>{{ t('designStudio.blankFeatureTwo') }}</li></ul>
           <Button as-child class="design-option__button">
@@ -964,7 +964,7 @@ async function toggleCanvasJob(jobId: string) {
       <p v-else-if="(historyTab || artMode) && !(artMode ? canvasJobHistory.length : recentJobs.length)" class="text-muted-foreground" :class="{ 'mt-6': !historyTab }">{{ t('designStudio.historyEmpty') }}</p>
 
       <section v-if="recentJobs.length && !artMode" class="design-history">
-        <h2 v-if="!historyTab">{{ t('designStudio.historyTitle') }}</h2>
+        <h2 class="studio-section-title" v-if="!historyTab">{{ t('designStudio.historyTitle') }}</h2>
         <div class="design-history__list">
           <ExpandableTaskItem
             v-for="job in recentJobs"
@@ -988,7 +988,7 @@ async function toggleCanvasJob(jobId: string) {
             <template v-if="activeJob?.jobId === job.jobId">
               <div class="design-task-results">
                 <div class="design-task-results__heading">
-                  <h3>{{ t('designStudio.resultsHeading') }}</h3>
+                  <h3 class="studio-card-title">{{ t('designStudio.resultsHeading') }}</h3>
                   <span v-if="conceptInProgress">{{ t('designStudio.generatingDetail') }}</span>
                   <span v-else-if="activeJob.status !== 'failed'">{{ t('designStudio.dialogResultsDesc') }}</span>
                 </div>
@@ -1078,7 +1078,7 @@ async function toggleCanvasJob(jobId: string) {
 
       <!-- Canvas Artwork History -->
       <section v-if="canvasJobHistory.length && artMode" class="design-history design-canvas-history">
-        <h2 v-if="!historyTab">{{ t('designStudio.canvasHistoryTitle') }}</h2>
+        <h2 class="studio-section-title" v-if="!historyTab">{{ t('designStudio.canvasHistoryTitle') }}</h2>
         <div class="design-history__list">
           <ExpandableTaskItem
             v-for="job in canvasJobHistory"
@@ -1158,76 +1158,70 @@ async function toggleCanvasJob(jobId: string) {
 </template>
 
 <style scoped>
-.design-page { width: min(100% - 2rem, 1120px); margin: 0 auto; padding: 2rem 0 4rem; }
-.design-header { margin: 0 0 2.5rem; }
-.design-header h1 { margin: 0; color: hsl(var(--foreground)); font-size: clamp(2.2rem, 5vw, 3.5rem); font-weight: 600; letter-spacing: -.05em; line-height: 1.08; }
-.design-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.8; }
+
 .design-page :deep([data-layout-draft]) { margin-bottom: 1rem; }
+.design-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.75; }
 .design-page:dir(rtl) :is(h1, h2, .design-option__eyebrow) { letter-spacing: normal; line-height: 1.5; }
-.design-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
-.design-option { display: flex; min-height: 380px; flex-direction: column; padding: clamp(1.4rem, 3vw, 2rem); border: 1px solid hsl(var(--border)); border-radius: 1rem; background: hsl(var(--card)); }
 .design-option--reference { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / .06)); }
 .design-option--concept { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--accent) / .44)); }
 .design-option--blank { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--secondary) / .5)); }
-.design-option__icon { display: grid; width: 2.6rem; height: 2.6rem; place-items: center; border-radius: .75rem; background: hsl(var(--primary) / .1); color: hsl(var(--primary)); }
-.design-option__eyebrow { margin: 1.8rem 0 .55rem; color: hsl(var(--muted-foreground)); font-size: .65rem; font-weight: 700; letter-spacing: .16em; }
-.design-option h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.55rem; font-weight: 600; letter-spacing: -.035em; }
-.design-option > p:not(.design-option__eyebrow) { margin: .75rem 0 0; color: hsl(var(--muted-foreground)); font-size: .9rem; line-height: 1.75; }
-.design-option ul { display: grid; gap: .55rem; margin: 1.2rem 0 1.5rem; padding-inline-start: 1.1rem; color: hsl(var(--muted-foreground)); font-size: .82rem; }
-.design-option__button { justify-content: space-between; width: 100%; margin-top: auto; }
+.design-option__icon { display: grid; width: 2.5rem; height: 2.5rem; place-items: center; border-radius: var(--radius); background: hsl(var(--primary) / .1); color: hsl(var(--primary)); }
+.design-option__eyebrow { margin: 1.5rem 0 .5rem; color: hsl(var(--muted-foreground)); font-size: .75rem; font-weight: 500; letter-spacing: .16em; }
+.design-option > p:not(.design-option__eyebrow) { margin-top: .75rem; color: hsl(var(--muted-foreground)); font-size: .875rem; line-height: 1.5rem; }
+.design-option ul { display: grid; gap: .5rem; margin: 1rem 0 1.5rem; padding-inline-start: 1.25rem; list-style: disc; color: hsl(var(--muted-foreground)); font-size: .875rem; line-height: 1.25rem; }
+.design-option li::marker { color: hsl(var(--primary)); }
+.design-option__button { min-height: 2.75rem; height: auto; white-space: normal; justify-content: space-between; width: 100%; margin-top: auto; }
 .design-dialog { max-width: 720px; max-height: min(92vh, 900px); overflow-y: auto; }
 .design-dialog--results { max-width: 860px; }
-.design-form { display: grid; gap: 1rem; }
-.design-fields { display: grid; gap: .7rem; }
+.design-form { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 1rem; }
+.design-fields { display: grid; gap: .75rem; }
 .design-fields--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.design-fields label,.design-field { display: grid; gap: .45rem; color: hsl(var(--foreground)); font-size: .82rem; font-weight: 600; }
+.design-fields label,.design-field { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: .5rem; color: hsl(var(--foreground)); font-size: .875rem; font-weight: 500; }
 .design-fields :deep(input),.design-field :deep(textarea) { background: hsl(var(--background)); font-weight: 400; }
 .design-field :deep(textarea) { min-height: 6.25rem; resize: vertical; line-height: 1.55; }
-.design-field small { justify-self: end; color: hsl(var(--muted-foreground)); font-weight: 400; }.design-reference-preview { display: flex; align-items: center; gap: .7rem; padding: .5rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .78rem; }
+.design-field small { justify-self: end; color: hsl(var(--muted-foreground)); font-weight: 400; }.design-reference-preview { display: flex; align-items: center; gap: .75rem; padding: .5rem; border: 1px solid hsl(var(--border)); border-radius: var(--radius); color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .design-reference-preview img { width: 54px; height: 48px; border-radius: .35rem; object-fit: cover; }
 .design-reference-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .design-reference-thumb { position: relative; }
 .design-reference-thumb img { display: block; width: 100%; aspect-ratio: 4 / 3; border: 1px solid hsl(var(--border)); border-radius: .5rem; object-fit: cover; }
 .design-reference-thumb__remove { position: absolute !important; top: .3rem; right: .3rem; width: 1.5rem !important; height: 1.5rem !important; padding: 0 !important; opacity: .85; }
 .design-reference-preview span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.design-dimensions { padding: .8rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--foreground)); font-size: .8rem; }
+.design-dimensions { padding: 1rem; border: 1px solid hsl(var(--border)); border-radius: var(--radius); color: hsl(var(--foreground)); font-size: .875rem; }
 .design-dimensions summary { display: flex; align-items: center; gap: .35rem; cursor: pointer; list-style: none; }
 .design-dimensions summary::-webkit-details-marker { display: none; }
 .design-dimensions__icon { width: 1rem; height: 1rem; flex: 0 0 auto; transition: transform .2s ease; }
 .design-dimensions[open] .design-dimensions__icon { transform: rotate(180deg); }
 .design-dimensions .design-fields { margin-top: .7rem; }
-.design-unavailable { margin: 0; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .8rem; }
-.design-error { margin: 0; color: hsl(var(--destructive)); font-size: .8rem; }
-.design-dialog-footer { display: flex; justify-content: flex-end; gap: .6rem; }
+.design-unavailable { margin: 0; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: var(--radius); color: hsl(var(--muted-foreground)); font-size: .875rem; }
+.design-error { margin: 0; color: hsl(var(--destructive)); font-size: .875rem; }
+.design-dialog-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
+.design-dialog-footer :deep(button) { max-width: 100%; height: auto; min-height: 2.75rem; white-space: normal; }
 .design-results,.design-page .design-history { margin-top: 2rem; }
 .design-results__heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .design-results__heading--concept { align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; }
-.design-results__heading h2,.design-history h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.5rem; font-weight: 600; }
-.design-job-status { color: hsl(var(--muted-foreground)); font-size: .82rem; }
-.design-history__list { display: grid; gap: .55rem; }
-.design-history h2 + .design-history__list { margin-top: 1rem; }
-.design-task-loading { margin: 0; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .85rem; }
-.design-task-results { display: grid; gap: 1rem; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); }
-.design-task-results__heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; }
-.design-task-results__heading h3 { margin: 0; color: hsl(var(--foreground)); font-size: 1.1rem; font-weight: 600; }
-.design-task-results__heading span { color: hsl(var(--muted-foreground)); font-size: .8rem; }
-.design-results__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); align-items: start; gap: .8rem; }
-.design-result { min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
+.design-job-status { color: hsl(var(--muted-foreground)); font-size: .875rem; }
+.design-history__list { display: grid; gap: .5rem; }
+.studio-section-title + .design-history__list { margin-top: 1rem; }
+.design-task-loading { margin: 0; padding-top: 1rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .875rem; }
+.design-task-results { display: grid; gap: 1rem; padding-top: 1rem; border-top: 1px solid hsl(var(--border)); }
+.design-task-results__heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; }
+.design-task-results__heading span { color: hsl(var(--muted-foreground)); font-size: .875rem; }
+.design-results__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); align-items: start; gap: 1rem; }
+.design-result { min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
 .design-result--selected { border-color: hsl(var(--primary)); }
-.design-result__label { margin: 0; padding: .65rem .85rem; color: hsl(var(--foreground)); font-size: .875rem; font-weight: 600; }
+.design-result__label { margin: 0; padding: .75rem 1rem; color: hsl(var(--foreground)); font-size: .875rem; font-weight: 600; }
 .design-result__placeholder { display: grid; place-items: center; aspect-ratio: 16/10; background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); }
-.design-result__image { position: relative; display: block; width: 100%; aspect-ratio: 16/10; overflow: hidden; border: 0; background: hsl(var(--muted)); padding: 0; cursor: zoom-in; }
-.design-result__image img { width: 100%; height: 100%; object-fit: cover; }
-.design-result__image > span { position: absolute; right: .6rem; bottom: .6rem; display: flex; align-items: center; gap: .35rem; border-radius: 999px; background: hsl(var(--background) / .9); padding: .35rem .6rem; color: hsl(var(--foreground)); font-size: .7rem; }
+.design-result__image { position: relative; display: block; width: 100%; aspect-ratio: 16/10; overflow: hidden; border: 0; background: hsl(var(--image-surface)); padding: 0; cursor: zoom-in; }
+.design-result__image img { width: 100%; height: 100%; object-fit: contain; }
+.design-result__image > span { position: absolute; right: .6rem; bottom: .6rem; display: flex; align-items: center; gap: .35rem; border-radius: 999px; background: hsl(var(--background) / .9); padding: .35rem .6rem; color: hsl(var(--foreground)); font-size: .75rem; }
 .design-result > .design-result__image:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
-.design-result__footer { display: flex; min-height: 3.5rem; align-items: center; justify-content: flex-end; padding: .625rem .85rem; color: hsl(var(--muted-foreground)); font-size: .875rem; }
+.design-result__footer { display: flex; min-height: 3.5rem; align-items: center; justify-content: flex-end; padding: .75rem 1rem; color: hsl(var(--muted-foreground)); font-size: .875rem; }
 .design-canvas-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.design-canvas-direction { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .8rem; background: hsl(var(--card)); }
-.design-canvas-direction__label { display: flex; align-items: center; justify-content: space-between; padding: .5rem .75rem; border-bottom: 1px solid hsl(var(--border)); font-size: .78rem; font-weight: 600; }
-.design-canvas-direction__status { font-size: .7rem; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.design-canvas-direction { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+.design-canvas-direction__label { display: flex; align-items: center; justify-content: space-between; padding: .5rem .75rem; border-bottom: 1px solid hsl(var(--border)); font-size: .875rem; font-weight: 600; }
+.design-canvas-direction__status { font-size: .75rem; font-weight: 400; color: hsl(var(--muted-foreground)); }
 .design-canvas-direction__image { display: block; }
 .design-canvas-direction__placeholder { display: flex; align-items: center; justify-content: center; aspect-ratio: 16/10; padding: 1rem; background: hsl(var(--muted)); }
-@media (max-width: 700px) { .design-options { grid-template-columns: 1fr; } .design-option { min-height: 340px; } }
 @media (max-width: 700px) { .design-canvas-grid { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .design-fields--two { grid-template-columns: 1fr; } }
 </style>

@@ -130,14 +130,14 @@ onBeforeUnmount(() => { loadSeq++ })
 
 <template>
   <MainLayout>
-    <main id="main-content" class="studio-page space-y-4 pt-5 md:space-y-5 md:pt-6">
+    <main id="main-content" class="studio-container space-y-4 md:space-y-5">
       <header class="space-y-2">
         <h1 class="studio-title">{{ route.params.projectId ? t('projects.detailTitle') : t('projects.listTitle') }}</h1>
         <p class="text-sm text-muted-foreground">{{ t('projects.pageDesc') }}</p>
       </header>
 
       <Card v-if="!auth.isLoggedIn">
-        <CardContent class="space-y-4 p-8">
+        <CardContent class="space-y-4 p-4 md:p-6">
           <BriefcaseBusiness class="size-8 text-primary" />
           <p>{{ t('projects.loginPrompt') }}</p>
           <Button @click="login">{{ t('projects.loginAndReturn') }}</Button>
@@ -149,7 +149,7 @@ onBeforeUnmount(() => { loadSeq++ })
           {{ t('designQuote.projects') }}
           <Button variant="link" as-child><RouterLink to="/projects">{{ t('titles.myProjects') }}</RouterLink></Button>
         </p>
-        <form v-if="!route.params.projectId" class="grid items-end gap-4 rounded-xl border bg-card p-5 sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="load(1)">
+        <form v-if="!route.params.projectId" class="grid items-end gap-4 rounded-lg border bg-card p-4 md:p-6 sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="load(1)">
           <div class="space-y-2"><Label for="project-number">{{ t('projects.filterProjectId') }}</Label><Input id="project-number" v-model="filters.projectNo" maxlength="200" /></div>
           <div class="space-y-2"><Label for="exhibition-filter">{{ t('projects.filterName') }}</Label><Input id="exhibition-filter" v-model="filters.exhibitionName" maxlength="200" /></div>
           <div class="space-y-2">
@@ -175,9 +175,9 @@ onBeforeUnmount(() => { loadSeq++ })
           <Button :disabled="loading" type="submit">{{ t('projects.search') }}</Button>
         </form>
 
-        <div v-if="loading" role="status" class="flex items-center gap-3 p-6"><Loader2 class="size-5 animate-spin" />{{ t('projects.loading') }}</div>
+        <div v-if="loading" role="status" class="flex items-center gap-3 p-4 md:p-6"><Loader2 class="size-5 animate-spin" />{{ t('projects.loading') }}</div>
         <Card v-if="error" role="alert">
-          <CardContent class="space-y-3 p-6">
+          <CardContent class="space-y-3 p-4 md:p-6">
             <p class="text-destructive">{{ error }}</p>
             <Button variant="outline" @click="load()">{{ t('projects.reload') }}</Button>
           </CardContent>
@@ -185,17 +185,17 @@ onBeforeUnmount(() => { loadSeq++ })
 
         <template v-if="!route.params.projectId && list && !error">
           <Card v-if="!list.items.length">
-            <CardContent class="space-y-3 p-8">
+            <CardContent class="space-y-3 p-4 md:p-6">
               <BriefcaseBusiness class="size-8 text-muted-foreground" />
-              <h2 class="text-lg font-medium">{{ t('projects.empty') }}</h2>
+              <h2 class="studio-section-title">{{ t('projects.empty') }}</h2>
               <p class="text-sm text-muted-foreground">{{ t('projects.emptyDesc') }}</p>
               <Button as-child><RouterLink to="/match">{{ t('projects.startSearch') }}</RouterLink></Button>
             </CardContent>
           </Card>
-          <RouterLink v-for="project in list.items" :key="project.projectId" :to="`/projects/${project.projectId}`" class="block space-y-4 rounded-xl border bg-card p-5 transition-colors hover:border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <RouterLink v-for="project in list.items" :key="project.projectId" :to="`/projects/${project.projectId}`" class="block space-y-4 rounded-lg border bg-card p-4 md:p-6 transition-colors hover:border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <div class="flex flex-wrap items-start justify-between gap-3">
               <div class="min-w-0 space-y-1">
-                <h2 class="break-words text-lg font-medium">{{ project.exhibition?.name ?? t('projects.itemManualLabel') }}</h2>
+                <h2 class="studio-card-title line-clamp-2 break-words">{{ project.exhibition?.name ?? t('projects.itemManualLabel') }}</h2>
                 <p class="text-sm text-muted-foreground">
                   {{ joinParts([sourceLabels[project.sourceType], project.sourceType === 'design_quote' ? '' : project.schemeCode ? t('projects.itemScheme', { code: project.schemeCode }) : t('projects.itemNoScheme'), joinParts([regionName(project.exhibition?.countryCode, appLocale), project.exhibition?.city], ' / '), dateRange(project.exhibition?.startDate, project.exhibition?.endDate, t)]) }}
                 </p>
@@ -219,10 +219,10 @@ onBeforeUnmount(() => { loadSeq++ })
 
         <template v-if="route.params.projectId && detail && !error">
           <Card>
-            <CardContent class="space-y-4 p-6">
+            <CardContent class="space-y-4 p-4 md:p-6">
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0 space-y-1">
-                  <h2 class="break-words text-2xl font-semibold">{{ detail.request.exhibition?.name ?? t('projects.itemManualLabel') }}</h2>
+                  <h2 class="studio-section-title break-words">{{ detail.request.exhibition?.name ?? t('projects.itemManualLabel') }}</h2>
                   <p class="text-sm text-muted-foreground">{{ sourceLabels[detail.sourceType] }} · {{ t('projects.detailProjectId') }} <span class="font-mono">{{ detail.projectNo }}</span></p>
                 </div>
                 <StatusBadge domain="project" :status="detail.status" class="rounded-full px-3 py-1" />
@@ -233,8 +233,8 @@ onBeforeUnmount(() => { loadSeq++ })
           </Card>
 
           <Card>
-            <CardContent class="space-y-4 p-6">
-              <h2 class="text-lg font-medium">{{ t('projects.progressTitle') }}</h2>
+            <CardContent class="space-y-4 p-4 md:p-6">
+              <h2 class="studio-section-title">{{ t('projects.progressTitle') }}</h2>
               <div v-if="detail.progress.note" class="space-y-1 rounded-md border bg-muted/30 px-4 py-3" data-test="progress-note">
                 <p class="text-xs text-muted-foreground">{{ t('projects.progressNote') }} · {{ date(detail.progress.note.publishedAt) }}</p>
                 <p class="whitespace-pre-wrap break-words text-sm">{{ detail.progress.note.content }}</p>
@@ -254,8 +254,8 @@ onBeforeUnmount(() => { loadSeq++ })
           </Card>
 
           <Card>
-            <CardContent class="space-y-5 p-6">
-              <h2 class="text-lg font-medium">{{ t('projects.requestTitle') }}</h2>
+            <CardContent class="space-y-5 p-4 md:p-6">
+              <h2 class="studio-section-title">{{ t('projects.requestTitle') }}</h2>
               <dl class="grid gap-4 text-sm sm:grid-cols-2">
                 <div><dt class="text-muted-foreground">{{ t('projects.requestLocation') }}</dt><dd>{{ exhibitionPlace(detail.request.exhibition) || t('projects.requestPending') }}</dd></div>
                 <div><dt class="text-muted-foreground">{{ t('projects.requestDate') }}</dt><dd>{{ dateRange(detail.request.exhibition?.startDate, detail.request.exhibition?.endDate, t) || t('projects.requestPending') }}</dd></div>
@@ -301,8 +301,8 @@ onBeforeUnmount(() => { loadSeq++ })
 
           <DesignQuoteSummary v-if="detail.designSnapshot" :snapshot="detail.designSnapshot" :items="detail.designBomItems ?? []" />
           <Card v-else-if="detail.sourceType !== 'design_quote'">
-            <CardContent class="space-y-4 p-6">
-              <h2 class="text-lg font-medium">{{ t('projects.schemeTitle') }}</h2>
+            <CardContent class="space-y-4 p-4 md:p-6">
+              <h2 class="studio-section-title">{{ t('projects.schemeTitle') }}</h2>
               <div v-if="detail.schemeSnapshot" class="space-y-1 text-sm">
                 <p class="font-medium">{{ detail.schemeSnapshot.name }}<span class="ml-2 font-mono text-xs font-normal text-muted-foreground">{{ detail.schemeSnapshot.code }}</span></p>
                 <p class="text-muted-foreground">{{ detail.schemeSnapshot.lengthMm / 1000 }} × {{ detail.schemeSnapshot.widthMm / 1000 }} m · {{ t('projects.schemeMeta', { height: detail.schemeSnapshot.heightMm / 1000, openings: detail.schemeSnapshot.openingCount, revision: detail.schemeSnapshot.revision }) }}</p>

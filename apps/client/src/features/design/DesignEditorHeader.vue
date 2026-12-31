@@ -44,7 +44,7 @@ const { config } = session.draft
 <template>
   <header class="mb-4 flex flex-wrap items-end justify-between gap-4">
     <div class="min-w-0">
-      <h1 class="my-1 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{{ name() }}</h1>
+      <h1 class="studio-title my-1">{{ name() }}</h1>
       <p class="text-sm text-muted-foreground">
         标准展台 · {{ config.width }} × {{ config.depth }} m · {{ Number((config.width * config.depth).toFixed(2)) }} ㎡ ·
         <span role="status">{{ savingDraft ? '正在保存…' : error ? '保存失败' : synced ? '已保存 ' + savedAt : '待保存' }}</span>
@@ -68,10 +68,10 @@ const { config } = session.draft
     <div v-for="group in groups" :key="group.label" class="grid grid-cols-2 gap-2">
       <h2 class="col-span-2 text-xs font-medium text-muted-foreground">{{ group.label }}</h2>
       <button v-for="tab in group.tabs" :key="tab.id" type="button" :aria-pressed="active === tab.id"
-        class="grid gap-1 rounded-lg border bg-card px-3 py-2 text-left text-sm font-semibold hover:bg-muted disabled:opacity-50 aria-pressed:border-warning aria-pressed:bg-warning/10"
+        class="grid gap-1 rounded-lg border bg-card px-3 py-2 text-start text-sm font-medium hover:bg-muted disabled:opacity-50 aria-pressed:border-warning aria-pressed:bg-warning/10"
         @click="$emit('select', tab.id)">
         <span>{{ tab.label }}</span>
-        <small class="font-normal text-muted-foreground">{{ tab.description }}</small>
+        <small class="text-xs font-normal text-muted-foreground">{{ tab.description }}</small>
       </button>
     </div>
   </nav>

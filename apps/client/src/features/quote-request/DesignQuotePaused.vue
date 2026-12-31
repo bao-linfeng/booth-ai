@@ -6,7 +6,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <section class="studio-panel space-y-4 p-4">
+  <section class="studio-panel space-y-4 p-4 md:p-6">
     <p role="status">{{ t('designQuote.paused') }}</p>
     <div class="flex flex-wrap gap-2">
       <Button as-child><RouterLink to="/projects">{{ t('titles.myProjects') }}</RouterLink></Button>

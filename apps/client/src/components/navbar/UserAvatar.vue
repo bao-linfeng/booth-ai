@@ -72,7 +72,7 @@ const avatarFallback = computed(() => (authStore.displayName || '?').charAt(0))
           <span class="text-sm text-muted-foreground mt-1 flex items-center gap-1">
             <Coins class="inline h-3 w-3 text-primary" aria-hidden="true" />
             {{ balance !== null ? `${balance} ${t('auth.credits')}` : '--' }}
-            <span v-if="canSignIn" class="ms-1 rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-medium leading-4 text-primary">{{ t('auth.checkInShort') }}</span>
+            <span v-if="canSignIn" class="ms-1 rounded-full bg-primary/10 px-1.5 py-px text-xs font-medium leading-4 text-primary">{{ t('auth.checkInShort') }}</span>
           </span>
         </div>
         <ChevronDown class="ml-auto hidden h-4 w-4 text-muted-foreground sm:block" aria-hidden="true" />

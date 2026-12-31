@@ -108,7 +108,7 @@ if (!receipt.value && !pending.value) void refresh(false, true)
     </Button>
   </DesignQuotePaused>
   <div v-else class="space-y-6">
-    <h1 class="studio-title">{{ t('projects.sourceDesignQuote') }}</h1>
+    <header class="studio-header"><h1 class="studio-title">{{ t('projects.sourceDesignQuote') }}</h1></header>
     <p v-if="notice" role="status" class="rounded-lg bg-muted p-3">{{ notice }}</p>
     <form class="grid items-start gap-6 lg:grid-cols-2" novalidate @submit.prevent="submit">
       <div class="min-w-0 space-y-4">

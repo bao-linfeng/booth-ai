@@ -17,9 +17,9 @@ import { LayoutPanelLeft } from 'lucide-vue-next'
 </template>
 
 <style scoped>
-.design-preview { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: .75rem; background: hsl(var(--card)); }
+.design-preview { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
 .preview-header,.preview-summary { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; }
 .preview-header { min-height: 3.2rem; padding: .35rem 1rem; border-bottom: 1px solid hsl(var(--border)); }
-.preview-header h2 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: .88rem; font-weight: 600; }
+.preview-header h2 { display: flex; align-items: center; gap: .5rem; margin: 0; font-size: 1rem; font-weight: 600; }
 .preview-summary { min-height: 2.5rem; padding: .4rem .8rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .75rem; }
 </style>

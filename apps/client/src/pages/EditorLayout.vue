@@ -234,7 +234,7 @@ onBeforeUnmount(() => {
               <button title="网格" aria-label="网格" :aria-pressed="grid" @click="grid = !grid"><Grid3X3 /></button>
               <button title="吸附" aria-label="吸附" :aria-pressed="snap" @click="snap = !snap"><Magnet /></button>
               <button title="尺寸" aria-label="尺寸" :aria-pressed="dimensions" @click="dimensions = !dimensions"><Ruler /></button>
-              <button v-if="!fullscreen" :aria-pressed="!collapsed" title="切换属性面板" aria-label="切换属性面板" @click="collapsed = !collapsed"><PanelRight /></button>
+              <button v-if="!fullscreen" class="panel-toggle" :aria-pressed="!collapsed" title="切换属性面板" aria-label="切换属性面板" @click="collapsed = !collapsed"><PanelRight /></button>
               <button :title="fullscreen ? '退出全屏' : '全屏'" :aria-label="fullscreen ? '退出全屏' : '全屏'" @click="fullscreen = !fullscreen"><Minimize v-if="fullscreen" /><Maximize v-else /></button>
             </div>
           </template>
@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
             <span class="design-layout-toolbar-actions"><button type="button" class="design-bom-link" @click="showView('bom')">查看物料清单</button><span class="design-layout-zoom"><button type="button" aria-label="缩小" @click="zoom = Math.max(.5, zoom - .1)"><ZoomOut class="size-4" /></button><button title="恢复 100%" @click="zoom = 1"><b>{{ Math.round(zoom * 100) }}%</b></button><button type="button" aria-label="放大" @click="zoom = Math.min(3, zoom + .1)"><ZoomIn class="size-4" /></button><button aria-label="适应画布" title="适应画布" @click="resetView"><Scan class="size-4" /></button></span></span>
           </template>
           <template #footer>
-            <p v-if="(fullscreen || collapsed) && editError" role="alert" class="px-3 text-xs text-destructive">{{ editError }}</p>
+            <p v-if="(fullscreen || collapsed) && editError" role="alert" class="px-3 text-sm text-destructive">{{ editError }}</p>
             <footer class="design-layout-foot"><span>{{ panMode || space ? '拖动画布平移 · 滚轮缩放' : selected?.locked ? '已锁定，解锁后可编辑' : selected ? 'Esc 取消拖动 · Alt 拖动取消吸附 · 方向键微调 · Shift 精调 1 mm' : '滚轮缩放 · 空格拖动平移 · 点击构件编辑' }}</span>
               <DesignLayoutChecks :entities="committed" :config="config" :fixture-models="fixtureModels" @select="inspectEntity" @fit="committed = $event" />
             </footer>
@@ -276,9 +276,9 @@ onBeforeUnmount(() => {
 <style scoped src="./editor-workspace.css"></style>
 <style scoped>
 .design-layout-board { min-height: 0; flex: 1; background: hsl(var(--muted) / .18); }
-.design-layout-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem; min-height: 2.5rem; padding: 0 .8rem; border-top: 1px solid hsl(var(--border)); background: hsl(var(--toolbar, var(--card))); color: hsl(var(--muted-foreground)); font-size: .7rem; }
-.design-layout-toolbar-actions { display: inline-flex; align-items: center; gap: .8rem; }
-.design-bom-link { color: hsl(var(--muted-foreground)); font-size: .7rem; }
+.design-layout-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; min-height: 2.5rem; padding: 0 .8rem; border-top: 1px solid hsl(var(--border)); background: hsl(var(--toolbar, var(--card))); color: hsl(var(--muted-foreground)); font-size: .75rem; }
+.design-layout-toolbar-actions { display: inline-flex; align-items: center; gap: .75rem; }
+.design-bom-link { color: hsl(var(--muted-foreground)); font-size: .75rem; }
 .design-bom-link:hover { color: hsl(var(--foreground)); }
 .design-layout-zoom { display: inline-flex; align-items: center; gap: .45rem; }
 .design-layout-zoom button { display: grid; place-items: center; color: hsl(var(--muted-foreground)); }
@@ -287,13 +287,14 @@ onBeforeUnmount(() => {
 @media (max-width: 800px) { .design-layout-board { flex: none; height: clamp(240px, 60vw, 460px); } }
 @media (max-width: 520px) { .design-layout-foot { align-items: flex-start; flex-direction: column; justify-content: center; padding-block: .55rem; } }
 .plan-tools { display: flex; flex-wrap: wrap; gap: .2rem; }
-.plan-tools button { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: .4rem; color: hsl(var(--muted-foreground)); }
+.plan-tools button { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: calc(var(--radius) - 2px); color: hsl(var(--muted-foreground)); }
 .plan-tools svg { width: 1rem; height: 1rem; }
 .plan-tools button:disabled { opacity: .4; }
 .plan-tools button:hover:not(:disabled), .plan-tools button[aria-pressed=true] { color: hsl(var(--primary)); background: hsl(var(--primary) / .1); }
-.is-collapsed > .design-control-panel { display: none; }
+@media (min-width: 801px) { .is-collapsed > .design-control-host { display: none; } }
+@media (max-width: 800px) { .plan-tools .panel-toggle { display: none; } }
 .design-layout-workspace.is-fullscreen { position: fixed; inset: 0; z-index: 50; padding: .5rem; background: hsl(var(--background)); min-height: 0; grid-template-columns: minmax(0, 1fr); }
-.is-fullscreen > .design-control-panel { display: none; }
+.is-fullscreen > .design-control-host { display: none; }
 .is-fullscreen .design-layout-preview { height: calc(100dvh - 1rem); }
 .is-fullscreen .design-layout-board { flex: 1; height: auto; }
 </style>

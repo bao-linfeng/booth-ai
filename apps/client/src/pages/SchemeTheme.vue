@@ -312,21 +312,21 @@ function setDialogOpen(open: boolean) {
         </div>
       </header>
 
-      <section v-if="schemeError" role="alert" class="space-y-3 rounded-xl border border-destructive/30 bg-destructive/10 p-6">
+      <section v-if="schemeError" role="alert" class="space-y-3 rounded-lg border border-destructive/30 bg-destructive/10 p-4 md:p-6">
         <p>{{ t('schemeTheme.schemeLoadError') }}</p>
         <Button variant="outline" @click="loadScheme">{{ t('schemeTheme.reloadScheme') }}</Button>
       </section>
       <div v-else-if="loadingScheme" class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <Skeleton class="aspect-[4/3] rounded-xl" /><Skeleton class="h-96 rounded-xl" />
+        <Skeleton class="aspect-[4/3] rounded-lg" /><Skeleton class="h-96 rounded-lg" />
       </div>
       <div v-else class="grid items-start gap-8 xl:gap-10 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section :aria-label="t('schemeTheme.canvasAriaLabel')" class="min-w-0 space-y-5 lg:sticky lg:top-24">
-          <h2 class="text-sm font-medium">{{ t('schemeTheme.originalImageTitle') }}</h2>
+          <h2 class="studio-section-title">{{ t('schemeTheme.originalImageTitle') }}</h2>
           <SchemeGallery v-model:active="activeImageIndex" :images="galleryImages" :code="schemeCode" :disabled="creatingJob || confirmDialogOpen" priority @image-error="imageLinks.onImageError" />
           <div class="flex items-start gap-3 border-t pt-5">
             <Sparkles class="mt-0.5 size-4 shrink-0 text-primary" />
             <div class="space-y-2 text-sm leading-relaxed text-muted-foreground">
-              <h3 class="font-medium text-foreground">{{ t('schemeTheme.themeTitle') }}</h3>
+              <h3 class="studio-card-title text-foreground">{{ t('schemeTheme.themeTitle') }}</h3>
               <p>{{ t('schemeTheme.themeDesc') }}</p>
               <p>{{ t('schemeTheme.themeDisclaimer') }}</p>
             </div>
@@ -335,15 +335,15 @@ function setDialogOpen(open: boolean) {
 
         <aside class="studio-panel min-w-0 overflow-hidden">
           <div class="space-y-1 border-b px-5 py-5 sm:px-6">
-            <h2 class="flex items-center gap-2 text-lg font-semibold"><Palette class="size-5 text-primary" />{{ t('schemeTheme.preferenceTitle') }}</h2>
+            <h2 class="studio-section-title flex items-center gap-2"><Palette class="size-5 text-primary" />{{ t('schemeTheme.preferenceTitle') }}</h2>
             <p class="text-sm text-muted-foreground">{{ t('schemeTheme.preferenceDesc') }}</p>
           </div>
-          <div v-if="!isLoggedIn" class="space-y-4 p-6">
+          <div v-if="!isLoggedIn" class="space-y-4 p-4 md:p-6">
             <p class="text-sm leading-relaxed text-muted-foreground">{{ t('schemeTheme.loginPrompt') }}</p>
             <Button class="w-full" @click="handleLogin">{{ t('schemeTheme.loginBtn') }}</Button>
           </div>
           <template v-else>
-            <fieldset :disabled="formLocked" class="flex min-w-0 flex-col gap-6 p-5 sm:p-6">
+            <fieldset :disabled="formLocked" class="flex min-w-0 flex-col gap-6 p-4 md:p-6">
               <legend class="sr-only">{{ t('schemeTheme.preferenceTitle2') }}</legend>
               <div v-if="catalogError" role="alert" class="space-y-2 text-sm text-destructive">
                 <p>{{ t('schemeTheme.optionsLoadError') }}</p>
@@ -367,7 +367,7 @@ function setDialogOpen(open: boolean) {
               </div>
 
               <div class="space-y-3">
-                <div class="flex items-center justify-between gap-2"><h3 class="text-sm font-medium">{{ t('schemeTheme.brandColorTitle') }}</h3><span class="text-xs text-muted-foreground">{{ brandColors.length }} / {{ limits.maxBrandColors }}</span></div>
+                <div class="flex items-center justify-between gap-2"><h3 class="studio-card-title">{{ t('schemeTheme.brandColorTitle') }}</h3><span class="text-xs text-muted-foreground">{{ brandColors.length }} / {{ limits.maxBrandColors }}</span></div>
                 <p v-if="!brandColors.length" class="text-sm text-muted-foreground">{{ t('schemeTheme.brandColorDesc') }}</p>
                 <div v-for="(color, index) in brandColors" :key="index" class="min-w-0 space-y-2">
                   <div class="flex min-w-0 items-center gap-2">
@@ -387,14 +387,14 @@ function setDialogOpen(open: boolean) {
               </div>
 
               <div class="space-y-3 border-t pt-5">
-                <h3 class="text-sm font-medium">{{ t('schemeTheme.countLabel') }}</h3>
+                <h3 class="studio-card-title">{{ t('schemeTheme.countLabel') }}</h3>
                 <div class="grid grid-cols-4 gap-2" role="group" :aria-label="t('schemeTheme.countLabel')">
                   <Button v-for="count in limits.allowedCounts" :key="count" :variant="requestedCount === count ? 'default' : 'outline'" class="px-2" :aria-pressed="requestedCount === count" @click="requestedCount = count">{{ count }} {{ t('schemeTheme.countUnit') }}</Button>
                 </div>
               </div>
             </fieldset>
 
-            <div class="space-y-4 border-t bg-muted/30 p-5 sm:p-6">
+            <div class="space-y-4 border-t bg-muted/30 p-4 md:p-6">
               <div class="flex items-center justify-between text-sm text-muted-foreground"><span>{{ t('schemeTheme.balanceLabel') }}</span><span>{{ availableText }}</span></div>
               <Button v-if="!loadingCredits && available === null" variant="outline" size="sm" @click="fetchBalance">{{ t('schemeTheme.retryBalance') }}</Button>
               <div aria-live="polite" aria-atomic="true" :aria-busy="loadingOffer" class="space-y-3">
@@ -427,7 +427,7 @@ function setDialogOpen(open: boolean) {
       <DialogContent class="max-h-[90dvh] overflow-y-auto" @escape-key-down="creatingJob && $event.preventDefault()" @interact-outside="creatingJob && $event.preventDefault()" @close-auto-focus="$event.preventDefault(); confirmationTrigger?.querySelector('button')?.focus()">
         <DialogHeader><DialogTitle>{{ t('schemeTheme.confirmDialogTitle') }}</DialogTitle><DialogDescription>{{ t('schemeTheme.confirmDialogDesc') }}</DialogDescription></DialogHeader>
         <div v-if="confirmation" class="space-y-4 py-2">
-          <dl class="space-y-3 rounded-xl bg-muted/50 p-4 text-sm">
+          <dl class="space-y-3 rounded-lg bg-muted/50 p-4 text-sm">
             <div class="flex justify-between gap-4"><dt class="text-muted-foreground">{{ t('schemeTheme.balanceLabel') }}</dt><dd>{{ availableText }}</dd></div>
             <div class="flex justify-between gap-4"><dt class="text-muted-foreground">{{ t('schemeTheme.confirmCount') }}</dt><dd>{{ confirmation.payload.requestedCount }} {{ t('schemeTheme.confirmUnit') }}</dd></div>
             <div class="flex justify-between gap-4"><dt class="text-muted-foreground">{{ t('schemeTheme.confirmCostPer') }}</dt><dd>{{ confirmation.quote.unitCredits }} {{ t('schemeTheme.confirmCredits') }}</dd></div>

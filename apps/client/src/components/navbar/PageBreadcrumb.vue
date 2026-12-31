@@ -9,12 +9,7 @@ const props = defineProps<{ context?: BreadcrumbContext }>()
 const route = useRoute()
 const { t } = useI18n()
 const widthClass = computed(() => {
-  if (route.name === 'Editor') {
-    return route.query.view === 'layout' || route.query.layoutView === 'bom'
-      ? 'w-[calc(100%-2rem)] max-w-[1320px] max-[520px]:w-[calc(100%-1rem)]'
-      : 'w-[calc(100%-2rem)] max-w-[1280px]'
-  }
-  if (route.name === 'Design' || route.name === 'Background') return 'w-[calc(100%-2rem)] max-w-[1120px]'
+  if (route.name === 'Editor') return 'w-[calc(100%-2rem)] max-w-[1320px]'
   return 'w-full max-w-[1280px] px-4 md:px-8 lg:px-10'
 })
 const items = computed(() => breadcrumbs(route, props.context))

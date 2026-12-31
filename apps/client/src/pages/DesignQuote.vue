@@ -14,6 +14,9 @@ const auth = useAuthStore()
 <template>
   <MainLayout>
     <main id="main-content" class="studio-page">
+      <header v-if="!designQuoteEnabled || !auth.isLoggedIn || !auth.currentUser?.id" class="studio-header">
+        <h1 class="studio-title">{{ t('projects.sourceDesignQuote') }}</h1>
+      </header>
       <DesignQuoteForm v-if="designQuoteEnabled && auth.isLoggedIn && auth.currentUser?.id" :key="auth.currentUser.id" />
       <Button v-else-if="designQuoteEnabled" as-child>
         <RouterLink :to="{ path: '/login', query: { redirect: $route.fullPath } }">{{ t('projects.loginAndReturn') }}</RouterLink>

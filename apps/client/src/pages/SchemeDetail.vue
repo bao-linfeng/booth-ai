@@ -356,7 +356,7 @@ onMounted(() => {
           <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
             <span class="break-all font-mono">{{ t('schemeDetail.schemeCode') }} {{ item.code }}</span>
           </div>
-          <h1 class="studio-title break-words">{{ schemeTitle }}</h1>
+          <h1 class="studio-title">{{ schemeTitle }}</h1>
           <p class="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
             <span>{{ item.specifications.areaM2 }} ㎡</span>
             <span>{{ item.specifications.openingCount }} {{ t('schemeDetail.openingCount') }}</span>
@@ -373,7 +373,7 @@ onMounted(() => {
           </section>
 
           <aside aria-labelledby="scheme-summary" class="min-w-0 border-t pt-6 lg:border-t-0 lg:pt-0">
-            <h2 id="scheme-summary" class="text-lg font-semibold">{{ t('schemeDetail.summaryTitle') }}</h2>
+            <h2 id="scheme-summary" class="studio-section-title">{{ t('schemeDetail.summaryTitle') }}</h2>
             <dl class="mt-4 grid grid-cols-2 gap-x-4 gap-y-5 border-b pb-6">
               <div v-for="spec in specifications" :key="spec.label" class="min-w-0 space-y-1">
                 <dt class="text-xs text-muted-foreground">{{ spec.label }}</dt>
@@ -381,7 +381,7 @@ onMounted(() => {
               </div>
             </dl>
             <div class="space-y-3 py-6">
-              <h3 class="font-medium">{{ t('schemeDetail.quoteCallout') }}</h3>
+              <h3 class="studio-card-title">{{ t('schemeDetail.quoteCallout') }}</h3>
               <p class="text-sm leading-relaxed text-muted-foreground">{{ t('schemeDetail.quoteNote') }}</p>
               <MatchSummary v-if="matchingSummary" :summary="matchingSummary" />
               <Button as-child class="w-full"><RouterLink :to="quoteLocation">{{ t('schemeDetail.requestQuote') }}<ArrowUpRight class="ml-2 size-4" aria-hidden="true" /></RouterLink></Button>
@@ -389,7 +389,7 @@ onMounted(() => {
               <Button variant="outline" class="w-full" @click="consultCustomerService"><MessageCircle class="mr-2 size-4" aria-hidden="true" />{{ t('customerService.consult') }}</Button>
             </div>
             <div class="space-y-3 border-t pt-5">
-              <div class="flex items-center justify-between gap-3"><h3 class="text-sm font-medium">{{ t('schemeDetail.themeCallout') }}</h3><span class="shrink-0 text-xs text-muted-foreground">{{ t('schemeDetail.themeOptional') }}</span></div>
+              <div class="flex items-center justify-between gap-3"><h3 class="studio-card-title">{{ t('schemeDetail.themeCallout') }}</h3><span class="shrink-0 text-xs text-muted-foreground">{{ t('schemeDetail.themeOptional') }}</span></div>
               <p class="text-sm leading-relaxed text-muted-foreground">{{ t('schemeDetail.themeDesc') }}</p>
               <Button v-if="item.actions?.theme !== 'unavailable'" as-child variant="outline" class="w-full"><RouterLink :to="themeLocation"><Palette class="mr-2 size-4" aria-hidden="true" />{{ t('schemeDetail.themeBtn') }}</RouterLink></Button>
               <Button v-else disabled variant="outline" class="w-full">{{ t('schemeDetail.themeUnavailable') }}</Button>
@@ -406,12 +406,12 @@ onMounted(() => {
           </TabsList>
 
           <TabsContent value="description" class="mt-6 min-w-0 space-y-5">
-            <div class="space-y-1"><h2 class="text-lg font-semibold">{{ t('schemeDetail.descriptionTitle') }}</h2><p class="text-sm text-muted-foreground">{{ t('schemeDetail.descriptionHint') }}</p></div>
+            <div class="space-y-1"><h2 class="studio-section-title">{{ t('schemeDetail.descriptionTitle') }}</h2><p class="text-sm text-muted-foreground">{{ t('schemeDetail.descriptionHint') }}</p></div>
             <p class="max-w-3xl whitespace-pre-line break-words text-sm leading-7">{{ item.description || t('schemeDetail.noDescription') }}</p>
           </TabsContent>
 
           <TabsContent value="bom" class="mt-6 min-w-0 space-y-5">
-            <div class="space-y-1"><h2 class="text-lg font-semibold">{{ t('schemeDetail.bomTitle') }}</h2><p class="text-sm text-muted-foreground">{{ t('schemeDetail.bomHint') }}</p></div>
+            <div class="space-y-1"><h2 class="studio-section-title">{{ t('schemeDetail.bomTitle') }}</h2><p class="text-sm text-muted-foreground">{{ t('schemeDetail.bomHint') }}</p></div>
               <p v-if="bomLoading" role="status" class="py-8 text-sm text-muted-foreground">{{ t('schemeDetail.bomLoading') }}</p>
               <div v-else-if="bomRevisionChanged" class="space-y-3">
                 <p role="status" class="text-sm">{{ t('schemeDetail.bomStale') }}</p>
@@ -429,7 +429,7 @@ onMounted(() => {
                     <Loader2 v-if="bomDownloading" class="mr-2 size-4 animate-spin" aria-hidden="true" /><FileText v-else class="mr-2 size-4" aria-hidden="true" />{{ bomDownloading ? t('schemeDetail.bomDownloading') : t('schemeDetail.bomDownload') }}
                   </Button>
                 </div>
-                <div role="region" :aria-label="t('schemeDetail.bomTableAriaLabel')" tabindex="0" class="max-w-full overflow-x-auto rounded-md bg-card p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <div role="region" :aria-label="t('schemeDetail.bomTableAriaLabel')" tabindex="0" class="max-w-full overflow-x-auto rounded-md bg-card p-4 md:p-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <table class="w-full min-w-[760px] text-sm">
                     <caption class="sr-only">{{ t('schemeDetail.bomTableCaption') }}</caption>
                     <thead>
@@ -461,7 +461,7 @@ onMounted(() => {
           </TabsContent>
 
           <TabsContent value="resources" class="mt-6 min-w-0 space-y-6">
-            <div class="space-y-1"><h2 class="text-lg font-semibold">{{ t('schemeDetail.assetsTitle') }}</h2><p class="text-sm leading-relaxed text-muted-foreground">{{ t('schemeDetail.assetsHint') }}</p></div>
+            <div class="space-y-1"><h2 class="studio-section-title">{{ t('schemeDetail.assetsTitle') }}</h2><p class="text-sm leading-relaxed text-muted-foreground">{{ t('schemeDetail.assetsHint') }}</p></div>
             <div class="flex flex-wrap gap-3" role="group" :aria-label="t('schemeDetail.assetsTabsAriaLabel')">
               <Button v-for="resource in resources" :key="resource.type" :variant="activeResource === resource.type ? 'default' : 'outline'" :disabled="!item.resources[resource.available]" :aria-expanded="activeResource === resource.type" aria-controls="scheme-resource-list" @click="toggleResource(resource.type)">
                 <component :is="resource.icon" class="mr-2 size-4" aria-hidden="true" />{{ resource.label }}<span v-if="!item.resources[resource.available]" class="ml-2 text-sm">{{ t('schemeDetail.assetsEmpty') }}</span>
@@ -488,10 +488,10 @@ onMounted(() => {
                   <p v-if="!resourceError && !resourceItems.length" class="py-6 text-sm text-muted-foreground">{{ t('schemeDetail.assetsUnavailable') }}</p>
                   <template v-if="resourceItems.length">
                     <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-                      <div><h3 class="text-sm font-medium">{{ resources.find(resource => resource.type === activeResource)?.label }} · {{ t('schemeDetail.assetsCount', { count: resourceItems.length }) }}</h3><p class="mt-1 text-sm text-muted-foreground">{{ t('schemeDetail.assetsZipHint') }}</p></div>
+                      <div><h3 class="studio-card-title">{{ resources.find(resource => resource.type === activeResource)?.label }} · {{ t('schemeDetail.assetsCount', { count: resourceItems.length }) }}</h3><p class="mt-1 text-sm text-muted-foreground">{{ t('schemeDetail.assetsZipHint') }}</p></div>
                       <Button variant="outline" :disabled="downloadBusy || !resourceRevision" :aria-busy="downloadingArchive === activeResource" @click="downloadAllResources(activeResource)"><Loader2 v-if="downloadingArchive === activeResource" class="mr-2 size-4 animate-spin" aria-hidden="true" /><Download v-else class="mr-2 size-4" aria-hidden="true" />{{ downloadingArchive === activeResource ? t('schemeDetail.assetsPacking') : t('schemeDetail.assetsDownloadAll') }}</Button>
                     </div>
-                    <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                    <div class="studio-grid">
                       <article v-for="asset in resourceItems" :key="asset.assetId" class="min-w-0 overflow-hidden border-b">
                         <div class="flex aspect-video items-center justify-center rounded-md bg-image-surface p-3">
                           <img v-if="asset.thumbnailUrl && !failedThumbnails.has(asset.assetId)" :src="asset.thumbnailUrl" :alt="asset.name" loading="lazy" class="h-full w-full object-contain" @error="failedThumbnails = new Set(failedThumbnails).add(asset.assetId)" />
@@ -546,7 +546,7 @@ onMounted(() => {
 
       <section v-else class="flex min-h-80 flex-col items-center justify-center gap-4 p-6 text-center" aria-live="polite">
         <Box class="size-8 text-muted-foreground" aria-hidden="true" />
-        <h1 class="text-xl font-medium">{{ errorState ? t('schemeDetail.loadErrorFailed') : t('schemeDetail.loadErrorLoading') }}</h1>
+        <h1 class="studio-title">{{ errorState ? t('schemeDetail.loadErrorFailed') : t('schemeDetail.loadErrorLoading') }}</h1>
         <p class="text-sm text-muted-foreground">{{ errorState ? t('schemeDetail.loadErrorFailedHint') : t('schemeDetail.loadErrorLoadingHint') }}</p>
         <Button v-if="errorState" as-child><RouterLink :to="back.to">{{ back.label || t('schemeDetail.backToSelection2') }}</RouterLink></Button>
       </section>

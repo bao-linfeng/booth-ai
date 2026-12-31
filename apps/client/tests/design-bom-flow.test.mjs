@@ -73,6 +73,31 @@ test('disabled client keeps history links on old quote pages without requesting 
   assert.equal(calls.some(url => url.includes('quote')), false)
 })
 
+test('editor settings open in a drawer on narrow screens and return inline on desktop', async t => {
+  const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
+  const { default: Surface } = await server.ssrLoadModule('/src/features/design/DesignControlSurface.vue')
+  const root = document.createElement('div')
+  document.body.append(root)
+  const width = window.innerWidth
+  window.happyDOM.setViewport({ width: 1280 })
+  const app = createApp({ render: () => h(Surface, { title: '布局设置' }, () => h('div', { 'data-panel': '' }, '构件库')) })
+  t.after(() => { app.unmount(); root.remove(); window.happyDOM.setViewport({ width }) })
+  app.mount(root)
+  await nextTick()
+  assert.equal(root.querySelector('[data-panel]')?.textContent, '构件库')
+  window.happyDOM.setViewport({ width: 375 })
+  await nextTick()
+  assert.equal(root.querySelector('button')?.textContent.trim(), '布局设置')
+  root.querySelector('button').click()
+  await nextTick()
+  await nextTick()
+  assert.equal(document.querySelector('[role=dialog] [data-panel]')?.textContent, '构件库')
+  window.happyDOM.setViewport({ width: 1280 })
+  await nextTick()
+  assert.equal(root.querySelector('[data-panel]')?.textContent, '构件库')
+  assert.equal(document.querySelectorAll('[role=dialog]').length, 0)
+})
+
 test('unconfirmed generated walls expose their bound top arches for editing', async t => {
   const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
   const { default: LayoutControls } = await server.ssrLoadModule('/src/features/design/DesignLayoutControls.vue')

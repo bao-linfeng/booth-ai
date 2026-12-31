@@ -15,9 +15,9 @@ const { consult } = useProjectCustomerService(() => props.receipt, 'quote_receip
 </script>
 
 <template>
-  <Card class="border-success/25"><CardContent class="space-y-6 p-6 md:p-12">
+  <Card class="border-success/25"><CardContent class="space-y-6 p-4 md:p-6">
     <CheckCircle2 class="size-12 text-success" /><div><p class="mb-2 text-sm text-success">{{ t('quoteRequest.successTitle') }}</p><h1 class="studio-title">{{ t('quoteRequest.successSubtitle') }}</h1></div>
-    <dl class="rounded-lg bg-muted p-5"><div><dt class="text-sm text-muted-foreground">{{ t('quoteRequest.successProjectId') }}</dt><dd class="mt-1 font-mono text-xl">{{ receipt.projectNo }}</dd></div></dl>
+    <dl class="rounded-lg bg-muted p-4"><div><dt class="text-sm text-muted-foreground">{{ t('quoteRequest.successProjectId') }}</dt><dd class="mt-1 break-all font-mono text-base">{{ receipt.projectNo }}</dd></div></dl>
     <p class="text-sm leading-6 text-muted-foreground">{{ t('quoteRequest.successNote') }}</p>
     <p v-if="receipt.materialsStatus?.artworks === 'pending'" class="text-sm">{{ t('quoteRequest.successThemePending') }}</p>
     <p v-if="receipt.artworkFixed && receipt.materialsStatus?.artworks === 'available'" class="text-sm">{{ t('quoteRequest.successArtworkFixed') }}</p>
