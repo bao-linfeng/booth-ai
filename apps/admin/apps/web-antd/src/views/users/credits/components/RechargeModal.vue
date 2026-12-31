@@ -9,7 +9,7 @@ import { debounce } from '@vben/utils';
 
 import { Alert, message } from 'ant-design-vue';
 
-import { useVbenForm } from '#/adapter/form';
+import { useVbenForm, z } from '#/adapter/form';
 import { findRechargeApi, rechargeCreditApi } from '#/api/core/credits';
 import { getUserListApi } from '#/api/core/user-manage';
 import { randomUuid } from '#/utils/random-uuid';
@@ -117,14 +117,26 @@ async function processRecharge(payload: RechargeParams, lookup: boolean) {
   }
 }
 
+// 保留原始文本，避免 InputNumber 在失焦时取整或截断到边界值。
+const amountHint = '请输入 1 到 2147483647 之间的整数';
+const amountRule = z
+  .string({ error: amountHint })
+  .regex(/^\d+$/, amountHint)
+  .refine(
+    (value) => Number(value) >= 1 && Number(value) <= 2_147_483_647,
+    amountHint,
+  );
+
 const [RechargeForm, formApi] = useVbenForm({
   handleSubmit: async (values) => {
     if (busy.value || pending.value || receipt.value || !operator.value) return;
+    const amount = amountRule.safeParse(values.amount);
+    if (!amount.success) return;
     await processRecharge(
       {
         requestKey: randomUuid(),
         userId: String(values.userId),
-        amount: Number(values.amount),
+        amount: Number(amount.data),
         note: values.note,
       },
       false,
@@ -151,15 +163,13 @@ const [RechargeForm, formApi] = useVbenForm({
       },
     },
     {
-      component: 'InputNumber',
+      component: 'Input',
       fieldName: 'amount',
       label: '充值额度',
-      rules: 'required',
+      rules: amountRule,
       componentProps: {
-        min: 1,
-        max: 2_147_483_647,
-        precision: 0,
-        placeholder: '请输入正整数',
+        inputmode: 'numeric',
+        placeholder: amountHint,
         class: 'w-full',
       },
     },
