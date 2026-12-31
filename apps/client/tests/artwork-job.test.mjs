@@ -153,8 +153,12 @@ test('artwork progress skips intermediate reads and refreshes images and final s
     send({ status: 'running' })
     send({ direction: 'front', status: 'submitting' })
     send({ direction: 'front', status: 'generated' })
+    send({ direction: 'back', status: 'failed', reason: 'ARTWORK_RESOLUTION_TOO_LOW' })
+    send({ direction: 'back', status: 'generated' })
+    send({ direction: 'back', status: 'submitting' })
     send({ direction: 'back', status: 'failed', reason: 'RESOLUTION_LOW' })
     await settle()
+    assert.match(mounted.container.textContent, /输出像素低于高清标准/)
     assert.equal(reads, 1)
     send({ direction: 'front', status: 'succeeded' })
     await settle()
@@ -375,4 +379,22 @@ test('clicking the theme reference or a direction image enlarges it in a dialog 
     await settle()
     assert.equal(dialogImage(), '/back.png?v=1')
   } finally { Date.now = realNow; await mounted.close() }
+})
+
+test('missing or ambiguous theme opens a selection link without fetching, and valid context still loads', async () => {
+  const path = '/schemes/SC-6030/artwork?matchId=search-1'
+  const mounted = await mount({ path })
+  try {
+    for (const suffix of ['', '&themeJobId=', '&themeJobId=%20', '&themeJobId=a&themeJobId=b']) {
+      if (suffix) await mounted.router.push(path + suffix)
+      await settle()
+      assert.equal(mounted.calls.length, 0)
+      assert.equal(mounted.container.querySelector('a')?.getAttribute('href'), '/schemes/SC-6030/theme?matchId=search-1')
+      assert.match(mounted.container.textContent, /请先选择品牌主题/)
+    }
+    await mounted.router.push(createPath)
+    await settle()
+    assert.equal(offerCalls(mounted).length, 1)
+    assert.equal(button(mounted.container, submitLabel).disabled, false)
+  } finally { await mounted.close() }
 })

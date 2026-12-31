@@ -13,8 +13,8 @@ export interface RequestFieldErrors {
 const amountPattern = /^(?:0|[1-9]\d{0,11})(?:\.\d{1,6})?$/
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const validAmount = (value: string) => amountPattern.test(value) && /[1-9]/.test(value)
-const validEmail = (value: string) => emailPattern.test(value)
-const validPhone = (value: string) => /^\+?[\d ()-]{7,30}$/.test(value) && /^\d{7,15}$/.test(value.replace(/\D/g, ''))
+export const validEmail = (value: string) => emailPattern.test(value)
+export const validPhone = (value: string) => /^\+?[\d ()-]{7,30}$/.test(value) && /^\d{7,15}$/.test(value.replace(/\D/g, ''))
 
 /**
  * 提交前的本地校验：首次提交后才展示错误，修正后即时消失；校验失败时聚焦第一个出错字段。

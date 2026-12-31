@@ -1,6 +1,7 @@
 import { footprint } from '@/features/design/placement-geometry'
 import type { LayoutEntity, LayoutBrief } from '@/features/design/types'
 import { PRODUCT_NAME, FRAME_HEIGHT_MM, TOTAL_HEIGHT_MM, inwardArchSide, wallFrame } from '@/features/design/product-system'
+import { saveBlob } from '@/lib/save-blob'
 import { apiFetch } from '@/lib/api-client'
 
 const RENDER_VIEWS = ['front', 'left', 'right'] as const
@@ -175,22 +176,15 @@ export async function downloadDesignRender(jobId: string, view: DesignRenderView
   if (!response.ok) throw new Error('效果图下载失败')
   const blob = await response.blob()
   const header = new DataView(await blob.slice(0, 8).arrayBuffer())
-  if (header.byteLength < 8 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a) {
+  // 部分浏览器仍能解码缺少 IEND 的截断图片，保存前同时检查文件边界与实际解码。
+  const end = new DataView(await blob.slice(-12).arrayBuffer())
+  if (header.byteLength < 8 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
+      end.byteLength < 12 || end.getUint32(0) !== 0 || end.getUint32(4) !== 0x49454e44 || end.getUint32(8) !== 0xae426082) {
     throw new Error('无效的 PNG 文件')
   }
+  const bitmap = await createImageBitmap(blob)
+  bitmap.close()
   saveBlob(blob, `${PRODUCT_NAME}-${view}.png`)
-}
-
-function saveBlob(blob: Blob, filename: string) {
-  const link = document.createElement('a')
-  const url = URL.createObjectURL(blob)
-  try {
-    link.href = url
-    link.download = filename
-    link.click()
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
 }
 
 export async function getLatestDesignModelJob(designId: string, sourceHash: string, modelType: DesignModelType = 'full') {

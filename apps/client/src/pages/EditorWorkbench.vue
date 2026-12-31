@@ -721,6 +721,7 @@ onUnmounted(() => {
             <DesignRenderGallery
               v-if="renderJob && Object.keys(renderImages).length" :key="renderJob.id"
               v-model="renderCamera" :job-id="renderJob.id" :images="renderImages"
+              @update:images="renderJob.previews = $event"
             />
             <DesignWorkbenchEmptyView v-else view="visual" />
             <p v-if="renderStatus" class="wb-render-status" role="status">{{ renderStatus }}</p>

@@ -70,7 +70,7 @@ const workspaces = [
               <Button as-child variant="ghost" class="workbench-card__action">
                 <RouterLink :to="workspace.href">
                   {{ t(workspace.action) }}
-                  <ArrowUpRight class="size-4" aria-hidden="true" />
+                  <ArrowUpRight class="size-4 rtl:-scale-x-100" aria-hidden="true" />
                 </RouterLink>
               </Button>
             </div>
@@ -82,7 +82,7 @@ const workspaces = [
         <div class="workbench-section__heading">
           <h2 id="recent-designs">{{ t('aiWorkbench.recent') }}</h2>
           <Button as-child variant="outline" size="sm">
-            <RouterLink to="/history/designs">{{ t('aiWorkbench.allRecords') }}<ArrowUpRight class="ml-1 size-4" /></RouterLink>
+            <RouterLink to="/history/designs">{{ t('aiWorkbench.allRecords') }}<ArrowUpRight class="ms-1 size-4 rtl:-scale-x-100" /></RouterLink>
           </Button>
         </div>
         <DesignCollection recent />
@@ -121,10 +121,10 @@ const workspaces = [
 .workbench-kicker { margin: 0 0 1rem; color: hsl(var(--primary)); font-size: .7rem; font-weight: 700; letter-spacing: .19em; }
 .workbench-hero h1 { max-width: 640px; margin: 0; color: var(--workbench-ink); font-size: clamp(2rem, 4.7vw, 3.6rem); font-weight: 600; letter-spacing: -.045em; line-height: 1.1; }
 .workbench-lede { max-width: 580px; margin: 1.25rem 0 0; color: var(--workbench-muted); font-size: 1rem; line-height: 1.8; }
-.workbench-hero__mark { position: absolute; right: 10%; top: 50%; display: grid; color: hsl(var(--primary) / .10); font-size: clamp(4rem, 10vw, 8rem); font-weight: 800; letter-spacing: -.1em; line-height: .78; transform: translateY(-50%) rotate(-8deg); user-select: none; }
+.workbench-hero__mark { position: absolute; inset-inline-end: 10%; top: 50%; display: grid; color: hsl(var(--primary) / .10); font-size: clamp(4rem, 10vw, 8rem); font-weight: 800; letter-spacing: -.1em; line-height: .78; transform: translateY(-50%) rotate(-8deg); user-select: none; }
 .workbench-orbit { position: absolute; border: 1px solid hsl(var(--primary) / .12); border-radius: 50%; pointer-events: none; }
-.workbench-orbit--one { right: 5%; top: -42%; width: 400px; height: 400px; }
-.workbench-orbit--two { right: -1%; bottom: -92%; width: 420px; height: 420px; }
+.workbench-orbit--one { inset-inline-end: 5%; top: -42%; width: 400px; height: 400px; }
+.workbench-orbit--two { inset-inline-end: -1%; bottom: -92%; width: 420px; height: 420px; }
 .workbench-section { margin-top: clamp(1.25rem, 3vw, 2rem); }
 .workbench-section__heading { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; justify-content: space-between; margin-bottom: 1.25rem; }
 .workbench-section h2 { margin: 0; color: var(--workbench-ink); font-size: 1.6rem; font-weight: 600; letter-spacing: -.03em; }
@@ -146,6 +146,8 @@ const workspaces = [
 .workbench-note p { margin: 0; }
 .workbench-note__dot { width: .45rem; height: .45rem; flex: 0 0 auto; border-radius: 50%; background: hsl(var(--primary)); }
 
+.workbench-page:dir(rtl) :is(h1, h2, .workbench-kicker, .workbench-card__eyebrow) { letter-spacing: normal; line-height: 1.5; }
+
 @media (max-width: 850px) {
   .workbench-grid { grid-template-columns: 1fr; }
   .workbench-card { min-height: 250px; }
@@ -155,6 +157,6 @@ const workspaces = [
   .workbench-page { width: min(100% - 1.25rem, 1180px); padding-top: 1rem; }
   .workbench-hero { min-height: auto; align-items: flex-start; padding: 2rem 1.4rem; }
   .workbench-hero__mark { display: none; }
-  .workbench-orbit--one { right: -25%; top: -20%; width: 280px; height: 280px; }
+  .workbench-orbit--one { inset-inline-end: -25%; top: -20%; width: 280px; height: 280px; }
 }
 </style>

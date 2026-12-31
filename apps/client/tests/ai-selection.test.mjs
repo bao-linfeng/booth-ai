@@ -87,11 +87,11 @@ function matchResponse(body, status) {
     attemptId: body.attemptId, matchId: 'search-1',
   }
 }
-async function mount({ restore = false, status = 'matched', schemeImages, parsed = { zoneIds: ['meeting'] }, parseReply, matchReply } = {}) {
+async function mount({ user = null, restore = false, status = 'matched', schemeImages, parsed = { zoneIds: ['meeting'] }, parseReply, matchReply } = {}) {
   if (!restore) sessionStorage.clear()
   const calls = []
   globalThis.__aiSelection = {
-    auth: { isLoggedIn: false, currentUser: null },
+    auth: { isLoggedIn: !!user, currentUser: user },
     apiFetch: async (path, options) => {
       const call = JSON.parse(JSON.stringify({ path, options }))
       calls.push(call)
@@ -733,3 +733,33 @@ test('editing only the draft leaves the result storage untouched and preserves t
     assert.equal(readSelectionQuoteHandoff('SC-6030', 'search-1'), null)
   } finally { await mounted.close() }
 })
+
+for (const user of [null, { id: 'user-1', nickname: '王先生', mobile: '+86 13800000000' }]) {
+  test('manual handoff required fields and submission instructions for ' + (user ? 'member' : 'guest'), async () => {
+    const mounted = await mount({ user, status: 'no_match' })
+    try {
+      await selectSize(mounted.container)
+      await click(mounted.container, '匹配方案')
+      await click(mounted.container, '转人工')
+      const dialog = document.querySelector('[role="dialog"]')
+      assert.equal(dialog.textContent.includes('无需登录即可提交'), !user)
+      assert.doesNotMatch(dialog.textContent, /登录提交后/)
+      for (const id of ['manual-description', 'manual-name', 'manual-contact']) {
+        assert.match(dialog.querySelector('label[for="' + id + '"]').textContent, /必填/)
+        assert.equal(dialog.querySelector('#' + id).required, true)
+      }
+      const submit = button(dialog, '继续填写完整申请')
+      assert.equal(submit.disabled, true)
+      await input(dialog, '#manual-description', '需要洽谈区')
+      assert.equal(submit.disabled, !user)
+      await input(dialog, '#manual-name', '   ')
+      assert.equal(submit.disabled, true)
+      await input(dialog, '#manual-name', '测试')
+      await input(dialog, '#manual-contact', 'bad')
+      assert.match(dialog.textContent, /请输入有效的手机号或邮箱地址/)
+      assert.equal(submit.disabled, true)
+      await input(dialog, '#manual-contact', 'test@example.com')
+      assert.equal(submit.disabled, false)
+    } finally { await mounted.close() }
+  })
+}

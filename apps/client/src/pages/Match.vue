@@ -21,6 +21,7 @@ import type { Catalog, Requirement } from '@/features/selection/types'
 import { areaFromDimensions, hasConflict, isValidArea, sameValue } from '@/features/selection/requirements'
 import { clarificationFields, isDimensionClarification, useSelectionFlow } from '@/features/selection/useSelectionFlow'
 import { useSelectionSession } from '@/features/selection/useSelectionSession'
+import { validEmail, validPhone } from '@/features/quote-request/useRequestValidation'
 import { writeManualHandoff } from '@/features/selection/handoff'
 import { apiFetch } from '@/lib/api-client'
 
@@ -104,7 +105,7 @@ const manualQuestions = computed(() => [...new Set([
   ...(!stale.value && matchData.value?.status === 'no_match' ? matchData.value.reasons : []),
 ])].slice(0, 30))
 const manualOriginalText = computed(() => [text.value.trim(), manualDescription.value.trim()].filter(Boolean).join('\n'))
-const contactValid = computed(() => /^(?:1[3-9]\d{9}|\+[1-9]\d{7,14}|[^\s@]+@[^\s@]+\.[^\s@]+)$/.test(manualContact.value.trim()))
+const contactValid = computed(() => validPhone(manualContact.value.trim()) || validEmail(manualContact.value.trim()))
 const canSubmitManual = computed(() => !requirementError.value && !!manualOriginalText.value.trim() && !!manualName.value.trim() && contactValid.value && manualOriginalText.value.length <= 1000)
 
 function clearManualForm() {
@@ -342,11 +343,11 @@ onMounted(() => {
           <div class="flex flex-wrap items-center justify-between gap-4 border-t pt-5"><div class="flex items-center gap-3"><MessageCircle class="size-5 shrink-0 text-muted-foreground" /><p class="text-sm text-muted-foreground">{{ t('selection.advisorCta') }}</p></div><Button variant="ghost" @click="manualOpen = true">{{ t('selection.advisorCtaLink') }}<ArrowUpRight class="ms-2 size-4 rtl:-scale-x-100" /></Button></div>
       </div>
     </main>
-    <Dialog v-model:open="manualOpen"><DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-lg"><DialogTitle>{{ t('selection.manualDialogTitle') }}</DialogTitle><DialogDescription>{{ t('selection.manualDialogDesc') }}</DialogDescription>
+    <Dialog v-model:open="manualOpen"><DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-lg"><DialogTitle>{{ t('selection.manualDialogTitle') }}</DialogTitle><DialogDescription>{{ t('selection.manualDialogDesc') }} <span v-if="!authStore.isLoggedIn">{{ t('selection.manualGuestHint') }}</span></DialogDescription>
       <form class="space-y-4" @submit.prevent="submitManual"><Card><CardContent class="space-y-2 p-4 text-sm"><strong>{{ t('selection.requirementSummaryLabel') }}</strong><p class="break-words">{{ text || t('selection.noTextDesc') }}</p><p class="text-xs text-muted-foreground">{{ chips.join(' · ') || t('selection.noStructureDesc') }}</p><p v-if="manualQuestions.length" class="text-xs text-muted-foreground">{{ t('selection.pendingConfirm') }}{{ manualQuestions.join('；') }}</p></CardContent></Card>
-        <div class="space-y-2"><Label for="manual-description">{{ t('selection.manualExtraDesc', { requirement: text.trim() ? t('common.optional') : t('common.required') }) }}</Label><Textarea id="manual-description" v-model="manualDescription" maxlength="1000" :placeholder="t('selection.manualExtraPlaceholder')" /><p v-if="manualOriginalText.length > 1000" class="text-xs text-destructive">{{ t('selection.manualDescLimit') }}</p></div>
-        <div class="space-y-2"><Label for="manual-name">{{ t('selection.manualName') }}</Label><Input id="manual-name" v-model="manualName" maxlength="100" :placeholder="t('selection.manualNamePlaceholder')" autocomplete="name" required /></div>
-        <div class="space-y-2"><Label for="manual-contact">{{ t('selection.manualContact') }}</Label><Input id="manual-contact" v-model="manualContact" :dir="manualContact ? 'ltr' : undefined" maxlength="254" :placeholder="t('selection.manualContactPlaceholder')" autocomplete="on" required /><p v-if="manualContact && !contactValid" class="text-xs text-destructive">{{ t('selection.manualContactError') }}</p></div>
+        <div class="space-y-2"><Label for="manual-description">{{ t('selection.manualExtraDesc', { requirement: text.trim() ? t('common.optional') : t('common.required') }) }}</Label><Textarea id="manual-description" v-model="manualDescription" :required="!text.trim()" maxlength="1000" :placeholder="t('selection.manualExtraPlaceholder')" /><p v-if="manualOriginalText.length > 1000" class="text-xs text-destructive">{{ t('selection.manualDescLimit') }}</p></div>
+        <div class="space-y-2"><Label for="manual-name">{{ t('selection.manualName') }} ({{ t('common.required') }})</Label><Input id="manual-name" v-model="manualName" maxlength="100" :placeholder="t('selection.manualNamePlaceholder')" autocomplete="name" required /></div>
+        <div class="space-y-2"><Label for="manual-contact">{{ t('selection.manualContact') }} ({{ t('common.required') }})</Label><Input id="manual-contact" v-model="manualContact" :dir="manualContact ? 'ltr' : undefined" maxlength="254" :placeholder="t('selection.manualContactPlaceholder')" autocomplete="on" required :aria-invalid="!!manualContact && !contactValid" :aria-describedby="manualContact && !contactValid ? 'manual-contact-error' : undefined" /><p v-if="manualContact && !contactValid" id="manual-contact-error" role="alert" class="text-xs text-destructive">{{ t('selection.manualContactError') }}</p></div>
         <p v-if="requirementError" role="alert" class="text-sm text-destructive">{{ requirementError }}</p>
         <Button type="submit" class="w-full" :disabled="!canSubmitManual">{{ t('selection.manualContinue') }}</Button>
       </form></DialogContent></Dialog>

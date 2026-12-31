@@ -180,7 +180,8 @@ test('the view passed from the result card is selected by default and carried in
   } finally { await mounted.close() }
 })
 
-test('GLB booth and structure have independent links alongside SKP', async () => {
+test('GLB booth and structure have independent links alongside SKP', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('model'))
   const mounted = await mount({ api: {
     apiFetch: async () => ({ code: 0, data: { ...detail, resources: { ...detail.resources, glb: true, framework: true } } }),
     getSchemeDownload: async (code, type, id, preview) => {
@@ -204,8 +205,17 @@ test('GLB booth and structure have independent links alongside SKP', async () =>
   } finally { await mounted.close() }
 })
 
-test('resource filenames, real Dialog preview, Escape/close, and trigger focus restoration', async () => {
-  const mounted = await mount()
+test('resource filenames, real Dialog preview, Escape/close, and trigger focus restoration', async t => {
+  let signed = 0
+  const mounted = await mount({ api: {
+    getSchemeDownload: async (code, type, id, preview) => preview ? assetLink() :
+      { ...assetLink(), downloadUrl: assetLink().downloadUrl + '?attempt=' + ++signed },
+  } })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push([url, options.credentials])
+    return requests.length === 1 ? new Response('<Error/>', { status: 403 }) : new Response('drawing')
+  })
   try {
     await selectTab(mounted.container, '图纸与素材')
     button(mounted.container, '三视图').click()
@@ -236,7 +246,16 @@ test('resource filenames, real Dialog preview, Escape/close, and trigger focus r
     article.querySelector('[aria-label="下载 SC-6030 正视图.png"]').click()
     await settle()
     assert.deepEqual(mounted.calls.filter(call => call.name === 'getSchemeDownload').at(-1).args, ['SC-6030', 'drawings', 'drawing-1'])
-    assert.deepEqual(downloads, [{ href: assetLink().downloadUrl, filename: asset.originalFilename }])
+    assert.deepEqual(downloads, [])
+    assert.match(mounted.container.querySelector('[role="alert"]').textContent, /下载失败，请重试/)
+    assert.equal(mounted.router.currentRoute.value.fullPath, '/schemes/SC-6030?matchId=search-42')
+    article.querySelector('[aria-label="下载 SC-6030 正视图.png"]').click()
+    await settle()
+    assert.deepEqual(requests, [1, 2].map(i => [assetLink().downloadUrl + '?attempt=' + i, 'omit']))
+    assertNoNode(mounted.container.querySelector('[role="alert"]'), 'download error cleared')
+    assert.equal(downloads.length, 1)
+    assert.match(downloads[0].href, /^blob:/)
+    assert.equal(downloads[0].filename, asset.originalFilename)
   } finally { await mounted.close() }
 })
 

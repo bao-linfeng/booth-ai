@@ -38,7 +38,7 @@ const server = await createServer({
       if (id === '\0test-vue') return "export { createApp, h, nextTick } from 'vue'; export { createRouter, createMemoryHistory, RouterView } from 'vue-router'"
       if (id === '\0test-shell') return "import { h } from 'vue'; export default { setup(_, { slots }) { return () => h('div', slots.default?.()) } }"
       if (id === '\0test-api') return 'export const apiFetch = (...args) => globalThis.__fs62ConceptFetch(...args); export const API_BASE_URL = ""; export const getVisitorId = () => "visitor-test"; export const handleUnauthorized = async () => {}'
-      if (id === '\0test-auth') return 'export const useAuthStore = () => ({ isLoggedIn: true, currentUser: { id: globalThis.__designOwner ?? "test-owner" }, token: "test-token" })'
+      if (id === '\0test-auth') return 'export const useAuthStore = () => globalThis.__designAuth ?? ({ isLoggedIn: true, currentUser: { id: globalThis.__designOwner ?? "test-owner" }, token: "test-token" })'
       if (id === '\0test-locale') return 'export const appLocale = { value: "zh" }'
     },
     async transform(source, id) {
@@ -1516,5 +1516,52 @@ test('imports one unsynced local design at a time and preserves originals on ret
       localStorage.removeItem(key)
       localStorage.removeItem('design.import.' + key)
     }
+  }
+})
+
+test('guest can go back from background login to Home or sign in and return to the generator', async () => {
+  const { default: Home } = await server.ssrLoadModule('/src/pages/Home.vue')
+  const { default: Login } = await server.ssrLoadModule('/src/pages/Login.vue')
+  const { RouterView } = await server.ssrLoadModule('virtual:test-vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/', component: Home },
+    { path: '/background', name: 'Background', component: Design },
+    { path: '/login', component: Login },
+    { path: '/:pathMatch(.*)*', component: { render: () => null } },
+  ] })
+  globalThis.__designAuth = {
+    isLoggedIn: false, currentUser: null,
+    setLoginResult(_, user) { this.isLoggedIn = true; this.currentUser = user },
+  }
+  globalThis.__fs62ConceptFetch = async url => ({
+    code: 0, data: url.endsWith('/auth/login') ? { user: { id: 'user-1' } } : { items: [] },
+  })
+  await router.push('/')
+  const container = document.body.appendChild(document.createElement('div'))
+  const app = createApp({ render: () => h(RouterView) }).use(router)
+  app.mount(container)
+  try {
+    for (let i = 0; i < 2; i++) {
+      find(container, 'a[href="/background"]').click()
+      await settle()
+      assert.equal(router.currentRoute.value.path, '/login')
+      assert.equal(router.currentRoute.value.query.redirect, '/background')
+      if (i === 0) {
+        router.back()
+        await settle()
+        assert.equal(router.currentRoute.value.path, '/')
+      }
+    }
+    fill(container, '#username', 'user-1')
+    fill(container, '#password', 'test')
+    await nextTick()
+    find(container, 'button').click()
+    await settle()
+    assert.equal(router.currentRoute.value.path, '/background')
+    find(document, dialogSelector)
+  } finally {
+    app.unmount()
+    container.remove()
+    delete globalThis.__designAuth
   }
 })

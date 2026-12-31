@@ -10,7 +10,10 @@ interface GenerationProgress {
   directions?: { direction: string; status: string; reason: string | null }[]
 }
 
-// 直接显示进度，出图时再读取签名地址。终态和未知消息回查完整任务。
+const jobSteps = ['pending', 'queued', 'running', 'settling']
+const directionSteps = ['pending', 'submitting', 'generated', 'failed']
+
+// SSE 没有序号，只允许进度向前推进。出图、任务终态和未知消息回查完整任务。
 export function shouldRefreshGeneration(job: GenerationProgress | null | undefined, event?: MessageEvent) {
   let update
   try {
@@ -18,24 +21,24 @@ export function shouldRefreshGeneration(job: GenerationProgress | null | undefin
   } catch {
     return true
   }
-  if (!update || typeof update.status !== 'string') return true
+  if (!job || !update || typeof update.status !== 'string') return true
+  if (!jobSteps.includes(job.status)) return false
   const { direction, status, phase, reason } = update
   if (direction !== undefined) {
     if (!['front', 'back', 'left', 'right'].includes(direction)) return true
     if (status !== 'submitting' && status !== 'generated' && status !== 'failed') return true
     if (status === 'failed' && typeof reason !== 'string') return true
-    const item = job?.directions?.find(item => item.direction === direction)
-    if (item && item.status !== 'succeeded') {
-      item.status = status
-      item.reason = status === 'failed' ? reason : null
-    }
+    const item = job.directions?.find(item => item.direction === direction)
+    if (!item || item.status === 'succeeded') return false
+    if (directionSteps.indexOf(status) <= directionSteps.indexOf(item.status)) return false
+    item.status = status
+    item.reason = status === 'failed' ? reason : null
     return false
   }
-  if (!['pending', 'queued', 'running', 'settling'].includes(status)) return true
-  if (job) {
-    job.status = status
-    if (phase === null || typeof phase === 'string') job.phase = phase
-  }
+  if (!jobSteps.includes(status)) return true
+  if (jobSteps.indexOf(status) < jobSteps.indexOf(job.status)) return false
+  job.status = status
+  if (phase === null || typeof phase === 'string') job.phase = phase
   return false
 }
 
@@ -120,7 +123,8 @@ export function useAsyncJob<T>(options: AsyncJobOptions<T>) {
         if (!active()) return
         replayed = true
         watchSilence(HEARTBEAT_TIMEOUT_MS)
-        if (!options.shouldRefresh || options.shouldRefresh(event)) void refresh()
+        // 读取中的快照可能早于本次消息，合并为一次后续回查。
+        if (fetchingGeneration === version || !options.shouldRefresh || options.shouldRefresh(event)) void refresh()
       }, () => {
         if (active()) scheduleReconnect(version, id, 3000)
       })

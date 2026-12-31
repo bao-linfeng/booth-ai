@@ -41,6 +41,8 @@ const bound = ref(false)
 let epoch = 0
 let destroyed = false
 const isRunning = computed(() => !!job.value && ['pending', 'queued', 'running', 'settling'].includes(job.value.status))
+const selectedThemeId = computed(() => typeof route.query.themeJobId === 'string' ? route.query.themeJobId.trim() : '')
+const missingTheme = computed(() => !route.params.jobId && !selectedThemeId.value)
 const projectId = computed(() => typeof route.query.projectId === 'string' ? route.query.projectId : '')
 const ready = computed(() => job.value?.deliveryStatus === 'ready')
 // 已入库但低于高清门槛的方向：照常展示与结算，但任务不能完整交付，提示重新生成
@@ -113,12 +115,12 @@ async function load() {
   asyncJob.stop()
   job.value = undefined; offer.value = undefined; project.value = undefined; context.value = undefined; history.value = []; pending.value = undefined; previewTarget.value = undefined
   loading.value = true; error.value = ''; bound.value = false
-  if (!auth.isLoggedIn) { loading.value = false; return }
+  if (missingTheme.value || !auth.isLoggedIn) { loading.value = false; return }
   try {
     if (route.params.jobId) await fetchJob(true)
     else {
       void fetchBalance()
-      const themeJobId = String(route.query.themeJobId ?? '')
+      const themeJobId = selectedThemeId.value
       const theme = await getThemeJob(themeJobId)
       if (!alive(version)) return
       const selected = theme.results.find(r => r.resultId === theme.selection.resultId)
@@ -237,7 +239,10 @@ onUnmounted(() => { destroyed = true; epoch++; asyncJob.stop() })
     <header class="flex flex-wrap items-center justify-between gap-4 border-b pb-6">
       <div><p class="studio-eyebrow mb-3">{{ t('artworkJob.pageTitle') }}</p><h1 class="studio-title">{{ t('artworkJob.pageHeading') }}</h1><p class="mt-3 text-sm text-muted-foreground">{{ t('artworkJob.pageDesc') }}</p></div>
     </header>
-    <Card v-if="!auth.isLoggedIn"><CardContent class="space-y-4 p-8"><p>{{ t('artworkJob.loginPrompt') }}</p><Button @click="login">{{ t('artworkJob.loginAndReturn') }}</Button></CardContent></Card>
+    <Card v-if="missingTheme"><CardContent class="p-8">
+      <Button as-child><RouterLink :to="{ path: `/schemes/${encodeURIComponent(String(route.params.code))}/theme`, query: { matchId: route.query.matchId } }">{{ t('artworkJob.selectThemeFirst') }}</RouterLink></Button>
+    </CardContent></Card>
+    <Card v-else-if="!auth.isLoggedIn"><CardContent class="space-y-4 p-8"><p>{{ t('artworkJob.loginPrompt') }}</p><Button @click="login">{{ t('artworkJob.loginAndReturn') }}</Button></CardContent></Card>
     <div v-else-if="loading" role="status" class="flex items-center gap-3 py-16"><Loader2 class="size-6 animate-spin text-primary" />{{ t('artworkJob.workspaceLoading') }}</div>
     <template v-else>
       <div v-if="error" role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm"><p>{{ error }}</p><Button variant="outline" :disabled="busy" @click="load"><RefreshCw class="mr-2 size-4" />{{ t('artworkJob.refreshStatus') }}</Button></div>

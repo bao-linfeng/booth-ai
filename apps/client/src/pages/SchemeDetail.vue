@@ -26,6 +26,7 @@ import { readSelectionQuoteHandoff } from "@/features/selection/handoff";
 import MatchSummary from "@/features/selection/MatchSummary.vue";
 import SchemeGallery from "@/features/selection/SchemeGallery.vue";
 import type { SchemeDetail } from "@/features/selection/types";
+import { saveBlob } from "@/lib/save-blob";
 import { apiFetch } from "@/lib/api-client";
 import { useSignedUrlRenewal } from "@/composables/useSignedUrlRenewal";
 import {
@@ -122,14 +123,7 @@ async function downloadAllResources(type: SchemeAssetType) {
   try {
     const blob = await downloadSchemeArchive(code, type, resourceRevision.value);
     const safeCode = code.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_');
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${safeCode}@${type === 'drawings' ? t('schemeDetail.artworkLabel') : t('schemeDetail.flatLabel')}.zip`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveBlob(blob, `${safeCode}@${type === 'drawings' ? t('schemeDetail.artworkLabel') : t('schemeDetail.flatLabel')}.zip`);
   } catch (error: unknown) {
     if (activeResource.value !== type || item.value?.code !== code) return;
     const response = error && typeof error === 'object' && 'response' in error ? error.response as Response | undefined : undefined;
@@ -172,15 +166,13 @@ async function downloadResource(type: SchemeAssetType | SchemeGlbType | 'model',
   downloadError.value = '';
   try {
     const result = await getSchemeDownload(item.value.code, type, assetId);
-    const link = document.createElement('a');
-    link.href = result.downloadUrl;
-    link.download = result.filename;
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    const response = await fetch(result.downloadUrl, { credentials: 'omit' });
+    if (!response.ok) throw new Error('Resource download failed');
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('Empty resource');
+    saveBlob(blob, result.filename);
   } catch {
-    downloadError.value = t('schemeDetail.errorLinkFailed');
+    downloadError.value = t('schemeDetail.errorDownloadFailed');
   } finally {
     downloadingAsset.value = null;
   }

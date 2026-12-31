@@ -104,13 +104,28 @@ function captureDownloads(t) {
 
 test('downloads the selected render as a local PNG without opening the storage URL', async t => {
   const files = captureDownloads(t)
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  let data = png
+  let closed = false
+  globalThis.createImageBitmap = async blob => {
+    if (!Buffer.from(await blob.arrayBuffer()).equals(png)) throw new Error('decode failed')
+    return { close: () => { closed = true } }
+  }
+  t.after(() => { delete globalThis.createImageBitmap })
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.credentials, 'omit')
     if (url.endsWith('/left.png')) return new Response('<html>error</html>')
     assert.equal(url, 'https://storage.example/saved/right.png')
-    return new Response(Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10))
+    return new Response(data)
   })
   await downloadDesignRender('saved', 'right')
+  assert.ok(closed)
+  data = Buffer.concat([png.subarray(0, 8), Buffer.alloc(120)])
+  await assert.rejects(downloadDesignRender('saved', 'right'), /无效的 PNG/)
+  data = png.subarray(0, -1)
+  await assert.rejects(downloadDesignRender('saved', 'right'), /无效的 PNG/)
+  data = Buffer.concat([png.subarray(0, 8), png.subarray(-12)])
+  await assert.rejects(downloadDesignRender('saved', 'right'), /decode failed/)
   await assert.rejects(downloadDesignRender('saved', 'left'), /无效的 PNG/)
   await assert.rejects(downloadDesignRender('saved', 'front'), /尚未就绪/)
   assert.deepEqual(files, ['FS62-right.png'])

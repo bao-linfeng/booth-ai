@@ -653,7 +653,9 @@ function selectConceptButtonLabel(index: number) {
 
 function ensureSignedIn() {
   if (authStore.isLoggedIn) return true
-  void router.push({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
+  const route = router.currentRoute.value
+  // 背景图页面挂载时自动打开弹窗，后退时不能再次进入登录跳转。
+  void router.push({ path: '/login', query: { redirect: route.fullPath }, replace: route.name === 'Background' })
   return false
 }
 
@@ -1161,6 +1163,7 @@ async function toggleCanvasJob(jobId: string) {
 .design-header h1 { margin: 0; color: hsl(var(--foreground)); font-size: clamp(2.2rem, 5vw, 3.5rem); font-weight: 600; letter-spacing: -.05em; line-height: 1.08; }
 .design-intro { max-width: 650px; margin: 1rem 0 0; color: hsl(var(--muted-foreground)); line-height: 1.8; }
 .design-page :deep([data-layout-draft]) { margin-bottom: 1rem; }
+.design-page:dir(rtl) :is(h1, h2, .design-option__eyebrow) { letter-spacing: normal; line-height: 1.5; }
 .design-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .design-option { display: flex; min-height: 380px; flex-direction: column; padding: clamp(1.4rem, 3vw, 2rem); border: 1px solid hsl(var(--border)); border-radius: 1rem; background: hsl(var(--card)); }
 .design-option--reference { background: linear-gradient(145deg, hsl(var(--card)), hsl(var(--primary) / .06)); }

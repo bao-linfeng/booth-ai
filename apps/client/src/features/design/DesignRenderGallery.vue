@@ -7,8 +7,8 @@ import { downloadDesignRender, getDesignModelJob, type DesignRenderView } from '
 
 const props = defineProps<{
   jobId: string
-  images: Partial<Record<DesignRenderView, string>>
 }>()
+const images = defineModel<Partial<Record<DesignRenderView, string>>>('images', { required: true })
 const camera = defineModel<DesignRenderView>({ required: true })
 const views = [
   { id: 'front', label: '正面平视' },
@@ -16,15 +16,33 @@ const views = [
   { id: 'right', label: '右侧鸟瞰' },
 ] as const
 type View = typeof views[number]
-const available = computed(() => views.filter(view => props.images[view.id]))
+const available = computed(() => views.filter(view => images.value[view.id]))
 const current = computed(() => available.value.find(view => view.id === camera.value) ?? available.value[0])
-const preview = ref<{ view: View; src: string; retried: boolean; failed: boolean }>()
+const preview = ref<{ view: View; retried: boolean; failed: boolean }>()
 const downloading = ref<DesignRenderView>()
 const downloadError = ref('')
 
 function openPreview(view: View) {
-  const src = props.images[view.id]
-  if (src) preview.value = { view, src, retried: false, failed: false }
+  if (images.value[view.id]) preview.value = { view, retried: false, failed: false }
+}
+
+// 主图、缩略图和灯箱同时失效时共享一次取链，防止损坏的图片反复请求。
+let refreshing: Promise<void> | undefined
+let galleryRetried = false
+
+function refreshImages() {
+  galleryRetried = true
+  refreshing ??= getDesignModelJob(props.jobId)
+    .then(job => {
+      if (job.previews) images.value = { ...images.value, ...job.previews }
+    })
+    .catch(() => { /* 保留原图，灯箱提供失败提示 */ })
+    .finally(() => { refreshing = undefined })
+  return refreshing
+}
+
+function onGalleryError() {
+  if (!galleryRetried) void refreshImages()
 }
 
 async function refreshPreview() {
@@ -32,14 +50,9 @@ async function refreshPreview() {
   if (!image) return
   if (!image.retried) {
     image.retried = true
-    try {
-      const job = await getDesignModelJob(props.jobId)
-      const src = job.previews?.[image.view.id]
-      if (src && src !== image.src) {
-        image.src = src
-        return
-      }
-    } catch { /* 刷新失败时在预览弹窗内提示 */ }
+    const src = images.value[image.view.id]
+    await refreshImages()
+    if (images.value[image.view.id] !== src) return
   }
   image.failed = true
 }
@@ -60,12 +73,12 @@ async function download(view: View) {
 
 <template>
   <button v-if="current" type="button" class="wb-render-stage" :aria-label="'查看' + current.label + '原图'" @click="openPreview(current)">
-    <img :src="images[current.id]" :alt="current.label">
+    <img :src="images[current.id]" :alt="current.label" @error="onGalleryError">
   </button>
   <div class="wb-render-cameras" role="group" aria-label="选择效果图视角">
     <div v-for="view in available" :key="view.id" class="render-card">
       <button type="button" class="render-select" :aria-pressed="current?.id === view.id" @click="camera = view.id">
-        <img :src="images[view.id]" alt="">
+        <img :src="images[view.id]" alt="" @error="onGalleryError">
         <span>{{ view.label }}</span>
       </button>
       <div class="render-actions">
@@ -81,7 +94,7 @@ async function download(view: View) {
   </div>
   <p v-if="downloadError" class="text-sm text-destructive" role="alert">{{ downloadError }}</p>
   <ImageLightbox
-    :open="!!preview" :src="preview?.src" :alt="preview?.view.label" :title="preview?.view.label" description="展台效果图原图"
+    :open="!!preview" :src="preview && images[preview.view.id]" :alt="preview?.view.label" :title="preview?.view.label" description="展台效果图原图"
     :image-error="preview?.failed" @image-error="refreshPreview"
     @update:open="open => { if (!open) preview = undefined }"
   />

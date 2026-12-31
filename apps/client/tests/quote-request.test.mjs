@@ -121,9 +121,11 @@ for (const manual of [false, true]) {
     const options = { manual, customerService: true, ...(manual ? { auth: { isLoggedIn: false, currentUser: null }, draft: { owner: null } } : {}) }
     let mounted = await mount(options)
     try {
+      if (manual) assert.match(mounted.container.textContent, /无需登录即可提交/)
       assertNoNode(mounted.container.querySelector('[data-cs-send-context]'), 'no project before submission')
       await submit(mounted)
       assert.match(mounted.container.textContent, /申请已受理/)
+      if (manual) assert.match(mounted.container.textContent, /注册或登录灵通账号后，即可在“我的项目”中查看此申请的跟进进度/)
       assert.match(mounted.container.textContent, /PJ-001/)
       assert.doesNotMatch(mounted.container.textContent, /REQ-001/)
       const button = mounted.container.querySelector('[data-cs-send-context]')

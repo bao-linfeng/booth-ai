@@ -1286,9 +1286,10 @@ test('render gallery previews and downloads a thumbnail independently of the mai
   const root = document.createElement('div')
   document.body.append(root)
   const camera = ref('right')
-  const images = { front: '/front.png', left: '/left.png', right: '/right.png' }
+  const images = ref({ front: '/front.png', left: '/left.png', right: '/right.png' })
   const app = createApp({ render: () => h(Gallery, {
-    jobId: 'saved', images, modelValue: camera.value,
+    jobId: 'saved', images: images.value, modelValue: camera.value,
+    'onUpdate:images': value => { images.value = value },
     'onUpdate:modelValue': value => { camera.value = value },
   }) })
   app.mount(root)
@@ -1309,9 +1310,22 @@ test('render gallery previews and downloads a thumbnail independently of the mai
   await nextTick()
   const image = document.querySelector('[role="dialog"] img')
   assert.equal(image?.getAttribute('src'), '/front.png')
+  let renewals = 0
+  const api = globalThis.__designApi
+  globalThis.__designApi = () => { renewals++; return api() }
   image.dispatchEvent(new window.Event('error'))
+  const thumbnail = root.querySelector('.render-select img')
+  thumbnail.dispatchEvent(new window.Event('error'))
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(image.getAttribute('src'), '/new-front.png')
+  assert.equal(thumbnail.getAttribute('src'), '/new-front.png')
+  thumbnail.dispatchEvent(new window.Event('error'))
+  assert.equal(renewals, 1)
   assert.equal(camera.value, 'right')
   assert.equal(root.querySelector('.wb-render-stage img')?.getAttribute('src'), '/right.png')
+  document.querySelector('[role="dialog"] button').click()
+  await nextTick()
+  thumbnail.closest('button').click()
+  await nextTick()
+  assert.equal(root.querySelector('.wb-render-stage img')?.getAttribute('src'), '/new-front.png')
 })
