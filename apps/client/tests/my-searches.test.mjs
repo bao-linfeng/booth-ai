@@ -125,6 +125,25 @@ test('collapsed record shows requirement summary, time, thumbnails and generatio
   await mounted.close()
 })
 
+test('collapsed thumbnail icons navigate independently to the matching tasks', async t => {
+  const mounted = await mount()
+  t.after(mounted.close)
+  const card = mounted.container.querySelector('[data-record="search-1"]')
+  for (const [label, target] of [
+    ['查看 SC-1 品牌定制任务', `/themes/${themeJobId}?from=matches`],
+    ['查看 SC-1 四面素材任务', `/artworks/${artworkJobId}?from=matches`],
+    ['查看 SC-2 品牌定制任务', '/themes/theme-running?from=matches'],
+  ]) {
+    const link = card.querySelector(`a[aria-label="${label}"]`)
+    assert.ok(link, label)
+    link.click()
+    await settle()
+    assert.equal(mounted.router.currentRoute.value.fullPath, target)
+    await mounted.router.push('/history/matches')
+  }
+  assert.equal(card.querySelectorAll('a[href^="/themes/"], a[href^="/artworks/"]').length, 3)
+})
+
 test('random match summary agrees with the expanded recommendations', async t => {
   const random = record({
     mode: 'random', counts: { direct: 0, reference: 0, random: 3, total: 3 },

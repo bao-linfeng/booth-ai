@@ -64,6 +64,10 @@ function getMatchLabel(matchType: string) {
   return t('searches.matchRandom')
 }
 
+const taskLink = (type: 'themes' | 'artworks', jobId: string) => ({
+  path: `/${type}/${encodeURIComponent(jobId)}`,
+  query: { from: 'matches' },
+})
 const detailLink = (code: string, matchId: string) => ({ path: `/schemes/${encodeURIComponent(code)}`, query: { matchId, from: 'matches' } })
 
 onMounted(() => load())
@@ -72,16 +76,7 @@ onMounted(() => load())
 <template>
   <MainLayout>
     <main id="main-content" class="studio-page">
-      <header class="flex flex-wrap items-center justify-between gap-4">
-        <div class="space-y-2">
-          <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
-          <p class="text-sm text-muted-foreground">{{ t('searches.pageNote') }}</p>
-        </div>
-        <Button as-child>
-          <RouterLink to="/match">{{ t('searches.reSearch') }}<ArrowRight class="ml-2 size-4" /></RouterLink>
-        </Button>
-      </header>
-      <HistoryNav active="searches" />
+      <HistoryNav active="searches" action-to="/match" :action-label="t('searches.reSearch')" />
 
         <div v-if="loading && !list" role="status" class="flex items-center gap-3 p-6">
           <Loader2 class="size-5 animate-spin" />{{ t('searches.loading') }}
@@ -127,18 +122,29 @@ onMounted(() => load())
                 </div>
 
                 <div v-if="record.items.length" class="flex flex-wrap items-center gap-3">
-                  <RouterLink
-                    v-for="item in record.items.slice(0, thumbnailLimit)" :key="item.code" :to="detailLink(item.code, record.id)"
-                    :aria-label="t('searches.viewSchemeAriaLabel', { code: item.code })"
-                    class="relative block aspect-video w-28 md:w-40 shrink-0 overflow-hidden rounded-md border bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <img v-if="item.thumbnail" :src="item.thumbnail" :alt="item.code" class="h-full w-full object-contain" loading="lazy" />
-                    <Image v-else class="absolute inset-0 m-auto size-5 opacity-40" aria-hidden="true" />
-                    <span v-if="item.theme || item.artwork" class="absolute bottom-1 right-1 flex gap-1 rounded bg-background/90 px-1 py-0.5 text-primary">
-                      <Palette v-if="item.theme" class="size-3" aria-hidden="true" /><span v-if="item.theme" class="sr-only">{{ t('searches.hasTheme') }}</span>
-                      <PanelsTopLeft v-if="item.artwork" class="size-3" aria-hidden="true" /><span v-if="item.artwork" class="sr-only">{{ t('searches.hasArtwork') }}</span>
-                    </span>
-                  </RouterLink>
+                  <div v-for="item in record.items.slice(0, thumbnailLimit)" :key="item.code"
+                    class="relative aspect-video w-28 shrink-0 rounded-md border bg-muted/40 md:w-40">
+                    <RouterLink :to="detailLink(item.code, record.id)"
+                      :aria-label="t('searches.viewSchemeAriaLabel', { code: item.code })"
+                      class="block size-full overflow-hidden rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <img v-if="item.thumbnail" :src="item.thumbnail" :alt="item.code" class="h-full w-full object-contain" loading="lazy" />
+                      <Image v-else class="absolute inset-0 m-auto size-5 opacity-40" aria-hidden="true" />
+                    </RouterLink>
+                    <div v-if="item.theme || item.artwork" class="absolute bottom-1 right-1 flex rounded bg-background/90 text-primary">
+                      <RouterLink v-if="item.theme" :to="taskLink('themes', item.theme.jobId)"
+                        :aria-label="t('searches.viewThemeTask', { code: item.code })"
+                        :title="t('searches.viewThemeTask', { code: item.code })"
+                        class="grid size-6 place-items-center rounded hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring md:size-7">
+                        <Palette class="size-4" aria-hidden="true" />
+                      </RouterLink>
+                      <RouterLink v-if="item.artwork" :to="taskLink('artworks', item.artwork.jobId)"
+                        :aria-label="t('searches.viewArtworkTask', { code: item.code })"
+                        :title="t('searches.viewArtworkTask', { code: item.code })"
+                        class="grid size-6 place-items-center rounded hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring md:size-7">
+                        <PanelsTopLeft class="size-4" aria-hidden="true" />
+                      </RouterLink>
+                    </div>
+                  </div>
                   <span v-if="record.items.length > thumbnailLimit" class="text-sm text-muted-foreground">{{ t('searches.moreSchemes', { count: record.items.length - thumbnailLimit }) }}</span>
                 </div>
                 <p v-else class="text-sm text-muted-foreground">{{ t('searches.noSchemes') }}</p>
@@ -182,7 +188,7 @@ onMounted(() => load())
                         </Button>
                         <div class="space-y-1 text-xs text-muted-foreground">
                           <p>{{ formatDate(item.theme.createdAt) }}</p>
-                          <RouterLink :to="`/themes/${encodeURIComponent(item.theme.jobId)}?from=matches`" :aria-label="t('searches.viewThemeTask', { code: item.code })" class="inline-flex items-center gap-1 text-primary hover:underline">{{ t('searches.viewTask') }}<ArrowRight class="size-3" aria-hidden="true" /></RouterLink>
+                          <RouterLink :to="taskLink('themes', item.theme.jobId)" :aria-label="t('searches.viewThemeTask', { code: item.code })" class="inline-flex items-center gap-1 text-primary hover:underline">{{ t('searches.viewTask') }}<ArrowRight class="size-3" aria-hidden="true" /></RouterLink>
                         </div>
                       </div>
                     </div>
@@ -202,7 +208,7 @@ onMounted(() => load())
                         </div>
                         <div class="space-y-1 text-xs text-muted-foreground">
                           <p>{{ formatDate(item.artwork.createdAt) }}</p>
-                          <RouterLink :to="`/artworks/${encodeURIComponent(item.artwork.jobId)}?from=matches`" :aria-label="t('searches.viewArtworkTask', { code: item.code })" class="inline-flex items-center gap-1 text-primary hover:underline">{{ t('searches.viewTask') }}<ArrowRight class="size-3" aria-hidden="true" /></RouterLink>
+                          <RouterLink :to="taskLink('artworks', item.artwork.jobId)" :aria-label="t('searches.viewArtworkTask', { code: item.code })" class="inline-flex items-center gap-1 text-primary hover:underline">{{ t('searches.viewTask') }}<ArrowRight class="size-3" aria-hidden="true" /></RouterLink>
                         </div>
                       </div>
                     </div>

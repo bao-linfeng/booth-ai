@@ -15,9 +15,6 @@ export function breadcrumbs(route: RouteLocationNormalizedLoaded, context: Bread
   if (typeof titleKey !== 'string') return []
   const current = { titleKey }
 
-  if (section === 'history' && route.name !== 'HistoryDesigns') {
-    return [{ titleKey: 'titles.workbenchHistory', to: '/history' }, current]
-  }
   if (section === 'projects' && route.name !== 'Projects') {
     return [{ titleKey: 'titles.myProjects', to: '/projects' }, current]
   }

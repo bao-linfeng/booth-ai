@@ -6,7 +6,6 @@ import { useAuthStore } from '@/stores/auth'
 import MainLayout from '@/layouts/MainLayout.vue'
 import HistoryNav from '@/components/HistoryNav.vue'
 import DesignCollection from '@/features/design/DesignCollection.vue'
-import { Button } from '@/components/ui/button'
 
 const DesignStudio = defineAsyncComponent(() => import('@/pages/Design.vue'))
 const route = useRoute()
@@ -21,17 +20,11 @@ const tab = computed(() => {
 <template>
   <MainLayout>
     <main id="main-content" class="studio-page">
-      <header class="flex flex-wrap items-center justify-between gap-4">
-        <div class="space-y-2">
-          <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
-        </div>
-        <Button as-child>
-          <RouterLink :to="tab === 'art' ? '/background' : '/design'">
-            {{ t(tab === 'art' ? 'aiWorkbench.visualAction' : 'aiWorkbench.newDesign') }}
-          </RouterLink>
-        </Button>
-      </header>
-      <HistoryNav :active="tab" />
+      <HistoryNav
+        :active="tab"
+        :action-to="tab === 'art' ? '/background' : '/design'"
+        :action-label="t(tab === 'art' ? 'aiWorkbench.visualAction' : 'aiWorkbench.newDesign')"
+      />
       <DesignCollection v-if="tab === 'designs'" from="designs" />
       <DesignStudio v-else-if="auth.currentUser" :key="tab + auth.currentUser.id" :history-tab="tab" />
       <RouterLink v-else :to="{ path: '/login', query: { redirect: route.fullPath } }">{{ t('aiWorkbench.loginHistory') }}</RouterLink>

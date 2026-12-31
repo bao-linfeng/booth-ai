@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { Button } from '@/components/ui/button'
 import { useI18n } from 'vue-i18n'
 
-defineProps<{ active: 'designs' | 'searches' | 'concept' | 'art' }>()
+defineProps<{ active: 'designs' | 'searches' | 'concept' | 'art', actionTo: string, actionLabel: string }>()
 const { t } = useI18n()
 const categories = [
   { id: 'designs', label: 'aiWorkbench.myDesigns', to: '/history/designs' },
@@ -12,6 +13,13 @@ const categories = [
 </script>
 
 <template>
+  <header class="flex flex-wrap items-center justify-between gap-4">
+    <h1 class="studio-title">{{ t('titles.workbenchHistory') }}</h1>
+    <p v-if="active === 'searches'" class="sr-only">{{ t('searches.pageNote') }}</p>
+    <Button as-child>
+      <RouterLink :to="actionTo">{{ actionLabel }}</RouterLink>
+    </Button>
+  </header>
   <nav class="flex flex-wrap gap-2 border-b pb-3" :aria-label="t('titles.workbenchHistory')">
     <RouterLink v-for="category in categories" :key="category.id" :to="category.to"
       :aria-current="active === category.id ? 'page' : undefined"

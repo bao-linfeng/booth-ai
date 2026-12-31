@@ -158,14 +158,13 @@ test('editor identity follows the design, while design and background have disti
 
 
 test('breadcrumbs follow client navigation across primary pages, tools and record categories', async () => {
-  for (const url of ['/', '/history', '/history/designs', '/projects', '/profile', '/login']) {
+  for (const url of ['/', '/history', '/history/designs', '/history/matches', '/history/concepts', '/history/backgrounds', '/projects', '/profile', '/login']) {
     assert.deepEqual(breadcrumbs(await navigate(url)), [], url)
   }
   for (const [url, links] of Object.entries({
     '/match': ['/'], '/design': ['/'], '/background': ['/'], '/editor/new': ['/', '/design'],
     '/custom-request': ['/', '/match'], '/schemes/A': ['/', '/match'],
     '/themes/1': ['/', '/match'], '/artworks/1': ['/', '/match'],
-    '/history/matches': ['/history'], '/history/concepts': ['/history'], '/history/backgrounds': ['/history'],
     '/projects/1': ['/projects'],
   })) {
     const route = await navigate(url)

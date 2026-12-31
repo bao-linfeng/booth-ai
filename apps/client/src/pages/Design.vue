@@ -811,7 +811,7 @@ async function toggleCanvasJob(jobId: string) {
 
 <template>
   <component :is="historyTab ? 'div' : MainLayout">
-    <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="{ 'design-page': !historyTab }">
+    <component :is="historyTab ? 'div' : 'main'" :id="historyTab ? undefined : 'main-content'" :class="historyTab ? 'space-y-4 md:space-y-5' : 'design-page'">
 
       <header v-if="!historyTab" class="design-header">
         <h1>{{ t(artMode ? 'designStudio.canvasTitle' : 'designStudio.heading') }}</h1>
@@ -961,7 +961,7 @@ async function toggleCanvasJob(jobId: string) {
         <Button variant="outline" @click="loadHistory">{{ t('common.retry') }}</Button>
       </div>
       <p v-else-if="!capabilitiesLoaded && (historyTab || artMode)" role="status">{{ t('designStudio.historyLoading') }}</p>
-      <p v-else-if="(historyTab || artMode) && !(artMode ? canvasJobHistory.length : recentJobs.length)" class="mt-6 text-muted-foreground">{{ t('designStudio.historyEmpty') }}</p>
+      <p v-else-if="(historyTab || artMode) && !(artMode ? canvasJobHistory.length : recentJobs.length)" class="text-muted-foreground" :class="{ 'mt-6': !historyTab }">{{ t('designStudio.historyEmpty') }}</p>
 
       <section v-if="recentJobs.length && !artMode" class="design-history">
         <h2 v-if="!historyTab">{{ t('designStudio.historyTitle') }}</h2>
@@ -1199,13 +1199,13 @@ async function toggleCanvasJob(jobId: string) {
 .design-unavailable { margin: 0; padding: .75rem; border: 1px solid hsl(var(--border)); border-radius: .6rem; color: hsl(var(--muted-foreground)); font-size: .8rem; }
 .design-error { margin: 0; color: hsl(var(--destructive)); font-size: .8rem; }
 .design-dialog-footer { display: flex; justify-content: flex-end; gap: .6rem; }
-.design-results,.design-history { margin-top: 2rem; }
+.design-results,.design-page .design-history { margin-top: 2rem; }
 .design-results__heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .design-results__heading--concept { align-items: baseline; flex-wrap: wrap; gap: .25rem 1rem; }
 .design-results__heading h2,.design-history h2 { margin: 0; color: hsl(var(--foreground)); font-size: 1.5rem; font-weight: 600; }
 .design-job-status { color: hsl(var(--muted-foreground)); font-size: .82rem; }
-.design-history__list { display: grid; gap: .55rem; margin-top: 1rem; }
-.design-canvas-history { margin-top: 2rem; }
+.design-history__list { display: grid; gap: .55rem; }
+.design-history h2 + .design-history__list { margin-top: 1rem; }
 .design-task-loading { margin: 0; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: .85rem; }
 .design-task-results { display: grid; gap: 1rem; padding-top: .9rem; border-top: 1px solid hsl(var(--border)); }
 .design-task-results__heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; }
