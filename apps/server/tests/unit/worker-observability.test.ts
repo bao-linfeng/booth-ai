@@ -12,6 +12,7 @@ import { providerRequestId } from '../../src/infra/ai/image.js';
 import { migrationReadiness, readMigrations } from '../../src/infra/migrations.js';
 import { createWebhookSender, WebhookDeliveryError } from '../../src/infra/webhook.js';
 import { PROJECT_NOTIFICATION_MAX_ATTEMPTS, projectNotificationBackoffSeconds } from '../../src/modules/projects/notifications.js';
+import { createConsumerGroup } from '../../src/workers/consumers.js';
 import { createJobStats } from '../../src/workers/metrics.js';
 import { deliverProjectNotifications } from '../../src/workers/project-notifications.js';
 import { createScheduler } from '../../src/workers/scheduler.js';
@@ -24,6 +25,47 @@ function recordingLogger() {
   const log = { info: at('info'), warn: at('warn'), error: at('error'), debug: at('debug'), child: () => log } as unknown as Logger;
   return { log, entries };
 }
+
+test('canvas artwork pause and recovery affect health, and shutdown drains all consumers before producers', async () => {
+  const scheduler = createScheduler([], recordingLogger().log);
+  const closed: string[] = [];
+  let finishJob!: () => void;
+  const job = new Promise<void>(resolve => {
+    finishJob = resolve;
+  });
+
+  let paused = false;
+  function consumer(name: string, active?: Promise<void>) {
+    return {
+      worker: {
+        isRunning: () => true,
+        isPaused: () => name === 'canvasArtwork' && paused,
+        async close() {
+          closed.push(name + 'Worker');
+          await active;
+        },
+      },
+      queue: {
+        async close() {
+          closed.push(name + 'Queue');
+        },
+      },
+    };
+  }
+  const consumers = createConsumerGroup({ canvasArtworkWorker: consumer('canvasArtwork', job), themeWorker: consumer('theme') });
+  assert.equal(scheduler.health(consumers.health()).healthy, true);
+  paused = true;
+  assert.deepEqual(scheduler.health(consumers.health()).problems, ['consumer:canvasArtworkWorker']);
+  paused = false;
+  assert.equal(scheduler.health(consumers.health()).healthy, true);
+  const closing = consumers.close(Promise.resolve());
+
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(closed, ['canvasArtworkWorker', 'themeWorker']);
+  finishJob();
+  await closing;
+  assert.deepEqual(closed, ['canvasArtworkWorker', 'themeWorker', 'canvasArtworkQueue', 'themeQueue']);
+});
 
 test('scheduler isolates task failures so later dispatchers still run', async () => {
   const ran: string[] = [];

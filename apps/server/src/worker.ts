@@ -38,6 +38,7 @@ import { deliverProjectNotifications } from './workers/project-notifications.js'
 import { deliverQuotationEmails } from './workers/quotation-emails.js';
 import { deliverReceiptEmails } from './workers/receipt-emails.js';
 import { createSmtpSender } from './infra/mailer.js';
+import { createConsumerGroup } from './workers/consumers.js';
 import { createScheduler, type ScheduledTask } from './workers/scheduler.js';
 
 // Slow external deliveries and hourly maintenance run in their own lane so they never hold up outbox dispatch,
@@ -265,6 +266,15 @@ async function main() {
   await designRenderWorker.waitUntilReady();
   await layoutWorker.waitUntilReady();
 
+  const consumers = createConsumerGroup({
+    themeWorker: { worker: themeWorker, queue: themeQueue },
+    artworkWorker: { worker: artworkWorker, queue: artworkQueue },
+    canvasArtworkWorker: { worker: canvasArtworkWorker, queue: canvasArtworkQueue },
+    conceptWorker: { worker: conceptWorker, queue: conceptQueue },
+    fs62RenderWorker: { worker: designRenderWorker, queue: designRenderQueue },
+    layoutWorker: { worker: layoutWorker, queue: layoutQueue },
+    csWorker: { worker: csWorker, queue: csQueue },
+  });
   const generationQueues = { theme: themeQueue, artwork: artworkQueue, canvas_artwork: canvasArtworkQueue };
   const tasks: ScheduledTask[] = [
     {
@@ -466,12 +476,7 @@ async function main() {
       const report = scheduler.health({
         consumerRedis: consumerRedis.status === 'ready',
         producerRedis: producerRedis.status === 'ready',
-        themeWorker: themeWorker.isRunning(),
-        artworkWorker: artworkWorker.isRunning(),
-        conceptWorker: conceptWorker.isRunning(),
-        fs62RenderWorker: designRenderWorker.isRunning(),
-        layoutWorker: layoutWorker.isRunning(),
-        csWorker: csWorker.isRunning(),
+        ...consumers.health(),
       });
       // Right after start the first passes are still running; report "unhealthy" only once they had time to finish.
       const settled = lastHealthy !== undefined || report.healthy || Date.now() - startedAt > STARTUP_GRACE_MS;
@@ -498,25 +503,7 @@ async function main() {
     draining.abort();
     log.info('Worker draining; waiting for in-flight jobs to reach a checkpoint');
     const deadline = setTimeout(() => process.exit(1), SHUTDOWN_TIMEOUT_MS).unref();
-    // Close every consumer at once so none keeps taking new jobs while another is still draining.
-    const closing = Promise.all([
-      themeWorker.close(),
-      artworkWorker.close(),
-      conceptWorker.close(),
-      designRenderWorker.close(),
-      layoutWorker.close(),
-      csWorker.close(),
-    ]);
-    await healthLoop;
-    await rm(heartbeatPath, { force: true });
-    await lanes;
-    await closing;
-    await themeQueue.close();
-    await artworkQueue.close();
-    await conceptQueue.close();
-    await designRenderQueue.close();
-    await layoutQueue.close();
-    await csQueue.close();
+    await Promise.all([healthLoop.then(() => rm(heartbeatPath, { force: true })), consumers.close(lanes)]);
     consumerRedis.disconnect();
     producerRedis.disconnect();
     await database.end();
