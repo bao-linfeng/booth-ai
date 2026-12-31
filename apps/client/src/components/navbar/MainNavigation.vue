@@ -11,6 +11,7 @@ import { appLocale } from '@/plugins/i18n'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetTrigger } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
+import ChatButton from '@/features/customer-service/ChatButton.vue'
 import UserAvatar from './UserAvatar.vue'
 
 const route = useRoute()
@@ -74,6 +75,7 @@ watch(isDesktop, (value) => { if (value) mobileMenuOpen.value = false })
       <div class="ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 sm:gap-2">
         <LanguageToggle />
         <ThemingSettings />
+        <ChatButton />
         <UserAvatar />
 
         <Sheet v-model:open="mobileMenuOpen">

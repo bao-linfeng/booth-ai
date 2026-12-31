@@ -18,6 +18,7 @@ const revisionErrors = new Map([
 interface SubmissionOptions<T extends { requestKey: string }> {
   draft: Pick<RequestDraft, 'receipt' | 'owner' | 'persist'> & { pending: Ref<T | null> }
   resumeEditing?: () => Promise<void>
+  onRouteUnavailable?: () => void
   error: Ref<string>
   /** 仅资料版本变动时，需刷新上下文后重新确认 */
   conflict?: Ref<boolean>
@@ -75,6 +76,15 @@ export function useRequestSubmission<T extends { requestKey: string }>(options: 
     } catch (failure: unknown) {
       const status = (failure as { response?: { status?: number } }).response?.status ?? (failure as { statusCode?: number }).statusCode
       const reason = (failure as { data?: { error?: { reason?: string } } }).data?.error?.reason
+      if (reason === 'ROUTE_NOT_FOUND' && options.onRouteUnavailable) {
+        // 旧请求的首次受理结果仍未知，恢复服务后须用原幂等键重试。
+        if (!retry) {
+          pending.value = null
+          draft.persist()
+        }
+        options.onRouteUnavailable()
+        return
+      }
       const limited = status === 429 && reason === 'RATE_LIMITED'
       const keepRequest = !status || status >= 500 || status === 408 || (status === 429 && (!limited || retry))
         || (status === 409 && reason === 'DESIGN_QUOTE_FILE_FAILED')

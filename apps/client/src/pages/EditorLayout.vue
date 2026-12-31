@@ -135,6 +135,7 @@ function finishGesture(event?: PointerEvent) {
   if (preview.value && event?.type === 'pointerup' && JSON.stringify(preview.value) !== JSON.stringify(committed.value)) {
     committed.value = preview.value
   }
+  if (!event && pointer !== undefined) canvas.value?.cancelDrag(pointer)
   pointer = undefined
   preview.value = null
 }
@@ -167,7 +168,9 @@ function keyboard(event: KeyboardEvent) {
   if (target instanceof Element && target.closest('input, textarea, select, [contenteditable=true], [role=combobox], [role=dialog], [role=listbox]')) return
   const key = event.key.toLowerCase()
   if (key === 'escape') {
-    if (fullscreen.value) fullscreen.value = false
+    if (event.repeat) return
+    if (preview.value) finishGesture()
+    else if (fullscreen.value) fullscreen.value = false
     else select(null)
   } else if (preview.value) return
   else if (event.metaKey || event.ctrlKey) {
@@ -246,7 +249,7 @@ onBeforeUnmount(() => {
           </template>
           <template #footer>
             <p v-if="(fullscreen || collapsed) && editError" role="alert" class="px-3 text-xs text-destructive">{{ editError }}</p>
-            <footer class="design-layout-foot"><span>{{ panMode || space ? '拖动画布平移 · 滚轮缩放' : selected?.locked ? '已锁定，解锁后可编辑' : selected ? 'Alt 拖动取消吸附 · 方向键微调 · Shift 精调 1 mm' : '滚轮缩放 · 空格拖动平移 · 点击构件编辑' }}</span>
+            <footer class="design-layout-foot"><span>{{ panMode || space ? '拖动画布平移 · 滚轮缩放' : selected?.locked ? '已锁定，解锁后可编辑' : selected ? 'Esc 取消拖动 · Alt 拖动取消吸附 · 方向键微调 · Shift 精调 1 mm' : '滚轮缩放 · 空格拖动平移 · 点击构件编辑' }}</span>
               <DesignLayoutChecks :entities="committed" :config="config" :fixture-models="fixtureModels" @select="inspectEntity" @fit="committed = $event" />
             </footer>
           </template>

@@ -700,6 +700,7 @@
     "errorServiceUnavailable": "O serviço de geração de materiais está temporariamente indisponível. Tente novamente mais tarde."
   },
   "designQuote": {
+    "paused": "Os orçamentos de design estão temporariamente indisponíveis. Não é possível carregar os dados, recalcular ou enviar solicitações. Consulte as solicitações anteriores em Meus projetos.",
     "reviewLayout": "Rever a disposição antes de pedir orçamento",
     "recalculateFirst": "Recalcular materiais antes de pedir orçamento",
     "logo": "Logotipo",
@@ -853,6 +854,7 @@
     "emptyDesc": "Você ainda não usou a seleção com IA para buscar projetos.",
     "startSearch": "Começar a escolher um projeto",
     "noSize": "Dimensões não informadas",
+    "randomCount": "Recomendações aleatórias: {count}",
     "resultCount": "{direct} para uso direto · {reference} referências",
     "viewSchemeAriaLabel": "Ver projeto {code}",
     "hasTheme": "Identidade alterada",

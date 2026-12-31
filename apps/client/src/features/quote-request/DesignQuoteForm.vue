@@ -14,6 +14,7 @@ import { useRequestDraft } from './useRequestDraft'
 import { useRequestSubmission } from './useRequestSubmission'
 import { useRequestValidation } from './useRequestValidation'
 import DesignQuoteSummary from './DesignQuoteSummary.vue'
+import DesignQuotePaused from './DesignQuotePaused.vue'
 import RequestFormFields from './RequestFormFields.vue'
 import RequestReceipt from './RequestReceipt.vue'
 
@@ -31,6 +32,7 @@ const notice = ref(saveNotice.value?.owner === owner ? saveNotice.value.message 
 saveNotice.value = undefined
 const context = shallowRef<DesignQuoteContext>()
 const loading = ref(false)
+const paused = ref(false)
 const conflict = ref(false)
 const error = ref('')
 const confirmed = ref(false)
@@ -62,6 +64,10 @@ async function refresh(recalculate = false, initial = false) {
     }
   } catch (failure) {
     const reason = (failure as { data?: { error?: { reason?: string } } }).data?.error?.reason
+    if (reason === 'ROUTE_NOT_FOUND') {
+      paused.value = true
+      return
+    }
     needsLayout.value = reason === 'DESIGN_DRAFT_LAYOUT_REQUIRED'
     conflict.value = true
     error.value = productSystemError(failure) || t(reasonMessages[reason ?? ''] || 'projects.errorLoadFailed')
@@ -70,6 +76,7 @@ async function refresh(recalculate = false, initial = false) {
 
 const { busy, submit } = useRequestSubmission<DesignQuoteRequest>({
   draft, error, conflict, resumeEditing: async () => { if (!context.value) await refresh() }, validate, reasonMessages, send: submitDesignQuote,
+  onRouteUnavailable: () => { paused.value = true },
   currentUserId: () => auth.currentUser?.id ?? null,
   ready: () => ready.value && confirmed.value && !conflict.value && !loading.value && auth.currentUser?.id === owner,
   messages: { accountChanged: 'quoteRequest.errorAccountChanged', rejected: 'quoteRequest.errorFormInvalid', network: 'quoteRequest.errorNetworkSubmit' },
@@ -80,6 +87,11 @@ const { busy, submit } = useRequestSubmission<DesignQuoteRequest>({
   },
 })
 const frozen = computed(() => busy.value || !!pending.value)
+function retryAfterPause() {
+  paused.value = false
+  if (pending.value) void submit()
+  else void refresh(false, !context.value)
+}
 function newRequest() {
   receipt.value = null
   draft.persist()
@@ -90,6 +102,11 @@ if (!receipt.value && !pending.value) void refresh(false, true)
 
 <template>
   <RequestReceipt v-if="receipt" :receipt="receipt" logged-in :guest-email="form.email" @new-request="newRequest" />
+  <DesignQuotePaused v-else-if="paused">
+    <Button variant="outline" type="button" @click="retryAfterPause">
+      {{ t(pending ? 'quoteRequest.retrySubmit' : 'quoteRequest.refreshAndConfirm') }}
+    </Button>
+  </DesignQuotePaused>
   <div v-else class="space-y-6">
     <h1 class="studio-title">{{ t('projects.sourceDesignQuote') }}</h1>
     <p v-if="notice" role="status" class="rounded-lg bg-muted p-3">{{ notice }}</p>

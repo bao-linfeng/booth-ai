@@ -125,6 +125,20 @@ test('collapsed record shows requirement summary, time, thumbnails and generatio
   await mounted.close()
 })
 
+test('random match summary agrees with the expanded recommendations', async t => {
+  const random = record({
+    mode: 'random', counts: { direct: 0, reference: 0, random: 3, total: 3 },
+    items: [1, 2, 3].map(id => scheme('R-' + id, { matchType: 'random' })),
+  })
+  const mounted = await mount({ get: () => ({ items: [random], total: 1, page: 1, pageSize: 20 }) })
+  t.after(mounted.close)
+  assert.match(mounted.container.textContent, /3 套随机推荐/)
+  assert.doesNotMatch(mounted.container.textContent, /0 套直接采用/)
+  button(mounted.container, '查看 3 套方案的成果').click()
+  await settle()
+  assert.equal([...mounted.container.querySelectorAll('li')].filter(item => item.textContent.includes('随机推荐')).length, 3)
+})
+
 test('expanding reveals task links, compact empty states and only the existing four-direction views', async () => {
   const mounted = await mount()
   const toggle = button(mounted.container, '查看 6 套方案的成果')

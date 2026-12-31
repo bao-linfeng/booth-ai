@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { Button } from '@/components/ui/button'
 import { designQuoteEnabled } from '@/features/quote-request/designQuote'
 import DesignQuoteForm from '@/features/quote-request/DesignQuoteForm.vue'
+import DesignQuotePaused from '@/features/quote-request/DesignQuotePaused.vue'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -17,7 +18,7 @@ const auth = useAuthStore()
       <Button v-else-if="designQuoteEnabled" as-child>
         <RouterLink :to="{ path: '/login', query: { redirect: $route.fullPath } }">{{ t('projects.loginAndReturn') }}</RouterLink>
       </Button>
-      <RouterLink v-else to="/history/designs">{{ t('aiWorkbench.myDesigns') }}</RouterLink>
+      <DesignQuotePaused v-else />
     </main>
   </MainLayout>
 </template>

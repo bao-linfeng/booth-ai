@@ -718,6 +718,7 @@
     "errorServiceUnavailable": "Il servizio di generazione dei materiali è temporaneamente non disponibile. Riprova più tardi."
   },
   "designQuote": {
+    "paused": "I preventivi di progettazione non sono al momento disponibili. Non è possibile caricare i dati, ricalcolare o inviare richieste. Consulta le richieste precedenti in I miei progetti.",
     "reviewLayout": "Verifica la disposizione prima del preventivo",
     "recalculateFirst": "Ricalcola i materiali prima del preventivo",
     "logo": "Logo",
@@ -871,6 +872,7 @@
     "emptyDesc": "Non hai ancora effettuato ricerche tramite la selezione AI.",
     "startSearch": "Inizia la selezione",
     "noSize": "Nessuna condizione dimensionale",
+    "randomCount": "Suggerimenti casuali: {count}",
     "resultCount": "{direct} utilizzabili · {reference} di riferimento",
     "viewSchemeAriaLabel": "Visualizza piano {code}",
     "hasTheme": "Tema modificato",

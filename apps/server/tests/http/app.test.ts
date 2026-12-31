@@ -585,13 +585,33 @@ test('requirements parse inject uses the enabled filter template, model messages
   );
 });
 
+test('disabling design quotes leaves project history available and removes only the quote endpoints', async t => {
+  const app = await buildApp({ ...config, designQuoteEnabled: false }, healthy, { pool: {}, redis: {}, storage: {} } as never);
+  t.after(() => app.close());
+  const paths = (await app.inject('/openapi.json')).json().paths;
+  assert.ok(paths['/api/v1/client/projects/{projectId}'].get);
+  assert.ok(paths['/api/v1/client/design/records/{designId}'].get);
+  const context = '/api/v1/client/design/records/{designId}/quote-context';
+  for (const url of [context, context + '/recalculate', '/api/v1/client/design-quote-requests']) {
+    assert.equal(paths[url], undefined);
+    const response = await app.inject({ method: url === context ? 'GET' : 'POST', url: url.replace('{designId}', 'test') });
+    assert.equal(response.statusCode, 404);
+    assert.equal(response.json().error.reason, 'ROUTE_NOT_FOUND');
+  }
+});
+
 test('every business route declares a success response schema except SSE streams', async t => {
   const app = await buildApp(config, healthy, { pool: {}, redis: {}, storage: {} } as never);
   t.after(() => app.close());
   const spec = (await app.inject('/openapi.json')).json<{
+    info: { description: string };
     paths: Record<string, Record<string, { responses?: Record<string, unknown> }>>;
   }>();
+  for (const prefix of ['/api/v1/client', '/api/v1/admin', '/health']) assert.ok(spec.info.description.includes(prefix));
   for (const path of [
+    'client/design/records/{designId}/quote-context',
+    'client/design/records/{designId}/quote-context/recalculate',
+    'client/design-quote-requests',
     'client/design/records/{designId}',
     'client/design/concept-jobs/{conceptJobId}/events',
     'client/design/background-jobs/{backgroundJobId}/events-ticket',

@@ -718,6 +718,7 @@
     "errorServiceUnavailable": "Der Dienst zur Materialgenerierung ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut."
   },
   "designQuote": {
+    "paused": "Designanfragen sind vorübergehend deaktiviert. Laden, Neuberechnen und Absenden sind derzeit nicht möglich. Bisherige Anfragen finden Sie unter „Meine Projekte“.",
     "reviewLayout": "Layout vor der Angebotsanfrage prüfen",
     "recalculateFirst": "Material vor der Angebotsanfrage neu berechnen",
     "logo": "Logo",
@@ -871,6 +872,7 @@
     "emptyDesc": "Sie haben den Lösungsfinder AI noch nicht zur Suche nach Designs verwendet.",
     "startSearch": "Beginnen Sie mit der Auswahl eines Designs",
     "noSize": "Keine Dimensionskriterien angegeben",
+    "randomCount": "Zufällige Empfehlungen: {count}",
     "resultCount": "{direct} gebrauchsfertige Designs · {reference} Referenzdesigns",
     "viewSchemeAriaLabel": "Design anzeigen {code}",
     "hasTheme": "Theme angepasst",

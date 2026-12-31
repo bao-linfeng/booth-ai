@@ -13,9 +13,10 @@ for (const name of ['window', 'document', 'navigator', 'history', 'localStorage'
 }
 Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_, run) => run() } })
 registerTS(() => ts)
-const server = await createServer({
+const createTestServer = (quoteEnabled = true) => createServer({
+  define: { 'import.meta.env.VITE_DESIGN_QUOTE_ENABLED': JSON.stringify(String(quoteEnabled)) },
   root: fileURLToPath(new URL('../', import.meta.url)), configFile: false,
-  server: { middlewareMode: true, hmr: false },
+  server: { middlewareMode: true, hmr: false, ws: false },
   optimizeDeps: { noDiscovery: true, include: [] },
   resolve: { alias: {
     '@': fileURLToPath(new URL('../src', import.meta.url)),
@@ -47,7 +48,30 @@ const server = await createServer({
     },
   }],
 })
+const server = await createTestServer()
 after(async () => { delete globalThis.__designApi; await server.close(); await window.happyDOM.close() })
+
+test('disabled client keeps history links on old quote pages without requesting quote data', async t => {
+  const disabled = await createTestServer(false)
+  t.after(() => disabled.close())
+  const { createApp, createRouter, createMemoryHistory } = await disabled.ssrLoadModule('virtual:app')
+  const { default: page } = await disabled.ssrLoadModule('/src/pages/DesignQuote.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/design/:designId/quote', component: page },
+    { path: '/projects', component: page }, { path: '/history/designs', component: page },
+  ] })
+  await router.push('/design/old/quote?revision=1')
+  const calls = []
+  globalThis.__designApi = async url => { calls.push(url); return { data: [] } }
+  const root = document.createElement('div')
+  const app = createApp(page)
+  app.use(router).mount(root)
+  t.after(() => app.unmount())
+  assert.match(root.textContent, /自主设计询价暂未开放/)
+  assert.ok(Boolean(root.querySelector('a[href="/projects"]')))
+  assert.ok(Boolean(root.querySelector('a[href="/history/designs"]')))
+  assert.equal(calls.some(url => url.includes('quote')), false)
+})
 
 test('unconfirmed generated walls expose their bound top arches for editing', async t => {
   const { createApp, h, nextTick } = await server.ssrLoadModule('virtual:app')
@@ -758,9 +782,13 @@ test('quick-saved AI layout reopens with a standard wall, updates one design and
   let version = 0
   let reads = 0
   let frozen
+  let paused = false
   state.failVersion = true
   globalThis.__designApi = async (url, options) => {
     const base = '/api/v1/client/design/records/' + designId + '/quote-context'
+    if (paused && (url.startsWith(base) || url.endsWith('/design-quote-requests'))) {
+      throw Object.assign(new Error('disabled'), { response: { status: 404 }, data: { error: { reason: 'ROUTE_NOT_FOUND' } } })
+    }
     if (url === base || url === base + '/recalculate') {
       reads++
       assert.equal(state.current, null)
@@ -835,7 +863,13 @@ test('quick-saved AI layout reopens with a standard wall, updates one design and
   await router.push('/design/' + designId + '/quote?revision=17')
   await until(() => root.textContent.includes('暂未确认受理结果'))
   const beforeRetry = reads
+  paused = true
   submit()
+  await until(() => root.textContent.includes('自主设计询价暂未开放'))
+  assert.deepEqual(JSON.parse(sessionStorage.getItem(draftKey)).pending, pending)
+  assert.ok(Boolean(root.querySelector('a[href="/projects"]')))
+  paused = false
+  click('重试确认本次申请')
   await until(() => root.textContent.includes('文件保存失败'))
   assert.doesNotMatch(root.textContent, /刷新资料并重新确认/)
   submit()
@@ -863,7 +897,12 @@ test('quick-saved AI layout reopens with a standard wall, updates one design and
   await until(() => router.currentRoute.value.path === '/projects/project-id')
   await until(() => root.textContent.includes('历史方案 · v17'))
   const beforeStale = reads
+  paused = true
   await router.push('/design/' + designId + '/quote?revision=16')
+  await until(() => root.textContent.includes('自主设计询价暂未开放'))
+  assert.equal(Boolean(root.querySelector('form')), false)
+  paused = false
+  click('刷新资料并重新确认')
   await until(() => !!check())
   assert.equal(reads, beforeStale + 1)
   assert.match(root.textContent, /链接中的设计版本已过期/)
@@ -1063,6 +1102,33 @@ test('history edits preserve workbench dimensions, refresh the BOM and save the 
   const door = root.querySelector('.design-plan-entity--door')
   const originalTransform = door.getAttribute('transform')
   await new Promise(resolve => setTimeout(resolve, 5))
+  const escape = async () => {
+    board.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+  }
+  await action('全屏')
+  for (const cancel of ['Escape', 'pointercancel']) {
+    dispatch(door, 'pointerdown', 500, 300)
+    await nextTick()
+    dispatch(board, 'pointermove', 500, 380)
+    await nextTick()
+    assert.notEqual(door.getAttribute('transform'), originalTransform)
+    if (cancel === 'Escape') await escape()
+    else dispatch(board, 'pointercancel', 500, 380)
+    await nextTick()
+    assert.equal(door.getAttribute('transform'), originalTransform)
+    dispatch(board, 'pointermove', 500, 340)
+    dispatch(board, 'pointerup', 500, 340)
+    await nextTick()
+    assert.equal(door.getAttribute('transform'), originalTransform)
+    assert.ok(door.classList.contains('is-selected'))
+    assert.ok(Boolean(root.querySelector('.is-fullscreen')))
+  }
+  await escape()
+  assert.equal(Boolean(root.querySelector('.is-fullscreen')), false)
+  assert.ok(door.classList.contains('is-selected'))
+  await escape()
+  assert.equal(door.classList.contains('is-selected'), false)
   await openPanel('构件库')
   dispatch(door, 'pointerdown', 500, 300)
   await nextTick()

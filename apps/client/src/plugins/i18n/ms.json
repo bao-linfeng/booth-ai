@@ -700,6 +700,7 @@
     "errorServiceUnavailable": "Perkhidmatan penjanaan bahan tidak tersedia buat sementara waktu. Sila cuba lagi kemudian."
   },
   "designQuote": {
+    "paused": "Sebut harga reka bentuk tidak tersedia buat sementara waktu. Maklumat tidak boleh dimuatkan, dikira semula atau dihantar. Lihat permohonan terdahulu dalam Projek Saya.",
     "reviewLayout": "Semak susun atur sebelum meminta sebut harga",
     "recalculateFirst": "Kira semula bahan sebelum meminta sebut harga",
     "logo": "Logo",
@@ -853,6 +854,7 @@
     "emptyDesc": "Anda belum menggunakan Pilihan Pintar AI untuk mencari reka bentuk.",
     "startSearch": "Mula memilih reka bentuk",
     "noSize": "Kriteria dimensi belum diisi",
+    "randomCount": "Cadangan rawak: {count}",
     "resultCount": "{direct} boleh digunakan terus · {reference} rujukan",
     "viewSchemeAriaLabel": "Lihat reka bentuk {code}",
     "hasTheme": "Tema telah ditukar",

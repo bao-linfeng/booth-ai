@@ -718,6 +718,7 @@
     "errorServiceUnavailable": "Le service de génération des visuels est temporairement indisponible. Veuillez réessayer plus tard."
   },
   "designQuote": {
+    "paused": "Les devis de conception sont momentanément indisponibles. Le chargement des données, le recalcul et l’envoi sont suspendus. Consultez vos demandes précédentes dans Mes projets.",
     "reviewLayout": "Vérifier le plan avant le devis",
     "recalculateFirst": "Recalculer les matériaux avant le devis",
     "logo": "Logo",
@@ -871,6 +872,7 @@
     "emptyDesc": "Vous n'avez pas encore effectué de recherche.",
     "startSearch": "Commencer la sélection",
     "noSize": "Aucune dimension renseignée",
+    "randomCount": "Recommandations aléatoires : {count}",
     "resultCount": "{direct} utilisable(s) · {reference} de référence",
     "viewSchemeAriaLabel": "Voir le stand {code}",
     "hasTheme": "Thème AI appliqué",

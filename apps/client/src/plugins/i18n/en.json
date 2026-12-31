@@ -963,6 +963,7 @@
     "errorServiceUnavailable": "The artwork generation service is temporarily unavailable. Please try again later."
   },
   "designQuote": {
+    "paused": "Design quotes are temporarily unavailable. You cannot load quote details, recalculate or submit a request. View previous requests in My Projects.",
     "reviewLayout": "Review layout before requesting a quote",
     "recalculateFirst": "Recalculate materials before requesting a quote",
     "logo": "Logo",
@@ -1122,6 +1123,7 @@
     "emptyDesc": "You have not matched any booth designs yet.",
     "startSearch": "Start choosing a design",
     "noSize": "No dimension criteria provided",
+    "randomCount": "Random recommendations: {count}",
     "resultCount": "{direct} ready-to-use designs · {reference} reference designs",
     "viewSchemeAriaLabel": "View design {code}",
     "hasTheme": "Theme customized",

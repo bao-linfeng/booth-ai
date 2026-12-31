@@ -718,6 +718,7 @@
     "errorServiceUnavailable": "四面素材の生成サービスは一時的に利用できません。しばらくしてから再試行してください。"
   },
   "designQuote": {
+    "paused": "デザインの見積もりは現在休止中です。見積もり情報の読み込み、再計算、送信はできません。送信済みの依頼は「マイプロジェクト」で確認できます。",
     "reviewLayout": "レイアウトを確認して見積依頼",
     "recalculateFirst": "部材を再計算して見積依頼",
     "logo": "ロゴ",
@@ -871,6 +872,7 @@
     "emptyDesc": "まだAI選定でプランを探したことがありません。",
     "startSearch": "プラン選定を始める",
     "noSize": "サイズ条件が未入力",
+    "randomCount": "ランダムなおすすめ {count} 件",
     "resultCount": "{direct}件直接採用・{reference}件参考",
     "viewSchemeAriaLabel": "プラン{code}を見る",
     "hasTheme": "テーマ変更済み",

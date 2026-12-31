@@ -54,7 +54,13 @@ export async function buildApp(config: Config, dependencies: HealthDependencies,
   await app.register(multipart, { limits: { fileSize: defaultUploadMaxBytes } });
   await app.register(swagger, {
     openapi: {
-      info: { title: 'Booth AI API', version: '0.1.0', description: '服务端基础设施接口；业务与既有账户接口待后续接入。' },
+      info: {
+        title: 'Booth AI API',
+        version: '0.1.0',
+        description: authDependencies
+          ? '参展商端（/api/v1/client）提供账户、方案匹配、展台设计、询价与项目服务。管理端（/api/v1/admin）提供方案、任务与权限管理。健康检查位于 /health。可用接口以当前环境注册的路由为准。'
+          : '提供服务存活与依赖就绪检查（/health）。',
+      },
       tags: [{ name: 'health', description: '存活与依赖就绪检查' }],
     },
   });

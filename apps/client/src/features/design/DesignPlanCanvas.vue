@@ -174,7 +174,7 @@ function clientToMm(clientX: number, clientY: number) {
   }
 }
 
-defineExpose({ clientToMm })
+defineExpose({ clientToMm, cancelDrag })
 
 function pointerToMm(event: PointerEvent) {
   return clientToMm(event.clientX, event.clientY)
@@ -371,29 +371,36 @@ function resizeWall(event: PointerEvent) {
 }
 
 function endDrag(event: PointerEvent) {
-  if (panning.value && panning.value.pointer !== event.pointerId) return
-  if (dragging.value && dragging.value.pointerId !== event.pointerId) return
+  const gesture = rotation.value
+  if (event.type === 'pointerup' && gesture?.pointer === event.pointerId) {
+    if (gesture.dragged) commitRotation()
+    else rotateStep()
+  }
+  resetDrag(event.pointerId)
+}
+
+function cancelDrag(pointerId: number) {
+  interactionMessage.value = ''
+  resetDrag(pointerId)
+}
+
+function resetDrag(pointerId: number) {
+  if (panning.value && panning.value.pointer !== pointerId) return
+  if (dragging.value && dragging.value.pointerId !== pointerId) return
+  if (resizingWall.value && resizingWall.value.pointerId !== pointerId) return
+  if (archGesture.value && archGesture.value.pointerId !== pointerId) return
+  if (rotation.value && rotation.value.pointer !== pointerId) return
   panning.value = null
   guides.value = {}
   conflict.value = ''
   boundary.value = false
-  if (resizingWall.value && resizingWall.value.pointerId !== event.pointerId) return
-  if (archGesture.value && archGesture.value.pointerId !== event.pointerId) return
-  const gesture = rotation.value
-  if (gesture) {
-    if (gesture.pointer !== event.pointerId) return
-    if (event.type === 'pointerup') {
-      if (gesture.dragged) commitRotation()
-      else rotateStep()
-    }
-    preview.value = null
-    rotation.value = null
-  }
+  preview.value = null
+  rotation.value = null
   dragging.value = null
   archGesture.value = null
   resizingWall.value = null
-  const target = event.currentTarget as SVGSVGElement
-  if (target.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId)
+  const target = canvas.value
+  if (target?.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
 }
 
 function handleFocusOut(event: FocusEvent) {

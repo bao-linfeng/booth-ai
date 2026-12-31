@@ -964,6 +964,7 @@
     "errorServiceUnavailable": "四面素材生成服务暂不可用，请稍后重试。"
   },
   "designQuote": {
+    "paused": "自主设计询价暂未开放，当前无法读取询价资料、重算或提交。已提交的申请可在“我的项目”中查看。",
     "reviewLayout": "复核布局后询价",
     "recalculateFirst": "重算清单后询价",
     "logo": "标识",
@@ -1123,6 +1124,7 @@
     "emptyDesc": "您还没有匹配过展台方案。",
     "startSearch": "开始匹配",
     "noSize": "未填写尺寸条件",
+    "randomCount": "{count} 套随机推荐",
     "resultCount": "{direct} 套直接采用 · {reference} 套参考",
     "viewSchemeAriaLabel": "查看方案 {code}",
     "hasTheme": "已定制品牌主题",

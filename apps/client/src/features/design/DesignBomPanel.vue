@@ -90,8 +90,8 @@ const groups = computed(() => {
         </ul>
       </div>
       <template v-if="result">
-        <div class="overflow-auto rounded-md border" role="region" aria-label="方案物料与规格">
-          <table class="w-full text-left text-sm" aria-label="方案物料与规格">
+        <div class="max-w-full overflow-auto rounded-md border focus-visible:ring-2 focus-visible:ring-ring" role="region" tabindex="0" aria-label="方案物料与规格">
+          <table class="w-full min-w-[40rem] text-left text-sm" aria-label="方案物料与规格">
             <thead class="bg-muted">
               <tr><th scope="col">物料</th><th scope="col">料号</th><th scope="col">规格</th><th scope="col">数量</th></tr>
             </thead>
@@ -137,11 +137,10 @@ const groups = computed(() => {
   .bom-panel thead { position: sticky; top: 0; }
 }
 .bom-panel strong { color: hsl(var(--foreground)); }
-.bom-panel table { table-layout: fixed; }
 .bom-panel th, .bom-panel td { padding: .48rem .65rem; }
 .bom-panel th, .bom-panel td { overflow-wrap: anywhere; }
-.bom-panel th:first-child { width: 34%; }
-.bom-panel th:nth-child(2) { width: 23%; }
-.bom-panel th:nth-child(3) { width: 31%; }
-.bom-panel th:last-child { width: 12%; }
+.bom-panel thead th:first-child { width: 28%; }
+.bom-panel thead th:nth-child(2) { width: 28%; }
+.bom-panel thead th:nth-child(3) { width: 30%; }
+.bom-panel thead th:last-child { width: 14%; }
 </style>

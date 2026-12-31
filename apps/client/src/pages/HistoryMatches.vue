@@ -121,7 +121,8 @@ onMounted(() => load())
                   </div>
                   <div class="space-y-1 text-xs text-muted-foreground sm:text-right">
                     <p><time :datetime="record.createdAt">{{ formatDate(record.createdAt) }}</time></p>
-                    <p>{{ t('searches.resultCount', { direct: record.counts.direct, reference: record.counts.reference }) }}</p>
+                    <p v-if="record.mode === 'random'">{{ t('searches.randomCount', { count: record.counts.random }) }}</p>
+                    <p v-else>{{ t('searches.resultCount', { direct: record.counts.direct, reference: record.counts.reference }) }}</p>
                   </div>
                 </div>
 

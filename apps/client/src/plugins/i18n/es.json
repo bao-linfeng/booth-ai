@@ -718,6 +718,7 @@
     "errorServiceUnavailable": "El servicio de generación de materiales no está disponible temporalmente. Inténtalo de nuevo más tarde."
   },
   "designQuote": {
+    "paused": "Los presupuestos de diseño no están disponibles temporalmente. No puedes cargar los datos, recalcular ni enviar solicitudes. Consulta las solicitudes anteriores en Mis proyectos.",
     "reviewLayout": "Revisar el diseño antes de solicitar presupuesto",
     "recalculateFirst": "Recalcular materiales antes de solicitar presupuesto",
     "logo": "Logotipo",
@@ -871,6 +872,7 @@
     "emptyDesc": "Aún no has realizado búsquedas mediante la selección AI.",
     "startSearch": "Comenzar selección",
     "noSize": "Sin condiciones de dimensión",
+    "randomCount": "Recomendaciones aleatorias: {count}",
     "resultCount": "{direct} utilizables · {reference} de referencia",
     "viewSchemeAriaLabel": "Ver plan {code}",
     "hasTheme": "Tema modificado",
