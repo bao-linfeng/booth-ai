@@ -87,7 +87,6 @@ async function mount({ path = '/schemes/SC-6030/theme?matchId=search-42', logged
     '/api/v1/client/credits/balance': async () => ({ balance: 100, reserved: 80, available: 20 }),
     [endpoints.scheme]: async () => detail,
     [endpoints.catalog]: async () => catalog,
-    [endpoints.models]: async () => [{ id: 'primary', model: 'platform-primary', unitCredits: 17, revision: 7 }, { id: 'backup', model: 'platform-backup', unitCredits: 40, revision: 8 }],
     [endpoints.offer]: async body => offer(`offer-${calls.filter(call => call.path === endpoints.offer).length}`, body.requestedCount),
     [endpoints.job]: async () => ({ jobId: 'job-42', status: 'queued', pollAfterMs: 1000 }),
     ...handlers,
@@ -152,7 +151,7 @@ function confirmedFacts(dialog) {
   return Object.fromEntries([...dialog.querySelectorAll('dl > div')].map(row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]))
 }
 
-test('initial valid offer uses real API payload and only industry/style Selects; platform model is informational with fallback', async () => {
+test('initial valid offer uses real API payload and only industry/style Selects; model configuration stays hidden', async () => {
   const mounted = await mount()
   try {
     assert.deepEqual(callsTo(mounted, endpoints.offer), [{ path: endpoints.offer, method: 'POST', body: initialParameters }])
@@ -160,10 +159,8 @@ test('initial valid offer uses real API payload and only industry/style Selects;
     assert.equal(mounted.container.querySelectorAll('input[type="radio"]').length, 0)
     assert.match(costRegion(mounted).textContent, /1 张 · 单张 17 积分/)
     assert.match(costRegion(mounted).textContent, /最高锁定积分17 积分/)
-    const explanation = mounted.container.querySelector('details')
-    assert.match(explanation.textContent, /当前平台首选模型：platform-primary/)
-    assert.match(explanation.textContent, /必要时自动回退/)
-    assert.doesNotMatch(explanation.textContent, /platform-backup|40 积分/)
+    assert.deepEqual(callsTo(mounted, endpoints.models), [])
+    assert.doesNotMatch(mounted.container.textContent, /模型由平台配置|当前平台首选模型|必要时自动回退/)
     assert.equal(button(mounted.container, '确认积分并生成').disabled, false)
   } finally { await mounted.close() }
 })

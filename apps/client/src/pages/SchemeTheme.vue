@@ -17,7 +17,6 @@ import { apiFetch } from '@/lib/api-client'
 import { randomUuid } from '@/lib/random-uuid'
 import { useSignedUrlRenewal } from '@/composables/useSignedUrlRenewal'
 import { getThemeOffer, createThemeJob, type ThemeOffer, type ThemeJobSubmission } from '@/services/api/scheme-theme-jobs'
-import { getThemeModels, type ThemeModel } from '@/services/api/scheme-theme-models'
 import type { SchemeDetail } from '@/features/selection/types'
 import { useAuthStore } from '@/stores/auth'
 import { useCredits } from '@/composables/useCredits'
@@ -48,9 +47,6 @@ const activeImageIndex = computed({
   get: () => Math.max(0, galleryImages.value.findIndex(image => image.assetId === selectedAssetId.value)),
   set: (index: number) => { selectedAssetId.value = galleryImages.value[index]?.assetId ?? '' },
 })
-const themeModels = ref<ThemeModel[]>([])
-const loadingModels = ref(false)
-const modelsError = ref(false)
 type CatalogOption = { id: string; label: string }
 const catalogIndustries = ref<CatalogOption[]>([])
 const catalogStyles = ref<CatalogOption[]>([])
@@ -159,19 +155,11 @@ async function loadCatalog() {
   }
 }
 
-async function loadModels() {
-  loadingModels.value = true
-  modelsError.value = false
-  try { themeModels.value = await getThemeModels() }
-  catch { modelsError.value = true }
-  finally { loadingModels.value = false }
-}
-
 onMounted(() => {
   restorePendingRequest()
   void loadScheme()
   void loadCatalog()
-  if (isLoggedIn.value) { void fetchBalance(); void loadModels() }
+  if (isLoggedIn.value) void fetchBalance()
 })
 
 function invalidateOffer() {
@@ -355,7 +343,7 @@ function setDialogOpen(open: boolean) {
             <Button class="w-full" @click="handleLogin">{{ t('schemeTheme.loginBtn') }}</Button>
           </div>
           <template v-else>
-            <fieldset :disabled="formLocked" class="min-w-0 space-y-6 p-5 sm:p-6">
+            <fieldset :disabled="formLocked" class="flex min-w-0 flex-col gap-6 p-5 sm:p-6">
               <legend class="sr-only">{{ t('schemeTheme.preferenceTitle2') }}</legend>
               <div v-if="catalogError" role="alert" class="space-y-2 text-sm text-destructive">
                 <p>{{ t('schemeTheme.optionsLoadError') }}</p>
@@ -429,16 +417,6 @@ function setDialogOpen(open: boolean) {
               </div>
               <p v-if="jobError && !confirmDialogOpen" role="alert" class="text-sm text-destructive">{{ jobError }}</p>
               <p class="text-sm leading-6 text-muted-foreground">{{ t('schemeTheme.creditDisclaimer') }}</p>
-              <details class="border-t pt-3 text-sm text-muted-foreground">
-                <summary class="cursor-pointer py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{{ t('schemeTheme.modelInfo') }}</summary>
-                <div class="mt-3 space-y-2 leading-relaxed">
-                  <p v-if="loadingModels">{{ t('schemeTheme.modelLoading') }}</p>
-                  <template v-else-if="modelsError"><p>{{ t('schemeTheme.modelUnknown') }}</p><Button size="sm" variant="outline" @click="loadModels">{{ t('schemeTheme.modelRetry') }}</Button></template>
-                  <p v-else-if="themeModels.length" class="break-words">{{ t('schemeTheme.modelPrimary') }}{{ themeModels[0].model }}</p>
-                  <p v-else>{{ t('schemeTheme.modelEmpty') }}</p>
-                  <p>{{ t('schemeTheme.modelNote') }}</p>
-                </div>
-              </details>
             </div>
           </template>
         </aside>

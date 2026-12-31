@@ -190,10 +190,6 @@ const failureReason = computed(() => failureReasonText(jobData.value?.failure?.r
             <Badge v-if="jobData.credits.status === 'settled'" variant="secondary">{{ t('themeJob.creditsSettled') }}</Badge>
           </div>
         </div>
-        <details class="text-xs text-muted-foreground">
-          <summary class="w-fit cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{{ t('themeJob.jobInfo') }}</summary>
-          <p class="mt-2 break-all font-mono">{{ t('themeJob.jobId') }}{{ jobId }}</p>
-        </details>
       </header>
 
       <div v-if="loading" class="space-y-4" role="status">

@@ -127,13 +127,13 @@ async function preview(mounted, number) {
 function aside(mounted) { return mounted.container.querySelector('aside') }
 function saves(mounted) { return mounted.calls.filter(call => call.method === 'PUT') }
 
-test('thumbnail browsing only changes preview; unselected state emphasizes selection and hides long task ID in details', async () => {
+test('thumbnail browsing only changes preview; unselected state emphasizes selection and omits task information from the header', async () => {
   const mounted = await mount()
   try {
     assert.match(mounted.container.querySelector('header').textContent, /方案 SC-6030.*品牌定制结果.*生成完成/s)
-    const details = mounted.container.querySelector('header details')
-    assert.equal(details.open, false)
-    assert.match(details.textContent, new RegExp(jobId))
+    const header = mounted.container.querySelector('header')
+    assert.doesNotMatch(header.textContent, /任务信息|任务编号/)
+    assert.equal(header.textContent.includes(jobId), false)
     const thumbnails = mounted.container.querySelectorAll('[aria-label="切换效果预览"] button')
     assert.equal(thumbnails.length, 3)
     assert.deepEqual([...thumbnails].map(element => element.querySelector('img').getAttribute('src')), [1, 2, 3].map(number => `/result-${number}-thumb.webp`))
