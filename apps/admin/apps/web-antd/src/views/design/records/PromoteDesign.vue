@@ -17,8 +17,9 @@ import {
   getPromotionOptions,
   promoteDesign,
 } from '#/api/core/design/promotion';
+import { reasonMessage } from '#/api/reason-messages';
 import { randomUuid } from '#/utils/random-uuid';
-import { failureReason } from '#/views/projects/presentation';
+import { failureDetails, failureReason } from '#/views/projects/presentation';
 
 const props = defineProps<{ designId: string }>();
 const { hasAccessByCodes } = useAccess();
@@ -28,6 +29,7 @@ const canSupplement = () =>
 const router = useRouter();
 const options = ref<PromotionOptions>();
 const failed = ref(false);
+const renderError = ref('');
 const rendering = ref(false);
 const busy = ref(false);
 let generation = 0;
@@ -144,7 +146,8 @@ const [Form, formApi] = useVbenForm({
     }
     const seq = generation;
     busy.value = true;
-    modalApi.setState({ confirmLoading: true });
+    renderError.value = '';
+    modalApi.setState({ confirmLoading: true, confirmText: '创建草稿' });
     try {
       for (;;) {
         if (seq !== generation) return;
@@ -172,8 +175,13 @@ const [Form, formApi] = useVbenForm({
         await new Promise((resolve) => setTimeout(resolve, 3000));
       }
     } catch (error) {
-      if (failureReason(error) === 'DESIGN_PROMOTION_RENDER_FAILED')
-        requestKey = '';
+      if (seq !== generation) return;
+      const reason = failureReason(error);
+      if (reason === 'DESIGN_PROMOTION_RENDER_FAILED') requestKey = '';
+      if (reason?.startsWith('DESIGN_PROMOTION_RENDER')) {
+        renderError.value = reasonMessage(reason, failureDetails(error)) ?? '';
+        modalApi.setState({ confirmText: '重试创建草稿' });
+      }
     } finally {
       busy.value = false;
       rendering.value = false;
@@ -196,7 +204,12 @@ async function open() {
   const seq = ++generation;
   failed.value = false;
   options.value = undefined;
-  modalApi.setState({ loading: true, confirmDisabled: true });
+  renderError.value = '';
+  modalApi.setState({
+    loading: true,
+    confirmDisabled: true,
+    confirmText: '创建草稿',
+  });
   modalApi.open();
   try {
     await formApi.reset();
@@ -264,6 +277,7 @@ async function open() {
         message="正在渲染转正资源，请保持弹窗打开。关闭后将停止自动提交。"
       />
       <Form v-show="options?.bomVersionId && !busy" />
+      <Alert v-if="renderError" show-icon type="error" :message="renderError" />
     </div>
   </Modal>
 </template>

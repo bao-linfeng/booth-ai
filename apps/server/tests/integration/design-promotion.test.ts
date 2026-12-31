@@ -15,7 +15,7 @@ import { promote } from '../../src/modules/design-promotion/service.js';
 import { listMappings, saveMapping, removeMapping } from '../../src/modules/design-materials/mappings.js';
 import { getBom } from '../../src/modules/schemes/bom/repository.js';
 import { updateBomItems } from '../../src/modules/schemes/bom/items.js';
-import { projectTestPool } from '../helpers/project-fixtures.js';
+import { projectTestPool, seedRenderAssets } from '../helpers/project-fixtures.js';
 import { promotionFixture } from '../helpers/promotion-fixture.js';
 
 function glb() {
@@ -222,6 +222,22 @@ test(
       signDownload: async (key: string) => key,
     };
     const run = () => promote(pool, storage, config, fixture.adminId, request);
+    await pool.query("DELETE FROM design_renderer_assets WHERE asset_key='scene'");
+    await assert.rejects(run(), {
+      statusCode: 409,
+      reason: 'DESIGN_PROMOTION_RENDER_ASSETS_MISSING',
+      details: { missingAssets: ['scene'] },
+    });
+    await pool.query("DELETE FROM design_renderer_assets WHERE asset_key='parts-library'");
+    await assert.rejects(run(), {
+      reason: 'DESIGN_PROMOTION_RENDER_ASSETS_MISSING',
+      details: { missingAssets: ['scene', 'parts-library'] },
+    });
+    await seedRenderAssets(pool);
+    await assert.rejects(promote(pool, storage, { ...config, enabled: false }, fixture.adminId, request), {
+      statusCode: 409,
+      reason: 'DESIGN_PROMOTION_RENDERER_UNAVAILABLE',
+    });
     const pending = await run();
     assert.equal(pending.status, 'rendering');
     assert.notEqual(pending.fullModelJobId, request.fullModelJobId);

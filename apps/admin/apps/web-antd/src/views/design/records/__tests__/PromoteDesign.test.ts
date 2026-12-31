@@ -70,6 +70,32 @@ afterEach(() => {
 });
 
 describe('设计转正', () => {
+  it('列明缺失的渲染资源和上传位置，补齐后沿用原请求重试', async () => {
+    state.promoteDesign
+      .mockRejectedValueOnce({
+        response: {
+          data: {
+            error: {
+              reason: 'DESIGN_PROMOTION_RENDER_ASSETS_MISSING',
+              details: { missingAssets: ['scene', 'parts-library'] },
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({ status: 'completed', schemeCode: 'B' });
+    await modal.confirm();
+    expect(root.textContent).toContain('缺少默认场景、实体零件库');
+    expect(root.textContent).toContain('渲染资源」上传对应的 .blend 文件');
+    expect(modal.api.setState).toHaveBeenCalledWith({
+      confirmText: '重试创建草稿',
+    });
+    await modal.confirm();
+    expect(state.promoteDesign.mock.calls[1]).toEqual(
+      state.promoteDesign.mock.calls[0],
+    );
+    expect(root.textContent).not.toContain('缺少默认场景');
+    expect(modal.state.open).toBe(false);
+  });
   it('具有两类上传权限时默认自动补图，渲染失败重试换键，成功后进入方案资源', async () => {
     state.codes.add('assets-masks.upload');
     state.codes.add('assets-drawings.upload');

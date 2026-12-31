@@ -86,9 +86,11 @@ async function captureResources(db: Parameters<typeof readRenderResources>[0], l
       reason: 'FIXTURE_MODEL_UNAVAILABLE',
       details: { modelIds: unavailable },
     });
-  if (!snapshot.resources.assets.scene || !snapshot.resources.assets['parts-library'])
+  const missingAssets = ['scene', 'parts-library'].filter(key => !snapshot.resources.assets[key]);
+  if (missingAssets.length)
     throw Object.assign(new Error('FS62 renderer assets are not configured'), {
       code: 'FS62_RENDERER_ASSETS_MISSING',
+      missingAssets,
       statusCode: 503,
       reason: 'FS62_RENDERER_UNAVAILABLE',
     });

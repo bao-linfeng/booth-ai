@@ -27,6 +27,10 @@ export const REASON_MESSAGES: Record<string, string> = {
   DESIGN_PROMOTION_MODEL_INVALID: '模型与当前设计不匹配，请重新生成模型',
   DESIGN_PROMOTION_REVIEW_REQUIRED: '请先在设计清单中确认工程警告',
   DESIGN_PROMOTION_RENDER_FAILED: '转正资源渲染失败，请重试',
+  DESIGN_PROMOTION_RENDER_ASSETS_MISSING:
+    '缺少渲染文件，请在「展台设计 → 渲染资源」补齐后重试',
+  DESIGN_PROMOTION_RENDERER_UNAVAILABLE:
+    '渲染服务未启用或配置异常，请联系运维人员检查 Blender 渲染配置后重试',
   SCHEME_RENDER_REVIEW_STALE: '资源版本或方案状态已变化，请刷新后重新复核',
   SCHEME_RENDER_REVIEW_INVALID: '请检查图片配对、蒙版有效区域及驳回原因',
   DESIGN_PROMOTION_CONFLICT: '转正内容或设计版本已变化，请刷新设计后重试',
@@ -210,6 +214,17 @@ export const REASON_DETAIL_MESSAGES: Record<
       ?.map((issue) => issue.message)
       .filter((message): message is string => !!message);
     return messages?.length ? messages.join('；') : undefined;
+  },
+  DESIGN_PROMOTION_RENDER_ASSETS_MISSING: (details) => {
+    const missing = (details as null | { missingAssets?: unknown })
+      ?.missingAssets;
+    if (!Array.isArray(missing)) return;
+    const labels = [
+      missing.includes('scene') && '默认场景',
+      missing.includes('parts-library') && '实体零件库',
+    ].filter(Boolean);
+    if (labels.length > 0)
+      return `缺少${labels.join('、')}，请在「展台设计 → 渲染资源」上传对应的 .blend 文件后重试`;
   },
   IMPORT_TEMPLATE_MISMATCH: (details) => {
     const mismatch = details as null | {

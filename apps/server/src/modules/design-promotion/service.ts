@@ -28,7 +28,15 @@ function fail(reason: string, statusCode = 409): never {
 }
 
 async function capture(db: pg.PoolClient, input: Input, config: Renderer, images?: SavedAssets) {
-  const source = await readPromotionSource(db, input, config, images);
+  const source = await readPromotionSource(db, input, config, images).catch((error: unknown) => {
+    // 转正时管理员可补齐资源后重试。普通模型生成仍按服务不可用处理。
+    if (!(error instanceof Error) || !('reason' in error) || error.reason !== 'FS62_RENDERER_UNAVAILABLE') throw error;
+    if ('missingAssets' in error && Array.isArray(error.missingAssets)) {
+      const reason = 'DESIGN_PROMOTION_RENDER_ASSETS_MISSING';
+      throw Object.assign(new Error(reason), { statusCode: 409, reason, details: { missingAssets: error.missingAssets } });
+    }
+    fail('DESIGN_PROMOTION_RENDERER_UNAVAILABLE');
+  });
   if (source.status === 'rendering') return source;
   const mappings = await readMappings(
     db,

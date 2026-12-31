@@ -262,7 +262,9 @@ const area = computed(() => {
       <h3 class="text-base font-semibold">立柱与封盖</h3>
       <Parameters />
       <Descriptions size="small" bordered :column="columns">
-        <DescriptionsItem label="立柱截面">62 × 62 mm</DescriptionsItem>
+        <DescriptionsItem label="立柱截面" :span="columns">
+          62 × 62 mm
+        </DescriptionsItem>
         <DescriptionsItem label="下料示例" :span="columns">
           <div class="flex flex-wrap items-center gap-3">
             设计高度<InputNumber
