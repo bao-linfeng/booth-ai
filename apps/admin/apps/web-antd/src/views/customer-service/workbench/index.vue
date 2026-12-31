@@ -241,6 +241,7 @@ async function togglePresence(online: boolean) {
           :event="panelEvent"
           :supervise="supervise"
           @changed="refreshAll"
+          @context-added="refreshDetail"
           @transfer="openTransfer"
         />
       </div>

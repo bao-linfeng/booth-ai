@@ -64,7 +64,7 @@ const props = defineProps<{
   event: null | { event: WorkbenchEvent; version: number };
   supervise: boolean;
 }>();
-const emit = defineEmits<{ changed: []; transfer: [] }>();
+const emit = defineEmits<{ changed: []; contextAdded: []; transfer: [] }>();
 /** 封面加载失败（方案已下架、无效果图或换主题图已不可用）的图片地址，这些卡片改显示图标 */
 const brokenCovers = reactive(new Set<string>());
 
@@ -180,6 +180,20 @@ watch(
   { immediate: true },
 );
 
+function mergeIncoming(items: AdminMessage[]) {
+  messages.value = mergeMessages(messages.value, items);
+  // 首屏消息也可能包含详情请求完成后才新增的卡片。
+  const contexts = props.detail?.contexts;
+  if (
+    contexts &&
+    items.some(
+      ({ context }) => context && !contexts.some(({ id }) => id === context.id),
+    )
+  ) {
+    emit('contextAdded');
+  }
+}
+
 async function loadWindow() {
   const version = ++windowVersion;
   const id = conversation.value?.id;
@@ -193,7 +207,7 @@ async function loadWindow() {
     const page = await listMessagesApi(id, { limit: 30 });
     if (version !== windowVersion) return;
     cursor = maxSeq(page.items);
-    messages.value = mergeMessages(messages.value, page.items);
+    mergeIncoming(page.items);
     hasMore.value = page.hasMore;
     await scrollToBottom();
   } catch {
@@ -225,7 +239,7 @@ async function fetchNewer(full: boolean) {
       scroller.value.scrollTop -
       scroller.value.clientHeight <
       80;
-  messages.value = mergeMessages(messages.value, items);
+  mergeIncoming(items);
   if (atBottom) await scrollToBottom();
   if (version === windowVersion) await reportRead();
 }

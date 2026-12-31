@@ -170,11 +170,14 @@ const state = reactive<{
   supervise: boolean;
 }>({ canReply: true, detail: null, event: null, supervise: false });
 
+const onContextAdded = vi.fn();
 async function mount(id: string) {
   state.detail = conversation(id);
   container = document.createElement('div');
   document.body.append(container);
-  app = createApp({ render: () => h(ConversationPanel, state) });
+  app = createApp({
+    render: () => h(ConversationPanel, { ...state, onContextAdded }),
+  });
   app.mount(container);
   await flush();
 }
@@ -247,6 +250,31 @@ describe('design consultation', () => {
     kind: 'design',
     snapshot: { name: '秋季展台', revision: 3 },
   } as const;
+
+  it('requests updated detail only for cards missing from the sidebar', async () => {
+    await mount('A');
+    expect(onContextAdded).not.toHaveBeenCalled();
+    for (const version of [1, 2, 3]) {
+      api.listMessagesApi.mockResolvedValueOnce({
+        hasMore: false,
+        items: [
+          version === 1
+            ? message('A', 11, '你好')
+            : { ...message('A', 10 + version, ''), context, kind: 'context' },
+        ],
+      });
+      state.event = {
+        event: {
+          conversationId: 'A',
+          type: 'message.created',
+        } as WorkbenchEvent,
+        version,
+      };
+      await flush();
+      expect(onContextAdded).toHaveBeenCalledTimes(version === 1 ? 0 : 1);
+      if (version === 2) state.detail?.contexts.push(context);
+    }
+  });
 
   it('keeps the name and version of each message for the same design', async () => {
     api.listMessagesApi.mockResolvedValueOnce({
