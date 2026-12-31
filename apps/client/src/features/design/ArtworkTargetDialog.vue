@@ -40,17 +40,17 @@ watch([page, retry, () => auth.currentUser?.id], async ([current], _, cleanup) =
 
 <template>
   <Dialog open @update:open="open => { if (!open) emit('close') }">
-    <DialogContent class="max-h-[85vh] overflow-y-auto">
+    <DialogContent class="flex max-h-[85dvh] flex-col overflow-hidden [@media(max-height:480px)]:overflow-y-auto">
       <DialogHeader>
         <DialogTitle>{{ t('aiWorkbench.applyArtwork') }}</DialogTitle>
         <DialogDescription>{{ t('designStudio.targetDescription') }}</DialogDescription>
       </DialogHeader>
-      <Button as-child>
+      <Button as-child class="shrink-0">
         <RouterLink :to="{ path: '/editor/new', query: { fresh: '1', view: 'art', backgroundJobId: jobId, from } }">
           {{ t('designStudio.targetNew') }}
         </RouterLink>
       </Button>
-      <Button v-if="currentId" as-child variant="outline">
+      <Button v-if="currentId" as-child variant="outline" class="shrink-0">
         <RouterLink :to="{ path: editorPath(currentId), query: { view: 'art', backgroundJobId: jobId, from } }">
           {{ t('designStudio.targetCurrent') }}
         </RouterLink>
@@ -59,13 +59,15 @@ watch([page, retry, () => auth.currentUser?.id], async ([current], _, cleanup) =
       <Button v-if="failed" variant="outline" @click="retry++">{{ t('aiWorkbench.retry') }}</Button>
       <template v-else-if="designs">
         <p v-if="!designs.items.length">{{ t('aiWorkbench.empty') }}</p>
-        <RouterLink v-for="design in designs.items" :key="design.designId"
-          class="flex flex-col gap-1 rounded-lg border p-3 hover:bg-accent"
-          :to="{ path: editorPath(design.designId), query: { edit: '1', view: 'art', backgroundJobId: jobId, from } }">
-          <span class="break-all">{{ design.name }}</span>
-          <small class="text-muted-foreground">{{ new Date(design.updatedAt).toLocaleString() }}</small>
-        </RouterLink>
-        <div v-if="designs.total > 10" class="flex justify-between">
+        <div v-else class="grid min-h-0 gap-4 overflow-y-auto overscroll-contain [@media(max-height:480px)]:min-h-24">
+          <RouterLink v-for="design in designs.items" :key="design.designId"
+            class="flex flex-col gap-1 rounded-lg border p-3 hover:bg-accent"
+            :to="{ path: editorPath(design.designId), query: { edit: '1', view: 'art', backgroundJobId: jobId, from } }">
+            <span class="break-all">{{ design.name }}</span>
+            <small class="text-muted-foreground">{{ new Date(design.updatedAt).toLocaleString() }}</small>
+          </RouterLink>
+        </div>
+        <div v-if="designs.total > 10" class="flex shrink-0 justify-between">
           <Button variant="outline" :disabled="page === 1" @click="page--">{{ t('aiWorkbench.prev') }}</Button>
           <Button variant="outline" :disabled="page * 10 >= designs.total" @click="page++">{{ t('aiWorkbench.next') }}</Button>
         </div>
