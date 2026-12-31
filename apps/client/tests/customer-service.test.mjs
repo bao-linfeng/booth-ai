@@ -108,11 +108,13 @@ function setup({ loggedIn = false, agentsOnline = true, current = conversation()
   return calls
 }
 
-async function mount(page) {
+async function mount(page, service) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] })
   await router.push('/')
   const container = document.createElement('div'); document.body.append(container)
-  const app = createApp({ render: () => page ? h('div', [h(page), h(ChatLauncher)]) : h(ChatLauncher) }); app.use(router); app.mount(container)
+  const app = createApp({ render: () => page ? h('div', [h(page), h(ChatLauncher)]) : h(ChatLauncher) })
+  if (service) app.provide(cs.customerServiceKey, service)
+  app.use(router); app.mount(container)
   await settle()
   return { container, router, unmount: () => { app.unmount(); container.remove() } }
 }
@@ -257,6 +259,32 @@ for (const scenario of [
     assert.equal(cs.useCustomerService().pageContext.value, null, 'unmount clears the registered context')
   })
 }
+
+test('lazy project page and launcher share the app service and double click opens only once', async () => {
+  const calls = setup({ loggedIn: true })
+  const service = cs.useCustomerService()
+  const opened = []
+  const page = { setup() {
+    const { consult } = useProjectCustomerService(() => ({ projectId: 'p-1', projectNo: 'PJ-1' }))
+    return () => h('button', { 'data-consult': '', onClick: consult })
+  } }
+  const { container, unmount } = await mount(page, {
+    ...service,
+    openWith(context, entry) {
+      opened.push(context)
+      return service.openWith(context, entry)
+    },
+  })
+  try {
+    const button = container.querySelector('[data-consult]')
+    button.click()
+    button.click()
+    await settle()
+    assert.equal(opened[0]?.projectId, 'p-1')
+    assert.equal(calls.filter(call => call.path.endsWith('/conversations')).length, 1)
+    assert.equal(container.querySelector('[data-cs-send-context]')?.title, '项目 · PJ-1')
+  } finally { unmount() }
+})
 
 test('timeline merges by id, splits rounds, prefers translations and counts unread agent messages', () => {
   const merged = timeline.mergeMessages([message(3), message(1)], [message(2), message(3, { body: 'updated' })])

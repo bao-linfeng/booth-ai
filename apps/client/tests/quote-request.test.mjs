@@ -356,6 +356,21 @@ for (const manual of [false, true]) {
       assert.equal(requests[0].body.contact.email, validForm.email)
     } finally { await mounted.close(); localStorage.removeItem('booth-ai:cs-visitor') }
   })
+  test(`${label}: clearing the account phone survives draft restoration and submits only email`, async () => {
+    const auth = { isLoggedIn: true, currentUser: { ...user, mobile: '13800000000' } }
+    const first = await mount({ manual, auth, form: { phone: undefined } })
+    try {
+      assert.equal(first.container.querySelector('#phone').value, auth.currentUser.mobile)
+      input(first.container, '#phone', '')
+      await settle()
+    } finally { await first.close() }
+    const restored = await mount({ manual, auth, restore: true })
+    try {
+      assert.equal(restored.container.querySelector('#phone').value, '')
+      await submit(restored)
+      assert.deepEqual(posts(restored)[0].body.contact, { name: validForm.contactName, email: validForm.email })
+    } finally { await restored.close() }
+  })
   test(`${label}: blank email and phone show associated nearby error; repair removes it without losing other input`, async () => {
     const mounted = await mount({ manual, form: { email: ' ', phone: ' ' } })
     try {

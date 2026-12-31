@@ -489,7 +489,9 @@ test('generated drafts autosave in order, recover offline edits and reject stale
   assert.equal(generated.ready.value, true)
   const draft = generated.session.draft
   assert.equal(draft.entities.length, 1)
-  assert.equal(draft.entities[0].width, 5600)
+  assert.equal(draft.entities[0].width, 11 * 496)
+  assert.equal(draft.entities[0].depth, 62)
+  assert.equal(draft.entities[0].unconfirmed, false)
   assert.equal(draft.entrance, 'left')
   assert.equal(draft.config.height, 3.2)
   const stale = await open()
@@ -727,17 +729,14 @@ async function mountHistoryEditor(t, { invalidWall = false, quickSave = false } 
   return { root, router, state, original, saves, requests, nextTick, until, click, dialog, confirm }
 }
 
-test('quick-saved AI layout reopens for review, updates one design and confirms a recalculated quote', async t => {
+test('quick-saved AI layout reopens with a standard wall, updates one design and confirms a recalculated quote', async t => {
   const { root, router, state, original, saves, until, click, confirm, nextTick } = await mountHistoryEditor(t, { quickSave: true })
   const layers = [...root.querySelectorAll('.layout-tabs [role=tab]')].find(item => item.textContent.trim() === '图层')
   layers.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   await nextTick()
   root.querySelector('.layer .design-component-row').dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }))
   await nextTick()
-  root.querySelector('.design-review-acknowledgement input').click()
-  await nextTick()
-  click('确认构件信息')
-  await nextTick()
+  assert.equal(Boolean(root.querySelector('.design-review-acknowledgement')), false)
   const previousApi = globalThis.__designApi
   const { designId } = original
   const draftKey = 'booth:design-quote:design-tester:' + designId + ':17'
@@ -795,6 +794,7 @@ test('quick-saved AI layout reopens for review, updates one design and confirms 
   assert.deepEqual(state.submissions.map(item => item.target), ['new', 'update'])
   assert.equal(saves.length, 1)
   assert.equal(saves[0].layout.walls[0].name, '识别后墙')
+  assert.equal(saves[0].layout.walls[0].length, 5952)
   assert.equal(router.currentRoute.value.params.designId, designId)
   assert.equal(router.currentRoute.value.query.revision, '17')
   assert.match(root.textContent, /清单生成失败/)

@@ -1,4 +1,4 @@
-import { reactive, shallowRef, watch } from 'vue'
+import { hasInjectionContext, inject, reactive, shallowRef, watch, type InjectionKey } from 'vue'
 import { randomUuid } from '@/lib/random-uuid'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -246,6 +246,7 @@ async function openRound(epoch: number, entryPoint: EntryPoint, context?: Contex
 
 /** 打开面板：复用未结束会话，带上下文时每次都追加一张卡片；绝不会创建项目 */
 export async function openWith(context: ContextInput | undefined, entryPoint: EntryPoint) {
+  if (state.open && state.busy) return
   const epoch = generation
   cancelIdleCheck()
   state.busy = true
@@ -496,9 +497,13 @@ export async function handleCustomerServiceLogin() {
   else await mergePendingVisitor()
 }
 
+const customerService = {
+  state, pageContext, setPageContext, openWith, closePanel, send, sendOffline, sendPageContext, retry, loadOlder, markRead, refreshCurrent,
+  startIdlePolling, stopIdlePolling,
+}
+
+export const customerServiceKey: InjectionKey<typeof customerService> = Symbol.for('booth-ai:customer-service')
+
 export function useCustomerService() {
-  return {
-    state, pageContext, openWith, closePanel, send, sendOffline, sendPageContext, retry, loadOlder, markRead, refreshCurrent,
-    startIdlePolling, stopIdlePolling,
-  }
+  return hasInjectionContext() ? inject(customerServiceKey, customerService) : customerService
 }

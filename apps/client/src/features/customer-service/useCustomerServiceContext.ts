@@ -1,12 +1,13 @@
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import type { DesignReference, EntryPoint } from '@/services/api/customer-service'
-import { openWith, setPageContext, type PageContext } from './useCustomerService'
+import { useCustomerService, type PageContext } from './useCustomerService'
 
 interface SchemeContext { schemeCode: string; themeJobId?: string }
 interface ProjectContext { projectId: string; projectNo: string }
 
 function useCustomerServiceContext(source: () => PageContext | null) {
+  const { openWith, setPageContext } = useCustomerService()
   const current = computed(source)
   watch(current, setPageContext, { immediate: true })
   onBeforeUnmount(() => setPageContext(null))
@@ -45,6 +46,7 @@ export function useProjectCustomerService(source: () => ProjectContext | null | 
 
 /** 编辑器是草稿，历史页有多份设计。只附带本次明确保存或选择的版本。 */
 export function useDesignCustomerService(entryPoint: 'design_editor' | 'design_history') {
+  const { openWith } = useCustomerService()
   const auth = useAuthStore()
   function consult(record?: DesignReference) {
     return openWith(auth.isLoggedIn && record

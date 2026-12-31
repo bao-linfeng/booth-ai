@@ -13,10 +13,57 @@ const server = await createServer({
 after(() => server.close())
 
 const { layoutChecks } = await server.ssrLoadModule('/src/features/design/layout-checks.ts')
+const { generatedLayout, fitGeneratedLayout } = await server.ssrLoadModule('/src/features/design/generated-layout.ts')
 const { templateEntities, toBomLayout } = await server.ssrLoadModule('/src/features/design/product-system.ts')
 const config = { width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray' }
 const wall = { id: 'wall', kind: 'wall', name: '墙', x: 0, y: 0, width: 992, depth: 62 }
 const fixture = { id: 'table', kind: 'fixture', name: '桌', x: 0, y: 62, width: 800, depth: 600 }
+
+const projection = { summary: '', checks: [], entrance: 'bottom', topStructures: [], storageRooms: [], fixtures: [],
+  walls: [{ name: '后墙', x: 0, y: 975, width: 1000, depth: 25, lengthMm: 6000 }] }
+
+test('concept plan fits the corner joint and moves four overlapping chairs without moving the table', () => {
+  const plan = { ...projection, walls: [...projection.walls,
+    { name: '左墙', x: 0, y: 0, width: 18, depth: 1000, lengthMm: 3000 }],
+    fixtures: [[616, 329, 91, 179], [780, 332, 91, 179], [619, 666, 87, 165], [792, 659, 87, 165], [662, 412, 150, 300]]
+      .map(([x, y, width, depth], index) => ({ name: index === 4 ? '圆桌' : '椅', x, y, width, depth })) }
+  const { entities } = generatedLayout(plan, config)
+  assert.deepEqual(layoutChecks(entities, config), [])
+  assert.equal(entities[1].y + entities[1].depth, entities[0].y)
+  assert.equal(entities[1].x, entities[0].x)
+  assert.deepEqual([entities.at(-1).x, entities.at(-1).y], [3972, 1236])
+  const bom = toBomLayout(config, entities)
+  assert.deepEqual(bom.walls.map(item => [item.length, item.thickness]), [[5952, 62], [2480, 62]])
+  assert.equal(bom.fixtures.length, 5)
+  assert.deepEqual(fitGeneratedLayout(entities, config).entities, entities)
+})
+
+test('image recognition maps small named posts to columns and leaves ambiguous structures for review', () => {
+  const plan = { ...projection, walls: [...projection.walls,
+    { name: '左侧落地立柱', x: 0, y: 350, width: 13, depth: 25 },
+    { name: '右侧落地立柱', x: 987, y: 515, width: 13, depth: 25 },
+    { name: '未知', x: 500, y: 500, width: 13, depth: 25 }] }
+  const { entities } = generatedLayout(plan, config)
+  const bom = toBomLayout(config, entities)
+  assert.equal(bom.columns.length, 2)
+  assert.equal(bom.walls.length, 1)
+  assert.equal(entities.at(-1).unconfirmed, true)
+  assert.equal(layoutChecks(entities, config).length, 1)
+})
+
+test('repair preview preserves locks, arch hosts and impossible collisions without mutating saved input', () => {
+  const items = [
+    { ...wall, id: 'generated-wall-0', unconfirmed: true, arches: [{ span: 496, reach: 992, offset: 0 }] },
+    { ...fixture, id: 'generated-fixture-0', width: 6000, depth: 3000, y: 0, locked: true },
+    { ...fixture, id: 'generated-fixture-1' },
+  ]
+  const saved = structuredClone(items)
+  const result = fitGeneratedLayout(items, config)
+  assert.deepEqual(result.entities, saved)
+  assert.ok(result.checks.some(note => note.includes('没有足够')))
+  assert.ok(layoutChecks(result.entities, config).some(issue => issue.blocking))
+  assert.deepEqual(items, saved)
+})
 
 test('all editor presets and touching edges pass production layout checks', () => {
   for (const width of [3, 4, 5, 6]) {

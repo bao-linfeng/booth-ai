@@ -2,6 +2,7 @@
 export * from './product-systems/fs62/arch-geometry'
 export * from './product-systems/fs62/bom-layout'
 export * from './product-systems/fs62/modules'
+export * from './product-systems/fs62/generated-structure'
 
 export function productSystemError(error: unknown) {
   const response = error as {

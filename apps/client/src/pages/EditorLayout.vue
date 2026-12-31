@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
           <template #footer>
             <p v-if="(fullscreen || collapsed) && editError" role="alert" class="px-3 text-xs text-destructive">{{ editError }}</p>
             <footer class="design-layout-foot"><span>{{ panMode || space ? '拖动画布平移 · 滚轮缩放' : selected?.locked ? '已锁定，解锁后可编辑' : selected ? 'Alt 拖动取消吸附 · 方向键微调 · Shift 精调 1 mm' : '滚轮缩放 · 空格拖动平移 · 点击构件编辑' }}</span>
-              <DesignLayoutChecks :entities="committed" :config="config" :fixture-models="fixtureModels" @select="inspectEntity" />
+              <DesignLayoutChecks :entities="committed" :config="config" :fixture-models="fixtureModels" @select="inspectEntity" @fit="committed = $event" />
             </footer>
           </template>
         </DesignPreviewPanel>
