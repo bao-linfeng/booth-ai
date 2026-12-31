@@ -130,6 +130,7 @@ async function lockPendingImport(
   }
   if (record.status !== 'pending') throw domainError('IMPORT_PREVIEW_EXPIRED', 410);
   if (!Array.isArray(record.preview)) throw domainError('IMPORT_PREVIEW_INVALID', 400);
+  if (record.preview.length === 0) throw domainError('IMPORT_EMPTY_WORKBOOK', 400);
   if (record.retry_of) {
     await client.query('SELECT id FROM scheme_imports WHERE id=$1 FOR UPDATE', [record.retry_of]);
     const retry = await client.query("SELECT id FROM scheme_imports WHERE retry_of=$1 AND status='committed'", [record.retry_of]);

@@ -89,6 +89,8 @@ export const REASON_MESSAGES: Record<string, string> = {
   // 方案导入
   IMPORT_ALREADY_COMMITTED: '该预览已按其他选项提交过，请重新上传文件预览',
   IMPORT_FILE_INVALID: '文件无法解析，请确认是有效的 .xlsx 工作簿',
+  IMPORT_EMPTY_WORKBOOK:
+    '没有可导入的方案，请从第 2 行起填写方案编号和方案名称后重新上传',
   IMPORT_PREVIEW_EXPIRED: '预览已过期（有效期 1 小时），请重新预览后再导入',
   IMPORT_PREVIEW_INVALID: '预览数据无效，请重新上传文件预览',
   IMPORT_TEMPLATE_MISMATCH:

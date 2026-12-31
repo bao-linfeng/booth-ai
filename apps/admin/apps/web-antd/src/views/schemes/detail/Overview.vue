@@ -34,7 +34,7 @@ const tags = computed(() => {
       .flat()
       .filter((o) => ids.has(o.id))
       .map((o) => o.label),
-    ...s.keywords,
+    ...(s.keywords ?? []),
   ];
 });
 </script>

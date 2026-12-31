@@ -137,6 +137,7 @@ describe('import error reasons', () => {
   it('distinguishes invalid, oversized, expired, conflicting and forbidden imports', () => {
     const reasons = [
       'IMPORT_FILE_INVALID',
+      'IMPORT_EMPTY_WORKBOOK',
       'FILE_TOO_LARGE',
       'IMPORT_PREVIEW_EXPIRED',
       'IMPORT_ALREADY_COMMITTED',

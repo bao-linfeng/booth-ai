@@ -21,12 +21,20 @@ const [Form, formApi] = useVbenForm({
   handleSubmit: async (values) => {
     try {
       modalApi.setState({ confirmLoading: true });
-      const payload = { ...values };
+      const {
+        code,
+        name,
+        description,
+        enabled,
+        sortOrder,
+        type: dictionaryType,
+      } = values;
+      const payload = { name, description, enabled, sortOrder };
       if (type.value === '新增') {
-        await createDictionaryApi(payload as any);
+        await createDictionaryApi({ ...payload, code, type: dictionaryType });
         message.success('新建字典成功');
       } else {
-        await updateDictionaryApi(currentId.value, payload as any);
+        await updateDictionaryApi(currentId.value, payload);
         message.success('更新字典成功');
       }
       modalApi.close();
@@ -96,31 +104,15 @@ const [Modal, modalApi] = useVbenModal({
 
 const open = async (row?: DictionaryRecord) => {
   modalApi.open();
-  formApi.resetForm();
-  if (row) {
-    type.value = '编辑';
-    currentId.value = row.id;
-    modalApi.setState({ title: '编辑字典' });
-
-    formApi.updateSchema([
-      {
-        fieldName: 'code',
-        componentProps: { disabled: true },
-      },
-    ]);
-    formApi.setValues({ ...row });
-  } else {
-    type.value = '新增';
-    currentId.value = '';
-    modalApi.setState({ title: '新建字典' });
-
-    formApi.updateSchema([
-      {
-        fieldName: 'code',
-        componentProps: { disabled: false },
-      },
-    ]);
-  }
+  type.value = row ? '编辑' : '新增';
+  currentId.value = row?.id ?? '';
+  modalApi.setState({ title: row ? '编辑字典' : '新建字典' });
+  await formApi.resetForm();
+  formApi.updateSchema([
+    { fieldName: 'code', componentProps: { disabled: !!row } },
+    { fieldName: 'type', componentProps: { disabled: !!row } },
+  ]);
+  if (row) await formApi.setValues({ ...row });
 };
 
 defineExpose({ open });

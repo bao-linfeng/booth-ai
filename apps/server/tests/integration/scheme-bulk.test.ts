@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import pg from 'pg';
 import { commitBulk, previewBulk, listBulkFailures } from '../../src/modules/schemes/bulk.js';
-import { createScheme, getScheme, updateScheme } from '../../src/modules/schemes/service.js';
+import { copyDraft, createScheme, getScheme, updateScheme } from '../../src/modules/schemes/service.js';
 
 test(
   'bulk changes isolate failures, require fresh permission and replay the original receipt',
@@ -13,7 +13,8 @@ test(
     const admin = randomUUID();
     const code = 'bulk-' + admin;
     const stale = code + '-stale';
-    const codes = [code, stale, code + '-missing'];
+    const copy = code + '-copy';
+    const codes = [code, stale, code + '-missing', copy];
     t.after(async () => {
       await pool.query('DELETE FROM scheme_bulk_batches WHERE admin_id=$1', [admin]);
       await pool.query('DELETE FROM schemes WHERE code=ANY($1::text[])', [codes]);
@@ -28,7 +29,8 @@ test(
     ]);
     const allow = () => undefined;
     await createScheme(pool, admin, { code, name: code, keywords: ['a'] });
-    const second = await createScheme(pool, admin, { code: stale, name: stale });
+    const second = await createScheme(pool, admin, { code: stale, name: stale, keywords: null });
+    assert.equal((await copyDraft(pool, admin, stale, copy, second.editRevision)).keywords, null);
     const preview = await previewBulk(pool, admin, { codes, action: 'tags', mode: 'append', field: 'keywords', values: ['a', 'b'] }, allow);
     assert.deepEqual(preview.rows[0]?.after, ['a', 'b']);
     assert.deepEqual(preview.rows[2]?.errors, ['方案不存在']);
@@ -45,12 +47,13 @@ test(
     assert.deepEqual(first, replay);
     assert.deepEqual(
       first.rows.map(row => row.errors.length),
-      [0, 1, 1],
+      [0, 1, 1, 0],
     );
     assert.equal((await listBulkFailures(pool, admin)).items.length, 2);
     assert.deepEqual((await getScheme(pool, code)).keywords, ['a', 'b']);
     assert.deepEqual((await getScheme(pool, stale)).keywords, ['other']);
-    assert.equal((await pool.query("SELECT 1 FROM admin_audit_logs WHERE admin_id=$1 AND action='scheme.bulk.tags'", [admin])).rowCount, 1);
+    assert.deepEqual((await getScheme(pool, copy)).keywords, ['a', 'b']);
+    assert.equal((await pool.query("SELECT 1 FROM admin_audit_logs WHERE admin_id=$1 AND action='scheme.bulk.tags'", [admin])).rowCount, 2);
     for (const mode of ['remove', 'replace'] as const) {
       const result = await previewBulk(pool, admin, { codes: [code], action: 'tags', field: 'keywords', mode, values: ['b'] }, allow);
       assert.deepEqual(result.rows[0]?.after, mode === 'remove' ? ['a'] : ['b']);

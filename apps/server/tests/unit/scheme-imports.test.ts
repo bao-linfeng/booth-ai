@@ -642,6 +642,26 @@ test('commit selects rows by row id and reports failures with their source sheet
   assert.deepEqual(result.failed, [{ rowId: 2, sheetName: '华南', rowNumber: 2, code: 'B-1', reason: '母方案不存在' }]);
 });
 
+test('empty, header-only and skipped-only sheets cannot create a preview or commit a legacy empty batch', async () => {
+  const error = { statusCode: 400, reason: 'IMPORT_EMPTY_WORKBOOK' };
+  const pool = {
+    query: async (sql: string) => {
+      assert.doesNotMatch(sql, /INSERT INTO scheme_imports/);
+      return { rows: [] };
+    },
+    connect: async () => ({
+      query: async () => ({ rows: [{ status: 'pending', preview: [] }] }),
+      release: () => {},
+    }),
+  } as unknown as pg.Pool;
+  for (const rows of [[], [header], [header, [], ['1', ' ', ' ']]]) {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('方案').addRows(rows);
+    await assert.rejects(previewImport(pool, null, Buffer.from(await workbook.xlsx.writeBuffer()), 'empty.xlsx'), error);
+  }
+  await assert.rejects(commitImport(pool, null, 'import-1', { duplicateStrategy: 'skip' }), error);
+});
+
 test('workbook parsing ignores formatted trailing rows and rejects oversized sheet or row ranges', async () => {
   const formatted = new ExcelJS.Workbook();
   const sheet = formatted.addWorksheet('方案');

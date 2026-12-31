@@ -1,5 +1,6 @@
 import { retryRows } from './history.js';
 import type pg from 'pg';
+import { domainError } from '../../../lib/errors.js';
 import { findSchemesByCodes, type SchemeRecord } from '../service.js';
 import { importRowChanges, onlyNotesChanged } from './changes.js';
 import type { ImportPreviewRow, ImportRow, ImportRowSource, ImportSummary, ParsedImportRow, PreviewImportResult } from './types.js';
@@ -140,6 +141,7 @@ export async function previewImport(
   const existing = await findExistingSchemes(pool, parsedRows);
   const dictionaries = await loadImportDictionaries(pool);
   const { rows, summary } = classifyRows(dictionaries, parsedRows, existing);
+  if (rows.length === 0) throw domainError('IMPORT_EMPTY_WORKBOOK', 400);
   const { importId, expiresAt } = await savePreview(pool, adminId, filename, rows, summary, retryOf);
   return { importId, expiresAt, rows, summary };
 }

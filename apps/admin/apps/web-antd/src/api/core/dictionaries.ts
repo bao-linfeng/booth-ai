@@ -34,7 +34,10 @@ export interface DictionaryItemRecord {
   updatedAt: string;
 }
 
-export interface DictionaryAlias { locale: string; text: string; }
+export interface DictionaryAlias {
+  locale: string;
+  text: string;
+}
 
 export interface DictionaryListParams {
   page?: number;
@@ -63,7 +66,6 @@ export interface CreateDictionaryInput {
 
 export interface UpdateDictionaryInput {
   name?: string;
-  type?: string;
   description?: null | string;
   enabled?: boolean;
   sortOrder?: number;
@@ -111,8 +113,8 @@ export function updateDictionaryApi(id: string, data: UpdateDictionaryInput) {
   );
 }
 
-export function deleteDictionaryApi(id: string) {
-  return requestClient.delete<void>(`/v1/admin/dictionaries/${id}`);
+export function deleteDictionaryApi(id: string): Promise<void> {
+  return requestClient.delete(`/v1/admin/dictionaries/${id}`);
 }
 
 export function getDictionaryItemsApi(id: string) {
@@ -142,8 +144,9 @@ export function updateDictionaryItemApi(
   );
 }
 
-export function deleteDictionaryItemApi(id: string, itemId: string) {
-  return requestClient.delete<void>(
-    `/v1/admin/dictionaries/${id}/items/${itemId}`,
-  );
+export function deleteDictionaryItemApi(
+  id: string,
+  itemId: string,
+): Promise<void> {
+  return requestClient.delete(`/v1/admin/dictionaries/${id}/items/${itemId}`);
 }

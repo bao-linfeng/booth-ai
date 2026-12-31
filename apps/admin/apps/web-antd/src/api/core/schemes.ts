@@ -34,7 +34,7 @@ export interface SchemeRecord {
   zoneIds: string[];
   featureIds: string[];
   description: null | string;
-  keywords: string[];
+  keywords: null | string[];
   source: null | string;
   visualTheme: null | string;
   publishStatus: 'draft' | 'published' | 'unpublished';

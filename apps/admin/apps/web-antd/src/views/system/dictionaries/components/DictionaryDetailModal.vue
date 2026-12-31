@@ -23,19 +23,17 @@ import {
 } from 'ant-design-vue';
 
 import { useVbenForm } from '#/adapter/form';
-import { useVbenVxeGrid } from '#/adapter/vxe-table';
+import { localGridProxy, useVbenVxeGrid } from '#/adapter/vxe-table';
 import {
   createDictionaryItemApi,
   deleteDictionaryItemApi,
   getDictionaryDetailApi,
-  getDictionaryItemsApi,
   updateDictionaryItemApi,
 } from '#/api/core/dictionaries';
 
 const emit = defineEmits(['reload']);
 const currentId = ref<string>('');
 const detailInfo = ref<DictionaryDetailRecord | null>(null);
-const isLoading = ref(false);
 type EditableItem = DictionaryItemRecord & { isNew?: boolean };
 const languageItem = ref<DictionaryItemRecord | null>(null);
 
@@ -194,7 +192,8 @@ const gridOptions: VxeGridProps = {
     mode: 'row',
     showStatus: true,
   },
-  data: [],
+  pagerConfig: { enabled: true, pageSize: 10 },
+  proxyConfig: localGridProxy(() => detailInfo.value?.items ?? []),
   keepSource: true,
 };
 
@@ -204,16 +203,13 @@ const [Grid, gridApi] = useVbenVxeGrid({
 
 const loadData = async (id: string) => {
   try {
-    isLoading.value = true;
     const res = await getDictionaryDetailApi(id);
+    if (id !== currentId.value) return;
+    const refresh = !!detailInfo.value;
     detailInfo.value = res;
-    gridApi.setGridOptions({
-      data: res.items || [],
-    });
+    if (refresh) await gridApi.reload();
   } catch {
     // handled
-  } finally {
-    isLoading.value = false;
   }
 };
 
@@ -228,6 +224,7 @@ const [Modal, modalApi] = useVbenModal({
 
 const open = async (id: string) => {
   currentId.value = id;
+  detailInfo.value = null;
   modalApi.open();
   await loadData(id);
 };
@@ -250,6 +247,7 @@ const handleInsert = async () => {
 };
 
 const handleSaveRow = async (row: EditableItem) => {
+  const id = currentId.value;
   try {
     if (!row.itemValue || !row.itemLabel) {
       message.error('字典值和字典标签不能为空');
@@ -257,7 +255,7 @@ const handleSaveRow = async (row: EditableItem) => {
     }
 
     if (row.isNew) {
-      const res = await createDictionaryItemApi(currentId.value, {
+      const res = await createDictionaryItemApi(id, {
         itemValue: row.itemValue,
         itemLabel: row.itemLabel,
         description: row.description,
@@ -267,7 +265,7 @@ const handleSaveRow = async (row: EditableItem) => {
       message.success('新增字典项成功');
       Object.assign(row, res, { isNew: false });
     } else {
-      await updateDictionaryItemApi(currentId.value, row.id, {
+      await updateDictionaryItemApi(id, row.id, {
         itemLabel: row.itemLabel,
         description: row.description,
         enabled: row.enabled,
@@ -275,11 +273,9 @@ const handleSaveRow = async (row: EditableItem) => {
       });
       message.success('更新字典项成功');
     }
+    if (id !== currentId.value) return;
     await gridApi.grid?.clearEdit();
-
-    // Reload items to ensure consistency
-    const items = await getDictionaryItemsApi(currentId.value);
-    gridApi.setGridOptions({ data: items });
+    await loadData(id);
   } catch {
     // handled
   }
@@ -300,14 +296,15 @@ const handleDeleteRow = async (row: EditableItem) => {
     return;
   }
 
+  const id = currentId.value;
   AntModal.confirm({
     title: '确认删除',
     content: `确定要删除字典项 ${row.itemLabel} 吗？`,
     onOk: async () => {
       try {
-        await deleteDictionaryItemApi(currentId.value, row.id);
+        await deleteDictionaryItemApi(id, row.id);
         message.success('删除成功');
-        gridApi.grid?.remove(row);
+        await loadData(id);
       } catch {
         // handled
       }
