@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { draftEditingError } from '@/services/api/design/drafts'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Box } from 'lucide-vue-next'
@@ -17,6 +18,7 @@ const emit = defineEmits<{ resume: []; saved: [] }>()
 const { t } = useI18n()
 const { current, loading, submitting, cancelling, loadFailed, running, planStage } = props.state
 const busy = computed(() => loading.value || submitting.value || cancelling.value)
+const editingError = computed(() => current.value && draftEditingError(current.value))
 const retryError = ref('')
 watch(current, () => { retryError.value = '' })
 const retryable = computed(() => {
@@ -26,7 +28,7 @@ const retryable = computed(() => {
 const dimensions = computed(() => current.value?.draft?.config ?? current.value?.generationInput)
 const preview = computed(() => {
   const item = current.value
-  if (!item || running.value || retryable.value) return
+  if (!item || editingError.value || running.value || retryable.value) return
   const { layout, draft, generationInput, layoutJob } = item
   if (layout && draft?.entities && (!layoutJob || draft.layoutJobId === layoutJob.jobId)) {
     return { width: layout.width, depth: layout.depth, blocks: draft.entities }
@@ -76,14 +78,15 @@ async function save() {
       <p>{{ current.productSystemLabel }}<span v-if="dimensions"> · {{ dimensions.width }} × {{ dimensions.depth }} × {{ dimensions.height }} m</span></p>
       <p v-if="current.updatedAt">{{ t('aiWorkbench.recent') }} <time :datetime="current.updatedAt">{{ new Date(current.updatedAt).toLocaleString() }}</time></p>
       <p v-if="planStage" role="status" :class="{ 'text-destructive': current.layoutJob?.status === 'failed' }">{{ planStage }}</p>
+      <p v-if="editingError" role="alert" class="text-destructive">{{ editingError }}</p>
       <p v-if="retryError" role="alert" class="text-destructive">{{ retryError }}</p>
     </div>
     <div class="flex flex-wrap gap-2">
-      <Button :disabled="busy" @click="emit('resume')">
+      <Button :disabled="busy || !!editingError" @click="emit('resume')">
         {{ t(running ? 'designStudio.viewProgress' : retryable ? 'aiWorkbench.changeParameters' : 'designStudio.resumePlan') }}
       </Button>
-      <Button v-if="retryable" variant="outline" :disabled="busy || !canRetry" @click="retry">{{ t('designStudio.retryPlan') }}</Button>
-      <Button v-else-if="!running" variant="outline" :disabled="busy || !(current.layout || current.draft?.plan || current.layoutJob?.result)" @click="save">{{ t('aiWorkbench.saveDesign') }}</Button>
+      <Button v-if="retryable" variant="outline" :disabled="busy || !!editingError || !canRetry" @click="retry">{{ t('designStudio.retryPlan') }}</Button>
+      <Button v-else-if="!running" variant="outline" :disabled="busy || !!editingError || !(current.layout || current.draft?.plan || current.layoutJob?.result)" @click="save">{{ t('aiWorkbench.saveDesign') }}</Button>
       <Button variant="ghost" :disabled="busy" @click="discard">{{ t('aiWorkbench.discardDraft') }}</Button>
     </div>
   </section>

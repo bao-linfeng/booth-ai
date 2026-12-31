@@ -3,7 +3,7 @@ import { computed, inject, onScopeDispose, provide, reactive, ref, watch, type I
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { type DesignDraft } from '@/services/api/design/records'
-import { startDraft, type DraftStart, getCurrentDesignDraft, getDesignDraft, updateDesignDraft, type ServerDesignDraft } from '@/services/api/design/drafts'
+import { draftEditingError, startDraft, type DraftStart, getCurrentDesignDraft, getDesignDraft, updateDesignDraft, type ServerDesignDraft } from '@/services/api/design/drafts'
 import { generatedLayout } from './generated-layout'
 import { templateEntities, toBomLayout, type TemplateLayout } from './product-system'
 
@@ -70,6 +70,11 @@ export function provideDesign() {
   function restore(remote: ServerDesignDraft) {
     if (!active()) return
     if (!remote.designId || !Number.isInteger(remote.revision) || remote.revision < 1) throw new Error('Invalid draft')
+    const unsupported = draftEditingError(remote)
+    if (unsupported) {
+      error.value = unsupported
+      return
+    }
     const { layoutJob: job, generationInput, draft } = remote
     const plan = job?.result ?? draft?.plan
     if (job && job.status !== 'succeeded') {
@@ -202,7 +207,7 @@ export function provideDesign() {
       if (active()) {
         const reason = failureReason(failure)
         blocked.value = ['DESIGN_DRAFT_CONFLICT', 'DESIGN_DRAFT_NOT_EDITABLE', 'DESIGN_DRAFT_NOT_FOUND',
-          'DESIGN_DRAFT_GENERATING', 'DESIGN_BROWSER_REQUIRED'].includes(reason)
+          'DESIGN_DRAFT_GENERATING', 'DESIGN_BROWSER_REQUIRED', 'DESIGN_PRODUCT_SYSTEM_UNSUPPORTED'].includes(reason)
         error.value = reason === 'DESIGN_DRAFT_CONFLICT'
           ? '其他标签页已修改草稿，本页修改未提交。重新加载将丢弃本页修改。'
           : blocked.value ? '当前草稿已不可编辑，本页修改未提交。请返回展台设计查看当前草稿。'
@@ -215,7 +220,7 @@ export function provideDesign() {
   }
 
   function sync() {
-    if (!active() || blocked.value) return Promise.reject(new Error('Inactive draft'))
+    if (!ready.value || !active() || blocked.value) return Promise.reject(new Error('Inactive draft'))
     if (!pending) pending = flush().finally(() => { pending = undefined })
     return pending
   }

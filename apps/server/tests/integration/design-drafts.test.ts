@@ -58,6 +58,29 @@ async function setup(t: import('node:test').TestContext, onUpload?: () => Promis
   return { a, b, app, pool, init, call, objects };
 }
 test(
+  'unsupported drafts remain readable and discardable but reject edits and saves',
+  { skip: !process.env.PROJECT_TEST_DATABASE_URL },
+  async t => {
+    const { pool, a, init, call } = await setup(t);
+    const browser = await init(a);
+    const draft = (await call(a, browser, '', { sourceType: 'blank', requestId: randomUUID() })).json().data;
+    assert.equal(draft.productSystemCode, 'fs62_fabric');
+    await pool.query("UPDATE dictionary_items SET item_value='other_system' WHERE id=$1", [draft.productSystemId]);
+    const path = '/' + draft.designId;
+    assert.equal((await call(a, browser, path)).json().data.productSystemCode, null);
+    const revision = draft.revision;
+    for (const response of [
+      await call(a, browser, path, { revision, draft: { entities: [] } }),
+      await call(a, browser, path + '/save', { revision, name: 'Other', target: 'new' }),
+    ]) {
+      assert.equal(response.statusCode, 409, response.body);
+      assert.equal(response.json().error.reason, 'DESIGN_PRODUCT_SYSTEM_UNSUPPORTED');
+    }
+    assert.equal((await call(a, browser, path + '/discard', { revision })).statusCode, 200);
+  },
+);
+
+test(
   'scheme drafts isolate assets, preserve provenance on save-as and roll back stale replacements',
   { skip: !process.env.PROJECT_TEST_DATABASE_URL },
   async t => {

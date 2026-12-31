@@ -475,6 +475,15 @@ test('generated drafts autosave in order, recover offline edits and reject stale
     return context
   }
   t.after(() => { localStorage.removeItem(key); localStorage.removeItem('fs62.active.v3.design-tester') })
+  for (const productSystemCode of [null, 'other']) {
+    remote.productSystemCode = productSystemCode
+    const unsupported = await open()
+    assert.equal(unsupported.ready.value, false)
+    assert.match(unsupported.error.value, /产品体系/)
+    await assert.rejects(unsupported.sync())
+    assert.equal(writes.length, 0)
+  }
+  remote.productSystemCode = 'fs62_fabric'
   const pending = await open('?generated=1')
   assert.equal(pending.ready.value, false)
   assert.match(pending.error.value, /正在生成/)
@@ -590,7 +599,7 @@ async function mountHistoryEditor(t, { invalidWall = false, quickSave = false } 
   const entities = templateEntities(config)
   if (invalidWall) entities[0].height = 2000
   const original = {
-    revision: 16,
+    productSystemCode: 'fs62_fabric', revision: 16,
     quoteState: 'ready',
     designId: crypto.randomUUID(), name: '历史方案', updatedAt: new Date().toISOString(),
     layout: toBomLayout(config, entities, []),
@@ -612,7 +621,7 @@ async function mountHistoryEditor(t, { invalidWall = false, quickSave = false } 
   }
   function create(input) {
     state.current = {
-      referenceUrls: [], referenceAssetIds: [], ...input, designId: crypto.randomUUID(), revision: 1,
+      productSystemCode: 'fs62_fabric', referenceUrls: [], referenceAssetIds: [], ...input, designId: crypto.randomUUID(), revision: 1,
       updatedAt: new Date().toISOString(),
     }
     return { code: 0, data: structuredClone(state.current) }

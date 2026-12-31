@@ -21,10 +21,15 @@ export interface CreateDesignDraft extends DraftFields {
   conceptJobId?: string
 }
 
+export function draftEditingError(item: ServerDesignDraft) {
+  return item.productSystemCode === 'fs62_fabric' ? '' : '此草稿的产品体系暂不支持编辑和保存。'
+}
+
 export interface ServerDesignDraft {
   designId: string
   productSystemId: string
   productSystemLabel: string
+  productSystemCode: string | null
   revision: number
   name: string | null
   sourceType: DraftStart['sourceType']

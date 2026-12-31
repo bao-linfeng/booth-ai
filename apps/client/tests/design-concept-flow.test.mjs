@@ -90,7 +90,7 @@ test('scheme detail creates an independent draft, switches atomically and restor
   await server.ssrLoadModule('/src/pages/EditorLayout.vue')
   const base = '/api/v1/client/design'
   const template = {
-    designId: 'derived', sourceType: 'template', revision: 1, updatedAt: new Date().toISOString(),
+    productSystemCode: 'fs62_fabric', designId: 'derived', sourceType: 'template', revision: 1, updatedAt: new Date().toISOString(),
     draft: {
       config: { width: 5, depth: 4, height: 2.5, wings: 'none', stations: 0, carpet: 'gray' },
       entities: [{ id: 'back', name: '后墙', kind: 'wall', x: 0, y: 3938, width: 992, depth: 62 }],
@@ -228,6 +228,31 @@ async function openGeneration(page) {
   }
 }
 
+test('an unsupported draft never mounts FS62 controls or submits edits', async t => {
+  const { default: Editor } = await server.ssrLoadModule('/src/pages/Editor.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/editor/:designId', name: 'Editor', component: Editor },
+  ] })
+  const requests = []
+  globalThis.__fs62ConceptFetch = async (url, options = {}) => {
+    requests.push([url, options.method ?? 'GET'])
+    return { data: {
+      designId: 'other', productSystemCode: 'other', productSystemLabel: 'FS62布框',
+      sourceType: 'blank', revision: 1, updatedAt: new Date().toISOString(),
+    } }
+  }
+  await router.push('/editor/other?view=layout')
+  const container = document.body.appendChild(document.createElement('div'))
+  const { RouterView } = await server.ssrLoadModule('virtual:test-vue')
+  const app = createApp({ render: () => h(RouterView) }).use(router)
+  app.mount(container)
+  t.after(() => { app.unmount(); container.remove() })
+  await settle()
+  assert.match(find(container, '[role="alert"]').textContent, /产品体系暂不支持编辑和保存/)
+  assertNoNode(container.querySelector('.design-booth-settings'))
+  assert.deepEqual(requests, [['/api/v1/client/design/drafts/other', 'GET']])
+})
+
 test('restoring an outdated model prompts for a new render without replacing the old preview automatically', async () => {
   let submitted = 0
   const prior = {
@@ -237,7 +262,7 @@ test('restoring an outdated model prompts for a new render without replacing the
   globalThis.__fs62ConceptFetch = async (url, options = {}) => {
     const ok = data => ({ code: 0, data })
     if (url.endsWith('/drafts/draft1')) return ok({
-      designId: 'draft1', sourceType: 'blank', revision: 1, updatedAt: new Date().toISOString(),
+      productSystemCode: 'fs62_fabric', designId: 'draft1', sourceType: 'blank', revision: 1, updatedAt: new Date().toISOString(),
       draft: {
         config: { width: 5, depth: 4, height: 2.5, wings: 'none', stations: 0, carpet: 'gray' },
         entities: [{ id: 'post', kind: 'column', name: '立柱', width: 62, depth: 62, x: 0, y: 0 }],
@@ -304,7 +329,7 @@ for (const page of ['concept', 'background', 'editor']) {
         id: 'offer' + ++offers, unitCredits: 10, maxCredits: 40, expiresAt: new Date(Date.now() + 60000).toISOString(),
       } })
       if (url.endsWith('/drafts/draft1')) return ok({
-        designId: 'draft1', sourceType: 'blank', revision: 1, updatedAt: new Date().toISOString(),
+        productSystemCode: 'fs62_fabric', designId: 'draft1', sourceType: 'blank', revision: 1, updatedAt: new Date().toISOString(),
         draft: {
           config: { width: 5, depth: 4, height: 2.5, wings: 'none', stations: 0, carpet: 'gray' },
           entities: [], artwork: { source: 'ai' }, brief: { theme: '', decor: '' }, checks: [], entrance: 'bottom', summary: '',
@@ -438,7 +463,7 @@ test('FS62 displays out-of-order concepts in fixed slots and hands a usable resu
   const layoutJobId = crypto.randomUUID()
   const plan = { summary: '展台平面初稿', entrance: 'bottom', checks: [], walls: [], storageRooms: [], fixtures: [], topStructures: [] }
   const finished = () => ({
-    ...planRequest, designId: id, revision: 2, updatedAt: new Date().toISOString(), referenceUrls: [selectedSecond.imageUrl],
+    productSystemCode: 'fs62_fabric', ...planRequest, designId: id, revision: 2, updatedAt: new Date().toISOString(), referenceUrls: [selectedSecond.imageUrl],
     layoutJob: { jobId: layoutJobId, status: 'succeeded', result: plan, reason: null, stage: null },
   })
   let streams = 0
@@ -706,7 +731,7 @@ test('reference creation handles a competing tab, preserves the form on cancel a
     requests.push({ url, body: structuredClone(body) })
     if (url === base) {
       current = {
-        designId: oldId, revision: 7, referenceAssetIds: ['earlier'], referenceUrls: ['/old.png'],
+        productSystemCode: 'fs62_fabric', designId: oldId, revision: 7, referenceAssetIds: ['earlier'], referenceUrls: ['/old.png'],
         sourceType: 'reference', name: '旧参考图方案', generationInput: { width: 4, depth: 3, height: 3 },
         updatedAt: new Date().toISOString(), layoutJob: { jobId: 'old', status: 'failed' },
       }
@@ -714,7 +739,7 @@ test('reference creation handles a competing tab, preserves the form on cancel a
     }
     if (url === base + '/replace') {
       current = {
-        ...body.next, designId: newId, revision: 1, referenceUrls: ['/preview.png'], name: '新参考图方案',
+        ...body.next, productSystemCode: 'fs62_fabric', designId: newId, revision: 1, referenceUrls: ['/preview.png'], name: '新参考图方案',
         updatedAt: new Date().toISOString(), layoutJob: { jobId: 'new', status: 'failed' },
       }
       return ok(current)
@@ -784,7 +809,7 @@ test('restores a pending draft, reads persisted failure after disconnect and ret
   const base = '/api/v1/client/design/drafts'
   const dimensions = { width: 5, depth: 4, height: 2.5, storageCorner: 'rear-left' }
   const draft = {
-    designId: id, revision: 1, referenceAssetIds: ['saved-image'], referenceUrls: ['/ref.png'],
+    productSystemCode: 'fs62_fabric', designId: id, revision: 1, referenceAssetIds: ['saved-image'], referenceUrls: ['/ref.png'],
     sourceType: 'reference', generationInput: dimensions,
     layoutJob: { jobId: 'first', status: 'pending', stage: null, result: null },
   }
@@ -1294,7 +1319,7 @@ test('keeps the server draft separate across pages and refreshes the saved count
     { path: '/:pathMatch(.*)*', component: { render: () => null } },
   ] })
   const draft = {
-    designId: crypto.randomUUID(), revision: 4, name: '独立草稿', productSystemLabel: 'FS62布框',
+    productSystemCode: 'fs62_fabric', designId: crypto.randomUUID(), revision: 4, name: '独立草稿', productSystemLabel: 'FS62布框',
     referenceUrls: [], updatedAt: '2026-01-01T00:00:00Z',
     layout: { width: 5000, depth: 4000, height: 3000 },
     draft: { config: { width: 5, depth: 4, height: 3 }, entities: [] },
@@ -1354,7 +1379,7 @@ test('history retries a failed draft in place and opens the same inputs for chan
     { path: '/:pathMatch(.*)*', component: { render: () => null } },
   ] })
   const draft = {
-    designId: crypto.randomUUID(), revision: 4, referenceUrls: ['/saved.png'], referenceAssetIds: ['saved'],
+    productSystemCode: 'fs62_fabric', designId: crypto.randomUUID(), revision: 4, referenceUrls: ['/saved.png'], referenceAssetIds: ['saved'],
     generationInput: { width: 7, depth: 4, height: 3, storageCorner: '' },
     layoutJob: { jobId: 'failed', status: 'failed', reason: 'BOOTH_PLAN_PROVIDER_TIMEOUT' },
   }
@@ -1436,7 +1461,7 @@ test('imports one unsynced local design at a time and preserves originals on ret
       replacements.push(body)
       body = body.next
     } else throw new Error(url)
-    current = { ...body, revision: 1, designId: crypto.randomUUID(), updatedAt: '2026-01-01' }
+    current = { productSystemCode: 'fs62_fabric', ...body, revision: 1, designId: crypto.randomUUID(), updatedAt: '2026-01-01' }
     return { data: current }
   }
   const container = document.body.appendChild(document.createElement('div'))

@@ -6,7 +6,7 @@ import type pg from 'pg';
 import { transaction } from '../../../infra/database.js';
 import type { createStorage } from '../../../infra/storage.js';
 import { enqueueLayoutJob } from '../layouts/jobs.js';
-import { defaultDesignSystem, resolveDesignSystem, systemByCode } from '../product-systems/index.js';
+import { defaultDesignSystem, registry, resolveDesignSystem, systemByCode } from '../product-systems/index.js';
 
 type Dimensions = { width: number; depth: number; height: number; storageCorner: string };
 type Job = {
@@ -48,6 +48,7 @@ type Draft = {
   designId: string;
   productSystemId: string;
   productSystemLabel: string;
+  productSystemValue: string;
   revision: number;
   name: string | null;
   sourceType: Create['sourceType'] | 'history';
@@ -61,6 +62,7 @@ type Draft = {
   updatedAt: Date;
 };
 const fields = `id AS "designId",product_system_id AS "productSystemId",revision,name,source_type AS "sourceType",source_design_id AS "sourceDesignId",
+  (SELECT ps.item_value FROM dictionary_items ps WHERE ps.id=design_records.product_system_id) AS "productSystemValue",
   (SELECT ps.item_label FROM dictionary_items ps WHERE ps.id=design_records.product_system_id) AS "productSystemLabel",
 draft,layout,reference_asset_ids AS "referenceAssetIds",generation_input AS "generationInput",
 concept_job_id AS "conceptJobId",created_at AS "createdAt",updated_at AS "updatedAt",
@@ -74,9 +76,10 @@ export async function presentDraft(
   storage: Pick<ReturnType<typeof createStorage>, 'signDownload' | 'getBuffer'>,
   draft: Draft,
 ) {
-  const { referenceKeys, ...data } = draft;
+  const { referenceKeys, productSystemValue, ...data } = draft;
+  const productSystemCode = registry.lookup(productSystemValue)?.code ?? null;
   const referenceUrls = await Promise.all(referenceKeys.map(key => storage.signDownload(key, 900)));
-  return { ...data, draft: await hydrateAssets(pool, storage, draft.designId, draft.draft), referenceUrls };
+  return { ...data, productSystemCode, draft: await hydrateAssets(pool, storage, draft.designId, draft.draft), referenceUrls };
 }
 
 export async function initializeBrowser(pool: pg.Pool, identity: Identity, activate: boolean) {
@@ -220,6 +223,7 @@ export async function designAssetLink(
 async function checkRevision(pool: pg.Pool, identity: Identity, id: string, revision: number) {
   const current = await getDraft(pool, identity, id);
   if (current?.revision !== revision) fail('DESIGN_DRAFT_CONFLICT');
+  resolveDesignSystem(current.productSystemValue);
 }
 
 export async function createDraft(
@@ -377,7 +381,9 @@ export async function patchDraft(
     prepared = await prepareAssets(pool, storage, id, input.draft);
   }
   return inBrowser(pool, identity, async (db, browser) => {
-    if (input.layout) defaultDesignSystem.validateLayout?.(input.layout);
+    const activeDraft = await readActive(db, browser, identity.userId, id);
+    const system = resolveDesignSystem(activeDraft.productSystemValue);
+    if (input.layout) system.validateLayout?.(input.layout);
     const {
       rows: [draft],
     } = await db.query<Draft>(
@@ -416,6 +422,7 @@ export function retryLayout(pool: pg.Pool, identity: Identity, id: string, input
     }
     if (input.revision !== draft.revision) fail('DESIGN_DRAFT_CONFLICT');
     if (draft.layoutJob && ['pending', 'generating'].includes(draft.layoutJob.status)) fail('DESIGN_DRAFT_GENERATING');
+    resolveDesignSystem(draft.productSystemValue);
     // A later selection in the concept gallery must not invalidate the original draft's inputs.
     const sameSelection = draft.referenceAssetIds.every(asset => input.referenceAssetIds.includes(asset));
     await checkAssets(db, user, input.referenceAssetIds, sameSelection ? null : draft.conceptJobId);
@@ -485,6 +492,7 @@ async function finish(db: pg.PoolClient, browser: string, user: string | null, i
     return { designId: id, revision: current.revision + 1 };
   }
   if (!user) fail('AUTH_REQUIRED', 401);
+  resolveDesignSystem(current.productSystemValue);
   const name = input.name?.trim();
   if (!name || !input.target) fail('INVALID_REQUEST', 400);
   if (current.layoutJob && ['pending', 'generating'].includes(current.layoutJob.status)) fail('DESIGN_DRAFT_GENERATING');

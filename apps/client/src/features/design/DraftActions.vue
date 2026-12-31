@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import type { DesignReference } from '@/services/api/customer-service'
 import { useAuthStore } from '@/stores/auth'
-import { finishDraft, replaceDraft, type DraftStart, type ServerDesignDraft } from '@/services/api/design/drafts'
+import { draftEditingError, finishDraft, replaceDraft, type DraftStart, type ServerDesignDraft } from '@/services/api/design/drafts'
 import { saveDesignBomVersion } from '@/services/api/design/bom'
 import { layoutChecks } from './layout-checks'
 import DesignThumbnail from './DesignThumbnail.vue'
@@ -49,6 +49,8 @@ const status = computed(() => {
 })
 const unavailable = computed(() => {
   const item = current.value
+  const editingError = item && draftEditingError(item)
+  if (editingError) return editingError
   if (!auth.currentUser) return '登录后可保存方案。'
   if (['pending', 'generating'].includes(item?.layoutJob?.status ?? '')) return '正在生成，请等待生成完成后再保存。'
   if (!item?.layout && !item?.draft?.plan && !item?.layoutJob?.result) return '尚无平面布局，暂时无法保存方案。'
