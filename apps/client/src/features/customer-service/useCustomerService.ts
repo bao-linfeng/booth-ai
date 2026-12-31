@@ -73,7 +73,7 @@ async function request<T>(epoch: number, run: () => Promise<T>): Promise<T> {
  */
 async function withSubject<T>(epoch: number, run: () => Promise<T>): Promise<T> {
   if (loggedIn()) {
-    await request(epoch, mergePendingVisitor)
+    await request(epoch, () => mergePendingVisitor(useAuthStore().currentUser?.id))
     return request(epoch, run)
   }
   await request(epoch, ensureVisitor)
@@ -429,7 +429,7 @@ function scheduleIdleCheck(retry = false) {
   const conversation = state.conversation
   const active = conversation?.status === 'active' ||
     (conversation?.status === 'queued' && (conversation.awaitingSince || conversation.hasOfflineMessage))
-  if (idleEnabled && !state.open && (retry || active || state.unreadCount > 0 || (loggedIn() && hasVisitor()))) {
+  if (idleEnabled && !state.open && (retry || active || state.unreadCount > 0 || (loggedIn() && hasVisitor(useAuthStore().currentUser?.id)))) {
     idleTimer = setTimeout(checkIdle, 60_000)
   }
 }
@@ -494,7 +494,7 @@ export async function handleCustomerServiceLogin() {
   resetCustomerService()
   // 可见时 checkIdle 经 withSubject 合并访客后查询，避免重复合并。
   if (idleEnabled && document.visibilityState === 'visible') await checkIdle()
-  else await mergePendingVisitor()
+  else await mergePendingVisitor(useAuthStore().currentUser?.id)
 }
 
 const customerService = {

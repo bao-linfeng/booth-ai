@@ -88,7 +88,7 @@ function setup({ loggedIn = false, agentsOnline = true, current = conversation()
   const calls = []
   let issued = 0
   globalThis.__cs = {
-    auth: { isLoggedIn: loggedIn, currentUser: loggedIn ? { email: 'buyer@example.com' } : null },
+    auth: { isLoggedIn: loggedIn, currentUser: loggedIn ? { id: 'a', email: 'buyer@example.com' } : null },
     apiFetch: async (path, options = {}) => {
       const call = { path, method: options.method ?? 'GET', body: options.body, query: options.query, headers: options.headers }
       calls.push(call)
@@ -351,6 +351,32 @@ test('login merges the cookie-held visitor once and clears the marker; without a
   assert.equal(calls.filter(call => call.path.endsWith('/visitors/merge')).length, 1)
 })
 
+test('a failed visitor merge can only be retried by the first account', async t => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  localStorage.setItem('booth-ai:cs-visitor', '1')
+  const owners = []
+  setup({ loggedIn: true, respond: call => {
+    if (!call.path.endsWith('/visitors/merge')) return
+    owners.push(globalThis.__cs.auth.currentUser.id)
+    if (owners.length === 1) throw Object.assign(new Error('unavailable'), { status: 503 })
+  } })
+  async function switchAccount(id) {
+    globalThis.__cs.auth = { isLoggedIn: false, currentUser: null }
+    cs.resetCustomerService()
+    globalThis.__cs.auth = { isLoggedIn: true, currentUser: { id } }
+    await cs.handleCustomerServiceLogin()
+  }
+  await cs.handleCustomerServiceLogin()
+  await switchAccount('b')
+  t.mock.timers.tick(31_000)
+  await cs.refreshCurrent()
+  assert.deepEqual(owners, ['a'])
+  await switchAccount('a')
+  assert.equal(localStorage.getItem('booth-ai:cs-visitor'), null)
+  await switchAccount('b')
+  assert.deepEqual(owners, ['a', 'a'])
+})
+
 test('a failed merge retains the marker, backs off and shares the next attempt', async t => {
   t.mock.timers.enable({ apis: ['Date'] })
   localStorage.setItem('booth-ai:cs-visitor', '1')
@@ -359,7 +385,7 @@ test('a failed merge retains the marker, backs off and shares the next attempt',
     if (call.path.endsWith('/visitors/merge') && failures-- > 0) throw new TypeError('Failed to fetch')
   } })
   await cs.handleCustomerServiceLogin()
-  assert.equal(localStorage.getItem('booth-ai:cs-visitor'), '1', 'the marker survives a network failure')
+  assert.equal(localStorage.getItem('booth-ai:cs-visitor'), 'pending:a', 'the marker survives a network failure')
   await cs.refreshCurrent()
   assert.equal(calls.filter(call => call.path.endsWith('/visitors/merge')).length, 1)
   t.mock.timers.tick(30_000)

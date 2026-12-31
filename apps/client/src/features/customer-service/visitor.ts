@@ -4,8 +4,13 @@ import { issueVisitor, mergeVisitor } from '@/services/api/customer-service'
 // 访客只用于在线客服与匿名项目绑定，和检索用的 x-visitor-id 互相独立（计划 G7）
 export const CS_VISITOR_MARKER_KEY = 'booth-ai:cs-visitor'
 
-export function hasVisitor(): boolean {
-  try { return localStorage.getItem(CS_VISITOR_MARKER_KEY) === '1' } catch { return false }
+function visitorMarker() {
+  try { return localStorage.getItem(CS_VISITOR_MARKER_KEY) } catch { return null }
+}
+
+export function hasVisitor(userId?: string): boolean {
+  const marker = visitorMarker()
+  return marker === '1' || (userId ? marker === 'pending:' + userId : Boolean(marker?.startsWith('pending:')))
 }
 
 export function clearVisitor() {
@@ -32,12 +37,15 @@ export function resetVisitorMerge() {
 }
 
 /** 合并失败不阻塞客服，保留标记并在 30 秒后允许重试。切换身份后旧响应不能清除新标记。 */
-export function mergePendingVisitor(): Promise<void> {
+export function mergePendingVisitor(userId?: string): Promise<void> {
+  if (!userId || !hasVisitor(userId) || Date.now() < retryAt) return Promise.resolve()
   if (merging) return merging
-  if (!hasVisitor() || Date.now() < retryAt) return Promise.resolve()
+  // 首次请求前持久化归属，退出、刷新或网络失败都不能把重试转交给另一账号。
+  const owner = 'pending:' + userId
+  try { localStorage.setItem(CS_VISITOR_MARKER_KEY, owner) } catch { return Promise.resolve() }
   const task = mergeVisitor()
     .then(() => {
-      if (merging === task) clearVisitor()
+      if (merging === task && visitorMarker() === owner) clearVisitor()
     }, () => {
       if (merging === task) retryAt = Date.now() + 30_000
     })
