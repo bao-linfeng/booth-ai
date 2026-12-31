@@ -76,6 +76,44 @@ test('counts column caps, aligned column hardware and door height; arbitrary wal
   assert.ok(bom.notes.some(note => note.includes('超过场馆限高')));
 });
 
+test('default walls use whole modules below the limit while explicit heights are preserved in the BOM and Excel', async () => {
+  const wall = { id: 'rear', name: '背墙', x: 0, y: 0, length: 992, thickness: 62, angle: 0 } as const;
+  for (const [height, explicit, expected] of [
+    [2400, undefined, 1999],
+    [2494, undefined, 1999],
+    [2495, undefined, 2495],
+    [2400, 2480, 2495],
+    [2495, 1984, 1999],
+  ] as const) {
+    const layout = { ...sample, height, walls: [{ ...wall, height: explicit }], fixtures: [] };
+    const bom = calculateFs62Bom(layout);
+    assert.equal(bom.heightMm, expected);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.read(Readable.from([await designBomWorkbook('单墙', layout, bom)]));
+    const sheet = workbook.getWorksheet('方案清单')!;
+    assert.ok(sheet.getCell('A2').text.includes(`含地总高 ${expected} mm`));
+    assert.equal(
+      sheet.getColumn(1).values.some(value => String(value).includes('超过场馆限高')),
+      expected > height,
+    );
+  }
+});
+
+test('known fixture heights contribute to overall height with the deck added once', async () => {
+  const counter = { ...sample.fixtures[3]!, height: 766 };
+  const layout = { ...sample, walls: [], fixtures: [counter] };
+  const bom = calculateFs62Bom(layout);
+  assert.equal(bom.heightMm, 781);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.read(Readable.from([await designBomWorkbook('接待台', layout, bom)]));
+  assert.ok(workbook.getWorksheet('方案清单')!.getCell('A2').text.includes('含地总高 781 mm'));
+  assert.equal(calculateFs62Bom({ ...sample, walls: [] }).heightMm, 15);
+  assert.equal(calculateFs62Bom({ ...sample, fixtures: [counter] }).heightMm, 2495);
+  const tall = calculateFs62Bom({ ...sample, fixtures: [counter, { ...sample.fixtures[0]!, height: 2600 }, sample.fixtures[1]!] });
+  assert.equal(tall.heightMm, 2615);
+  assert.ok(tall.notes.some(note => note.includes('超过场馆限高')));
+});
+
 test('Excel contains the saved revision, usage positions, the exact material rows and review notes', async () => {
   const bom = calculateFs62Bom(sample);
   const bytes = await designBomWorkbook('回归方案', sample, bom, { revision: 2, designId: 'test-design' });

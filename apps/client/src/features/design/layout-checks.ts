@@ -1,6 +1,6 @@
 import type { DesignFixture } from '@/services/api/design/fixtures'
 import { entitiesOverlap, footprint, planAngle } from './placement-geometry'
-import { ARCH_MODULE_MM, confirmationErrorFor, FRAME_HEIGHT_MM, TOTAL_HEIGHT_MM, type TemplateLayout } from './product-system'
+import { ARCH_MODULE_MM, confirmationErrorFor, DEFAULT_DECK_MM, defaultWallHeight, FRAME_HEIGHT_MM, type TemplateLayout } from './product-system'
 import type { LayoutEntity } from './types'
 import { overHeightFixtures } from './useLayoutEditing'
 
@@ -10,12 +10,12 @@ export interface LayoutCheck {
   blocking: boolean
 }
 
-export function layoutChecks(entities: LayoutEntity[], config: TemplateLayout, fixtureModels: DesignFixture[] = []): LayoutCheck[] {
+export function layoutChecks(entities: LayoutEntity[], config: TemplateLayout, fixtureModels: DesignFixture[] = [], deck = DEFAULT_DECK_MM): LayoutCheck[] {
   const width = Math.round(config.width * 1000)
   const depth = Math.round(config.depth * 1000)
   const height = Math.round(config.height * 1000)
-  const deck = TOTAL_HEIGHT_MM - FRAME_HEIGHT_MM
-  const tallFixtures = new Set(overHeightFixtures(entities, fixtureModels, config.height))
+  const autoHeight = defaultWallHeight(height, deck)
+  const tallFixtures = new Set(overHeightFixtures(entities, fixtureModels, config.height, deck))
   const bounds = entities.map(footprint)
   const results: LayoutCheck[] = []
   for (const [index, item] of entities.entries()) {
@@ -37,7 +37,7 @@ export function layoutChecks(entities: LayoutEntity[], config: TemplateLayout, f
       if (planAngle(item) % 90 !== 0) report('请复核斜墙接头位置、孔位和加固件。', false)
     }
     if (item.kind === 'door' && !error) report('成品门计入清单，开向、门扇画面和专用连接件需人工复核。', false)
-    const partHeight = item.height ?? (item.kind !== 'fixture' ? FRAME_HEIGHT_MM : 0)
+    const partHeight = item.height ?? (item.kind === 'door' ? FRAME_HEIGHT_MM : autoHeight)
     if (item.kind === 'fixture' ? tallFixtures.has(item) : partHeight + deck > height) {
       report('含地面高度超出场馆限高 ' + height + ' mm，请调整规格或限高。')
     }

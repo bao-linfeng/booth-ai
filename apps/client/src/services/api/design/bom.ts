@@ -34,6 +34,7 @@ export interface DesignBomIssue {
 }
 
 export interface DesignBom {
+  metrics?: { deckMm?: number; heightMm?: number }
   ruleVersion: number
   rows: DesignBomRow[]
   notes: string[]

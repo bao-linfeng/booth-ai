@@ -9,7 +9,7 @@ export function useDesignBom(visible: () => boolean, models: () => DesignFixture
   const { session, sync, name, layout: source } = useDesign()
   function productionIssue() {
     const { entities, config } = session.draft
-    return layoutChecks(entities, config, models()).find(issue => issue.blocking)?.message
+    return layoutChecks(entities, config, models(), result.value?.metrics?.deckMm).find(issue => issue.blocking)?.message
       ?? result.value?.issues?.find(issue => issue.severity === 'error')?.message
   }
   const result = ref<DesignBomPreview | null>(null)

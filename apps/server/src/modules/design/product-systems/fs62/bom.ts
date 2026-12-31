@@ -608,6 +608,7 @@ export function calculateFs62Bom(
   if (doorCount) note('FS62_DOOR_REVIEW', 'warning', '门模块计入实体门，门扇画面、开向、专用连接件和实际孔位待核对。');
 
   for (const fixture of layout.fixtures) {
+    if (fixture.height !== undefined) updateHeight(fixture.height);
     const location = position(fixture);
     const spec = fixture.height ? `${fixture.width} × ${fixture.depth} × ${fixture.height} mm` : dim(fixture.width, fixture.depth);
     add('展具', fixture.sku ?? '', fixture.name, spec, 1, settings.fixtureUnits[fixture.kind ?? 'other'], location);

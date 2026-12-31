@@ -1,9 +1,17 @@
 import { footprint, nearestPlacement } from '../../placement-geometry'
 import type { DesignBomLayout } from '@/services/api/design/bom'
 import type { LayoutEntity, PlanBlock } from '../../types'
+import { ARCH_MODULE_MM } from './arch-geometry'
+import { FRAME_HEIGHT_MM } from './modules'
 
 export const FRAME_WIDTH_MM = 992
-export const TOTAL_HEIGHT_MM = 2495
+export const DEFAULT_DECK_MM = 15
+export const TOTAL_HEIGHT_MM = FRAME_HEIGHT_MM + DEFAULT_DECK_MM
+
+// 未指定高度的墙由算量引擎按扣除地面后的可用高度取整模数。
+export function defaultWallHeight(limitMm: number, deckMm = DEFAULT_DECK_MM) {
+  return Math.floor((limitMm - deckMm) / ARCH_MODULE_MM) * ARCH_MODULE_MM
+}
 export const REAR_PANELS: Record<number, number> = { 3: 2, 4: 3, 5: 4, 6: 5 }
 export interface TemplateLayout {
   width: number
@@ -69,7 +77,7 @@ export function toBomLayout(config: TemplateLayout, entities: LayoutEntity[], ch
       if (width === 62 && depth === 62) layout.columns.push({ ...location, height, angle: entity.angle })
       else layout.checks?.push(`「${name}」的规格并非 62 × 62 mm，立柱切长和连接件待核。`)
     } else if (kind === 'door') {
-      if (Math.round(width) === 992) layout.doors.push({ ...location, height: height ?? 2480 })
+      if (Math.round(width) === 992) layout.doors.push({ ...location, height: height ?? FRAME_HEIGHT_MM })
       else layout.checks?.push(`「${name}」的门宽并非 992 mm，没有匹配的成品门料号。`)
     } else layout.fixtures.push({ ...location, width: Math.round(width), depth: Math.round(depth), height, sku, modelId: entity.modelId, kind: fixtureKind })
   }

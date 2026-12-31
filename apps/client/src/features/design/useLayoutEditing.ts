@@ -2,13 +2,13 @@ import { computed, ref, type Ref } from 'vue'
 import type { DesignFixture } from '@/services/api/design/fixtures'
 import type { LayoutEntity, LayoutEntityKind } from './types'
 import { footprint, nearestPlacement, rotateEntity, planAngle, positionIsClear } from './placement-geometry'
-import { confirmationErrorFor, FRAME_THICKNESS_MM, FRAME_WIDTH_MM, outOfBoundsArchWalls, templateEntities, type TemplateLayout } from './product-system'
+import { confirmationErrorFor, DEFAULT_DECK_MM, FRAME_THICKNESS_MM, FRAME_WIDTH_MM, outOfBoundsArchWalls, templateEntities, type TemplateLayout } from './product-system'
 
-export function overHeightFixtures(entities: LayoutEntity[], models: DesignFixture[], height: number) {
+export function overHeightFixtures(entities: LayoutEntity[], models: DesignFixture[], height: number, deck = DEFAULT_DECK_MM) {
   return entities.filter(entity => {
     if (entity.kind !== 'fixture') return false
     const model = models.find(item => item.id === entity.modelId)
-    return (model?.height ?? entity.height ?? 0) + 15 > Math.round(height * 1000)
+    return (model?.height ?? entity.height ?? 0) + deck > Math.round(height * 1000)
   })
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { overHeightFixtures } from '@/features/design/useLayoutEditing'
-import { FRAME_WIDTH_MM, FRAME_THICKNESS_MM, artworkDirection, outOfBoundsArchWalls, productSystemError, TOTAL_HEIGHT_MM, FRAME_HEIGHT_MM } from '@/features/design/product-system'
+import { FRAME_WIDTH_MM, FRAME_THICKNESS_MM, artworkDirection, outOfBoundsArchWalls, productSystemError, defaultWallHeight } from '@/features/design/product-system'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -334,7 +334,7 @@ watch(designSource, () => {
 const faceSpec = computed(() => {
   const face = artworkFaces.value.find(entity => entity.id === artworkFaceId.value)
   if (!face) return '—'
-  return `${Math.abs(face.angle ?? 0) % 180 === 90 ? face.depth : face.width} × ${FRAME_HEIGHT_MM} mm`
+  return `${Math.abs(face.angle ?? 0) % 180 === 90 ? face.depth : face.width} × ${face.height ?? defaultWallHeight(Math.round(layoutConfig.height * 1000))} mm`
 })
 const bomInput = computed(layout)
 const structureEntities = computed(() => entities.value.filter(entity =>
@@ -755,7 +755,7 @@ onUnmounted(() => {
           <template #summary>
             <span>
               {{ layoutConfig.width * 1000 }} × {{ layoutConfig.depth * 1000 }} mm ·
-              总高 {{ result?.heightMm ?? TOTAL_HEIGHT_MM }} mm · {{ bomInput.walls.length }} 道墙 ·
+              {{ result ? '总高 ' + result.heightMm : '限高 ' + bomInput.height }} mm · {{ bomInput.walls.length }} 道墙 ·
               {{ bomInput.fixtures.length }} 件展具
             </span>
             <span v-if="activeView === 'art'">
@@ -769,7 +769,7 @@ onUnmounted(() => {
           :width="layoutConfig.width" :depth="layoutConfig.depth" :height="layoutConfig.height" :wings="layoutConfig.wings"
           :stations="layoutConfig.stations" :entities="entities" :selected="null" :checks="[]" :summary="''"
           :brief="{ theme: artConfig.title, decor: artConfig.subtitle }"
-          active-tab="art" :height-mm="result?.heightMm ?? TOTAL_HEIGHT_MM" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0"
+          active-tab="art" :height-mm="result?.heightMm" :rendering="renderBusy" :has-render="Object.keys(renderImages).length > 0"
           :fixture-models="fixtureModels" :fixture-models-state="fixtureModelsState"
           @render-artwork="switchView('art'); nextTick(renderArt)"
           @generate-render="generateRender"

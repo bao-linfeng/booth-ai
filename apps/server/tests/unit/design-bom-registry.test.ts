@@ -31,7 +31,7 @@ test('comparison merges duplicate lines, ignores ordering and distinguishes basi
   assert.deepEqual(compare(a, b), []);
   const changed = {
     ...bom,
-    metrics: { heightMm: 0 },
+    metrics: { ...bom.metrics, heightMm: 0 },
     issues: [],
     rows: [{ ...row, qty: 0.31, spec: 'new', basis: [{ location: 'rear', rule: 'test', formula: 'x', qty: 0.31 }] }],
   };

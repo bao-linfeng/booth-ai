@@ -14,7 +14,7 @@ after(() => server.close())
 
 const { layoutChecks } = await server.ssrLoadModule('/src/features/design/layout-checks.ts')
 const { generatedLayout, fitGeneratedLayout } = await server.ssrLoadModule('/src/features/design/generated-layout.ts')
-const { templateEntities, toBomLayout } = await server.ssrLoadModule('/src/features/design/product-system.ts')
+const { defaultWallHeight, templateEntities, toBomLayout } = await server.ssrLoadModule('/src/features/design/product-system.ts')
 const config = { width: 6, depth: 3, height: 2.5, wings: 'both', stations: 6, carpet: 'gray' }
 const wall = { id: 'wall', kind: 'wall', name: '墙', x: 0, y: 0, width: 992, depth: 62 }
 const fixture = { id: 'table', kind: 'fixture', name: '桌', x: 0, y: 62, width: 800, depth: 600 }
@@ -73,6 +73,23 @@ test('all editor presets and touching edges pass production layout checks', () =
     }
   }
   assert.deepEqual(layoutChecks([wall, fixture], config), [])
+})
+
+test('default walls and columns adapt to venue height, explicit heights and finished doors stay fixed', () => {
+  for (const [limit, expected] of [[2400, 1984], [2494, 1984], [2495, 2480], [2991, 2976]]) {
+    const plan = { ...config, height: limit / 1000 }
+    assert.equal(defaultWallHeight(limit), expected)
+    assert.deepEqual(layoutChecks([wall], plan), [])
+    assert.deepEqual(layoutChecks([{ ...wall, kind: 'column', width: 62 }], plan), [])
+    assert.equal(toBomLayout(plan, [wall]).walls[0].height, undefined)
+    for (const item of [{ ...wall, height: 2480 }, { ...wall, kind: 'door' }]) {
+      assert.equal(layoutChecks([item], plan).some(issue => issue.blocking), limit < 2495)
+    }
+  }
+  const explicit = { ...wall, height: 2480 }
+  assert.equal(layoutChecks([explicit], config, [], 21)[0].blocking, true)
+  assert.deepEqual(layoutChecks([explicit], config, [], 20), [])
+  assert.deepEqual(layoutChecks([fixture], config), [])
 })
 
 test('recognition projections are marked for review and excluded from BOM without blocking other items', () => {
