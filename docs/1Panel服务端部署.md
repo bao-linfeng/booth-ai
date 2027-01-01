@@ -1,7 +1,7 @@
 # 1Panel 服务端部署手册（boothapi.baolinfeng.cn）
 
 > 适用：已装好 1Panel（含 OpenResty），参展商端、管理端静态文件已上线。
-> 思路：PostgreSQL、Redis、Silo 直接在 1Panel 上安装；本地只打包服务端镜像，上传后用 1Panel「编排」启动 API + Worker。
+> **升级现有阿里云站点，先看 [阿里云 1Panel 发布清单](阿里云1Panel发布清单.md)。** 该站点使用两个独立静态网站和 Windows 渲染节点。首次部署先按第 0.1 节准备数据。仅整体迁移到空环境时使用第 7 节。
 
 ---
 
@@ -33,15 +33,39 @@ Docker 网络 1panel-network：
 
 ---
 
+### 0.1 每次发布要带哪些文件和数据
+
+**按改动范围分别发布客户端、管理后台、服务端和渲染节点，沿用线上数据库、对象存储、Redis 和密钥。** 服务端镜像不含两个前端或 Blender。本地修改过的业务配置不会随镜像发布。需要同步的配置先核对差异，再通过管理端维护或导入，避免用开发库覆盖线上数据。
+
+| 交付物 | 包含内容 | 何时准备、放在哪里 |
+| --- | --- | --- |
+| `booth-server-<版本>.tar` | Node.js 运行环境、编译后的 API / Worker 与脚本、生产依赖、SQL 迁移及脚本写入的 SMTP 默认配置 | 每次服务端发布导入 1Panel 镜像；同一镜像启动两个进程 |
+| 编排与密钥 | 数据服务地址、凭据、会话密钥、AI 加密密钥、域名与功能开关 | 首次配置，升级保留。迁移已有 AI 供应商时必须保留源库对应的 `AI_MODEL_ENCRYPTION_KEY`。密钥通过受控渠道单独交付 |
+| `booth.dump` 和 `silo-export.tar.gz` | 同一停写窗口导出的 PostgreSQL `booth` 库与 Silo `booth-assets` 私有桶 | 仅在需要整体迁移原环境时成对交付，按第 7 节恢复到空库、空桶。全新部署可按下表直接初始化 |
+| FS62 渲染节点 | 与服务端版本匹配的 `apps/fs62-renderer/` 脚本、Node.js、Blender、独立令牌和节点配置 | 启用三维渲染时单独部署到内网节点，见第 4.1 节。更新渲染协议或脚本时同步升级节点 |
+| 参展商端与管理端 | 两个前端各自的静态构建产物 | 页面、接口契约或构建变量变化时分别更新静态网站。客户端开关见第 1 节 |
+
+**业务数据核对表**。迁移 SQL 只提供表结构和脚本中明确写入的初始值。若只需要复用基础配置，按下表逐项准备，避免夹带测试用户、项目或待投递任务。
+
+| 功能 | PostgreSQL 中的数据 | 还需交付或核对的文件 |
+| --- | --- | --- |
+| 账号与系统配置 | 角色及操作权限、字典与多语言条目、签到积分、项目分配、客服设置 | 核对外部登录地址和线上角色授权。外部账号系统独立运行 |
+| AI 生成与翻译 | 供应商及加密凭据、模型、用途分配与定价、提示词、生成设置 | 新环境可在后台重新配置；确认各用途可用，禁止把供应商密钥写入前端或业务数据包说明 |
+| 标准方案 | 方案、规格、清单、审核状态、设计模板、资产版本和渲染复核记录 | 效果图、蒙版、报馆图及底稿、平面素材、模型和已有版本文件 |
+| 展台设计 | 官方画面模板、展具和渲染资源登记、产品体系、物料档案、算量规则草稿与发布版本 | 在「展台设计」核对默认场景 `.blend`、实体零件库 `.blend`、所需 STL、展具 `.blend` 和缩略图。物料档案可用工作簿导入，核对规则已发布 |
+| 存量业务 | 设计记录和草稿、清单版本、用户与积分、生成任务、询价项目、报价、客服会话和通知 | 保留原对象键及版本对应的参考图、生成图片、设计附件、渲染图、GLB、项目附件等。仅迁数据库会出现记录可见但文件打不开 |
+
+Redis 队列、会话、开发机根目录 `.env`、`.local/`、日志和渲染临时目录均不放入服务端镜像。跨环境迁移前先核对在途任务与邮件、Webhook 待投递记录，恢复后 Worker 会继续处理数据库中的待办。全新环境只需按所启用的功能配置基础资料。
+
 ## 1. 前置检查
 
 - 服务器时间准确（`timedatectl status`），S3 签名与会话都依赖时间。
 - `boothapi.baolinfeng.cn` 的 A 记录指向服务器（大陆服务器需备案）。
-- 安全组只开放 80、443（SSH、面板端口仅限自己 IP）。`3000`、`5432`、`6379`、`19000`、`19001` 都不要对公网开放。
+- 安全组只开放 80、443（SSH、面板端口仅限自己 IP）。`3000`、`5033`、`5432`、`6379`、`19000`、`19001` 都不要对公网开放。
 - 1Panel → 容器 中确认 OpenResty 是 `host` 网络，否则代理 `127.0.0.1` 会 502。
 - 服务器能访问 `https://api.lingtong.net.cn`（灵通登录）和所用的 AI 供应商接口。
 - CPU 架构：`uname -m`，`x86_64` 或 `aarch64`，第 3 步打包时要对应。
-- 参展商端用 history 路由，静态网站必须回退到 `index.html`，否则站内跳转正常、刷新子页面（如 `/my-searches`）却返回 nginx 404。网站 → `boothai.baolinfeng.cn` → 伪静态，选「自定义」填入下面内容并保存。若校验报 `duplicate location "/"`，改为在「配置文件」原有的 `location /` 里加 `try_files` 这一行。管理端用 hash 路由，不需要配置。
+- 参展商端用 history 路由，静态网站必须回退到 `index.html`，否则站内跳转正常、刷新子页面（如 `/history/designs`）却返回 nginx 404。网站 → `boothai.baolinfeng.cn` → 伪静态，选「自定义」填入下面内容并保存。若校验报 `duplicate location "/"`，改为在「配置文件」原有的 `location /` 里加 `try_files` 这一行。管理端用 hash 路由，不需要配置。
 
   ```nginx
   location / {
@@ -50,6 +74,18 @@ Docker 网络 1panel-network：
   ```
 
 ---
+
+### 1.1 核对前端构建配置
+
+现有阿里云站点的两个包分别是 `client.tar.gz` 和 `admin.tar.gz`。按 [发布清单第 2 节](阿里云1Panel发布清单.md#build) 操作，尤其要检查管理端生成的 `_app-config*.js`。禁止把根目录 `.env` 或服务端镜像上传到静态站点目录。
+
+仓库生产配置默认使用同源路径（client 为 `/`，admin 为 `/api`）。本文采用独立 API 域名，在各前端构建环境中设置下列变量后重新构建并发布。若继续用同源路径，两个静态网站都要把 `/api/` 原样代理到 API，并沿用第 5 节的 SSE 设置，避免请求被静态网站回退规则接管。
+
+| 构建位置 | 变量 | 本文部署值 |
+| --- | --- | --- |
+| `apps/client` | `VITE_API_BASE_URL` | `https://boothapi.baolinfeng.cn` |
+| `apps/admin/apps/web-antd` | `VITE_GLOB_API_URL` | `https://boothapi.baolinfeng.cn/api` |
+| `apps/client` | `VITE_DESIGN_QUOTE_ENABLED` | 自主设计询价在生产默认关闭。启用时设为 `true`，并同时开启第 4 节的 `DESIGN_QUOTE_ENABLED` |
 
 ## 2. 在 1Panel 安装数据服务
 
@@ -119,12 +155,12 @@ mkdir -p /opt/booth-ai/silo
 
 ```powershell
 cd D:\baolf\lingtong\booth-ai
-$v = "20261020-01"   # 版本号，每次发布换一个
+$v = Get-Date -Format 'yyyyMMdd-HHmmss'   # 记录版本号，供第 4 节使用
 ./scripts/package-server.ps1 -Version $v
 # 服务器是 aarch64 时：./scripts/package-server.ps1 -Version $v -Platform linux/arm64
 ```
 
-脚本自动读取根目录 `.env`，把 `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM` 保存到生产镜像，导出为 `release/booth-server-<版本>.tar`。本地邮件能发送且 `.env` 配置完整时，线上 Worker 无需再填写 SMTP 参数。每次打包都会重新读取邮件配置，修改 SMTP 后需重新打包发布。
+打包需要 Docker Buildx。根目录 `.env` 必须存在，`SMTP_HOST`、`SMTP_FROM` 必填，填写 `SMTP_USER` 时还需 `SMTP_PASSWORD`。脚本自动读取根目录 `.env`，把 `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM` 保存到生产镜像，导出为 `release/booth-server-<版本>.tar`。本地邮件能发送且 `.env` 配置完整时，线上 Worker 无需再填写 SMTP 参数。每次打包都会重新读取邮件配置，修改 SMTP 后需重新打包发布。
 
 只有这 6 项会写入镜像，不包含本地数据库、Redis、S3、会话密钥及 `CLIENT_PUBLIC_URL`；邮件链接使用下面编排里的线上地址。镜像和 tar 含邮件凭据，按含密码文件保管。生产打包统一使用脚本，它负责传入邮件配置并刷新配置缓存，避免继续用原来的裸 `docker build` 命令漏带配置。
 
@@ -139,11 +175,11 @@ $v = "20261020-01"   # 版本号，每次发布换一个
 
 1Panel → 容器 → 编排 → 创建编排，名称 `booth-ai`，选择「编辑」，粘贴下面的内容并替换所有 `<...>`。
 
-> 填好真实值的版本建议在本地另存一份到 `.local/1panel/docker-compose.yml`（`.local/` 已被忽略，不会提交），以后发布改版本号时直接复制。**不要把真实密钥写回本文档。**
+> 本地 `.local/1panel/docker-compose.yml` 可能是旧快照。升级时以线上正在使用的编排为准，先备份再修改版本和必要字段，保留渲染网络与令牌挂载。**不要把真实密钥写回本文档。**
 
 ```yaml
 x-server: &server
-  image: booth-ai-server:20261020-01   # 发布新版本时只改这一处
+  image: booth-ai-server:<版本>   # 发布新版本时只改这一处
   pull_policy: never
   init: true
   restart: unless-stopped
@@ -167,6 +203,8 @@ x-server: &server
     EXTERNAL_API_URL: https://api.lingtong.net.cn
     CORS_ORIGINS: https://boothai.baolinfeng.cn,https://boothadmin.baolinfeng.cn
     CLIENT_PUBLIC_URL: https://boothai.baolinfeng.cn
+    DESIGN_QUOTE_ENABLED: 'false'   # 开启自主设计询价时改为 'true'
+    FS62_RENDER_ENABLED: 'false'    # 接入渲染节点后按第 4.1 节修改
     # 打包脚本已内置本地 SMTP；以下仅用于覆盖镜像中的配置
     # 465 端口 SMTP_SECURE 为 'true'，587 为 'false'
     # SMTP_HOST: smtp.example.com
@@ -224,6 +262,45 @@ networks:
 > - 编排中显式设置的 SMTP 参数优先于镜像内置值；没有配置时自动使用打包值。需要禁用邮件时，在共享 `environment` 中设置 `SMTP_HOST: ''`。API 和 Worker 必须使用同一份邮件配置。
 
 ---
+
+### 4.1 可选：接入 FS62 三维渲染
+
+> 下方 `5033` 适用于直接连接内网 Bridge。阿里云原站已通过 SSH 反向隧道连接 Windows，使用 `booth-render-private` 和 `15033`。更新前请核对 [生产渲染节点](阿里云1Panel发布清单.md#renderer)，不要用通用示例覆盖线上编排。
+
+生产镜像没有 Blender 和渲染脚本。使用内网 Bridge 时，API 与 Worker 都要能读取同一令牌，Worker 还要能连接渲染节点。未接入时保留 `FS62_RENDER_ENABLED: 'false'`，三维模型生成和依赖渲染的转方案操作会受限。
+
+1. 按 [FS62 渲染器说明](../apps/fs62-renderer/README.md) 在内网节点安装 Node.js 24 和 Blender，部署同版本脚本。设置 `FS62_BRIDGE_DATA_DIR` 为私有持久化目录，`FS62_BRIDGE_ASSET_ORIGINS=https://boothapi.baolinfeng.cn`，确认节点能下载该域名下的签名资源。仅允许服务端通过受保护的内网连接访问 `5033`。
+2. 将节点使用的独立令牌文件安全同步到 1Panel 主机 `/opt/booth-ai/secrets/fs62-bridge-token`。令牌至少 48 个字符。先确认是普通文件，且镜像内的 `node` 用户可读。使用下面的只读挂载，不在编排文本内填写令牌。
+3. 在第 4 节 **已有的** `x-server` 下合并以下字段。`volumes` 与 `environment` 同级，保留原有环境变量，替换原来的 `FS62_RENDER_ENABLED`。将地址换成容器可访问的实际内网地址。重建 API 和 Worker。
+
+```yaml
+x-server: &server
+  volumes:
+    - /opt/booth-ai/secrets/fs62-bridge-token:/run/secrets/fs62_bridge_token:ro
+  environment:
+    FS62_RENDER_ENABLED: 'true'
+    DESIGN_RENDER_MODE: bridge
+    FS62_BRIDGE_URL: http://<渲染节点内网地址>:5033
+    FS62_BRIDGE_TOKEN_FILE: /run/secrets/fs62_bridge_token
+    DESIGN_RENDER_CONCURRENCY: '1'
+```
+
+在 1Panel 主机执行下面的只读检查，容器名按实际替换。只输出状态码，两项均应为 200。API 的 `/health/ready` 仅检查数据库、Redis 和对象存储，无法代替渲染节点检查。
+
+```bash
+docker exec booth-ai-worker-1 node -e '
+const fs = require("node:fs");
+const token = fs.readFileSync(process.env.FS62_BRIDGE_TOKEN_FILE, "utf8").trim();
+(async () => {
+  for (const path of ["/health/ready", "/capacity"]) {
+    const res = await fetch(new URL(path, process.env.FS62_BRIDGE_URL), {
+      headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(5000)
+    });
+    console.log(path, res.status);
+    if (!res.ok) process.exitCode = 1;
+  }
+})().catch(() => { console.error("Bridge check failed"); process.exitCode = 1; });'
+```
 
 ## 5. 1Panel 网站：`boothapi.baolinfeng.cn`
 
@@ -334,7 +411,7 @@ curl -sS -i -X OPTIONS $B/api/v1/client/auth/login -H 'Origin: https://boothai.b
 # access-control-allow-origin: https://boothai.baolinfeng.cn
 curl -sS $B/api/v1/admin/me; echo
 # 401，reason 为 AUTH_REQUIRED
-curl -sS -o /dev/null -w '%{http_code}\n' https://boothai.baolinfeng.cn/my-searches
+curl -sS -o /dev/null -w '%{http_code}\n' https://boothai.baolinfeng.cn/history/designs
 # 200；404 说明参展商端没配 index.html 回退（见第 1 节）
 ```
 
@@ -350,26 +427,55 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://boothai.baolinfeng.cn/my-searc
 - [ ] 在线客服：刷新页面后会话还在
 - [ ] 能收到询价回执邮件；后台「保存并发送报价」后收到带 Excel 附件的报价邮件，时间线出现投递成功
 
-首次业务配置：用灵通账号登录管理端（账号需在灵通拥有已授权角色，`ROLE_ADMIN` 默认有全部权限；系统没有默认管理员账号），全新库时再配置 AI 供应商/模型/用途、导入方案与素材。
+首次业务配置：用灵通账号登录管理端（账号需在灵通拥有已授权角色，`ROLE_ADMIN` 也按已保存的权限生效；系统没有默认管理员账号），全新库时再配置 AI 供应商/模型/用途、导入方案与素材。
 
 ---
 
+按启用范围补充验收，涉及外部调用、积分和邮件时使用已授权的测试账号与收件人。
+
+- [ ] 展台设计可新建、自动保存、刷新恢复并保存为设计记录。概念图、平面识图和背景图任务的进度与结果可查看。
+- [ ] 在后台核对物料档案与已发布的算量规则，使用已知布局检查清单数量、物料匹配和 Excel 导出。
+- [ ] 已接入 Bridge 时，生成一次结构和完整展台，检查渲染图和 GLB 下载。需要转方案时，核对授权、转出的草稿与渲染复核结果。
+- [ ] 已启用自主设计询价时，登录后从设计记录核对清单并申请报价，确认后台项目能查看设计快照、清单与附件。
+- [ ] 客服发送设计卡片后，坐席能看到对应设计上下文。
+
+### 6.1 对照源端与目标端的数据
+
+在两端的 `booth` 库执行以下只读 SQL。整体迁移时对比同一批数据；全新部署按实际业务范围检查。数量一致后，仍需抽查方案图片、历史附件、展具和模型能否下载。物料档案为空时，确认是否需要导入物料编码、单位及参考价格，不能用规则版本数代替档案数。
+
+```sql
+SELECT 'schemes' AS item, count(*) AS total FROM schemes
+UNION ALL SELECT 'asset_versions', count(*) FROM asset_versions
+UNION ALL SELECT 'design_records', count(*) FROM design_records
+UNION ALL SELECT 'design_canvas_templates', count(*) FROM design_canvas_templates
+UNION ALL SELECT 'design_fixtures', count(*) FROM design_fixtures
+UNION ALL SELECT 'design_bom_rule_versions', count(*) FROM design_bom_rule_versions
+UNION ALL SELECT 'design_material_mappings', count(*) FROM design_material_mappings
+UNION ALL SELECT 'design_pending_materials', count(*) FROM design_pending_materials
+UNION ALL SELECT 'design_renderer_assets/' || category, count(*) FROM design_renderer_assets GROUP BY category
+ORDER BY item;
+```
+
 ## 7.（可选）迁移本地开发数据
 
-**必须在第 4 步首次启动编排之前做**（目标库要为空），且编排里的 `AI_MODEL_ENCRYPTION_KEY` 要填本地 `.env` 里的值。Redis 队列和登录会话不迁移，上线后所有人重新登录。
+**仅适用于已确认需要整体复制源环境、目标库和目标桶为空的首次部署。** 已有业务的服务器按第 8.1 节升级。先暂停源端写入，等生成、渲染和投递任务收尾后停源 API 与 Worker，在同一停写窗口导出库和桶。保留对应的 `AI_MODEL_ENCRYPTION_KEY`。不要把本地 Redis 整库复制到共享实例。
 
-本地导出（PowerShell，仓库根目录）：
+本地导出前确认 `release/booth.dump`、`release/silo-export*`、容器内 `/tmp/booth.dump` 和 `/tmp/export` 没有上次的残留。每条命令成功后再执行下一条。在仓库根目录使用 PowerShell：
 
 ```powershell
 cd D:\baolf\lingtong\booth-ai
 New-Item -ItemType Directory -Force release | Out-Null
 # 数据库（在容器内生成再拷出，不要用 PowerShell 的 > 重定向）
-docker compose --env-file .env -f infra/compose.dev.yaml exec -T postgres pg_dump -U booth -d booth -Fc -f /tmp/booth.dump
-docker compose --env-file .env -f infra/compose.dev.yaml cp postgres:/tmp/booth.dump ./release/booth.dump
+docker exec infra-postgres pg_dump -U booth -d booth -Fc -f /tmp/booth.dump
+docker cp infra-postgres:/tmp/booth.dump ./release/booth.dump
+docker exec infra-postgres pg_restore --list /tmp/booth.dump | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Invalid database archive" }
+docker exec infra-postgres rm /tmp/booth.dump
 # 对象存储（Silo 镜像自带 mc，凭据取容器自己的环境变量）
-docker compose --env-file .env -f infra/compose.dev.yaml exec -T silo sh -c 'mc alias set src http://127.0.0.1:9000 $MINIO_ROOT_USER $MINIO_ROOT_PASSWORD && mc mirror src/booth-assets /tmp/export'
+docker compose --env-file .env -f infra/compose.dev.yaml exec -T silo sh -ec 'mkdir /tmp/export && mc alias set src http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && mc mirror src/booth-assets /tmp/export'
 docker compose --env-file .env -f infra/compose.dev.yaml cp silo:/tmp/export ./release/silo-export
 tar -czf release/silo-export.tar.gz -C release/silo-export .
+Get-FileHash -Algorithm SHA256 release/booth.dump, release/silo-export.tar.gz
 ```
 
 把 `release/` 下的 `booth.dump`、`silo-export.tar.gz` 上传到服务器 `/opt/booth-ai/`，然后在 1Panel 终端执行（`PG` 换成第 2.1 步记下的容器名）：
@@ -378,45 +484,54 @@ tar -czf release/silo-export.tar.gz -C release/silo-export .
 cd /opt/booth-ai
 PG=1Panel-postgresql-xxxx
 
+# 与本地 Get-FileHash 结果逐项比对，一致后再继续
+sha256sum booth.dump silo-export.tar.gz
 docker cp booth.dump $PG:/tmp/booth.dump
-docker exec $PG pg_restore -U booth -d booth --no-owner --exit-on-error /tmp/booth.dump
+docker exec $PG pg_restore -U booth -d booth --no-owner --no-privileges --exit-on-error /tmp/booth.dump
 docker exec $PG rm /tmp/booth.dump
 
-mkdir -p silo-export && tar -xzf silo-export.tar.gz -C silo-export
-docker cp silo-export silo:/tmp/import
-docker exec silo sh -c 'mc alias set dst http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && mc mb --ignore-existing dst/booth-assets && mc mirror /tmp/import dst/booth-assets && rm -rf /tmp/import'
+mkdir silo-export && tar -xzf silo-export.tar.gz -C silo-export
+docker exec silo test ! -e /tmp/import && docker cp silo-export silo:/tmp/import
+docker exec silo sh -c 'mc alias set dst http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && mc mb --ignore-existing dst/booth-assets && mc mirror /tmp/import dst/booth-assets'
 
-rm -rf booth.dump silo-export.tar.gz silo-export
+# 恢复后记录最近一次迁移，启动后再次核对
+docker exec "$PG" psql -U booth -d booth -Atc 'SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1;'
 ```
 
-本地 `release/` 里的 `booth.dump`、`silo-export*` 含业务数据，用完即删。之后回到第 4 步启动编排；迁移只会补跑缺少的版本，若报 checksum mismatch，说明本地库与当前代码的迁移文件不一致，先排查，不要手改 `schema_migrations`。
+启动 Worker 前，核对待发邮件、通知、AI 任务及收件人，确认允许在目标环境继续处理。按第 4 节启动编排，迁移只会补跑缺少的版本，若报 checksum mismatch，说明本地库与当前代码的迁移文件不一致，先排查，不要手改 `schema_migrations`。
 
 ---
+
+验收后清理本地 `release/`、源 Silo 容器 `/tmp/export`、目标 Silo 容器 `/tmp/import` 和服务器 `/opt/booth-ai/` 下本次生成的临时导出文件。保留受控备份。
 
 ## 8. 日常运维
 
 ### 8.1 发布新版本
 
-1. 本地执行第 3 步（换新版本号），在 1Panel 导入新镜像。
-2. 先备份数据库（8.2 的数据库备份任务手动执行一次）。
-3. 容器 → 编排 → `booth-ai` → 编辑，把 `image:` 改成新版本号，保存。api 重启时自动迁移，worker 最多等 180 秒让进行中的任务收尾。
-4. `curl -sS http://127.0.0.1:3000/health/ready` 确认；旧镜像保留一两个用于回滚，其余在 容器 → 镜像 中清理。
+阿里云原站按 [发布清单](阿里云1Panel发布清单.md) 选择发布范围。仅静态文件变动时备份并切换对应网站即可。以下步骤适用于服务端升级。
 
-回滚：把 `image:` 改回旧版本。**只有新版本没有新增迁移，或新增迁移与旧代码兼容时才能直接回滚**，否则要先恢复数据库备份。
+1. 记录当前镜像、编排、渲染节点版本和数据库迁移位置。按第 3 节导入新镜像；涉及前端、渲染或基础资料变更时，对照第 0.1 节准备配套交付物。
+2. 暂停新任务和业务写入，等待在途任务结束，停止旧 Worker 和 API。按第 8.2 节备份。Worker 停机有 170 秒内部上限，编排留 180 秒；长时间渲染应提前排空。
+3. 在 1Panel 编排中修改 `image` 版本并核对新增变量。涉及 Bridge 升级时，在新版 Worker 消费前更新渲染节点。从迁移 179 之前的版本升级时，确保 API 已执行 `179_design_render_execution.sql`，且 Bridge 支持执行 ID 后再放行新任务。
+4. 启动编排。查看 API 迁移日志和 `schema_migrations`，与本次发布的 `apps/server/migrations/` 文件核对。按第 6 节检查 API、Worker、渲染节点及业务，再恢复流量。保留上一版镜像与备份。
+
+**回滚**：只有数据库结构和数据仍兼容旧程序时才直接切回旧镜像。否则保持停写，先保留故障现场与升级后的新增数据，再恢复匹配的数据库、对象存储、密钥和编排，切回配套的前端与 Bridge。检查队列及邮件投递状态，避免重复执行。不要修改已执行迁移的校验和。
 
 ### 8.2 备份
 
-需要备份的有三样：
+备份以下内容，并记录对应的镜像版本和备份时间。
 
 | 内容 | 位置 | 说明 |
 |------|------|------|
 | 数据库 | PostgreSQL → `booth` | 业务数据 |
-| 对象存储 | `/opt/booth-ai/silo` | 用户上传的图片和素材 |
-| 编排目录 | 编排 `booth-ai` 所在目录（编排页面点「目录」可见，一般是 `/opt/1panel/docker/compose/booth-ai`） | `docker-compose.yml` 里有全部密钥，包括 `AI_MODEL_ENCRYPTION_KEY` |
+| 对象存储 | `/opt/booth-ai/silo` | 方案资产、设计附件、渲染与生成结果、项目文件等完整对象数据 |
+| 编排目录 | 编排 `booth-ai` 所在目录（编排页面点「目录」可见，一般是 `/opt/1panel/docker/compose/booth-ai`） | `docker-compose.yml` 中的配置与密钥，尤其是 `AI_MODEL_ENCRYPTION_KEY` |
+| 两个静态网站 | `/opt/1panel/www/sites/boothai.baolinfeng.cn/index`、`/opt/1panel/www/sites/boothadmin.baolinfeng.cn/index` | 保留各自整套文件，包括入口、运行时配置和带哈希的 JS、CSS |
+| 渲染节点（启用时） | 令牌挂载源文件、节点配置及脚本版本 | 单独保管，编排目录备份不包含外部挂载文件 |
 
 > 丢了 `AI_MODEL_ENCRYPTION_KEY`，数据库里已加密的 AI 凭据就无法恢复。恢复数据库前先在编排里停止 `booth-ai`，在 数据库 → PostgreSQL → 备份列表 中恢复后再启动。
 
-Redis 不需要备份：队列可以从数据库 outbox 恢复，会话丢失只需重新登录。
+共享 Redis 保留 AOF 持久化。恢复时核对队列与数据库任务状态，不能假设所有在途任务都会自动重建。不要回灌其他项目的逻辑库。
 
 #### 8.2.1 手动备份（目前的做法）
 
@@ -432,17 +547,18 @@ Redis 不需要备份：队列可以从数据库 outbox 恢复，会话丢失只
 
    本地（Git Bash，仓库根目录）：`grep -E '^\s*AI_MODEL_ENCRYPTION_KEY:' .local/1panel/docker-compose.yml | tr -d ' \r' | sha256sum | cut -c1-12`
 
-3. **打包对象存储和编排目录**（接着上一步，`COMPOSE_DIR` 已设置；终端重新连接过的话要重新设置）：
+3. **打包对象存储和编排目录**。确认 `COMPOSE_DIR` 指向正确的编排目录，业务保持停写。在 1Panel 停止 Silo 后再执行下面的目录备份。若采用第 7 节的对象级导出，保持 Silo 运行并跳过第一条 `tar` 命令。
 
    ```bash
    du -sh /opt/booth-ai/silo
-   TS=$(date +%F-%H%M); mkdir -p /opt/booth-ai/backup && cd /opt/booth-ai/backup
+   umask 077
+   TS=$(date +%F-%H%M%S); mkdir -p /opt/booth-ai/backup && cd /opt/booth-ai/backup
    tar -czf silo-$TS.tar.gz -C /opt/booth-ai silo
    tar -czf booth-ai-compose-$TS.tar.gz -C "$COMPOSE_DIR" .
    ls -lh
    ```
 
-   silo 不需要停止，选没人上传的时候打包即可。
+   备份后先启动 Silo。若正在升级，回到第 8.1 节继续发布；仅做备份时再启动 API 和 Worker。
 
 4. **下载到本地**：数据库备份在「备份列表」里点「下载」；两个 tar 包在 系统 → 文件 → `/opt/booth-ai/backup` 中勾选下载。服务器上行只有 3 Mbps（约 0.35 MB/s），silo 越大下载越久。编排包和数据库备份含密钥与业务数据，放在不同步到公开网盘的位置。
 5. 确认本地文件能打开后，删除服务器上 `/opt/booth-ai/backup` 里的旧文件，避免占满磁盘。
@@ -479,4 +595,7 @@ Redis 不需要备份：队列可以从数据库 outbox 恢复，会话丢失只
 | 所有人共用一个限流额度（429） | 前面加了 CDN 后要重新设置 `TRUST_PROXY` |
 | worker 日志提示 eviction policy | Redis 的 `maxmemory-policy` 不是 `noeviction` |
 | AI 任务一直排队 | worker 是否 healthy；管理端是否已给对应用途分配模型 |
+| 设计询价入口缺失或提交不可用 | 核对客户端构建时的 `VITE_DESIGN_QUOTE_ENABLED` 和服务端运行时的 `DESIGN_QUOTE_ENABLED`，确认已登录、设计版本及清单状态有效 |
+| `FS62_RENDERER_UNAVAILABLE` 或模型任务失败 | 核对 API 与 Worker 的渲染开关、令牌文件权限和内网地址。按第 4.1 节检查节点，再核对场景、零件库、STL、展具以及节点到签名下载域名的网络 |
+| 迁移后记录可见但文件打不开 | 核对数据库与桶的备份时间、对象键、桶名及签名端点，确认未遗漏历史版本或附件 |
 | 本地发邮件、上线不发 | 是否使用第 3 节脚本打包；worker 日志出现 `SMTP not configured` 说明镜像未带入配置或 `SMTP_HOST` 被显式置空；出现 `Quotation email delivery failed` 按错误码排查 SMTP 认证和服务器出站网络。普通「追加跟进」不会发邮件，需要「保存并发送报价」 |

@@ -298,7 +298,9 @@ docker compose --env-file .env -f infra/compose.dev.yaml down
 
 服务端测试包含无需外部服务的测试及需专用数据库环境变量的集成测试；后者在配置缺失时可能跳过，不能将测试进程成功等同于所有集成用例已执行。容器内的 `check` 服务会删除并重建 `booth_test` 库、清空 Redis 15 号测试库并执行全部测试（含集成测试），通过 `REQUIRE_INTEGRATION_TESTS=1` 强制校验集成环境完整性；源码显式跳过的用例仍会计入 skipped，需单独核对原因。测试库不可存放需保留的数据；禁止对共用 Redis 执行 `FLUSHALL`。client 和 admin 的标准检查均按“类型检查 / 构建 → 测试”顺序串行执行，避免内存峰值叠加。
 
-生产打包统一使用 `scripts/package-server.ps1`，通过 BuildKit secret 读取根 `.env` 中的 SMTP 配置并写入镜像默认配置；运行时环境变量可覆盖，`CLIENT_PUBLIC_URL` 仍须在线上提供。**生成的镜像与 `release/*.tar` 含 SMTP 凭据，不得公开或提交到仓库。** 具体发布流程见 [1Panel 服务端部署](docs/1Panel服务端部署.md)。
+**阿里云原站升级从 [1Panel 发布清单](docs/阿里云1Panel发布清单.md) 开始。** 客户端、管理后台分别构建和上传，各自覆盖生产 API 地址。API 和 Worker 共用一个服务端镜像。Windows 渲染节点独立运行。
+
+服务端生产打包使用 `scripts/package-server.ps1`，通过 BuildKit secret 读取根 `.env` 中的 SMTP 配置并写入镜像默认配置；运行时环境变量可覆盖，`CLIENT_PUBLIC_URL` 仍须在线上提供。**服务端镜像和导出的 tar 含 SMTP 凭据，不得公开或提交到仓库。** 首次搭建见 [1Panel 服务端部署](docs/1Panel服务端部署.md)。
 
 ### Git hooks 与 CI
 
@@ -332,7 +334,8 @@ server CI 叠加 `infra/compose.ci.yaml`，在 runner 内启动隔离的 Postgre
 | 文档 | 内容 |
 | --- | --- |
 | [一期功能拆分索引](docs/一期功能拆分/README.md) | 智选、主题、素材、清单、报价与管理模块设计 |
-| [1Panel 服务端部署](docs/1Panel服务端部署.md) | 服务端打包发布、邮件配置、编排部署与运维 |
+| [阿里云 1Panel 发布清单](docs/阿里云1Panel发布清单.md) | 原站增量发布、双前端生产配置、Windows 渲染、验收、回滚与上线记录 |
+| [1Panel 服务端部署](docs/1Panel服务端部署.md) | 首次搭建、反向代理、邮件配置、编排部署与运维 |
 | [服务端领域模型](docs/服务端领域模型/README.md) | 领域模型、术语表、全量表设计与数据库 ER 图 |
 | [在线客服详细设计](docs/一期功能拆分/在线客服模块详细设计.md) / [开发计划](docs/一期功能拆分/在线客服模块开发计划.md) | 自研客服的会话模型、实时推送、翻译、邮件与保留策略 |
 | [积分账本对接契约](docs/一期功能拆分/积分账本对接契约.md) | 预占、结算、释放与对账约束 |
