@@ -138,7 +138,7 @@ mkdir -p /opt/booth-ai/silo
 | 「挂载」标签 | 添加：服务器 `/opt/booth-ai/silo` → 容器 `/data`，读写 |
 | 「命令」标签 | Command 填 `server /data --console-address :9001`，Entrypoint 留空 |
 | 「标签 & 环境变量」标签 | 环境变量添加两条：`MINIO_ROOT_USER=booth`、`MINIO_ROOT_PASSWORD=<SILO_PASSWORD>` |
-| 「重启规则」标签 | 一直重启 |
+| 「重启规则」标签 | 个人阿里云使用 `unless-stopped`，容器随 Docker 启动，手动停止后需主动启动。创建后核对实际策略，避免沿用默认值 `no` |
 
 确认后，容器列表里 `silo` 为「已启动」、端口显示 `127.0.0.1:19000-19001`；日志中出现 `API: http://...:9000` 即正常（`WARNING: Host local has more than 0 drives of set` 是单盘部署的固定提示，忽略）。
 
@@ -500,7 +500,7 @@ docker exec "$PG" psql -U booth -d booth -Atc 'SELECT version FROM schema_migrat
 | 编排报 `network 1panel-network not found` | 1Panel 应用还没装过；先装 PostgreSQL/Redis 会自动创建该网络 |
 | api 反复重启，日志 `Missing/Invalid ...` | 对应环境变量缺失或格式错误；`AI_MODEL_ENCRYPTION_KEY` 必须是 64 位十六进制 |
 | api 日志 `Migration failed` | 数据库地址/密码不对；若是 `permission denied for schema public`，在 PostgreSQL 中执行 `ALTER DATABASE booth OWNER TO booth; ALTER SCHEMA public OWNER TO booth;`（连 `booth` 库执行后者） |
-| api 日志 `Waiting for Silo` 后失败 | silo 容器没在 `1panel-network`，或 `S3_ACCESS_KEY/S3_SECRET_KEY` 与 Silo 环境变量不一致 |
+| api 日志 `Waiting for Silo` 后失败 | 先检查 Silo 容器状态、数据挂载和健康探测，再查 `1panel-network` 及 S3 凭据是否一致。重启后首页正常但接口与文件均 502 时，见 [Silo 恢复检查](阿里云SSH自动部署.md#silo-recovery) |
 | `/health/ready` 返回 503 | 看 `checks` 中 database / redis / storage 哪一项失败 |
 | 参展商端刷新子页面 404 Not Found（nginx） | 参展商端网站没配伪静态 `try_files $uri $uri/ /index.html;`（见第 1 节） |
 | 网站 502 | `curl 127.0.0.1:3000/health/live` 是否通；OpenResty 是否 host 网络 |
