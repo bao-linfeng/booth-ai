@@ -117,7 +117,8 @@ booth-ai/
 ├── packages/fs62-artwork.ts    # FS62 共享画面定义
 ├── infra/compose.dev.yaml       # API / Worker / Silo 开发栈，连接共用 PostgreSQL / Redis
 ├── scripts/setup.ps1            # 环境初始化与启动
-├── scripts/package-server.ps1   # 生产镜像打包与导出（内置 SMTP 配置）
+├── scripts/package.ps1          # 分环境打包、产物检查和校验清单
+├── scripts/package-server.ps1   # 服务端镜像构建与导出
 ├── docs/                        # 需求、模块详细设计、领域模型与评审报告
 ├── .github/workflows/ci.yml     # 三端 CI
 └── lefthook.yml                 # Git hooks
@@ -316,7 +317,7 @@ docker compose --env-file .env -f infra/compose.dev.yaml down
 
 | 工作目录 | 命令 | 用途 |
 | --- | --- | --- |
-| 仓库根目录 | `./scripts/package-server.ps1 -Version <版本>` | 打包生产服务端镜像并导出到 `release/`，内置本地 `.env` 的 SMTP 配置 |
+| 仓库根目录 | `./scripts/package-server.ps1 -Version <版本>` | 独立构建服务端镜像并导出到 `release/`，邮件在部署时配置 |
 | `apps/server` | `npm ci` | 安装锁定依赖 |
 | `apps/server` | `npm run dev:api` / `npm run dev:worker` | 分别启动 API / Worker watch 进程 |
 | `apps/server` | `npm run check` / `npm test` / `npm run build` | 类型检查、测试、编译 |
@@ -328,9 +329,11 @@ docker compose --env-file .env -f infra/compose.dev.yaml down
 
 服务端测试包含无需外部服务的测试及需专用数据库环境变量的集成测试；后者在配置缺失时可能跳过，不能将测试进程成功等同于所有集成用例已执行。容器内的 `check` 服务会删除并重建 `booth_test` 库、清空 Redis 15 号测试库并执行全部测试（含集成测试），通过 `REQUIRE_INTEGRATION_TESTS=1` 强制校验集成环境完整性；源码显式跳过的用例仍会计入 skipped，需单独核对原因。测试库不可存放需保留的数据；禁止对共用 Redis 执行 `FLUSHALL`。client 和 admin 的标准检查均按“类型检查 / 构建 → 测试”顺序串行执行，避免内存峰值叠加。
 
-**阿里云原站升级从 [1Panel 发布清单](docs/阿里云1Panel发布清单.md) 开始。** 客户端、管理后台分别构建和上传，各自覆盖生产 API 地址。API 和 Worker 共用一个服务端镜像。Windows 渲染节点独立运行。
+**阿里云原站升级从 [1Panel 发布清单](docs/阿里云1Panel发布清单.md) 开始。** 客户端、管理后台分别构建和上传，两个网站各自代理 `/api/`，客户端同时代理签名下载路径 `/booth-assets/`。首次切换需同步更新服务端文件入口与渲染节点下载白名单。API 和 Worker 共用一个服务端镜像。Windows 渲染节点独立运行。
 
-服务端生产打包使用 `scripts/package-server.ps1`，通过 BuildKit secret 读取根 `.env` 中的 SMTP 配置并写入镜像默认配置；运行时环境变量可覆盖，`CLIENT_PUBLIC_URL` 仍须在线上提供。**服务端镜像和导出的 tar 含 SMTP 凭据，不得公开或提交到仓库。** 首次搭建见 [1Panel 服务端部署](docs/1Panel服务端部署.md)。
+从仓库根目录执行 `./scripts/package.ps1 -Target aliyun`、`-Target lingtong-test` 或 `-Target lingtong-prod`。可加 `-App client|admin|server|renderer` 只打包一个模块。详见 [四环境配置与打包维护方案](docs/四环境配置与打包维护方案.md)。
+
+**首次升级到新镜像前，为 API 和 Worker 配置 SMTP。** 新镜像不再读取本机 `.env`，四个环境统一使用本机已有的灵通邮箱和 SMTP 参数，`CLIENT_PUBLIC_URL` 使用本站入口。缺少 `SMTP_HOST` 时邮件留在待发队列。旧镜像与旧 tar 仍含凭据，须私密保管。首次搭建见 [1Panel 服务端部署](docs/1Panel服务端部署.md)。
 
 ### Git hooks 与 CI
 
@@ -353,7 +356,7 @@ server CI 叠加 `infra/compose.ci.yaml`，在 runner 内启动隔离的 Postgre
 | --- | --- |
 | 根目录 `.env` / Compose | 本地 DB、Redis、S3 凭据、`SESSION_SECRET`、`AI_MODEL_ENCRYPTION_KEY`、`EXTERNAL_API_URL` |
 | 服务端 `src/config.ts` | `DATABASE_URL`、`REDIS_URL`、S3 配置、`CORS_ORIGINS`、会话及可选通知 webhook 配置 |
-| 邮件配置 / 生产镜像默认值 | `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM`；邮件链接使用 `CLIENT_PUBLIC_URL` |
+| 邮件配置 / 服务端运行环境 | `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM`；邮件链接使用 `CLIENT_PUBLIC_URL` |
 | client Vite 环境 | `VITE_API_BASE_URL`（默认同源）、`VITE_LINGTONG_API_URL`、`VITE_APP_TITLE` |
 | admin `apps/web-antd` Vite 环境 | `VITE_GLOB_API_URL`、`VITE_PORT`、`VITE_APP_STORE_SECURE_KEY` 等 |
 
@@ -364,6 +367,7 @@ server CI 叠加 `infra/compose.ci.yaml`，在 runner 内启动隔离的 Postgre
 | 文档 | 内容 |
 | --- | --- |
 | [一期功能拆分索引](docs/一期功能拆分/README.md) | 智选、主题、素材、清单、报价与管理模块设计 |
+| [四环境配置与打包维护方案](docs/四环境配置与打包维护方案.md) | 本地、个人阿里云、灵通测试与正式环境的配置对照，灵通邮箱交付和统一打包命令 |
 | [阿里云 1Panel 发布清单](docs/阿里云1Panel发布清单.md) | 原站增量发布、双前端生产配置、Windows 渲染、验收、回滚与上线记录 |
 | [1Panel 服务端部署](docs/1Panel服务端部署.md) | 首次搭建、反向代理、邮件配置、编排部署与运维 |
 | [服务端领域模型](docs/服务端领域模型/README.md) | 领域模型、术语表、全量表设计与数据库 ER 图 |

@@ -18,14 +18,7 @@ const getNumber = (value: string | undefined, fallback: number) =>
 /**
  * 获取当前环境下生效的配置文件名
  */
-function getConfFiles() {
-  const script = process.env.npm_lifecycle_script as string;
-  const reg = /--mode ([\d_a-z]+)/;
-  const result = reg.exec(script);
-  let mode = 'production';
-  if (result) {
-    mode = result[1] as string;
-  }
+function getConfFiles(mode = 'production') {
   return ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`];
 }
 
@@ -107,4 +100,4 @@ async function loadAndConvertEnv(
   };
 }
 
-export { loadAndConvertEnv, loadEnv };
+export { getConfFiles, loadAndConvertEnv, loadEnv };

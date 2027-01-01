@@ -4,6 +4,14 @@ coverage/
 .env
 .env.*
 !.env.example
+!apps/client/.env.development
+!apps/client/.env.aliyun
+!apps/client/.env.lingtong-test
+!apps/client/.env.lingtong-prod
+!apps/admin/apps/web-antd/.env.development
+!apps/admin/apps/web-antd/.env.aliyun
+!apps/admin/apps/web-antd/.env.lingtong-test
+!apps/admin/apps/web-antd/.env.lingtong-prod
 *.log
 .local/
 **/.DS_Store

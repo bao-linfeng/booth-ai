@@ -13,8 +13,50 @@
   ],
   "globalEnv": ["NODE_ENV"],
   "tasks": {
+    "@vben/vite-config#stub": {
+      "outputs": ["dist/**"]
+    },
+    "build:aliyun": {
+      "cache": false,
+      "dependsOn": ["^build", "@vben/vite-config#stub"],
+      "env": ["VITE_*"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".env",
+        ".env.local",
+        ".env.aliyun",
+        ".env.aliyun.local"
+      ],
+      "outputs": ["dist/**", "dist.zip"]
+    },
+    "build:lingtong-test": {
+      "cache": false,
+      "dependsOn": ["^build", "@vben/vite-config#stub"],
+      "env": ["VITE_*"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".env",
+        ".env.local",
+        ".env.lingtong-test",
+        ".env.lingtong-test.local"
+      ],
+      "outputs": ["dist/**", "dist.zip"]
+    },
+    "build:lingtong-prod": {
+      "cache": false,
+      "dependsOn": ["^build", "@vben/vite-config#stub"],
+      "env": ["VITE_*"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".env",
+        ".env.local",
+        ".env.lingtong-prod",
+        ".env.lingtong-prod.local"
+      ],
+      "outputs": ["dist/**", "dist.zip"]
+    },
     "build": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "@vben/vite-config#stub"],
       "outputs": [
         "dist/**",
         "dist.zip",

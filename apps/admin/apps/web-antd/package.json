@@ -17,7 +17,10 @@
   "type": "module",
   "scripts": {
     "build": "pnpm vite build --mode production",
+    "build:aliyun": "pnpm vite build --mode aliyun",
     "build:analyze": "pnpm vite build --mode analyze",
+    "build:lingtong-prod": "pnpm vite build --mode lingtong-prod",
+    "build:lingtong-test": "pnpm vite build --mode lingtong-test",
     "dev": "pnpm vite --mode development",
     "preview": "vite preview",
     "test": "vitest run --dom --root ../.. apps/web-antd/src",

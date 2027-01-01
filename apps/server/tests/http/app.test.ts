@@ -304,6 +304,25 @@ test('optional receipt email and proxy trust configuration', () => {
   assert.equal(loadConfig({ ...env, SMTP_HOST: '', SMTP_FROM: '' }).receiptEmail, undefined);
 });
 
+test('production mail uses only the current deployment settings and is disabled without a host', () => {
+  const production = {
+    ...env,
+    NODE_ENV: 'production',
+    SMTP_FROM: 'mailer@example.test',
+    SMTP_USER: 'mailer',
+    SMTP_PASSWORD: 'runtime-test-value',
+  };
+  for (const host of [undefined, '', '  ']) {
+    assert.equal(loadConfig({ ...production, SMTP_HOST: host }).receiptEmail, undefined);
+  }
+  for (const origin of ['https://demo.example.test', 'https://client.example.test']) {
+    const mail = loadConfig({ ...production, SMTP_HOST: 'smtp.example.test', SMTP_PORT: '587', CLIENT_PUBLIC_URL: origin });
+    assert.equal(mail.receiptEmail?.clientPublicUrl, origin);
+    assert.equal(mail.receiptEmail?.smtp.secure, false);
+    assert.equal(mail.receiptEmail?.smtp.from, production.SMTP_FROM);
+  }
+});
+
 test('production email links require HTTPS unless HTTP is explicitly enabled', () => {
   const production = {
     ...env,

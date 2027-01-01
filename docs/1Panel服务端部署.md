@@ -1,4 +1,4 @@
-# 1Panel 服务端部署手册（boothapi.baolinfeng.cn）
+# 1Panel 服务端部署手册（阿里云双站同源代理）
 
 > 适用：已装好 1Panel（含 OpenResty），参展商端、管理端静态文件已上线。
 > **升级现有阿里云站点，先看 [阿里云 1Panel 发布清单](阿里云1Panel发布清单.md)。** 该站点使用两个独立静态网站和 Windows 渲染节点。首次部署先按第 0.1 节准备数据。仅整体迁移到空环境时使用第 7 节。
@@ -9,11 +9,11 @@
 
 ```
 浏览器 ── HTTPS ── 1Panel OpenResty（host 网络）
-  ├─ boothai.baolinfeng.cn     参展商端静态网站（已上线）
-  ├─ boothadmin.baolinfeng.cn  管理端静态网站（已上线）
-  └─ boothapi.baolinfeng.cn    反向代理（本文新建）
-       ├─ /booth-assets/*  → 127.0.0.1:19000  Silo（私有桶的签名下载）
-       └─ /*               → 127.0.0.1:3000   API
+  ├─ boothai.baolinfeng.cn     参展商端静态网站
+  │    ├─ /api/*           → 127.0.0.1:3000   API
+  │    └─ /booth-assets/*  → 127.0.0.1:19000  Silo（私有桶签名下载）
+  └─ boothadmin.baolinfeng.cn  管理端静态网站
+       └─ /api/*           → 127.0.0.1:3000   API
 
 Docker 网络 1panel-network：
   1Panel 应用：PostgreSQL · Redis      ← 应用商店安装
@@ -23,13 +23,10 @@ Docker 网络 1panel-network：
 
 | 域名 | 用途 |
 |------|------|
-| `boothai.baolinfeng.cn` | 参展商端，出现在 `CORS_ORIGINS`、`CLIENT_PUBLIC_URL` |
-| `boothadmin.baolinfeng.cn` | 管理端，出现在 `CORS_ORIGINS` |
-| `boothapi.baolinfeng.cn` | API + 文件下载，出现在 `S3_PUBLIC_ENDPOINT`、两个前端的构建配置 |
+| `boothai.baolinfeng.cn` | 参展商端和签名下载入口，出现在 `CORS_ORIGINS`、`CLIENT_PUBLIC_URL`、`S3_PUBLIC_ENDPOINT` 和渲染节点下载白名单 |
+| `boothadmin.baolinfeng.cn` | 管理端，出现在 `CORS_ORIGINS` 和文件下载跨域白名单 |
 
-> 三个域名必须同属 `baolinfeng.cn`：在线客服的访客令牌放在 `SameSite=Lax` 的 Cookie 里，前端和 API 同站才会带上。
-
-文件链接是基于 `S3_PUBLIC_ENDPOINT` 的签名 URL（`https://boothapi.baolinfeng.cn/booth-assets/<key>?X-Amz-...`），由 OpenResty 原样转发给 Silo，不需要单独的文件域名。代理时 **Host、路径、查询参数都不能改**，否则签名校验失败。
+文件链接是基于 `S3_PUBLIC_ENDPOINT` 的签名 URL（`https://boothai.baolinfeng.cn/booth-assets/<key>?X-Amz-...`），由 OpenResty 原样转发给 Silo，不需要单独的文件域名。代理时 **Host、路径、查询参数都不能改**，否则签名校验失败。
 
 ---
 
@@ -39,7 +36,7 @@ Docker 网络 1panel-network：
 
 | 交付物 | 包含内容 | 何时准备、放在哪里 |
 | --- | --- | --- |
-| `booth-server-<版本>.tar` | Node.js 运行环境、编译后的 API / Worker 与脚本、生产依赖、SQL 迁移及脚本写入的 SMTP 默认配置 | 每次服务端发布导入 1Panel 镜像；同一镜像启动两个进程 |
+| `booth-server-<版本>.tar` | Node.js 运行环境、编译后的 API / Worker 与脚本、生产依赖、SQL 迁移 | 每次服务端发布导入 1Panel 镜像；同一镜像启动两个进程 |
 | 编排与密钥 | 数据服务地址、凭据、会话密钥、AI 加密密钥、域名与功能开关 | 首次配置，升级保留。迁移已有 AI 供应商时必须保留源库对应的 `AI_MODEL_ENCRYPTION_KEY`。密钥通过受控渠道单独交付 |
 | `booth.dump` 和 `silo-export.tar.gz` | 同一停写窗口导出的 PostgreSQL `booth` 库与 Silo `booth-assets` 私有桶 | 仅在需要整体迁移原环境时成对交付，按第 7 节恢复到空库、空桶。全新部署可按下表直接初始化 |
 | FS62 渲染节点 | 与服务端版本匹配的 `apps/fs62-renderer/` 脚本、Node.js、Blender、独立令牌和节点配置 | 启用三维渲染时单独部署到内网节点，见第 4.1 节。更新渲染协议或脚本时同步升级节点 |
@@ -60,7 +57,7 @@ Redis 队列、会话、开发机根目录 `.env`、`.local/`、日志和渲染�
 ## 1. 前置检查
 
 - 服务器时间准确（`timedatectl status`），S3 签名与会话都依赖时间。
-- `boothapi.baolinfeng.cn` 的 A 记录指向服务器（大陆服务器需备案）。
+- `boothai.baolinfeng.cn` 和 `boothadmin.baolinfeng.cn` 的 A 记录指向服务器（大陆服务器需备案）。
 - 安全组只开放 80、443（SSH、面板端口仅限自己 IP）。`3000`、`5033`、`5432`、`6379`、`19000`、`19001` 都不要对公网开放。
 - 1Panel → 容器 中确认 OpenResty 是 `host` 网络，否则代理 `127.0.0.1` 会 502。
 - 服务器能访问 `https://api.lingtong.net.cn`（灵通登录）和所用的 AI 供应商接口。
@@ -79,12 +76,12 @@ Redis 队列、会话、开发机根目录 `.env`、`.local/`、日志和渲染�
 
 现有阿里云站点的两个包分别是 `client.tar.gz` 和 `admin.tar.gz`。按 [发布清单第 2 节](阿里云1Panel发布清单.md#build) 操作，尤其要检查管理端生成的 `_app-config*.js`。禁止把根目录 `.env` 或服务端镜像上传到静态站点目录。
 
-仓库生产配置默认使用同源路径（client 为 `/`，admin 为 `/api`）。本文采用独立 API 域名，在各前端构建环境中设置下列变量后重新构建并发布。若继续用同源路径，两个静态网站都要把 `/api/` 原样代理到 API，并沿用第 5 节的 SSE 设置，避免请求被静态网站回退规则接管。
+使用 `-Target aliyun` 后，两个前端分别加载各自的 `.env.aliyun`，与灵通两个目标一样使用同源路径。两个静态网站都要把 `/api/` 原样代理到 API，并沿用第 5 节的 SSE 设置，避免请求被静态网站回退规则接管。
 
 | 构建位置 | 变量 | 本文部署值 |
 | --- | --- | --- |
-| `apps/client` | `VITE_API_BASE_URL` | `https://boothapi.baolinfeng.cn` |
-| `apps/admin/apps/web-antd` | `VITE_GLOB_API_URL` | `https://boothapi.baolinfeng.cn/api` |
+| `apps/client` | `VITE_API_BASE_URL` | 空值，保留请求自带的 `/api/v1` |
+| `apps/admin/apps/web-antd` | `VITE_GLOB_API_URL` | `/api` |
 | `apps/client` | `VITE_DESIGN_QUOTE_ENABLED` | 自主设计询价在生产默认关闭。启用时设为 `true`，并同时开启第 4 节的 `DESIGN_QUOTE_ENABLED` |
 
 ## 2. 在 1Panel 安装数据服务
@@ -160,9 +157,9 @@ $v = Get-Date -Format 'yyyyMMdd-HHmmss'   # 记录版本号，供第 4 节使用
 # 服务器是 aarch64 时：./scripts/package-server.ps1 -Version $v -Platform linux/arm64
 ```
 
-打包需要 Docker Buildx。根目录 `.env` 必须存在，`SMTP_HOST`、`SMTP_FROM` 必填，填写 `SMTP_USER` 时还需 `SMTP_PASSWORD`。脚本自动读取根目录 `.env`，把 `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURE`、`SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM` 保存到生产镜像，导出为 `release/booth-server-<版本>.tar`。本地邮件能发送且 `.env` 配置完整时，线上 Worker 无需再填写 SMTP 参数。每次打包都会重新读取邮件配置，修改 SMTP 后需重新打包发布。
+打包需要 Docker Buildx。上述命令只生成独立服务端 tar。建议日常发布使用 [统一打包入口](阿里云1Panel发布清单.md#build)，会额外校验镜像层并生成发布清单。
 
-只有这 6 项会写入镜像，不包含本地数据库、Redis、S3、会话密钥及 `CLIENT_PUBLIC_URL`；邮件链接使用下面编排里的线上地址。镜像和 tar 含邮件凭据，按含密码文件保管。生产打包统一使用脚本，它负责传入邮件配置并刷新配置缓存，避免继续用原来的裸 `docker build` 命令漏带配置。
+**新镜像不内置邮箱配置。** 升级前将已有 SMTP 参数配置到 API 和 Worker 共享运行环境，邮件链接指向本站 `CLIENT_PUBLIC_URL`。原站旧版镜像和归档仍含凭据，继续按敏感文件保管。详见 [四环境维护方案](四环境配置与打包维护方案.md)。
 
 1Panel 的「导入镜像」只能选服务器上的文件，所以分两步：
 
@@ -173,7 +170,7 @@ $v = Get-Date -Format 'yyyyMMdd-HHmmss'   # 记录版本号，供第 4 节使用
 
 ## 4. 编排部署 API + Worker
 
-1Panel → 容器 → 编排 → 创建编排，名称 `booth-ai`，选择「编辑」，粘贴下面的内容并替换所有 `<...>`。
+1Panel → 容器 → 编排 → 创建编排，名称 `booth-ai`，选择「编辑」，粘贴下面的内容并替换所有 `<...>`。在该编排的环境变量中配置与本机相同的灵通 SMTP 字段，保留 `SMTP_SECURE` 按端口推断的行为。不要上传整个本机 `.env`。
 
 > 本地 `.local/1panel/docker-compose.yml` 可能是旧快照。升级时以线上正在使用的编排为准，先备份再修改版本和必要字段，保留渲染网络与令牌挂载。**不要把真实密钥写回本文档。**
 
@@ -194,7 +191,7 @@ x-server: &server
     DATABASE_URL: postgres://booth:<数据库密码>@<PostgreSQL 容器名>:5432/booth
     REDIS_URL: redis://:<Redis 密码>@<Redis 容器名>:6379/0
     S3_ENDPOINT: http://silo:9000
-    S3_PUBLIC_ENDPOINT: https://boothapi.baolinfeng.cn
+    S3_PUBLIC_ENDPOINT: https://boothai.baolinfeng.cn
     S3_BUCKET: booth-assets
     S3_ACCESS_KEY: booth
     S3_SECRET_KEY: <SILO_PASSWORD>
@@ -205,14 +202,12 @@ x-server: &server
     CLIENT_PUBLIC_URL: https://boothai.baolinfeng.cn
     DESIGN_QUOTE_ENABLED: 'false'   # 开启自主设计询价时改为 'true'
     FS62_RENDER_ENABLED: 'false'    # 接入渲染节点后按第 4.1 节修改
-    # 打包脚本已内置本地 SMTP；以下仅用于覆盖镜像中的配置
-    # 465 端口 SMTP_SECURE 为 'true'，587 为 'false'
-    # SMTP_HOST: smtp.example.com
-    # SMTP_PORT: '465'
-    # SMTP_SECURE: 'true'
-    # SMTP_USER: ...
-    # SMTP_PASSWORD: ...
-    # SMTP_FROM: 灵通展台 <noreply@example.com>
+    SMTP_HOST: ${SMTP_HOST:?missing SMTP_HOST}
+    SMTP_PORT: ${SMTP_PORT:?missing SMTP_PORT}
+    SMTP_SECURE: ${SMTP_SECURE:-}
+    SMTP_USER: ${SMTP_USER:?missing SMTP_USER}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:?missing SMTP_PASSWORD}
+    SMTP_FROM: ${SMTP_FROM:?missing SMTP_FROM}
     # PROJECT_NOTIFICATION_WEBHOOK_URL: https://...
     # PROJECT_NOTIFICATION_WEBHOOK_SECRET: 至少 32 字节
 
@@ -259,7 +254,7 @@ networks:
 > - `SESSION_SECRET` 改了所有用户需要重新登录。
 > - `S3_PUBLIC_ENDPOINT` 不要带 `/booth-assets`；`CORS_ORIGINS` 不带末尾 `/`、不能用通配符。
 > - 生产环境不注册 Swagger `/docs`，属正常。
-> - 编排中显式设置的 SMTP 参数优先于镜像内置值；没有配置时自动使用打包值。需要禁用邮件时，在共享 `environment` 中设置 `SMTP_HOST: ''`。API 和 Worker 必须使用同一份邮件配置。
+> - API 和 Worker 使用同一份运行时邮件配置。未配置或留空 `SMTP_HOST` 时，新版不会发送邮件。启用前检查待发记录。
 
 ---
 
@@ -269,7 +264,7 @@ networks:
 
 生产镜像没有 Blender 和渲染脚本。使用内网 Bridge 时，API 与 Worker 都要能读取同一令牌，Worker 还要能连接渲染节点。未接入时保留 `FS62_RENDER_ENABLED: 'false'`，三维模型生成和依赖渲染的转方案操作会受限。
 
-1. 按 [FS62 渲染器说明](../apps/fs62-renderer/README.md) 在内网节点安装 Node.js 24 和 Blender，部署同版本脚本。设置 `FS62_BRIDGE_DATA_DIR` 为私有持久化目录，`FS62_BRIDGE_ASSET_ORIGINS=https://boothapi.baolinfeng.cn`，确认节点能下载该域名下的签名资源。仅允许服务端通过受保护的内网连接访问 `5033`。
+1. 按 [FS62 渲染器说明](../apps/fs62-renderer/README.md) 在内网节点安装 Node.js 24 和 Blender，部署同版本脚本。设置 `FS62_BRIDGE_DATA_DIR` 为私有持久化目录，`FS62_BRIDGE_ASSET_ORIGINS=https://boothai.baolinfeng.cn`，确认节点能下载该域名下的签名资源。仅允许服务端通过受保护的内网连接访问 `5033`。
 2. 将节点使用的独立令牌文件安全同步到 1Panel 主机 `/opt/booth-ai/secrets/fs62-bridge-token`。令牌至少 48 个字符。先确认是普通文件，且镜像内的 `node` 用户可读。使用下面的只读挂载，不在编排文本内填写令牌。
 3. 在第 4 节 **已有的** `x-server` 下合并以下字段。`volumes` 与 `environment` 同级，保留原有环境变量，替换原来的 `FS62_RENDER_ENABLED`。将地址换成容器可访问的实际内网地址。重建 API 和 Worker。
 
@@ -302,115 +297,37 @@ const token = fs.readFileSync(process.env.FS62_BRIDGE_TOKEN_FILE, "utf8").trim()
 })().catch(() => { console.error("Bridge check failed"); process.exitCode = 1; });'
 ```
 
-## 5. 1Panel 网站：`boothapi.baolinfeng.cn`
+<a id="same-origin"></a>
+## 5. 两个静态网站配置同源代理
 
-### 5.1 创建网站与证书
+在 1Panel 的「网站 → 配置 → 配置文件」中，分别编辑两个 HTTPS 站点的 `server { ... }`。先备份原配置，检查已有的 `location` 和 `include`，替换重复规则。保留网站目录、证书、静态文件处理和客户端 `location /` 的 history 回退。不要把根路径代理给 API。
 
-1. 网站 → 创建网站 → **反向代理**：主域名 `boothapi.baolinfeng.cn`，代理地址 `http://127.0.0.1:3000`。
-2. 网站 → 证书：申请 `boothapi.baolinfeng.cn` 的证书；进入网站 → HTTPS 启用，勾选 HTTP 自动跳转 HTTPS。
+| 站点 | 加入的配置片段 | 转发目标 |
+| --- | --- | --- |
+| 客户端和后台各一份 | [api.conf](../infra/deploy/aliyun/api.conf) | `/api/` 原样转发至 `127.0.0.1:3000`。保留前缀、关闭缓冲、允许 SSE 长连接 |
+| 仅客户端 | [assets.conf](../infra/deploy/aliyun/assets.conf) | `/booth-assets/` 原样转发至 `127.0.0.1:19000`。只开放下载和预检，允许管理后台跨源读取 |
 
-### 5.2 代理规则
+将对应文件内容粘贴到现有 `server` 块内，逐站保存并检查配置。两份片段都不包含外层 `server`，不放入站点公开目录。`proxy_pass` 地址后不要加斜杠。上述端口以 OpenResty 使用 host 网络为前提。
 
-进入网站后按下面顺序改，**顺序不能乱**：第 1 步定义的 `$booth_cors_origin` 变量，第 3 步的规则会用到，先加规则会导致配置校验失败。每次保存 1Panel 都会先校验 nginx 配置，失败时不会生效。
-
-**第 1 步：配置文件。** 点顶部「配置文件」，在 `server { ... }` 最后一行 `include /www/sites/boothapi.baolinfeng.cn/proxy/*.conf;` 的**上面**插入下面这段，保存：
-
-```nginx
-client_max_body_size 64m;   # 后端上传上限 50 MiB，代理层留余量
-
-set $booth_cors_origin "";
-if ($http_origin ~* "^https://(boothai|boothadmin)\.baolinfeng\.cn$") {
-    set $booth_cors_origin $http_origin;
-}
-```
-
-> 若保存时报 `"client_max_body_size" directive is duplicate`，说明文件里原本就有，改原来那行的值并删掉新加的这行。
-
-**第 2 步：root 规则。** 基本 → 反向代理，root（`/` → `http://127.0.0.1:3000`）这一行点「源文」，整段替换为：
-
-```nginx
-location ^~ / {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header Connection "";
-    # 任务进度与在线客服使用 SSE 长连接，必须关闭缓冲
-    proxy_buffering off;
-    proxy_cache off;
-    proxy_read_timeout 3600s;
-    proxy_send_timeout 3600s;
-}
-```
-
-**第 3 步：assets 规则。** 点「创建」，代理设置填：
-
-| 字段 | 值 |
-|------|----|
-| 名称 | `assets` |
-| 匹配规则 | `^~` |
-| 前端请求路径 | `/booth-assets/` |
-| 后端代理地址 | `http` + `127.0.0.1:19000` |
-| 后端域名 | `$host`（保持默认，**不能改**，否则签名校验失败） |
-
-确认后列表里多出 assets 一行，点它的「源文」，整段替换为：
-
-```nginx
-location ^~ /booth-assets/ {
-    # proxy_pass 末尾不带路径：URI 原样转发，Host 保持 boothapi.baolinfeng.cn，签名才能校验通过
-    proxy_pass http://127.0.0.1:19000;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header Connection "";
-    proxy_buffering off;
-    proxy_request_buffering off;
-    proxy_read_timeout 300s;
-
-    # 前端用 fetch 下载签名文件时需要 CORS；只放行两个前端域名
-    proxy_hide_header Access-Control-Allow-Origin;
-    proxy_hide_header Access-Control-Allow-Credentials;
-    proxy_hide_header Access-Control-Allow-Methods;
-    proxy_hide_header Access-Control-Allow-Headers;
-    proxy_hide_header Access-Control-Expose-Headers;
-    add_header Access-Control-Allow-Origin $booth_cors_origin always;
-    add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
-    add_header Access-Control-Allow-Headers "Range, Content-Type" always;
-    add_header Access-Control-Expose-Headers "ETag, Content-Length, Content-Range, Content-Disposition" always;
-    add_header Vary Origin always;
-    if ($request_method = OPTIONS) {
-        return 204;
-    }
-}
-```
-
-两条规则别贴反了：
-
-| 规则 | 源文第一行 | proxy_pass |
-|------|-----------|------------|
-| root | `location ^~ / {` | `http://127.0.0.1:3000` |
-| assets | `location ^~ /booth-assets/ {` | `http://127.0.0.1:19000` |
+**从旧站切换时**，先验证两个站点的 `/api/` 和客户端的文件代理，再更新 Windows 渲染节点的下载白名单与 API、Worker 的 `S3_PUBLIC_ENDPOINT`，最后切换两个前端。旧站仍有已签名链接、缓存页面和可能使用旧主机名的 SSH 隧道。按 [发布清单](阿里云1Panel发布清单.md#prepare) 分别确认后再处理旧入口。
 
 ---
 
 ## 6. 验证与验收
 
-在任意能上网的终端执行：
+先在服务器终端验证 API 就绪，再通过两个 HTTPS 入口检查反代。健康检查只走回环地址。
 
 ```bash
-B=https://boothapi.baolinfeng.cn
-curl -sS $B/health/ready; echo
-# {"status":"ok","checks":{"database":"ok","redis":"ok","storage":"ok"}}
-curl -sS $B/booth-assets/
-# Silo 返回的 XML <Code>AccessDenied</Code>（私有桶）属正常；若是 JSON 的 404，说明 assets 规则没生效、请求落到了 API
-curl -sS -i -X OPTIONS $B/booth-assets/x.png -H 'Origin: https://boothadmin.baolinfeng.cn' -H 'Access-Control-Request-Method: GET' | grep -i access-control-allow-origin
-# access-control-allow-origin: https://boothadmin.baolinfeng.cn
-curl -sS -i -X OPTIONS $B/api/v1/client/auth/login -H 'Origin: https://boothai.baolinfeng.cn' -H 'Access-Control-Request-Method: POST' | grep -i access-control-allow-origin
-# access-control-allow-origin: https://boothai.baolinfeng.cn
-curl -sS $B/api/v1/admin/me; echo
-# 401，reason 为 AUTH_REQUIRED
+curl -fsS http://127.0.0.1:3000/health/ready; echo
+# database、redis、storage 均为 ok
+B=https://boothai.baolinfeng.cn
+A=https://boothadmin.baolinfeng.cn
+for site in "$B" "$A"; do
+  curl -sS -i "$site/api/v1/admin/me"
+  # 未携带登录凭据应返回 401 和 JSON，不能返回静态站 HTML
+done
+curl -sS -i -X OPTIONS "$B/booth-assets/x.png" -H "Origin: $A" -H 'Access-Control-Request-Method: GET'
+# 204 且 Access-Control-Allow-Origin 与后台域名一致
 curl -sS -o /dev/null -w '%{http_code}\n' https://boothai.baolinfeng.cn/history/designs
 # 200；404 说明参展商端没配 index.html 回退（见第 1 节）
 ```
@@ -420,8 +337,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://boothai.baolinfeng.cn/history/
 验收清单：
 
 - [ ] 1Panel 容器列表中 api、worker 为 healthy，PostgreSQL、Redis、silo 运行中
-- [ ] 两个前端登录、登出正常，请求地址是 `https://boothapi.baolinfeng.cn/api/v1/...`，无 CORS 报错
-- [ ] 方案图片能显示，链接是 `https://boothapi.baolinfeng.cn/booth-assets/...`（不能出现 `localhost`、`silo`）
+- [ ] 两个前端登录、登出正常，请求分别命中当前站点的 `/api/v1/...`，无 CORS 报错
+- [ ] 方案图片能显示，链接是 `https://boothai.baolinfeng.cn/booth-assets/...`（不能出现 `localhost`、`silo`）
 - [ ] 清单/素材下载正常
 - [ ] 提交一次换主题/画稿任务：进度实时更新（SSE 没被缓冲），积分结算正确
 - [ ] 在线客服：刷新页面后会话还在
@@ -589,7 +506,7 @@ docker exec "$PG" psql -U booth -d booth -Atc 'SELECT version FROM schema_migrat
 | 网站 502 | `curl 127.0.0.1:3000/health/live` 是否通；OpenResty 是否 host 网络 |
 | 浏览器 CORS 报错 | `CORS_ORIGINS` 与地址栏来源是否完全一致（协议、子域名、端口） |
 | 图片 403 `SignatureDoesNotMatch` | 代理改了 Host 或路径；`S3_PUBLIC_ENDPOINT` 误带 `/booth-assets`；服务器时间不准 |
-| 下载文件报 CORS | 配置文件里 `if ($http_origin ...)` 的域名是否正确；响应里是否出现两个 `Access-Control-Allow-Origin` |
+| 下载文件报 CORS | 客户端 `assets.conf` 中允许的后台来源是否正确；响应里是否出现两个 `Access-Control-Allow-Origin` |
 | 任务进度/客服消息延迟 | `/` 规则的 `proxy_buffering off` 是否生效；是否开了 CDN 或网站缓存 |
 | 上传返回 413 | `client_max_body_size` 是否配置；超过 50 MiB 是业务上限 |
 | 所有人共用一个限流额度（429） | 前面加了 CDN 后要重新设置 `TRUST_PROXY` |
@@ -598,4 +515,4 @@ docker exec "$PG" psql -U booth -d booth -Atc 'SELECT version FROM schema_migrat
 | 设计询价入口缺失或提交不可用 | 核对客户端构建时的 `VITE_DESIGN_QUOTE_ENABLED` 和服务端运行时的 `DESIGN_QUOTE_ENABLED`，确认已登录、设计版本及清单状态有效 |
 | `FS62_RENDERER_UNAVAILABLE` 或模型任务失败 | 核对 API 与 Worker 的渲染开关、令牌文件权限和内网地址。按第 4.1 节检查节点，再核对场景、零件库、STL、展具以及节点到签名下载域名的网络 |
 | 迁移后记录可见但文件打不开 | 核对数据库与桶的备份时间、对象键、桶名及签名端点，确认未遗漏历史版本或附件 |
-| 本地发邮件、上线不发 | 是否使用第 3 节脚本打包；worker 日志出现 `SMTP not configured` 说明镜像未带入配置或 `SMTP_HOST` 被显式置空；出现 `Quotation email delivery failed` 按错误码排查 SMTP 认证和服务器出站网络。普通「追加跟进」不会发邮件，需要「保存并发送报价」 |
+| 本地发邮件、上线不发 | 检查 API 和 Worker 的运行时 SMTP 及本站 `CLIENT_PUBLIC_URL`，旧版依赖内置邮箱的站点须补齐配置；出现 `Quotation email delivery failed` 按错误码排查 SMTP 认证和服务器出站网络。普通「追加跟进」不会发邮件，需要「保存并发送报价」 |

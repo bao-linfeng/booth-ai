@@ -1,5 +1,3 @@
-import { withSmtpDefaults } from './infra/smtp-defaults.js';
-
 export interface Config {
   designQuoteEnabled?: boolean;
   nodeEnv: 'development' | 'test' | 'production';
@@ -52,7 +50,6 @@ function parseTrustProxy(value: string | undefined): Config['trustProxy'] {
 
 // Validate names, never include supplied values (which may contain credentials).
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  env = withSmtpDefaults(env);
   const required = (name: string): string => {
     const value = env[name]?.trim();
     if (!value) throw new Error(`Missing environment variable: ${name}`);

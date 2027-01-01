@@ -12,6 +12,9 @@
         "build": "vue-tsc --noEmit && vite build",
         "preview": "vite preview",
         "build:prod": "vue-tsc --noEmit && vite build --mode production",
+        "build:aliyun": "vue-tsc --noEmit && vite build --mode aliyun",
+        "build:lingtong-test": "vue-tsc --noEmit && vite build --mode lingtong-test",
+        "build:lingtong-prod": "vue-tsc --noEmit && vite build --mode lingtong-prod",
         "test": "node --test --test-concurrency=1 tests/*.test.mjs",
         "collect": "bun src/scripts/collect-sections.ts"
     },

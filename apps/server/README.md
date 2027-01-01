@@ -2,7 +2,7 @@
 
 Fastify 5 + BullMQ 6 + Redis 8 + PostgreSQL 18 + Silo，Node.js 24 / TypeScript。
 
-从仓库根运行 `./scripts/setup.ps1`，不需要在宿主机安装 Node.js 或 npm。完整 Docker 命令、端口和运行约定见 [本地开发文档](../../docs/服务端本地开发.md)。
+从仓库根运行 `./scripts/setup.ps1`，不需要在宿主机安装 Node.js 或 npm。完整 Docker 命令、端口和运行约定见 [本地启动](../../README.md#本地启动)。
 
 ## 目录与边界
 
@@ -40,3 +40,5 @@ tests/                   HTTP、异常、配置测试
 修改数据库通过新增 migration；已执行文件不可修改，校验和不一致会使迁移失败。迁移只执行 DDL，不自动配置业务账户和权限。
 
 生产镜像目标为 `runtime`，API 默认 `node dist/api.js`，Worker 为 `node dist/worker.js`。运行迁移用 `node dist/scripts/migrate.js`，初始化桶用 `node dist/scripts/storage-init.js`。Compose 文件用于本地开发，不是生产部署配置。
+
+**升级旧镜像前先核对邮件配置。** 服务端打包不读取本机 `.env`，新镜像不再内置 SMTP。需要发信时，为 API 和 Worker 同时注入 `SMTP_HOST`、`SMTP_PORT`、`SMTP_FROM` 和本站的 `CLIENT_PUBLIC_URL`。按邮箱要求配置 `SMTP_SECURE`、`SMTP_USER` 和 `SMTP_PASSWORD`。未设置或留空 `SMTP_HOST` 时停止投递，重新启用前先检查待发记录。本地、阿里云、灵通测试和正式服均使用本机现有灵通邮箱及 SMTP 参数，部署步骤见[四环境配置与打包维护方案](../../docs/四环境配置与打包维护方案.md)。

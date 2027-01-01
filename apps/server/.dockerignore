@@ -1,7 +1,12 @@
-node_modules
-dist
-coverage
-.env
-.env.*
-*.log
-.git
+# Send only build inputs. Never include local configuration or stale dist files.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.test.json
+!.oxlintrc.json
+!.oxfmtrc.json
+!src/**/*.ts
+!migrations/*.sql
+!tests/**/*.ts
+!tests/unit/fs62-baseline.json

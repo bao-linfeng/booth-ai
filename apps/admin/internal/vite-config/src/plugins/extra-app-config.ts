@@ -6,8 +6,6 @@ import {
   readPackageJSON,
 } from '@vben/node-utils';
 
-import { loadEnv } from '../utils/env';
-
 interface PluginOptions {
   isBuild: boolean;
   root: string;
@@ -36,9 +34,9 @@ async function viteExtraAppConfigPlugin({
   const { version = '' } = await readPackageJSON(root);
 
   return {
-    async configResolved(config) {
+    configResolved(config) {
       publicPath = ensureTrailingSlash(config.base);
-      source = await getConfigSource();
+      source = getConfigSource(config.env);
       hash = generatorContentHash(source, 8);
     },
     async generateBundle() {
@@ -70,8 +68,11 @@ async function viteExtraAppConfigPlugin({
   };
 }
 
-async function getConfigSource() {
-  const config = await loadEnv();
+function getConfigSource(env: Record<string, unknown>) {
+  // 跟随 Vite 最终生效的模式与覆盖顺序，只公开运行时配置。
+  const config = Object.fromEntries(
+    Object.entries(env).filter(([key]) => key.startsWith('VITE_GLOB_')),
+  );
   const windowVariable = `window.${VBEN_ADMIN_PRO_APP_CONF}`;
   // 确保变量不会被修改
   let source = `${windowVariable}=${JSON.stringify(config)};`;
